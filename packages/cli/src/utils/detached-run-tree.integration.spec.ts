@@ -7,11 +7,12 @@
  * detached-run-control.integration.spec.ts.
  */
 import { beforeAll, describe, expect, it } from 'bun:test';
-import { execFile, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import type { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import {
@@ -31,17 +32,16 @@ const windowsOnly = it.skipIf(process.platform !== 'win32');
 const trackTempRoot = trackTempRoots();
 
 /**
- * How long a spawned fixture process may take to reach the state a test polls for: to
- * signal that it is ready, or to be gone once the terminator stopped it.
- *
- * This was the default on `waitFor`. Naming it and removing the default means a wait that
- * needs a different window has to state one rather than inherit this.
+ * How long a ready fixture may take to reach the state a test polls for next: to be gone
+ * once the terminator stopped it, or a `spawner` owner to have started its first children.
+ * Owner readiness has no window of its own; see `waitForFixtureReady`.
  */
 const FIXTURE_STATE_DEADLINE_MS = 5_000;
 
 /**
- * How long the `nested` Windows owner fixture may take to be ready: it starts its job
- * broker, which boots the CLI, and then a second owner through that broker.
+ * How long a process the owner fixture started through the CLI may take to show its work:
+ * the trigger executor to log its result, or the nested child run's `hold` script to write
+ * `child-ready`. Each boots the CLI first.
  */
 const NESTED_LAUNCH_DEADLINE_MS = 30_000;
 
@@ -79,6 +79,53 @@ async function waitFor(check: () => boolean, timeoutMs: number): Promise<void> {
 /** Wait for a spawned fixture process to reach the state `check` describes. */
 async function waitForFixtureProcess(check: () => boolean): Promise<void> {
   await waitFor(check, FIXTURE_STATE_DEADLINE_MS);
+}
+
+/** A run owner fixture, with what it has written to stderr so far. */
+interface OwnerFixture {
+  child: ChildProcessByStdio<null, null, Readable>;
+  pid: number;
+  stderr: () => string;
+}
+
+/**
+ * Start a run owner fixture as a detached process. Its stderr is collected from the start,
+ * so a fixture that fails before it is ready says why.
+ */
+function spawnOwnerFixture(args: string[]): OwnerFixture {
+  const child = spawn(process.execPath, args, {
+    detached: true,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true,
+  });
+  const pid = child.pid;
+  if (pid === undefined) throw new Error(`Failed to spawn the fixture ${args[0] ?? ''}`);
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk: string) => {
+    stderr += chunk;
+  });
+  return { child, pid, stderr: () => stderr };
+}
+
+/**
+ * Wait until the owner fixture has written `readyPath`, or reject once it has exited
+ * without doing so, with its exit and stderr. The fixtures write ready or throw, so one of
+ * the two always comes. There is no deadline here: on a loaded Windows runner, starting the
+ * job broker before ready outlasted the fixed 5 s window this replaced (#8219). The test's
+ * own timeout bounds a hang, and Bun then kills the owner, which ends this wait.
+ */
+async function waitForFixtureReady(
+  { child, stderr }: OwnerFixture,
+  readyPath: string
+): Promise<void> {
+  while (!existsSync(readyPath)) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      const exit = child.signalCode ?? `code ${String(child.exitCode)}`;
+      throw new Error(`The fixture exited (${exit}) before it was ready. Stderr:\n${stderr()}`);
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, 25));
+  }
 }
 
 const execFileAsync = promisify(execFile);
@@ -184,23 +231,15 @@ async function startWindowsRunOwner(
   await store.createWorkflowRun({ id: runId, workflow_name: mode, user_message: '' });
   await store.claimPendingWorkflowRun(runId);
   const fixturePath = join(import.meta.dir, 'fixtures', 'windows-run-owner.ts');
-  const owner = spawn(process.execPath, [fixturePath, runId, dir, mode], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  if (owner.pid === undefined) throw new Error('Failed to spawn the Windows run owner fixture');
+  const fixture = spawnOwnerFixture([fixturePath, runId, dir, mode]);
+  const owner = fixture.child;
   const exited = new Promise<number | null>(resolve => {
     owner.once('exit', resolve);
   });
   owner.unref();
   const marker = basename(dir);
   try {
-    // A nested launch starts two owners and the job broker of each, so it gets a wider window.
-    await waitFor(
-      () => existsSync(join(dir, 'ready')),
-      mode.startsWith('nested') ? NESTED_LAUNCH_DEADLINE_MS : FIXTURE_STATE_DEADLINE_MS
-    );
+    await waitForFixtureReady(fixture, join(dir, 'ready'));
   } catch (error) {
     // The caller's cleanup never runs for a fixture that did not become ready, and a
     // `spawner` owner would keep starting children; end its whole tree here. The readiness
@@ -339,17 +378,13 @@ describe('detached run tree stop', () => {
       const leakPath = join(fixtureDir, 'leaked');
       const goPath = join(fixtureDir, 'go');
       const fixturePath = join(import.meta.dir, 'fixtures', 'detached-run-owner.ts');
-      const owner = spawn(process.execPath, [fixturePath, runId, readyPath, leakPath, goPath], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      if (owner.pid === undefined) throw new Error('Failed to spawn detached owner fixture');
-      const ownerPid = owner.pid;
+      const fixture = spawnOwnerFixture([fixturePath, runId, readyPath, leakPath, goPath]);
+      const owner = fixture.child;
+      const ownerPid = fixture.pid;
 
       await withFixtureCleanup(
         async () => {
-          await waitForFixtureProcess(() => existsSync(readyPath));
+          await waitForFixtureReady(fixture, readyPath);
           const pids = JSON.parse(readFileSync(readyPath, 'utf8')) as {
             owner: number;
             leakWriter: number;
