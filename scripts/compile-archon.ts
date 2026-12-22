@@ -14,8 +14,7 @@
  *   --version <v> --commit <sha> --web-dist-sha256 <hex|''> --server-sha256 <hex|''>
  *   --untracked <refuse|embed>
  */
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bundledDataSource, type UntrackedPackFiles } from './generate-bundled-defaults';
@@ -106,9 +105,14 @@ export async function compileArchon(options: CompileArchonOptions): Promise<void
   const outfile = resolve(options.outfile);
   // Bun.build({ compile }) leaves a copy of the Bun runtime (`.*.bun-build`, about 90MB) in
   // the working directory, on success and on failure (Bun 1.4.5). Build from a scratch
-  // directory so neither the checkout nor the output directory collects them.
+  // directory so neither the checkout nor the output directory collects them. It sits under
+  // the checkout's ignored node_modules/.cache, on the same volume as the entry: compiled
+  // from the OS temp dir, which Windows CI keeps on C: while the checkout is on D:, the
+  // server's `import.meta.main` block never ran and the binary exited 0 doing nothing.
+  const cache = join(REPO_ROOT, 'node_modules', '.cache');
+  mkdirSync(cache, { recursive: true });
   const cwd = process.cwd();
-  const scratch = mkdtempSync(join(tmpdir(), 'archon-compile-'));
+  const scratch = mkdtempSync(join(cache, 'archon-compile-'));
   process.chdir(scratch);
   let result: Bun.BuildOutput;
   try {
