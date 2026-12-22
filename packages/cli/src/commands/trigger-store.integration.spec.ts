@@ -1056,6 +1056,21 @@ async function rewriteBinding(
   await writeFile(path, JSON.stringify(document));
 }
 
+/** What following `start` printed as it ended with exit 1. */
+async function followFailure(
+  host: WorkflowHost,
+  start: Parameters<typeof followStartedRun>[1],
+  cwd: string
+): Promise<string> {
+  const printed = spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    expect(await followStartedRun(host, start, cwd)).toBe(1);
+    return printed.mock.calls.join('\n');
+  } finally {
+    printed.mockRestore();
+  }
+}
+
 test('a start whose only binding does not read is not reported as waiting: its read-back says why and its follow ends', async () => {
   const { host, project, userId, stateRoot, restore } = await fireFixture(true);
   const input = acceptance(
@@ -1082,22 +1097,20 @@ test('a start whose only binding does not read is not reported as waiting: its r
     await rewriteBinding(stateRoot, receiptId, { intent: '{' });
     const why = `Unreadable start binding 'only' of receipt '${receiptId}'`;
 
-    const { start } = await readStartBack(host.deps.store.getStartReceipt, receiptId, input);
-    expect(start).toMatchObject({ bindings: [], unread: expect.stringContaining(why) });
+    const read = await readStartBack(host.deps.store.getStartReceipt, receiptId, input);
+    expect(read).toEqual({
+      unreadable: { code: 'start_unreadable', receiptId, message: expect.stringContaining(why) },
+    });
     const started = {
       receiptId,
       workflowName: 'portable',
       status: 'pending' as const,
       runId: null,
-      start,
+      start: { receiptId, outcome: 'matched' as const, bindings: [] },
     };
-    const printed = spyOn(console, 'error').mockImplementation(() => undefined);
-    try {
-      expect(await followStartedRun(host, started, project)).toBe(1);
-      expect(printed.mock.calls.join('\n')).toContain(`Error: The start does not read: ${why}`);
-    } finally {
-      printed.mockRestore();
-    }
+    expect(await followFailure(host, started, project)).toContain(
+      `Error: The start does not read: ${why}`
+    );
   } finally {
     restore();
   }
@@ -1141,6 +1154,58 @@ test('a queued start whose stored binding cannot leave the queue is reported and
     if (!(failure instanceof ResourceStartDrainError)) throw new Error('Expected drain failure');
     expect(failure.failures).toMatchObject([{ receiptId: fired.id }]);
     expect((await store.getResourceStartRequest(String(request?.id)))?.status).toBe('queued');
+  } finally {
+    restore();
+  }
+});
+
+test('following a queued start names the binding that does not read, and an operator withdrawal as one', async () => {
+  const { host, configPath, project, stateRoot, restore } = await fireFixture(true);
+  const store = host.deps.store;
+  const codebase = await host.records.codebases.findCodebaseByDefaultCwd(project);
+  if (!codebase) throw new Error('Expected registered project');
+  const holder = launch(codebase.id);
+  holder.execution.cwd = project;
+  await store.admitResourceStart({
+    resource: 'portable',
+    capacity: 1,
+    hostId: 'host',
+    overlap: 'queue',
+    launch: holder,
+  });
+  const queued = async () => {
+    const fired = await printedJson(() =>
+      triggerCommand(
+        host,
+        'fire',
+        [],
+        { binding: configPath },
+        { dispatch: noDispatch, env: NO_RUN }
+      )
+    );
+    const receiptId = String(fired.id);
+    return {
+      receiptId,
+      workflowName: 'portable',
+      status: 'queued' as const,
+      runId: String(fired.bindings[0]?.disposition?.requestId),
+      start: { receiptId, outcome: 'matched' as const, bindings: [] },
+    };
+  };
+  try {
+    const [damaged, withdrawn] = [await queued(), await queued()];
+    await store.withdrawQueuedResourceStart(withdrawn.runId);
+    await rewriteBinding(stateRoot, damaged.receiptId, { intent: '{' });
+    await expect(
+      drainResourceStartHost({ ...host, hostId: 'host', startAdmitted: noDispatch })
+    ).rejects.toBeInstanceOf(ResourceStartDrainError);
+
+    expect(await followFailure(host, damaged, project)).toContain(
+      `The start does not read: Unreadable start binding 'fired' of receipt '${damaged.receiptId}'`
+    );
+    expect(await followFailure(host, withdrawn, project)).toContain(
+      `The queued start ${withdrawn.runId} was withdrawn.`
+    );
   } finally {
     restore();
   }

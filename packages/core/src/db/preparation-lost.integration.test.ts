@@ -9,7 +9,8 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { listAttentionQueue, readAttentionList } from '@archon/workflows/attention-queue';
+import { projectRef } from '@archon/workflows/project-ref';
 import { readItem } from '@archon/workflows/item-read';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
@@ -138,7 +139,7 @@ test('a binding whose preparer is gone is listed with its recovery, and only the
   expect(row.rows[0]?.preparation_process ?? null).toBeNull();
 });
 
-test('a lost preparation whose binding does not read stays listed with why, until it is recovered', async () => {
+test("a lost preparation whose binding does not read is in every project's list with why, until it is recovered", async () => {
   const store = createWorkflowStore();
   const source = attentionQueueSource(store, {
     findLatestByCodebaseAndWorkingPath: async () => null,
@@ -150,11 +151,18 @@ test('a lost preparation whose binding does not read stays listed with why, unti
     pid: await exitedPid(),
     instance: 'x',
   });
+  const project = projectRef('acme/widgets', null);
+  const query = { scope: { kind: 'project' as const, project }, labels: {} };
+  const inProject = async () =>
+    (await readAttentionList(source, { ...query, order: { by: 'age' } })).items;
+  // Readable, it is in its own project's list only; this one's checkout is no project's.
+  expect(await listAttentionQueue(source)).toHaveLength(1);
+  expect(await inProject()).toEqual([]);
   await getDatabase().query(
     "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1",
     [identity.receiptId]
   );
-  expect(await listAttentionQueue(source)).toMatchObject([
+  expect(await inProject()).toMatchObject([
     {
       kind: 'preparation_lost',
       ref: `preparing:${identity.receiptId}:build`,

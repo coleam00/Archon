@@ -3896,7 +3896,7 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run */
+        /** @description The run has not ended, its record cannot describe a restart, its start was refused or does not read, or the item names no one stopped run */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3999,7 +3999,7 @@ export interface paths {
             'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
-        /** @description The run it continues cannot be continued, or its start was refused */
+        /** @description The run it continues cannot be continued, or its start was refused or does not read */
         409: {
           headers: {
             [name: string]: unknown;
@@ -13703,6 +13703,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_grantable';
           message: string;
         }
@@ -15072,6 +15078,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -15313,6 +15325,12 @@ export interface components {
             problem?: string;
             inputs?: string[];
           };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
         }
       | {
           /** @enum {string} */

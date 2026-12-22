@@ -14,6 +14,7 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   attentionLabelKeySchema,
@@ -181,7 +182,7 @@ async function closed(
     unchanged: false,
     settled: result.settled,
     ...(settledWithNothingStarted(result) ? { nothingStarted: true as const } : {}),
-    starts: await startsOf(deps, result.startReceipts),
+    starts: await startsOf(deps.queue.store.getStartReceipt, result.startReceipts),
   };
 }
 
@@ -291,8 +292,8 @@ export type AnswerAttentionItemInput = z.infer<typeof answerAttentionItemInputSc
  * The process that wrote it may already have prepared it, as the CLI does; a server
  * prepares only the starts on its trigger host, so a start on another host is `pending`
  * until that host drains. `unread` holds the error when the start was written but where it
- * stands could not be read back, whole or for a binding that does not read, which is then not
- * in `bindings` and never runs until repaired; the close stands either way.
+ * stands could not be read back, or a binding of it does not read, which is then not in
+ * `bindings` and never runs until repaired; the close stands either way.
  */
 export const attentionStartSchema = z.object({
   receiptId: z.string(),
@@ -325,11 +326,9 @@ export const attentionStartSchema = z.object({
 });
 export type AttentionStart = z.infer<typeof attentionStartSchema>;
 
-/** Where each binding of a start stands, as its receipt reads now, and why one does not read. */
-export function startStanding(
-  inspected: StartReceiptInspection
-): Pick<AttentionStart, 'bindings' | 'unread'> {
-  const bindings = inspected.bindings.map(binding => ({
+/** Where each readable binding of a start stands, as its receipt reads now. */
+export function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
+  return inspected.bindings.map(binding => ({
     bindingId: binding.bindingId,
     hostId: binding.hostId,
     workflow: binding.intent?.launch.workflowName ?? null,
@@ -339,18 +338,22 @@ export function startStanding(
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
   }));
-  const { damagedBindings } = inspected;
+}
+
+/** Why the bindings of a start that do not read do not, or undefined when each reads. */
+export function unreadBindings({ damagedBindings }: StartReceiptInspection): string | undefined {
   return damagedBindings.length === 0
-    ? { bindings }
-    : { bindings, unread: damagedBindings.map(({ error }) => error).join('; ') };
+    ? undefined
+    : damagedBindings.map(({ error }) => error).join('; ');
 }
 
 /**
- * Each start a settlement wrote, read back once the close returned: a refused one too, so its
- * bindings say whether a retry applies.
+ * Each start a settlement or a hand-off retry wrote, read back once it returned: a refused one
+ * too, so its bindings say whether a retry applies. One that does not read says so (`unread`)
+ * and leaves the others reported.
  */
-async function startsOf(
-  deps: AttentionItemDeps,
+export async function startsOf(
+  getStartReceipt: IWorkflowStore['getStartReceipt'],
   receipts: readonly SourceReceiptAcceptance[]
 ): Promise<AttentionStart[]> {
   return Promise.all(
@@ -361,9 +364,14 @@ async function startsOf(
         ...(accepted.reason === undefined ? {} : { reason: accepted.reason }),
       };
       try {
-        const inspected = await deps.queue.store.getStartReceipt(accepted.receipt.id);
+        const inspected = await getStartReceipt(accepted.receipt.id);
         if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
-        return { ...start, ...startStanding(inspected) };
+        const unread = unreadBindings(inspected);
+        return {
+          ...start,
+          bindings: startBindingsOf(inspected),
+          ...(unread === undefined ? {} : { unread }),
+        };
       } catch (error) {
         return { ...start, bindings: [], unread: (error as Error).message };
       }
