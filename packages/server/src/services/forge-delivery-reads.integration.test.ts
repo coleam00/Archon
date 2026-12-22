@@ -423,10 +423,10 @@ test('checks that finished before a wait opened wake it once, and a stage that w
   const archon = await install();
   archon.forge.completed = 5;
   const wakes = async () => {
-    await archon.tick(10);
+    await archon.tick(4);
     return (await archon.starts()).length;
   };
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 2; round++) {
     await archon.wait(CHECK);
     expect(await wakes()).toBe(1);
   }

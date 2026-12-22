@@ -362,5 +362,7 @@ export type WebhookSourcePluginFactory = (input: {
  * The store's answer to an observed acceptance (each binding a wake with `observedItemKey`)
  * that met no wait: it records nothing, so the source's next pass reads the same state again
  * instead of replaying it, and a binding fixed since (one that dropped `item`) can use it.
+ * On a source that rings, the engine then records it as `unmatched` when another event of the
+ * same read has just met that wait, so it does not wake the wait again.
  */
 export class ObservationMetNoWaitError extends Error {}

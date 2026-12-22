@@ -89,6 +89,7 @@ const GITHUB_SOURCE_PLUGIN_FILES = new Set(
   [
     'source-plugin',
     'source-config',
+    'binding-reads',
     'normalize-event',
     'observed-events',
     'actor',
