@@ -413,7 +413,9 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
       INSERT INTO remote_agent_workflow_event_archive (id, event_type, event_order)
       VALUES (gen_random_uuid(), 'x', 45);
       UPDATE remote_agent_workflow_event_sequence SET value = 40;
-      DROP TABLE ${lost.join(', ')} CASCADE`);
+      DROP TABLE ${lost.join(', ')} CASCADE;
+      -- A partial restore without the table keeps its sequence, so the new table owns another.
+      CREATE SEQUENCE remote_agent_resource_start_requests_queue_position_seq`);
     const db = new PostgresAdapter(scratchUrl);
     try {
       expect(await db.recreateMissingTables()).toEqual(lost);
@@ -437,7 +439,8 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     );
     const next = await scratch.query(`
       SELECT (SELECT value::int > 45 FROM remote_agent_workflow_event_sequence) AS event,
-             nextval('remote_agent_resource_start_requests_queue_position_seq')::int AS start`);
+             nextval(pg_get_serial_sequence(
+               'remote_agent_resource_start_requests', 'queue_position'))::int AS start`);
     expect(next.rows).toEqual([{ event: true, start: 41 }]);
   });
 });

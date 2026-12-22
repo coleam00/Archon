@@ -1421,11 +1421,13 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
 );
 -- A recreated request table numbers from 1 again, and a start at or below after_position would
 -- not count against its limit. Continue after the highest reset; a complete store is already there.
-SELECT setval('remote_agent_resource_start_requests_queue_position_seq', reset.position)
+-- Ask the column for its sequence: after a partial restore that kept the old one, BIGSERIAL
+-- gave the new table a sequence of another name.
+SELECT setval(own.seq, reset.position)
   FROM (SELECT MAX(after_position) AS position FROM remote_agent_start_limit_resets) reset,
-       remote_agent_resource_start_requests_queue_position_seq seq
- WHERE reset.position > seq.last_value
-    OR (reset.position = seq.last_value AND NOT seq.is_called);
+       (SELECT pg_get_serial_sequence('remote_agent_resource_start_requests', 'queue_position')
+                 ::regclass AS seq) own
+ WHERE reset.position > COALESCE(pg_sequence_last_value(own.seq), 0);
 
 -- Waits: what a completed run said its item now waits for outside Archon (returns.waits).
 -- A row opens in the write that completes the run and closes once: met by an accepted
