@@ -237,40 +237,75 @@ describe('cancelWorkflow', () => {
       }
     });
 
-    // Its process works on the parent's slots, so it stops before the parent can record its end.
-    test('stops a sub-run that runs in a detached process of its own before asking the parent', async () => {
+    // `next` runs in a detached process of its own. The parent's process may not be killed, so
+    // nothing is: each executor ends its own runs, the parent's after its sub-runs.
+    test('asks a sub-run in a detached process of its own, and kills nothing', async () => {
       const { parent, child, next } = topLevel();
       next.status = 'paused';
-      const order: string[] = [];
+      const release = mock(() => undefined);
       mockRequestDetachedRunStop.mockImplementation(async id => {
         if (id !== next.id) return noOwnerAnswers();
         return {
           pid: 5151,
-          stop: async () => {
-            order.push('stop next');
-            return { warnings: [] };
-          },
-          release: () => undefined,
+          stop: () => Promise.reject(new Error('Killed a process it should have asked')),
+          release,
         };
-      });
-      mockCancelWorkflowRun.mockImplementation(async id => {
-        order.push(id === next.id ? 'cancel next' : `cancel ${id}`);
-        next.status = 'cancelled';
-        return { cancelled: true };
-      });
-      mockRequestRunStop.mockImplementation(async (id, requested) => {
-        order.push(id === parent.id ? 'ask parent' : `ask ${id}`);
-        return requested;
       });
       const live = await startRunLiveOwner(child.id);
       try {
-        expect(await cancelWorkflow(parent.id, operator)).toMatchObject({ kind: 'stopping' });
-        expect(order).toEqual(['stop next', 'cancel next', 'ask parent']);
-        expect(mockSetRunHold).not.toHaveBeenCalled();
+        const result = await cancelWorkflow(parent.id, operator);
+        expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
+        expect(mockRequestRunStop.mock.calls.map(([id]) => id)).toEqual([parent.id, next.id]);
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledTimes(1);
       } finally {
         await live.close();
       }
     });
+
+    // The sub-run's own endpoint offers a kill, and that kill would end the parent's executor
+    // before anyone recorded the parent. It is asked at every depth it may sit at.
+    test.each(['parent', 'middle'] as const)(
+      'asks, and never kills, the process of a failed sub-run that continues its %s',
+      async level => {
+        const parent = row({ id: `cancel-parent-${crypto.randomUUID()}` });
+        const middle = row({
+          id: `cancel-middle-${crypto.randomUUID()}`,
+          parent_run_id: parent.id,
+        });
+        const continued = level === 'parent' ? parent : middle;
+        const failed = row({
+          id: `cancel-failed-${crypto.randomUUID()}`,
+          parent_run_id: continued.id,
+          status: 'failed',
+        });
+        const tree = level === 'parent' ? [parent, failed] : [parent, middle, failed];
+        // The parent of the middle run is still executed by a detached process of its own.
+        if (level === 'middle') parent.metadata = { execution_owner: { ...owner, pid: 5151 } };
+        mockGetWorkflowRun.mockImplementation(async id => tree.find(run => run.id === id) ?? null);
+        mockFindChildRuns.mockImplementation(async id =>
+          tree.filter(run => run.parent_run_id === id)
+        );
+        mockRequestDetachedRunStop.mockImplementation(async id => {
+          if (id !== failed.id && !(level === 'middle' && id === parent.id))
+            return noOwnerAnswers();
+          return {
+            pid: 4242,
+            stop: () => Promise.reject(new Error('Killed the process that records the end')),
+            release: () => undefined,
+          };
+        });
+        mockRequestRunStop.mockImplementation(async (id, requested) =>
+          id === failed.id ? undefined : requested
+        );
+
+        const result = await cancelWorkflow(parent.id, operator);
+
+        expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
+        expect(mockRequestRunStop.mock.calls.map(([id]) => id)).toEqual(tree.map(run => run.id));
+        expect(mockCancelWorkflowRun.mock.calls.map(([id]) => id)).toEqual([failed.id]);
+      }
+    );
 
     test('warns of a sub-run it could neither stop nor cancel', async () => {
       const { parent, child, next } = topLevel();
@@ -356,19 +391,31 @@ describe('cancelWorkflow', () => {
 
   // A sub-run resumed on its own (a durable wait or a scheduled quota resume) has a live
   // owner of its own, in whatever process resumed it. Its parent id says nothing about that.
-  test('refuses a sub-run whose own live owner answered and cannot be stopped from here', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(
-      makePausedRun({ status: 'running', parent_run_id: 'root-run' })
-    );
-    mockRequestDetachedRunStop.mockImplementationOnce(() =>
-      Promise.reject(new DetachedRunOwnerUnavailableError('run-1', 'detail', 'not_detached'))
-    );
+  // A server, or a foreground run in a terminal: its executor honours the request wherever the
+  // cancel was typed, and whether a gate has paused the row beside a node that still works.
+  test.each(['running', 'paused'] as const)(
+    'asks a %s run to stop whose live owner cannot be stopped from here',
+    async status => {
+      mockGetWorkflowRun.mockResolvedValueOnce(
+        makePausedRun({ status, parent_run_id: 'root-run' })
+      );
+      mockRequestDetachedRunStop.mockImplementationOnce(() =>
+        Promise.reject(new DetachedRunOwnerUnavailableError('run-1', 'detail', 'not_detached'))
+      );
+
+      expect(await cancelWorkflow('run-1', operator)).toMatchObject({ kind: 'stopping' });
+      expectStopRequested('run-1');
+    }
+  );
+
+  test('sends a paused run no process executes to abandon', async () => {
+    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun());
 
     const error = await refusal();
 
-    expect(error.reason).toBe('not_stopped');
-    expect(error.message).toContain('The run was not changed.');
-    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    expect(error.reason).toBe('no_owner_answered');
+    expect(error.next).toBe('abandon');
+    expect(mockRequestRunStop).not.toHaveBeenCalled();
   });
 
   test('stops a sub-run whose own detached owner answered before recording cancelled', async () => {
@@ -476,10 +523,9 @@ describe('cancelWorkflow', () => {
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
-  // Only an endpoint that could not be asked leaves abandon as the next step; an owner that
-  // answered and cannot be stopped from here, or may still run, is not one abandon answers.
+  // Only an endpoint that could not be asked leaves abandon as the next step; an owner that may
+  // still run is not one abandon answers.
   for (const [reason, next] of [
-    ['not_detached', undefined],
     ['unproven', undefined],
     [undefined, 'abandon'],
   ] as const) {
@@ -652,8 +698,8 @@ describe('cancelWorkflow', () => {
     expect(error.message).toContain('it was not cancelled');
   });
 
-  test('refuses a run that is not running without asking for an owner', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'paused' }));
+  test('refuses an ended run without asking for an owner', async () => {
+    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'failed' }));
 
     const error = await refusal();
 

@@ -270,13 +270,12 @@ Nothing resumes, answers or fails it. Tell the user; with their decision, end it
 
 ## Cancel vs abandon
 
-- `cancel` stops a running run, or a queued one before it starts. When another process owns it, that process is
-  stopped and its tree confirmed gone before `cancelled` is recorded. A run the
-  cancelling server executes itself, and a `workflow:` sub-run with no owner of
-  its own (it runs inside its root), gets a stop request and cancel answers `stopping`:
-  the run reads `running` (`workflow status` shows "stopping") until its executor, at its
-  next status check, ends what its nodes left and records `cancelled`. Otherwise it
-  refuses and changes nothing when no owner answers. Use this to kill real work.
+- `cancel` ends a run some process executes, with its sub-runs, or a queued one before it starts.
+  Detached processes are stopped and confirmed gone before `cancelled` is recorded. When a
+  server, a foreground run or a process that also executes another run is among them, nothing
+  is stopped: cancel answers `stopping`, and each executor ends its own runs at its next status
+  check. It works on a paused run while a node beside its gate still runs. When no process
+  executes the run it refuses, changes nothing and points at `abandon`. Use this to kill real work.
 - When a run ends (completed, failed or cancelled) and the engine cannot confirm the
   processes its host `bash:` or `script:` nodes left are gone, it sets a run hold: the
   run keeps its resource slots and checkout, so the next start on them stays queued.
@@ -284,8 +283,8 @@ Nothing resumes, answers or fails it. Tell the user; with their decision, end it
   with `lsof` on the run's checkout, stop them, then `archon hold withdraw --run <run-id>`
   starts what waited.
 - `abandon` is for paused or failed runs, or a "running" row whose owner is gone
-  (crashed host). If an owner still answers on this host, it stops it first, like
-  `cancel`. If none answers, it records `cancelled` and prints the host and pid the
+  (crashed host). If a detached owner still answers on this host, it stops it first, like
+  `cancel`; for a process that must stay it refuses and names the `cancel` that works. If none answers, it records `cancelled` and prints the host and pid the
   run recorded; when that host is another machine, check there before abandoning.
   It also removes the worktree the run created, uncommitted files included, and keeps
   the branch (a branch with no commits is deleted). Commit or copy anything you need from the worktree first. When stopping

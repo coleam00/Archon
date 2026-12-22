@@ -49,7 +49,7 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('pending'), cleanupWarnings: z.array(z.string()).optional() }),
   /**
    * The run's executor was asked to stop it: it stops at its next status check and records
-   * the run cancelled itself. Until then the run reads running, with its stop request.
+   * the run cancelled itself. Until then the run keeps its status, with its stop request.
    */
   z.object({
     kind: z.literal('stopping'),

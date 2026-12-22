@@ -304,6 +304,7 @@ export async function executeFanOutWorkflowNode(
   const failOnChild = async (child: WorkflowRun, message: string): Promise<NodeExecutionResult> => {
     await notify(
       `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${message} ` +
+        `Cancel: \`${spellRunCommand(platform, 'cancel', child.id)}\` ` +
         `Abandon: \`${spellRunCommand(platform, 'abandon', child.id)}\``
     );
     return failResult(message, 'unknown', undefined, undefined, { blockedOnChildRunId: child.id });

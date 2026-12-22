@@ -217,7 +217,7 @@ function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
 
 /**
  * What a follow Ctrl-C stopped leaves behind, in the status the run was last read in, and how to
- * end it. `workflow cancel` refuses a paused run, so a paused one is abandoned.
+ * end it. A paused run mostly has no process for `workflow cancel` to ask, so it is abandoned.
  */
 function printStoppedFollowing(runId: string, status?: WorkflowRun['status']): void {
   console.error(

@@ -148,7 +148,7 @@ type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
 /**
  * A run cancel stopped. `stop` is how: `pending`, recorded `cancelled` before its workflow
  * started, so no process was stopped; `stopping`, its executor stops at its next status check
- * and records `cancelled` itself, the run reading `running` with its stop request until then;
+ * and records `cancelled` itself, the run keeping its status with its stop request until then;
  * `stopped`, its live owner process `pid` was stopped before the run was recorded `cancelled`.
  */
 const runCancelledFields = {
@@ -260,7 +260,7 @@ export const runCancelResultSchema = z.object({
 });
 
 /**
- * Cancel a pending or running run, or an item's: its one pending or running run, or with
+ * Cancel a run that has not ended, or an item's: its one pending or running run, or with
  * `all` each of them, in start order. With `all`, every run is attempted, and any refusal
  * refuses the operation as `some_refused`, so a result always means everything asked was done.
  */

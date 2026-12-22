@@ -11,7 +11,7 @@ import { existsSync } from 'fs';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
-import { tmpdir } from 'os';
+import { hostname, tmpdir } from 'os';
 import { executeWorkflow } from './executor';
 import { discoverWorkflows } from './workflow-discovery';
 import type { Hold } from './schemas/hold';
@@ -106,7 +106,8 @@ async function run(store: InMemoryStore, bash: string, then = '', platform = mak
     event => event.event_type === 'node_completed' && event.step_name === 'start'
   )?.data?.node_output;
   const pid = Number(String(output).trim());
-  if (Number.isInteger(pid)) leftovers.push(pid);
+  // Empty output reads as 0, and a kill of pid 0 ends this whole process group.
+  if (Number.isInteger(pid) && pid > 0) leftovers.push(pid);
   return { result, pid };
 }
 
@@ -216,6 +217,40 @@ describe.skipIf(process.platform === 'win32')("a run's end and its nodes' leftov
     },
     15000
   );
+
+  // The sub-run works on the run's slots, so the run's end would free them under it.
+  it('a run asked to stop asks its sub-runs too, and records its end after theirs', async () => {
+    const { store, order } = recordingStore();
+    const ready = join(cwd, 'ready');
+    const running = run(
+      store,
+      `touch '${ready}'\nwhile [ ! -f '${ready}.go' ]; do sleep 0.05; done`
+    );
+    while (!existsSync(ready)) await Bun.sleep(20);
+    const [parent] = store.runs.values();
+    if (!parent) throw new Error('No run');
+    // Another process executes the sub-run: one that is alive, and is not this one.
+    const child = await store.createWorkflowRun({
+      workflow_name: 'elsewhere',
+      user_message: '',
+      parent_run_id: parent.id,
+      metadata: { execution_owner: { host: hostname(), pid: process.ppid } },
+    });
+    await store.updateWorkflowRun(child.id, { status: 'paused' });
+
+    const request = { at: new Date().toISOString(), by: null };
+    await store.requestRunStop(parent.id, request);
+    await writeFile(`${ready}.go`, '');
+    const childAsked = async () => (await store.getWorkflowRun(child.id))?.metadata.stop_requested;
+    while ((await childAsked()) === undefined) await Bun.sleep(20);
+    await Bun.sleep(600);
+    expect((await store.getWorkflowRun(parent.id))?.status).toBe('running');
+
+    await store.cancelWorkflowRun(child.id);
+    await running;
+    expect((await store.getWorkflowRun(parent.id))?.status).toBe('cancelled');
+    expect(order).toEqual(['cancelled', 'cancelled']);
+  }, 15000);
 
   // The end frees the checkout, so a node that ends the run waits for the ones beside it.
   it('a cancel node records the end only after the node beside it stopped and was held', async () => {

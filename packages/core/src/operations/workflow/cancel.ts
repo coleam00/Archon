@@ -1,5 +1,6 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
 import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -10,23 +11,21 @@ import {
   type RunLiveOwner,
 } from '../../services/run-live-owner';
 import { releaseRunResources, type OperationContext } from './context';
-import { isCancellableRun, probeRunExecutor, unprovenExecutorRefusal } from './run-executor-probe';
+import { probeRunExecutor } from './run-executor-probe';
 import {
   abandonOwnerFacts,
-  cancelDetachedSubruns,
   describeAbandonOwner,
   operatorStopRequest,
   recordAbandoned,
-  requestSubrunStops,
   stopRunTree,
-  type AbandonOwnerOutcome,
   type AbandonWorkflowResult,
+  type OwnerlessRun,
 } from './teardown';
 
 /**
  * Why cancel left a run unchanged.
  *
- * `not_running`: the run is neither pending nor running.
+ * `not_running`: the run has ended.
  * `starting`: the run has not started, but a live process is starting it, or it started
  *   while cancel was recording. Cancel does not guess which process owns it.
  * `no_owner_answered`: nothing answered for the run's executor on this host.
@@ -57,16 +56,13 @@ export class CancelRefusedError extends Error {
 }
 
 /**
- * `stopping`: the run and each sub-run whose executor may still run it carry a stop request
- * (`runStopRequest`), and the other unfinished sub-runs are recorded `cancelled`. Each executor stops at its next
- * status check, ends what its nodes left running (holding the run when that cannot be
- * confirmed gone), and records `cancelled` itself; until then the run stays `running` and
- * keeps its slots and checkout. Either this process executes the run, or the run has no live
- * owner of its own and its executor answers at another run's endpoint (`runExecutor`): a
- * sub-run inside its root's process, or a parent a finished sub-run's process continues. That
- * process is not stopped: it was started for another run.
- * `stopped`: another live process owned the run; its process was stopped before the run was
- * recorded `cancelled`, with any output-holder warnings reported.
+ * `stopping`: the run and each sub-run a process may still execute carry a stop request
+ * (`readRunStopRequest`). Each executor stops at its next status check, ends what its nodes left
+ * running (holding the run when that cannot be confirmed gone), and records `cancelled` itself,
+ * a parent after its sub-runs. Until then each run keeps its status, slots and checkout. That is
+ * how a run ends whose process may not be killed (`stopRunTree`).
+ * `stopped`: only detached processes of the run and its sub-runs executed them; they were
+ * stopped before the runs were recorded `cancelled`, with any output-holder warnings reported.
  * `pending`: the run had not started its workflow and no process was starting it; this
  * call recorded it `cancelled`, so its start never runs. No process is stopped and no
  * checkout is reclaimed.
@@ -113,15 +109,13 @@ async function confirmedRunContainer(
 }
 
 /**
- * Cancel a pending or running run, the same way on every surface.
+ * Cancel a run that has not ended, the same way on every surface.
  *
  * - Pending, and no owner holds it or answers for its executor: record `cancelled` while
  *   it is still pending (see {@link cancelPendingRun}).
- * - This process executes it, or it has no live owner of its own and its executor answers
- *   elsewhere: record a stop request its executor honours (see {@link CancelWorkflowResult}).
- * - Another live process owns it, sub-run or not: stop that owner through the shared stop path
- *   (prove it, terminate its process tree, wait), then record `cancelled`.
- * - No owner answers, one cannot be asked, or the owner cannot be stopped: refuse with
+ * - A live process executes it, whatever its row says: `stopRunTree` stops that process and
+ *   those of its sub-runs, or asks them to stop (see {@link CancelWorkflowResult}).
+ * - No process executes it, one cannot be asked, or one could not be stopped: refuse with
  *   {@link CancelRefusedError} and leave the run unchanged. `cancelled` releases the
  *   run's worktree lock and resource slot, so it is never recorded on a guess.
  */
@@ -132,22 +126,37 @@ export async function cancelWorkflow(
 ): Promise<CancelWorkflowResult> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_cancel_lookup_failed');
   await ctx.assertMayAct(run, actor, 'cancel');
-  if (!isCancellableRun(run)) {
+  if (isTerminalRunStatus(run.status)) {
     throw new CancelRefusedError(
       'not_running',
-      `Cannot cancel run with status '${run.status}'. Only a pending or running run can be cancelled; ` +
-        'abandon a paused or failed run instead.'
+      `Cannot cancel run ${run.id}: it is ${run.status}.` +
+        (run.status === 'failed' ? ' Abandon it to discard it.' : '')
     );
   }
   if (run.status === 'pending') return cancelPendingRun(ctx, run);
 
-  if (ctx.isRunOwnedByThisProcess(run.id)) return requestStop(ctx, run, actor);
-
-  const containerEnvId = await confirmedRunContainer(ctx, run);
-  const tree = await stopRunTree(ctx, run, owner => cancelWithoutOwner(ctx, run, owner, actor));
-  if (tree.kind === 'not_stopped')
-    throw new CancelRefusedError('not_stopped', tree.message, tree.next);
-  if (tree.kind !== 'tree_stopped') return tree;
+  // This process releases the container of a run it executes when it records the end.
+  const containerEnvId = ctx.isRunOwnedByThisProcess(run.id)
+    ? undefined
+    : await confirmedRunContainer(ctx, run);
+  const tree = await stopRunTree(ctx, run, operatorStopRequest(actor));
+  switch (tree.kind) {
+    case 'not_stopped':
+      throw new CancelRefusedError('not_stopped', tree.message, tree.next);
+    case 'no_owner_answered':
+      throw ownerlessRefusal(run, tree);
+    case 'ended': {
+      const latest = await ctx.store.getWorkflowRun(run.id);
+      throw new CancelRefusedError(
+        'not_running',
+        `Run ${run.id} is now ${latest?.status ?? 'gone'}; nothing to cancel.`
+      );
+    }
+    case 'asked':
+      return { kind: 'stopping', run, cascadeFailures: tree.failures };
+    case 'tree_stopped':
+      break;
+  }
   const { owner } = tree;
   if (owner.kind !== 'stopped') throw new Error(`Run ${run.id} was stopped without an owner`);
 
@@ -226,7 +235,7 @@ async function cancelPendingRun(
         `${ownerRunId === run.id ? 'it' : `it under run ${ownerRunId}`}. The run was not changed. ` +
         'Cancel it again once it is running, or stop that process.'
     );
-  const executor = await probeRunExecutor(ctx, run, { except: new Set([run.id]) });
+  const executor = await probeRunExecutor(ctx, run, { except: run.id });
   if (executor.kind !== 'absent') throw refuseStarting(executor.endpointRunId);
 
   // A start that waits for its turn records that on its row (admission's waits) and reads its
@@ -264,28 +273,9 @@ async function cancelPendingRun(
   return { kind: 'pending', run, ...(cleanupWarnings.length ? { cleanupWarnings } : {}) };
 }
 
-/**
- * Nothing answered at the run's own endpoint. Its executor may still run in a process that
- * published its endpoint for another run of the tree (`runExecutor`): a sub-run inside its
- * root's process, or a parent its finished sub-run's process continues. That executor sees
- * the status change at its next check, and the row that holds the worktree lock and
- * resource slot is not released here. The run's own recorded owner cannot decide this: the
- * executor stamps every run it executes.
- */
-async function cancelWithoutOwner(
-  ctx: OperationContext,
-  run: WorkflowRun,
-  owner: Extract<AbandonOwnerOutcome, { kind: 'no_owner_answered' }>,
-  actor: RunActor
-): Promise<CancelWorkflowResult> {
-  const executor = await probeRunExecutor(ctx, run, { except: new Set([run.id]) });
-  if (executor.kind === 'answers') return requestStop(ctx, run, actor);
-  if (executor.kind === 'unproven')
-    throw new CancelRefusedError(
-      'not_stopped',
-      unprovenExecutorRefusal(run.id, executor.endpointRunId)
-    );
-  throw new CancelRefusedError(
+/** Nothing executes the run: cancel has no process to ask, and records no end on a guess. */
+function ownerlessRefusal(run: WorkflowRun, owner: OwnerlessRun): CancelRefusedError {
+  return new CancelRefusedError(
     'no_owner_answered',
     [
       ...describeAbandonOwner(abandonOwnerFacts(owner)),
@@ -295,33 +285,4 @@ async function cancelWithoutOwner(
     ].join('\n'),
     'abandon'
   );
-}
-
-/**
- * Ask the run's executor to stop it, and its sub-runs' executors to stop them
- * (`requestSubrunStops`): a sub-run is stopped with its parent because it may be continued apart
- * from it (a durable wait `wake` resumes). One that already runs in a detached process of its
- * own is stopped and recorded first. Each executor, in this process or another, stops at its
- * next status check and records `cancelled` itself. A run that is no longer running is refused:
- * it ended, or paused, before the request.
- */
-async function requestStop(
-  ctx: OperationContext,
-  run: WorkflowRun,
-  actor: RunActor
-): Promise<CancelWorkflowResult> {
-  const cancelled = await cancelDetachedSubruns(ctx, run);
-  const request = operatorStopRequest(actor);
-  if ((await ctx.store.requestRunStop(run.id, request)) === undefined) {
-    const latest = await ctx.store.getWorkflowRun(run.id);
-    throw new CancelRefusedError(
-      'not_running',
-      `Run ${run.id} is now ${latest?.status ?? 'gone'}; ` +
-        (cancelled.length === 0
-          ? 'nothing to cancel.'
-          : `it was not cancelled, but its sub-runs were: ${cancelled.map(({ id }) => id).join(', ')}.`)
-    );
-  }
-  const { failures } = await requestSubrunStops(ctx, run, request);
-  return { kind: 'stopping', run, cascadeFailures: failures };
 }

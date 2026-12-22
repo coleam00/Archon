@@ -73,6 +73,10 @@ export function hashFanOutItem(input: string): string {
   return (h >>> 0).toString(16);
 }
 
+/** Cancel needs a process that runs the child and abandon needs none; the engine cannot tell. */
+const endLiveChild = (child: WorkflowRun): string =>
+  `cancel run ${child.id}, or abandon it when cancel finds no process that runs it`;
+
 /**
  * A `running`/`pending` fan-out child found on re-entry — ambiguous ownership, so NOT
  * auto-cancelled (AGENTS.md "Do not guess lifecycle ownership"). Names the state and the
@@ -89,10 +93,10 @@ function fanOutAmbiguousChildMessage(
   const ref = `child ${String(index)} (run ${child.id.slice(0, 8)})`;
   return stale
     ? `fan_out node '${node.id}': ${ref} of '${node.workflow}' is still '${child.status}' with no ` +
-        'recent activity — it appears orphaned by an interrupted run. Abandon run ' +
-        `${child.id}, then resume the parent to re-drive it.`
+        'recent activity — it appears orphaned by an interrupted run. End it: ' +
+        `${endLiveChild(child)}. Then resume the parent.`
     : `fan_out node '${node.id}': ${ref} of '${node.workflow}' may still be running (recent activity) — ` +
-        `wait for it to finish and resume, or abandon run ${child.id} if it is stuck.`;
+        `wait for it to finish and resume, or end it: ${endLiveChild(child)}.`;
 }
 
 /** Why a fan-out node fails on a child that lost its item while a process may still execute it. */
@@ -100,7 +104,7 @@ export function fanOutLiveOrphanMessage(node: WorkflowNode, child: WorkflowRun):
   return (
     `fan_out node '${node.id}': run ${child.id} of '${node.workflow}' (${child.status}) no longer has ` +
     'an item in the list, and its process may still be running it. ' +
-    `Abandon run ${child.id}, then resume the parent.`
+    `End it: ${endLiveChild(child)}. Then resume the parent.`
   );
 }
 

@@ -10,14 +10,14 @@
  *   (`runStopRequest`) and nothing more. The executor's own reads of its run's status see it as `cancelled`, so
  *   every check that stops for a cancelled run stops for it, and the executor records
  *   `cancelled` once its nodes have unwound (`recordRequestedStop`). Every other reader,
- *   admission among them, still reads the run's own status until then. A sub-run that paused
- *   and left the process has no executor to do so, so its parent's does (`endIdleSubruns`).
+ *   admission among them, still reads the run's own status until then. A parent records its end
+ *   after its sub-runs' (`endRequestedSubruns`).
  */
 import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
 import { holdUnconfirmed } from './run-hold';
 import { noExecutorCanWrite } from './run-scratch';
-import { readRunStopRequest } from './schemas/run-stop-request';
+import { readRunStopRequest, type RunStopRequest } from './schemas/run-stop-request';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { overriding } from './store-overrides';
@@ -39,26 +39,50 @@ async function holdRun(
   await holdUnconfirmed(store, run ?? { id: runId, working_path: null }, unconfirmed);
 }
 
-/**
- * Record `cancelled` for each sub-run under a run asked to stop that carries the request too and
- * has no executor left to honour it: it paused, and its process went on with the parent. Whether
- * one is left is asked of the process (`noExecutorCanWrite`), so a sub-run another process
- * executes is left to that process.
- */
-async function endIdleSubruns(store: IWorkflowStore, runId: string): Promise<void> {
-  const run = await store.getWorkflowRun(runId);
-  if (!run || readRunStopRequest(run.metadata) === undefined) return;
+/** How often an executor that was asked to stop looks whether its sub-runs have ended. */
+const SUBRUN_END_POLL_MS = 250;
+
+/** Every run under `runId`, deepest last. */
+async function descendantIds(store: IWorkflowStore, runId: string): Promise<string[]> {
   const ids = new Set([runId]);
-  for (const id of ids)
-    for (const child of await store.findChildRuns(id)) {
-      if (ids.has(child.id)) continue;
-      ids.add(child.id);
-      if (
-        readRunStopRequest(child.metadata) !== undefined &&
-        !isTerminalRunStatus(child.status) &&
-        noExecutorCanWrite(child)
-      )
-        await store.cancelWorkflowRun(child.id, { cancel_reason: 'operator' });
+  // Grows while it is walked.
+  for (const id of ids) for (const child of await store.findChildRuns(id)) ids.add(child.id);
+  ids.delete(runId);
+  return [...ids];
+}
+
+/**
+ * End the sub-runs under `runId` that were asked to stop, before this execution goes on from
+ * them. One that paused and left the process has no executor to record its end, so this one does;
+ * whether one is left is asked of the process (`noExecutorCanWrite`).
+ *
+ * With `asked`, the run itself was asked to stop: every unfinished sub-run gets that request, and
+ * this waits until each has ended. A sub-run works on the slots its parent was admitted to, so
+ * the parent's end must not free them while a process still runs the sub-run. An operator can
+ * always end the wait by abandoning the sub-run.
+ */
+async function endRequestedSubruns(
+  store: IWorkflowStore,
+  runId: string,
+  asked: RunStopRequest | undefined
+): Promise<void> {
+  for (const id of (await descendantIds(store, runId)).reverse())
+    for (;;) {
+      const child = await store.getWorkflowRun(id);
+      if (!child || isTerminalRunStatus(child.status)) break;
+      const cancel = { cancel_reason: 'operator' } as const;
+      if (child.status === 'pending') {
+        if (!asked || (await store.cancelWorkflowRun(id, cancel, { pendingOnly: true })).cancelled)
+          break;
+      } else if (asked || readRunStopRequest(child.metadata) !== undefined) {
+        if (noExecutorCanWrite(child)) {
+          await store.cancelWorkflowRun(id, cancel);
+          break;
+        }
+      }
+      if (!asked) break;
+      await store.requestRunStop(id, asked);
+      await new Promise(resolve => setTimeout(resolve, SUBRUN_END_POLL_MS));
     }
 }
 
@@ -68,14 +92,17 @@ export interface OwnRun {
   own(runId: string): void;
   /**
    * When the execution ends, whoever wrote the run's status: record a stop that was
-   * requested, on this run and on its idle sub-runs, unless the execution `handedOff` the run
+   * requested, unless the execution `handedOff` the run
    * to a successor (that successor's to stop), then end the run's trees for an end no terminal write of this execution made (a
    * pause, or a status another writer set). A stop that cannot be recorded leaves the run
    * running with its request, and a hold that cannot be written leaves it unfenced, so each is
    * logged as an error for the operator; the execution's own outcome stands.
    */
   exit(handedOff: boolean): Promise<void>;
-  /** Record `cancelled` for a stop that was requested, once the run's nodes have unwound. */
+  /**
+   * Record `cancelled` for a stop that was requested of this run, once its nodes have unwound and
+   * its sub-runs have ended, and for one requested of a sub-run that no process executes.
+   */
   recordRequestedStop(): Promise<void>;
 }
 
@@ -119,9 +146,14 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
   const recordRequestedStop = async (): Promise<void> => {
     if (owned === undefined) return;
     const run = await store.getWorkflowRun(owned);
-    const requested = run && readRunStopRequest(run.metadata);
+    const requested = run ? readRunStopRequest(run.metadata) : undefined;
+    // Only a stop of this run depends on it: otherwise the sub-run keeps its request, as visible.
+    await endRequestedSubruns(store, owned, requested).catch((err: unknown) => {
+      if (requested) throw err;
+      getLog().warn({ workflowRunId: owned, err }, 'executor.subrun_stop_unrecorded');
+    });
     // A pause that won the race with the request is stopped too.
-    if (!requested || isTerminalRunStatus(run.status)) return;
+    if (!run || !requested || isTerminalRunStatus(run.status)) return;
     await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
   };
   return {
@@ -134,10 +166,7 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
       if (owned === undefined) return;
       const workflowRunId = owned;
       try {
-        if (!handedOff) {
-          await recordRequestedStop();
-          await endIdleSubruns(store, workflowRunId);
-        }
+        if (!handedOff) await recordRequestedStop();
       } catch (err) {
         getLog().error(
           {

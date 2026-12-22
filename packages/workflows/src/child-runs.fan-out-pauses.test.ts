@@ -730,7 +730,7 @@ nodes:
     const failure = store.events.find(
       event => event.event_type === 'node_failed' && event.step_name === 'work'
     );
-    expect(String(failure?.data?.error)).toContain(`Abandon run ${orphan.id}`);
+    expect(String(failure?.data?.error)).toContain(`cancel run ${orphan.id}, or abandon it when`);
   });
 
   it('propagates orphan cancellation rollback without completing its parent', async () => {

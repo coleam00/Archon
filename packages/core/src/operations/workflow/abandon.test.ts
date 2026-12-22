@@ -270,7 +270,11 @@ describe('abandonWorkflow', () => {
           expect(error).toBeInstanceOf(AbandonRefusedError);
           expect(error.reason).toBe('not_stopped');
           expect(error.message).toContain('Run run-1 was not changed');
-          expect(error.message).toContain(`archon workflow abandon --run ${SUBRUN}`);
+          expect(error.message).toContain('Then try run run-1 again');
+          // The command it names is one that takes the run in this state.
+          expect(error.message.includes(`archon workflow cancel --run ${SUBRUN}`)).toBe(
+            reason === 'not_detached'
+          );
           expect(order).toEqual(['release run-1']);
         }
       }
@@ -298,7 +302,7 @@ describe('abandonWorkflow', () => {
       const live = await startRunLiveOwner('finished');
       try {
         await expect(operations.abandonWorkflow('run-1', operator)).rejects.toThrow(
-          `archon workflow abandon --run ${SUBRUN}`
+          `archon workflow cancel --run ${SUBRUN}`
         );
         expect(order).toEqual(['release run-1']);
       } finally {
@@ -974,12 +978,9 @@ describe('abandon owned worktrees', () => {
         }
       );
 
-    test.each([
-      ['running', true],
-      ['paused', false],
-    ] as const)(
-      'refuses a %s parent while that process answers, naming it',
-      async (status, advisesCancel) => {
+    test.each(['running', 'paused'] as const)(
+      'refuses a %s parent while that process answers, naming it and the cancel that ends it',
+      async status => {
         const { parent, child } = parentAndChild(status);
         const live = await startRunLiveOwner(child.id);
         try {
@@ -988,7 +989,7 @@ describe('abandon owned worktrees', () => {
           expect(error.reason).toBe('not_stopped');
           expect(error.message).toContain(child.id);
           expect(error.message).toContain('pid 4242');
-          expect(error.message.includes('Cancel it')).toBe(advisesCancel);
+          expect(error.message).toContain(`archon workflow cancel --run ${parent.id}`);
           expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
           expect(reclaim).not.toHaveBeenCalled();
           expect(mockRequestDetachedRunStop.mock.calls).toEqual([[parent.id]]);
@@ -1452,7 +1453,7 @@ describe('abandon owned worktrees', () => {
       });
       delete child.metadata.owned_worktree;
       mockGetWorkflowRun.mockImplementation(async id =>
-        id === child.id ? { ...child, status: 'cancelled' } : root
+        id === child.id ? { ...child, status: 'cancelled' } : id === root.id ? root : null
       );
       mockFindChildRuns.mockImplementation(async id => {
         if (id === root.id) return depth === 1 ? [child] : [intermediate];
@@ -1497,7 +1498,7 @@ describe('abandon owned worktrees', () => {
         status: state === 'previously cancelled' ? 'cancelled' : 'running',
       });
       mockGetWorkflowRun.mockImplementation(async id =>
-        id === child.id ? { ...child, status: 'cancelled' } : root
+        id === child.id ? { ...child, status: 'cancelled' } : id === root.id ? root : null
       );
       mockFindChildRuns.mockImplementation(async id => (id === root.id ? [child] : []));
       mockCancelWorkflowRun.mockImplementation(async id => ({ cancelled: id !== child.id }));
@@ -1524,7 +1525,7 @@ describe('abandon owned worktrees', () => {
     const child = owned('child', { parent_run_id: root.id, status: 'running' });
     child.metadata.owned_worktree = root.metadata.owned_worktree;
     child.metadata.execution_owner = { host: hostname(), pid: 8181, uid: process.getuid?.() };
-    mockGetWorkflowRun.mockResolvedValue(root);
+    mockGetWorkflowRun.mockImplementation(async id => (id === root.id ? root : null));
     mockFindChildRuns.mockImplementation(async id => (id === root.id ? [child] : []));
     mockRequestDetachedRunStop.mockImplementation(async id => ({
       pid: id === root.id ? 4242 : 8181,
@@ -1583,7 +1584,7 @@ describe('abandon owned worktrees', () => {
         parent_run_id: child.id,
         status: retry ? 'cancelled' : 'running',
       });
-      mockGetWorkflowRun.mockResolvedValue(root);
+      mockGetWorkflowRun.mockImplementation(async id => (id === root.id ? root : null));
       mockFindChildRuns.mockImplementation(async id =>
         id === root.id ? [child] : id === child.id ? [grandchild] : []
       );

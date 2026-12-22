@@ -192,8 +192,9 @@ describe('starter, admin and operator can act through core', () => {
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: mockRequestDetachedRunStop,
           // This process owns the run, so its endpoint answers, as `probeRunOwner` does for it.
-          isRunOwnedByThisProcess: () => true,
-          probeRunOwner: async () => 'answers',
+          // Abandon takes a run no process executes.
+          isRunOwnedByThisProcess: () => action !== 'abandon',
+          probeRunOwner: async () => (action === 'abandon' ? 'absent' : 'answers'),
           reclaimRunWorktree: async () => ({ warnings: [] }),
           reclaimContainerEnv: mockReclaimContainerEnv,
         });

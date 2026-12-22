@@ -47,9 +47,8 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
  * `not_running`: the run is completed, or cancelled with no worktree left to release (its
  *   isolation record says destroyed and the checkout is gone), or its state changed while
  *   abandon was recording.
- * `not_stopped`: a live owner answered, or its endpoint could not be asked, and abandon
- *   could not stop it; or the run's executor answers, or cannot be asked, at another run's
- *   endpoint (`runExecutor`), which abandon does not stop; or, for `/reset` only, a run it
+ * `not_stopped`: a process that executes the run or an unfinished sub-run may not be killed, could
+ *   not be asked, or could not be stopped; or, for `/reset` only, a run it
  *   would cancel has a pending or running sub-run, or its sub-runs could not all be read.
  *
  * The message states the reason and what the operator can do; surfaces show it as is.
@@ -111,11 +110,11 @@ export interface AbandonConversationRunsResult {
  * constant. A cancelled run whose owned worktree is not yet released allows a cleanup-only
  * retry.
  *
- * `cancelled` releases the run's worktree lock and resource slot, so its live owner and those
- * of its unfinished sub-runs are stopped first (`stopRunTree`), whatever their rows say. An executor that answers for the run at another run's endpoint (a sub-run
- * inside its root's process, or a parent a finished sub-run's process continues) is not
- * stopped: abandon refuses. When nothing answers, the result carries the recorded owner
- * facts; no timer, age, or PID decides that the run is dead.
+ * `cancelled` releases the run's worktree lock and resource slot, so its process and those of
+ * its unfinished sub-runs are stopped first, whatever their rows say. A process that must not be
+ * killed (`stopRunTree`) refuses the abandon, which names the run to cancel instead. When nothing
+ * answers, the result carries the recorded owner facts; no timer, age, or PID decides that the
+ * run is dead.
  */
 export async function abandonWorkflow(
   ctx: OperationContext,
@@ -125,10 +124,7 @@ export async function abandonWorkflow(
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_abandon_lookup_failed');
   await ctx.assertMayAct(run, actor, 'abandon');
   await assertAbandonable(ctx, run);
-  const tree = await stopRunTree<never>(ctx, run, async () => {
-    await assertNoExecutorElsewhere(ctx, run);
-    return undefined;
-  });
+  const tree = await stopRunTree(ctx, run);
   if (tree.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', tree.message);
   const { owner } = tree;
   const result = await recordAbandonment(ctx, run, tree);
@@ -146,19 +142,6 @@ export async function abandonWorkflow(
     ...(warnings.length ? { cleanupWarnings: warnings } : {}),
     ...(releasedWorktrees.length ? { releasedWorktrees } : {}),
   };
-}
-
-/**
- * Nothing answered at the run's own endpoint, but its executor may answer at another run's
- * (`runExecutor`): a sub-run inside its root's process, or a parent a finished sub-run's
- * process continues. For a finished (failed or cancelled) sub-run that is the process that
- * may still continue its parent from this sub-run's outcome. Abandon records a run dead and
- * releases its checkout, so it refuses while that process answers or cannot be asked.
- */
-async function assertNoExecutorElsewhere(ctx: OperationContext, run: WorkflowRun): Promise<void> {
-  const executor = await probeRunExecutor(ctx, run, { except: new Set([run.id]) });
-  if (executor.kind !== 'absent')
-    throw new AbandonRefusedError('not_stopped', executorRefusal(run, executor));
 }
 
 /**

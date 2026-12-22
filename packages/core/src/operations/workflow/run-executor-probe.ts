@@ -25,18 +25,18 @@ export type ExecutorProbe =
 
 /**
  * Ask every endpoint that `runExecutor` says may answer for `run`'s executor, in its order,
- * and report the first that does not prove absence. `except` skips the endpoints of the runs it
- * names, for a caller that governs them another way. Resume, cancel, pause and abandon all judge
+ * and report the first that does not prove absence. `except` skips one run's endpoint, for a
+ * caller that governs that endpoint another way. Resume, cancel, pause and abandon all judge
  * a live owner through this, so none keeps its own idea of which endpoints count.
  */
 export async function probeRunExecutor(
   ctx: Pick<OperationContext, 'store' | 'probeRunOwner'>,
   run: WorkflowRun,
-  options?: { except?: ReadonlySet<string> }
+  options?: { except?: string }
 ): Promise<ExecutorProbe> {
   const { recordedOwners, endpointRunIds } = await runExecutor(ctx.store, run);
   for await (const endpointRunId of endpointRunIds()) {
-    if (options?.except?.has(endpointRunId)) continue;
+    if (endpointRunId === options?.except) continue;
     const kind = await ctx.probeRunOwner(endpointRunId);
     if (kind !== 'absent') return { kind, endpointRunId, recordedOwners };
   }
@@ -56,28 +56,34 @@ export function unprovenExecutorRefusal(runId: string, endpointRunId: string): s
   );
 }
 
-/** Why abandon or `/reset` left `run` unchanged while its executor answers or cannot be asked. */
+/**
+ * Why abandon or `/reset` left `run` unchanged while its executor answers or cannot be asked,
+ * with the command that does end the run in that state.
+ */
 export function executorRefusal(
   run: WorkflowRun,
   executor: Exclude<ExecutorProbe, { kind: 'absent' }>
 ): string {
   const at = executor.endpointRunId;
   if (executor.kind === 'unproven') return unprovenExecutorRefusal(run.id, at);
-  const unchanged = `Abandon records a run whose process is gone, so run ${run.id} was not changed.`;
-  if (isTerminalRunStatus(run.status) && run.parent_run_id)
+  if (isTerminalRunStatus(run.status))
     return (
-      `Run ${run.id} has finished (${run.status}), but the process that answers on this host at run ${at} may still ` +
-      `continue its parent run ${run.parent_run_id} from this sub-run's outcome. ${unchanged} ` +
-      'Abandon it once that process has exited.'
+      `Run ${run.id} has finished (${run.status}), but the process that answers on this host at run ${at} ` +
+      (run.parent_run_id
+        ? `may still continue its parent run ${run.parent_run_id} from this sub-run's outcome. `
+        : 'has not exited yet. ') +
+      `Run ${run.id} was not changed. Abandon it once that process has exited.`
     );
   const [recorded] = executor.recordedOwners;
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'no recorded owner';
   return (
-    `Run ${run.id} is still executed by the process (${ownerName}) that answers on this host at run ${at}. ${unchanged} ` +
-    (isCancellableRun(run)
-      ? 'Cancel it to stop it at its next status check, or abandon it once that process has exited.'
-      : 'Abandon it once that process has exited.')
+    `Run ${run.id} is still executed by the process (${ownerName}) that answers on this host at run ${at}, ` +
+    `and only that process can end it: it is a server or a foreground run, or it executes other runs too. ` +
+    `Run ${run.id} was not changed. ` +
+    (run.status === 'pending'
+      ? 'It is about to start: try again once it is running.'
+      : `Cancel it: archon workflow cancel --run ${run.id}. That process then stops it and records it cancelled.`)
   );
 }

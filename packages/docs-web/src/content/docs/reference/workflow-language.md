@@ -3776,11 +3776,12 @@ when the child declares named `inputs:` or when its `command:` bodies need named
   run). When the parent's process died while the child was running, the child is left
   `running`: resuming the parent pauses it blocked on that child and names
   `archon workflow resume --run <childRunId>`, which continues the child and then the parent.
-- **Cancel cascade.** Abandoning the parent ends every descendant except completed and cancelled
-  runs. It first stops the process of each one that still has one, a descendant paused at a gate
-  included, and refuses without changing anything when it cannot
-  ([`workflow abandon`](/reference/cli/#workflow-abandon)). Cancelling a parent the server
-  executes asks its descendants to stop instead: each executor stops at the next status check, within
+- **Cancel cascade.** Cancelling or abandoning the parent ends every descendant except completed
+  and cancelled runs, a descendant paused at a gate included. Detached processes are stopped
+  first. When a server, or another process that must stay, executes one of the runs, abandoning
+  the parent is refused and changes nothing
+  ([`workflow abandon`](/reference/cli/#workflow-abandon)), and cancelling it asks
+  every run to stop: each executor stops at the next status check, within
   ~10s, ends what its nodes left running and records itself `cancelled`. A running
   host `bash:` or `script:` node of a run that `archon serve` executes is ended as described
   under [Bash and script node timeouts](#bash-and-script-node-timeouts), and cancelling a
@@ -4265,7 +4266,7 @@ Because the key is the index, the `items` list changing between attempts matters
 
 - **The list got shorter**: a child whose index no longer exists is logged and, if it has not
   ended, cancelled as an orphan. When a process may still be running it, the node fails instead
-  and names the child: abandon that run, then resume the parent. It is never silently dropped.
+  and names the child: cancel that run, or abandon it when no process runs it, then resume the parent. It is never silently dropped.
 - **An item at some index changed** (a non-deterministic producer): resume still re-keys by
   index and warns (`workflow.fan_out_item_content_changed`) that a child's item is not the
   one it was spawned with. In the normal case this can't happen: the producer's output is

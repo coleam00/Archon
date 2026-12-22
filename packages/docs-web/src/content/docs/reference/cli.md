@@ -3211,9 +3211,9 @@ A usage error, such as no input at all, exits `1`.
 
 ### `workflow cancel`
 
-Stop a running workflow, or withdraw a `pending` one before it starts. Every cancel
+Stop a run that has not ended, or withdraw a `pending` one before it starts. Every cancel
 surface (this command, the Web UI's Cancel action,
-[`POST /api/run/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
+[`POST /api/run/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by who executes the run and its unfinished `workflow:` sub-runs, at any depth. That is asked of each process, never read from a status: a gate pauses a run while the nodes beside it still run.
 
 - **The run is `pending` and no process holds it** (an admitted start, or a detached
   launch, that no process has picked up; for a `workflow:` sub-run, nothing answers for the
@@ -3235,17 +3235,8 @@ surface (this command, the Web UI's Cancel action,
   preparing the checkout and running setup. Until Archon records preparation in the
   shared store, cancel a pending run only when no other machine starts runs from the same
   database.
-- **A running run whose executor answers for it** (a run the server started, cancelled
-  from that server, or one whose executor answers for another run of its tree): cancel
-  records a stop request on the run and on each sub-run a process may still execute, and answers
-  `stopping`. The run stays `running` until its executor sees the request at its next
-  status check. The executor then stops what its nodes left running and records the run
-  `cancelled` itself, so `workflow status`, `workflow get` and `workflow attention` show the
-  run as stopping (`running, stopping since <time>`) until then. A stop request whose run
-  no process owns any more shows in `workflow attention` with `abandon` as the next action.
-  Resuming a run clears its stop request.
-- **Another live process owns it** (a run `workflow run` or a trigger started, each in its own detached executor): cancel
-  contacts that process and stops its owner before recording the run as `cancelled`.
+- **Only detached processes execute the run and its sub-runs** (`workflow run`, a trigger and
+  `workflow resume` each start one): cancel stops them all, then records the runs `cancelled`.
   On macOS and Linux it first stops unfinished node groups whose leaders remain unreaped,
   then confirms those groups and the owner group are gone. A group whose leader was already
   reaped is never signalled. When a process cannot be confirmed gone (a group that
@@ -3253,11 +3244,19 @@ surface (this command, the Web UI's Cancel action,
   output), cancel sets a [run hold](#run-holds) before it records the run `cancelled`, and
   the cancellation event names what was not confirmed. Windows uses the owner's Job
   Object, including descendants whose parent exited.
-- **A running run whose owner does not answer, or cannot be stopped:** cancel fails and
-  leaves the run unchanged. When no owner answers, it prints what the run recorded (host, pid, last
-  activity) and the `abandon` command. A foreground `archon workflow run` or a run
-  executing in another Archon server answers but cannot be stopped from here; interrupt
-  the foreground command, or cancel the run on the server that executes it.
+- **A process that executes one of them must stay**: an Archon server, a foreground
+  `archon workflow run`, or the process of a sub-run that finished and went on to continue its
+  parent. Cancel stops no process then. It records a stop request on the run and on each sub-run a
+  process may still execute, and answers `stopping`. Each executor sees the request at its next
+  status check, stops what its nodes left running and records its run `cancelled` itself, a
+  parent after its sub-runs. Until then the run keeps its status, slots and checkout, and
+  `workflow status`, `workflow get` and `workflow attention` show a running one as
+  `running, stopping since <time>`. A stop request whose run no process owns any more shows in
+  `workflow attention` with `abandon` as the next action; abandoning a sub-run that never ends
+  lets its parent end. Resuming a run clears its stop request.
+- **No process executes the run**, as for most paused runs, **or one cannot be asked or
+  stopped:** cancel fails and leaves the run unchanged. When no owner answers, it prints what
+  the run recorded (host, pid, last activity) and the `abandon` command.
 
 ```bash
 archon workflow cancel --run <run-id> [--json]
@@ -3306,10 +3305,10 @@ hint read the same field.
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
-| `not_running` | The run is not pending or running, or it finished before cancel. |
+| `not_running` | The run has ended. A failed one can be abandoned. |
 | `starting` | A live process is starting the pending run. Cancel it again once it is running. |
 | `no_owner_answered` | No owner answered; `next` is `abandon`. |
-| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner answered that cannot be stopped from here or may still be running, or the stop failed (try again). |
+| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner may still be running or the stop failed (try again). |
 | `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
@@ -3320,7 +3319,7 @@ item: when the cancelled run is a top-level step and still the item's last, noth
 the item, and [`workflow attention`](#workflow-attention) lists it as `stopped` with
 `cancelled: true` until a new step starts on it or it is [ended](#item-end).
 
-Refusing a running run with no answering owner is deliberate: `cancelled` releases the
+Refusing a run with no answering owner is deliberate: `cancelled` releases the
 run's worktree lock and resource slot, and a database transition cannot prove that host
 work stopped. After verifying that the owner process is gone, use
 `workflow abandon --run <run-id>`. A pending run with no owner needs no abandon; cancel ends it
@@ -3329,30 +3328,15 @@ as described above.
 A process publishes one owner endpoint, for the run it was started on, and executes other
 runs of the tree without one: a `workflow:` sub-run normally executes inside its root run's
 process, and when a sub-run that was resumed on its own finishes, its process goes on to
-continue the parent it was blocking, at any depth. Cancel, resume, pause and
+continue the parent it was blocking, at any depth. Cancel, abandon, resume, pause and
 [`workflow wait`](#workflow-wait) find that process by one rule: an ancestor's endpoint, or
 a finished sub-run's, answers for the run when both record the same process (or the
-ancestor records none). When no owner answers for the run itself but one answers by that
-rule, cancel records a stop request on the run and on its unfinished sub-runs. Each executor
-stops its run at its next status check and records it `cancelled` itself; the process is not
-stopped, because it was started for another run and may serve others. Whether a sub-run is
-still executed is asked of its process, never read from its status: a gate pauses a sub-run
-while the nodes beside it still run. Only a sub-run that is not running and that no process
-answers for is recorded `cancelled` at once. A sub-run that runs in a detached process of its
-own (one resumed on its own) is stopped and recorded `cancelled` before the request, since it
-works on the run's slots.
-Sub-runs that could not be asked or cancelled are counted in
-`cascadeFailures`. When the endpoint that
-would answer cannot be asked, cancel refuses `not_stopped` and names that run. When nothing
-answers, cancel refuses and points at abandon, as for any other running run. A sub-run resumed on its own (after a
-durable wait or a scheduled resume) has its own owner, and cancel stops that owner like
-any other run's. Only a `pending` or `running` run can be
-cancelled; abandon a paused or failed run instead.
+ancestor records none). Sub-runs that could not be asked or cancelled are counted in
+`cascadeFailures`. When the endpoint that would answer cannot be asked, cancel refuses
+`not_stopped` and names that run.
 
-After termination is confirmed, `cancel` records cancellation through the same run-tree
-operation as `abandon`. Cancelling a parent therefore stops every unfinished sub-run first, is
-refused as `not_stopped` when one cannot be stopped, and can report the same cascade failures or
-blocked parent described below.
+`cancel` and `abandon` stop a run tree through one operation, so cancel can report the same
+cascade failures or blocked parent described below.
 
 On Windows a detached owner runs in a Job Object that every process it starts inherits, so
 cancel and abandon stop and confirm the whole tree even when an intermediate process has
@@ -3393,43 +3377,32 @@ its resource slots and checkout stay occupied, until you stop those processes an
 ### `workflow abandon`
 
 Discard a workflow run by marking it `cancelled`. `cancelled` releases the run's
-worktree lock and resource slot, so abandon first asks the run's live-owner endpoint on
-this host. When that endpoint is silent, it also asks every endpoint that may answer for
-the run's executor, as `workflow cancel` does: the root whose process runs a sub-run, or a
-finished sub-run whose process continues its parent.
+worktree lock and resource slot, so abandon first finds every process that executes the run or
+one of its unfinished sub-runs on this host, as [`workflow cancel`](#workflow-cancel) does.
 
-- **An owner answers:** abandon stops it through the same path as `workflow cancel`
-  (proves the owner, stops its process trees, waits), then records `cancelled`.
-  A process it cannot confirm gone sets the same [run hold](#run-holds), and abandon then
-  retains owned checkouts, including descendant checkouts and their root. A hold set
+- **Only detached processes execute them:** abandon stops them all through the same path as
+  `workflow cancel` (proves the owner, stops its process trees, waits), then records the run and
+  its sub-runs `cancelled`. A process it cannot confirm gone sets the same
+  [run hold](#run-holds), on the sub-run it executed and on the runs above it, which share its
+  slots, and abandon then retains owned checkouts, including descendant checkouts and their root. A hold set
   while the owner of a descendant is stopped, or during a conversation reset, is appended to that run as
   `workflow_cleanup_warning` events. If writing a warning event fails, cleanup continues
   and the command reports the persistence failure with the cleanup warnings.
   Verification-image inventory warnings are returned in the immediate result only;
   they are not saved as cleanup events. Keep that result for recovery guidance and
   any warnings missing from the run history.
-- **The run's executor answers at another run:** abandon refuses (`not_stopped`), naming
-  that run and the process, and leaves the run unchanged: abandon does not stop a process
-  it was not asked about. Cancel a pending or running run instead, or abandon the run once
-  that process has exited. An endpoint that cannot be asked is refused the same way.
-  A failed or cancelled sub-run is refused the same way while its root's or parent's
-  process answers: that process may still continue the parent from the sub-run's outcome.
-- **It has unfinished sub-runs:** abandon treats each as abandoning that sub-run would, whatever
-  its status: a sub-run reads `paused` at a gate while the nodes beside it still run. It asks
-  the process of every one first, then stops them all, and only then records the run and its
-  sub-runs `cancelled`. When one cannot be stopped or proven gone from here, or the sub-runs
-  cannot all be read, abandon refuses (`not_stopped`) before it stops anything, and names the
-  sub-run and the command to run on it. A sub-run whose stop left a process it could not confirm
-  gone is held, and so is the run, because the sub-run works on its slots; a clean stop holds
-  nothing.
-- **Nothing answers for the run's executor:** abandon records `cancelled` and prints what the run recorded:
+- **A process must stay, or cannot be asked or stopped:** abandon refuses (`not_stopped`)
+  before it stops anything, and names the run and the command that ends it. For a server, a
+  foreground run or the process of a finished sub-run that continues its parent, that is
+  `archon workflow cancel --run <id>`, which works on a paused run too while its process
+  answers. A failed or cancelled sub-run is refused while its root's or parent's process
+  answers, since that process may still continue the parent from the sub-run's outcome; abandon
+  it once that process has exited. Sub-runs that cannot all be read are refused the same way.
+- **Nothing answers:** abandon records `cancelled` and prints what the run recorded:
   the host and pid of the process that last executed it, and its last activity. If that
   host is not this one, or the owner ran as another user on this host, it says so:
   abandon can only reach owners on its own host running as its own user. Nothing
   decides the run is dead from its age or pid.
-- **An owner answers but cannot be stopped:** abandon fails with the reason and leaves
-  the run unchanged, as cancel does for a foreground `archon workflow run` or a run inside
-  a live Archon server. Cancel a server-executed run from that server.
 
 ```bash
 archon workflow abandon --run <run-id> [--json]
@@ -3486,7 +3459,7 @@ message. The codes are cancel's for the same states:
 | `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
 | `not_running` | The run is completed, or cancelled with no worktree left to release (its isolation record says destroyed and the checkout is gone), or it changed while abandon recorded it. |
-| `not_stopped` | A live owner answered but could not be stopped, or the run's executor answers, or cannot be asked, at another run of its tree. The same goes for each unfinished sub-run; the message names it. |
+| `not_stopped` | A process that executes the run or an unfinished sub-run must stay, cannot be asked, or could not be stopped. The message names the run and what ends it. |
 | `some_refused` | With `--all`: `abandoned` lists the runs abandoned, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
