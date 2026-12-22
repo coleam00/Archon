@@ -4,6 +4,7 @@
  * the server and the CLI. Plugins are found through `hostForgeDiscovery`.
  */
 import { readForgeBlock } from '@archon/core/config/config-file';
+import type { RemoteAliases } from '@archon/core/services/project-registration-identity';
 import { randomUUID } from 'node:crypto';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge } from '@archon/forge/dispatch';
@@ -247,6 +248,14 @@ export function forgePluginsOnce(
     () => hostForgeDiscovery(env, { readConfig: readForgeBlock }).then(discover),
     found => found.unavailable.length === 0
   );
+}
+
+/**
+ * The remote aliases the plugins declare, as core compares remotes by them
+ * (`setRemoteAliasSource`). Throws when the plugins cannot be discovered.
+ */
+export function pluginRemoteAliases(plugins: Discovery): () => Promise<RemoteAliases> {
+  return async () => Object.fromEntries((await plugins()).remoteAliases);
 }
 
 /**

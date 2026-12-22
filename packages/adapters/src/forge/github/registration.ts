@@ -2,6 +2,7 @@ import { access, readdir } from 'fs/promises';
 import { join } from 'path';
 import { resolveSavedCheckout } from '@archon/core/services/registration-remote';
 import { registeredAfterFailure } from '@archon/core/handlers/clone';
+import { installRemoteAliases } from '@archon/core/services/remote-aliases';
 import type { Codebase } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { getCommandFolderSearchPaths, getProjectSourcePath } from '@archon/paths';
@@ -53,7 +54,7 @@ export async function getOrCreateCodebaseForRepo(
     }
   }
 
-  const checkout = await resolveSavedCheckout(existing, repoUrlNoGit);
+  const checkout = await resolveSavedCheckout(existing, repoUrlNoGit, await installRemoteAliases());
   if (checkout !== existing.default_cwd) {
     await codebaseDb.updateCodebase(existing, { default_cwd: checkout });
     existing.default_cwd = checkout;

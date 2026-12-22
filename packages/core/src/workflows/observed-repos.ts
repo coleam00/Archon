@@ -10,9 +10,7 @@ import type {
   PinnedReadOf,
 } from '@archon/workflows/webhook-source-plugin';
 import { checkoutHasRemote, foreignRepo } from '../services/registration-remote';
-import { remoteIdentity } from '../services/project-registration-identity';
-
-type RemoteAliases = Readonly<Record<string, string>>;
+import { remoteIdentity, type RemoteAliases } from '../services/project-registration-identity';
 
 export interface ObservedRepos {
   /** Whether `wait` may be read at `remote`: its registered URL, or one `pinnedRead` gave it. */
@@ -49,15 +47,15 @@ export function observedRepos(checkouts: ReadonlyMap<string, string>): ObservedR
   const readAt = async (
     wait: ObservedItemWait,
     remote: string,
-    aliases: RemoteAliases | undefined
+    aliases: RemoteAliases
   ): Promise<string | null> => {
     const cwd = checkouts.get(wait.runId);
     if (cwd === undefined) return null;
     try {
       const registered =
         wait.remote !== null &&
-        (await remoteIdentity(wait.remote, cwd, aliases)) ===
-          (await remoteIdentity(remote, cwd, aliases));
+        (await remoteIdentity(wait.remote, aliases, cwd)) ===
+          (await remoteIdentity(remote, aliases, cwd));
       if (registered) return wait.remote;
       const has = await once(['remote', cwd, remote, aliases], () =>
         checkoutHasRemote(cwd, remote, aliases)
@@ -73,7 +71,7 @@ export function observedRepos(checkouts: ReadonlyMap<string, string>): ObservedR
   const pinnedRead: PinnedReadOf = async ({
     wait,
     repo,
-    remoteAliases,
+    remoteAliases = {},
     cwd,
   }): Promise<PinnedRead> => {
     const remote = `https://${repo.host}/${repo.path}`;

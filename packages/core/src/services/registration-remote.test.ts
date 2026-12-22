@@ -9,6 +9,7 @@ import { remoteIdentity } from './project-registration-identity';
 import {
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
+  findRemoteOwner,
   isCheckoutMissing,
   resolveSavedCheckout,
 } from './registration-remote';
@@ -26,7 +27,7 @@ async function fixture(createSource = true): Promise<{ root: string; source: str
 for (const suffix of ['', '/', '/./']) {
   test(`accepts an empty managed source with suffix ${JSON.stringify(suffix)}`, async () => {
     const { source } = await fixture();
-    await assertSavedCheckoutRemote(source + suffix, remote, source);
+    await assertSavedCheckoutRemote(source + suffix, remote, source, {});
   });
 
   test(`requires a managed clone root with suffix ${JSON.stringify(suffix)}`, async () => {
@@ -35,7 +36,7 @@ for (const suffix of ['', '/', '/./']) {
     execFileSync('git', ['-C', root, 'remote', 'add', 'origin', remote]);
     await writeFile(join(source, 'partial'), 'incomplete clone');
 
-    await expect(assertSavedCheckoutRemote(source + suffix, remote, source)).rejects.toThrow(
+    await expect(assertSavedCheckoutRemote(source + suffix, remote, source, {})).rejects.toThrow(
       'Cannot verify checkout ownership'
     );
   });
@@ -44,9 +45,9 @@ for (const suffix of ['', '/', '/./']) {
 test('verifies non-managed empty directories even with a trailing slash', async () => {
   const { root, source } = await fixture();
   await expect(
-    assertSavedCheckoutRemote(`${source}/`, remote, join(root, 'other'))
+    assertSavedCheckoutRemote(`${source}/`, remote, join(root, 'other'), {})
   ).rejects.toThrow('Cannot verify checkout ownership');
-  await expect(assertSavedCheckoutRemote(`${source}/`, remote, null)).rejects.toThrow(
+  await expect(assertSavedCheckoutRemote(`${source}/`, remote, null, {})).rejects.toThrow(
     'Cannot verify checkout ownership'
   );
 });
@@ -55,7 +56,7 @@ test.skipIf(process.platform === 'win32')('does not treat a symlink alias as man
   const { root, source } = await fixture();
   const alias = join(root, 'alias');
   await symlink(source, alias);
-  await expect(assertSavedCheckoutRemote(`${alias}/`, remote, source)).rejects.toThrow(
+  await expect(assertSavedCheckoutRemote(`${alias}/`, remote, source, {})).rejects.toThrow(
     'Cannot verify checkout ownership'
   );
 });
@@ -75,7 +76,8 @@ for (const suffix of ['/', '/../missing/../source']) {
     const saved = source + suffix;
     const checkout = await resolveSavedCheckout(
       { kind: 'repo', name: 'owner/repo', default_cwd: saved, storage_key: null },
-      remote
+      remote,
+      {}
     );
     expect(checkout).toBe(source);
     execFileSync('git', ['-C', checkout, 'init', '-q']);
@@ -100,7 +102,7 @@ test.skipIf(!canRevokeSearch).each([
   await chmod(join(root, locked), 0o000);
   try {
     const managedSource = managed && join(root, managed);
-    const refusal = assertSavedCheckoutRemote(`${root}/${saved}`, remote, managedSource);
+    const refusal = assertSavedCheckoutRemote(`${root}/${saved}`, remote, managedSource, {});
     await expect(refusal).rejects.toThrow('Cannot verify checkout ownership');
     await expect(refusal).rejects.toMatchObject({ cause: { code: 'EACCES' } });
   } finally {
@@ -117,7 +119,7 @@ test.skipIf(!canRevokeSearch)('refuses an inaccessible local remote target', asy
   execFileSync('git', ['-C', source, 'remote', 'add', 'origin', upstream]);
   await chmod(locked, 0o000);
   try {
-    const refusal = assertCheckoutRemote(source, upstream);
+    const refusal = assertCheckoutRemote(source, upstream, {});
     await expect(refusal).rejects.toThrow('Cannot verify checkout ownership');
     await expect(refusal).rejects.toMatchObject({ cause: { code: 'EACCES' } });
   } finally {
@@ -132,7 +134,7 @@ test('refuses a local remote with invalid Git configuration', async () => {
   await writeFile(join(upstream, 'config'), '[broken');
   execFileSync('git', ['-C', source, 'init', '-q']);
   execFileSync('git', ['-C', source, 'remote', 'add', 'origin', upstream]);
-  const refusal = assertCheckoutRemote(source, upstream);
+  const refusal = assertCheckoutRemote(source, upstream, {});
   await expect(refusal).rejects.toThrow('Cannot verify checkout ownership');
   await expect(refusal).rejects.toMatchObject({ cause: { kind: 'unclassified' } });
 });
@@ -174,8 +176,8 @@ test('accepts requested and already-expanded URLs with one-pass checkout-local r
         encoding: 'utf8',
       }).trim()
     ).toBe('https://rewrite.invalid/owner/repo.git');
-    await assertCheckoutRemote(source, 'https://rewrite.invalid/owner/repo.git');
-    await assertCheckoutRemote(source, 'https://short.invalid/owner/repo.git');
+    await assertCheckoutRemote(source, 'https://rewrite.invalid/owner/repo.git', {});
+    await assertCheckoutRemote(source, 'https://short.invalid/owner/repo.git', {});
   } finally {
     if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
     else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
@@ -193,7 +195,7 @@ test.each([
   ['ssh://git@[::1]/acme/app', 'git@[::1]:acme/app.git'],
   ['s3://bucket/app', 's3://key:synthetic-secret@bucket/app.git'],
 ])('%s and %s are one project', async (a, b) => {
-  expect(await remoteIdentity(b)).toBe(await remoteIdentity(a));
+  expect(await remoteIdentity(b, {})).toBe(await remoteIdentity(a, {}));
 });
 
 test.each([
@@ -202,9 +204,35 @@ test.each([
   ['ssh://git@ghe.example/acme/app#staging.git', 'ssh://git@ghe.example/acme/app#prod.git'],
   ['https://u:a#synthetic-secret@ghe.example/acme/app', 'https://u:b#x@ghe.example/acme/app'],
 ])('%s and %s are separate projects', async (a, b) => {
-  const identity = await remoteIdentity(a);
-  expect(identity).not.toBe(await remoteIdentity(b));
+  const identity = await remoteIdentity(a, {});
+  expect(identity).not.toBe(await remoteIdentity(b, {}));
   expect(identity).not.toContain('synthetic-secret');
+});
+
+test('a declared alias is its forge host, and an undeclared port stays another server', async () => {
+  const aliases = { 'ssh.github.com:443': 'github.com' };
+  const { source } = await fixture();
+  const url = (port: number): string => `ssh://git@ssh.github.com:${String(port)}/owner/repo.git`;
+  execFileSync('git', ['-C', source, 'init', '-q']);
+  execFileSync('git', ['-C', source, 'remote', 'add', 'origin', url(443)]);
+  const project = {
+    id: 'aliased',
+    kind: 'repo' as const,
+    name: 'owner/repo',
+    repository_url: url(443),
+    default_cwd: source,
+    storage_key: null,
+    created_at: new Date(0),
+  };
+  await assertCheckoutRemote(source, remote, aliases);
+  expect((await findRemoteOwner([project], remote, aliases))?.id).toBe('aliased');
+
+  execFileSync('git', ['-C', source, 'remote', 'set-url', 'origin', url(2222)]);
+  await expect(assertCheckoutRemote(source, remote, aliases)).rejects.toThrow(
+    'Cannot verify checkout ownership'
+  );
+  const other = { ...project, repository_url: url(2222) };
+  expect(await findRemoteOwner([other], remote, aliases)).toBeNull();
 });
 
 test('a checkout is missing only when its path is not found', async () => {

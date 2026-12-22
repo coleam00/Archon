@@ -1,4 +1,5 @@
 import { BUNDLED_IS_BINARY, getPluginsPath, shutdownTelemetry } from '@archon/paths';
+import type { RemoteAliases } from '@archon/core/services/project-registration-identity';
 import { exitWithDrain } from '../utils/exit-with-drain';
 import { getLog } from './context';
 
@@ -73,14 +74,23 @@ export async function loadRoute<T>(
     { setPlatformPolicies },
     { defaultPlatformPolicies },
     { loadChatPlugins, platformPolicies },
+    { setRemoteAliasSource },
   ] = await Promise.all([
     import('@archon/core/platforms/registry'),
     import('@archon/adapters/platform-policies'),
     import('@archon/core/platforms/chat-plugins'),
+    import('@archon/core/services/remote-aliases'),
   ]);
   setPlatformPolicies(
     platformPolicies(defaultPlatformPolicies, await loadChatPlugins(getPluginsPath()))
   );
+  // Discovered on first use, so a command that compares no remote starts no plugin.
+  let readAliases: (() => Promise<RemoteAliases>) | undefined;
+  setRemoteAliasSource(async () => {
+    const { forgePluginsOnce, pluginRemoteAliases } = await import('@archon/adapters/forge-host');
+    readAliases ??= pluginRemoteAliases(forgePluginsOnce(process.env));
+    return readAliases();
+  });
   if (options.providers !== false) await registerProviders();
   if (options.database) {
     if (!(await usesDatabaseStore())) {

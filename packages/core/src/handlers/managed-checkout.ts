@@ -25,6 +25,7 @@ import {
   ProjectRegistrationError,
   savedCheckoutState,
 } from '../services/registration-remote';
+import { installRemoteAliases } from '../services/remote-aliases';
 import type { Codebase } from '../schemas/codebase';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { missingCheckoutMessage } from '../utils/codebase-path';
@@ -176,7 +177,12 @@ export async function cloneMissingCheckout(
   const managedPath = managedCheckoutPath(project);
   if (!managedPath)
     throw new ProjectRegistrationError(missingCheckoutMessage(project.name, project.default_cwd));
-  await assertSavedCheckoutRemote(managedPath, project.repository_url ?? url, managedPath);
+  await assertSavedCheckoutRemote(
+    managedPath,
+    project.repository_url ?? url,
+    managedPath,
+    await installRemoteAliases()
+  );
   const appSource = appRepository(url, options);
   return restoreManagedCheckout(codebases, project, managedPath, {
     url,
@@ -240,7 +246,12 @@ async function restoreManagedCheckout(
     // The project is ready; only this caller's spare clone is left.
     getLog().warn({ err, path: clonePath }, 'registration.spare_clone_left');
   });
-  await assertSavedCheckoutRemote(targetPath, current.repository_url ?? source.url, targetPath);
+  await assertSavedCheckoutRemote(
+    targetPath,
+    current.repository_url ?? source.url,
+    targetPath,
+    await installRemoteAliases()
+  );
   return current;
 }
 

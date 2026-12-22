@@ -687,12 +687,14 @@ describe('project storage collisions', () => {
       await store.updateCodebase(second, { repository_url: 'ssh://git@github.com/acme/api' });
 
       // Forge webhooks spell the remote differently from CLI-registered rows.
-      for (const url of ['https://github.com/acme/api', 'https://github.com/acme/api.git']) {
+      // The last is the younger row's own URL, which gives it no claim over the oldest.
+      for (const url of [
+        'https://github.com/acme/api',
+        'https://github.com/acme/api.git',
+        'ssh://git@github.com/acme/api',
+      ]) {
         expect((await store.findCodebaseByRepoUrl(url))?.id).toBe(first.id);
       }
-      expect((await store.findCodebaseByRepoUrl('ssh://git@github.com/acme/api'))?.id).toBe(
-        second.id
-      );
       const reused = await cloneRepository(store, 'https://github.com/acme/api');
       expect(reused).toMatchObject({ codebaseId: first.id, alreadyExisted: true });
 

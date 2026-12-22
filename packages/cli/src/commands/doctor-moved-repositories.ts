@@ -10,6 +10,7 @@ import {
   readRemoteIdentities,
   type RemoteIdentities,
 } from '@archon/core/services/registration-remote';
+import type { RemoteAliases } from '@archon/core/services/project-registration-identity';
 import type { Codebase } from '@archon/core';
 import { remoteWithoutCredentials } from '@archon/forge';
 import { repoCredentialSource } from '@archon/forge/dispatch';
@@ -85,9 +86,10 @@ export async function checkMovedRepositories(
 ): Promise<CheckResult[]> {
   let deps: MovedRepositoriesDeps;
   let located: Located[];
+  let remoteAliases: RemoteAliases;
   try {
     deps = await loadDeps();
-    located = await locateRepositories(deps);
+    ({ located, remoteAliases } = await locateRepositories(deps));
   } catch (err) {
     doctorLog().debug({ err }, 'doctor.moved_repositories_unavailable');
     return [
@@ -98,7 +100,7 @@ export async function checkMovedRepositories(
   }
   if (located.length === 0) return [skip('no project has a recorded remote')];
 
-  const results = await movedResults(deps, located);
+  const results = await movedResults(deps, located, remoteAliases);
   const unknown = located.flatMap(({ project, at }) =>
     at.kind === 'unknown' ? [`"${project.name}": ${at.reason}`] : []
   );
@@ -118,21 +120,26 @@ export async function checkMovedRepositories(
 
 const skip = (message: string): CheckResult => ({ label: LABEL, status: 'skip', message });
 
-/** Ask each project's forge where its recorded remote leads; one failure keeps the others' answers. */
-async function locateRepositories(deps: MovedRepositoriesDeps): Promise<Located[]> {
+/**
+ * Ask each project's forge where its recorded remote leads; one failure keeps the others'
+ * answers. `remoteAliases` are those of the plugins it asked.
+ */
+async function locateRepositories(
+  deps: MovedRepositoriesDeps
+): Promise<{ located: Located[]; remoteAliases: RemoteAliases }> {
   const asked = deps.projects.flatMap(project =>
     project.kind !== 'folder' && project.repository_url
       ? [{ project, remote: project.repository_url }]
       : []
   );
-  if (asked.length === 0) return [];
+  if (asked.length === 0) return { located: [], remoteAliases: {} };
   const { access, userId } = await deps.forge();
   const discovery = await access.discover();
   const signal = deps.signal ?? AbortSignal.timeout(CHECK_TIMEOUT_MS);
   const answers = await mapWithLimit(asked, READS_AT_ONCE, ({ project, remote }) =>
     beforeAbort(signal, whereabouts(project, remote, access, userId, discovery, signal))
   );
-  return answers.map((answer, index) => {
+  const located = answers.map((answer, index): Located => {
     const { project } = asked[index];
     if (answer.status === 'fulfilled') return { project, at: answer.value };
     doctorLog().debug({ err: answer.reason, project: project.id }, 'doctor.repository_read_failed');
@@ -141,19 +148,21 @@ async function locateRepositories(deps: MovedRepositoriesDeps): Promise<Located[
       : 'its repository could not be read';
     return { project, at: { kind: 'unknown', reason } };
   });
+  return { located, remoteAliases: Object.fromEntries(discovery.remoteAliases) };
 }
 
 async function movedResults(
   { projects, renames }: MovedRepositoriesDeps,
-  located: readonly Located[]
+  located: readonly Located[],
+  remoteAliases: RemoteAliases
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   let known: RemoteIdentities | undefined;
   for (const { project, at } of located) {
     if (at.kind !== 'moved') continue;
-    known ??= await readRemoteIdentities(projects);
+    known ??= await readRemoteIdentities(projects, remoteAliases);
     const step = renames
-      ? await followStep(project, at, projects, known)
+      ? await followStep(project, at, projects, remoteAliases, known)
       : 'This install keeps its records in files, and that store cannot rename a project.';
     results.push({
       label: LABEL,
@@ -233,13 +242,20 @@ async function followStep(
   project: Codebase,
   { from, to }: { from: string; to: string },
   projects: readonly Codebase[],
+  remoteAliases: RemoteAliases,
   known: RemoteIdentities
 ): Promise<string> {
   // A name of the operator's own stays; one that is the old repository follows it.
   const name = project.name.toLowerCase() === from.toLowerCase() ? to : project.name;
   let plan: Awaited<ReturnType<typeof planProjectFollow>>;
   try {
-    plan = await planProjectFollow(project, projects, { name, repository: to }, known);
+    plan = await planProjectFollow(
+      project,
+      projects,
+      { name, repository: to },
+      remoteAliases,
+      known
+    );
   } catch (err) {
     plan = { kind: 'refused', reason: err instanceof Error ? err.message : String(err) };
   }

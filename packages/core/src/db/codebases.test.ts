@@ -96,7 +96,7 @@ describe('codebases', () => {
 
     const readers = [
       () => getCodebase('id'),
-      () => findCodebaseByRepoUrl('url'),
+      () => findCodebaseByRepoUrl('https://github.com/user/repo'),
       () => findCodebaseByDefaultCwd('projects/repo'),
       () => listCodebases(),
     ];
@@ -426,16 +426,10 @@ describe('codebases', () => {
       const result = await findCodebaseByRepoUrl('https://github.com/user/repo');
 
       expect(result).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM remote_agent_codebases WHERE repository_url = $1',
-        ['https://github.com/user/repo']
-      );
     });
 
     test('returns null when not found', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
       const result = await findCodebaseByRepoUrl('https://github.com/other/repo');
 

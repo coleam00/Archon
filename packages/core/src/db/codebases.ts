@@ -35,6 +35,7 @@ import {
   readRemoteIdentities,
   type RemoteIdentityReader,
 } from '../services/registration-remote';
+import { installRemoteAliases } from '../services/remote-aliases';
 import { projectLocationMove } from '../services/project-locations';
 import {
   followInCheckout,
@@ -92,12 +93,15 @@ async function insertCodebase(
   // transaction it would hold SQLite's write lock that long (the adapter takes it at
   // BEGIN), stalling every other writer on the install. The reads happen here; the
   // transaction reads only rows that are new or changed since. A folder project owns no
-  // remote, so nothing is read for it.
+  // remote, so nothing is read for it. The aliases are read here too, as that can start
+  // plugin processes.
+  const remoteAliases = data.kind === 'folder' ? {} : await installRemoteAliases();
   const knownIdentities =
     data.kind === 'folder'
       ? undefined
       : await readRemoteIdentities(
           (await pool.query<Codebase>('SELECT * FROM remote_agent_codebases')).rows,
+          remoteAliases,
           undefined,
           readIdentity
         );
@@ -124,7 +128,13 @@ async function insertCodebase(
           : project.default_cwd,
       };
     }
-    await assertProjectRegistrationAvailable(project, registered, knownIdentities, readIdentity);
+    await assertProjectRegistrationAvailable(
+      project,
+      registered,
+      remoteAliases,
+      knownIdentities,
+      readIdentity
+    );
     // PostgreSQL reruns this callback after a deadlock or serialization failure
     // (`retryConflicts`); the checkout must move only once.
     if (place && !placed) {
@@ -229,13 +239,8 @@ export async function getCodebaseCommands(
 }
 
 export async function findCodebaseByRepoUrl(repoUrl: string): Promise<Codebase | null> {
-  const result = await pool.query<Codebase>(
-    'SELECT * FROM remote_agent_codebases WHERE repository_url = $1',
-    [repoUrl]
-  );
-  const row = result.rows[0];
-  if (row) return validateCodebase(row);
-  const owner = await findRemoteOwner(await listCodebaseClaims(), repoUrl);
+  const remoteAliases = await installRemoteAliases();
+  const owner = await findRemoteOwner(await listCodebaseClaims(), repoUrl, remoteAliases);
   return owner && validateCodebase(owner);
 }
 
@@ -404,11 +409,13 @@ export async function renameCodebase(
   repository?: string
 ): Promise<RenamedCodebase> {
   // Read before the transaction, as `insertCodebase` explains.
+  const remoteAliases = repository === undefined ? {} : await installRemoteAliases();
   const knownIdentities =
     repository === undefined
       ? undefined
       : await readRemoteIdentities(
-          (await pool.query<Codebase>('SELECT * FROM remote_agent_codebases')).rows
+          (await pool.query<Codebase>('SELECT * FROM remote_agent_codebases')).rows,
+          remoteAliases
         );
   const remotes = new Set<string>();
   let release = false;
@@ -419,7 +426,13 @@ export async function renameCodebase(
     let repositoryUrl = current.repository_url;
     if (repository !== undefined) {
       const follow = readyFollow(
-        await planProjectFollow(current, rows, { name, repository }, knownIdentities),
+        await planProjectFollow(
+          current,
+          rows,
+          { name, repository },
+          remoteAliases,
+          knownIdentities
+        ),
         current,
         { name, repository }
       );
