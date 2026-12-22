@@ -130,7 +130,7 @@ test('a renamed project keeps its items, runs, holds, state, credentials, files 
   await saveCredential({ vendor: 'anthropic', name: 'team', kind: 'api_key', apiKey: 'x' });
   await setDefault({ vendor: 'anthropic', projectKey: OLD, name: 'team', setBy: 'op' });
 
-  const after = await codebases.renameCodebase(before.id, NEW);
+  const { project: after } = await codebases.renameCodebase(before.id, NEW);
 
   expect(after).toMatchObject({ id: before.id, name: NEW, storage_key: OLD });
   expect(locations(after)).toEqual(locations(before));
@@ -203,7 +203,7 @@ test('a rename that fails after its write leaves the old name and records nothin
     crash.mockRestore();
   }
   expect(await project(row.id)).toMatchObject({ name: OLD, storage_key: null });
-  expect(await codebases.renameCodebase(row.id, NEW)).toMatchObject({
+  expect((await codebases.renameCodebase(row.id, NEW)).project).toMatchObject({
     name: NEW,
     storage_key: OLD,
   });
@@ -240,7 +240,7 @@ test('a folder project renames too, and its freed name does not share its storag
     return project((await registerFolder(codebases, path, 'Client Ops')).codebaseId);
   };
   const first = await folder('a');
-  const renamed = await codebases.renameCodebase(first.id, 'Other');
+  const { project: renamed } = await codebases.renameCodebase(first.id, 'Other');
   expect(renamed.storage_key).toBe('_folder/client-ops');
   expect(storageOf(renamed)).toBe(storageOf(first));
   const second = await folder('b');
@@ -331,7 +331,7 @@ test('projects of a shipped database keep their storage through the upgrade and 
     const storage = join(root, 'home', 'workspaces', key);
     expect(upgraded.storage_key).toBeNull();
     expect(storageOf(upgraded)).toBe(storage);
-    const renamed = await codebases.renameCodebase(id, `renamed/${id}`);
+    const { project: renamed } = await codebases.renameCodebase(id, `renamed/${id}`);
     expect(renamed.storage_key).toBe(key);
     expect(storageOf(renamed)).toBe(storage);
     if (kind === 'repo') {

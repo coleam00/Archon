@@ -33,12 +33,15 @@ export async function registrationRemotes(path: string): Promise<{
     );
   });
   const selected = config.worktree?.remote ?? (await getDefaultRemote(toRepoPath(path)));
+  return { selected: selected ?? null, names: await remoteNames(path) };
+}
+
+async function remoteNames(path: string): Promise<string[]> {
   const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
-  const names = stdout
+  return stdout
     .split(/\r?\n/)
     .map(name => name.trim())
     .filter(Boolean);
-  return { selected: selected ?? null, names };
 }
 
 export async function effectiveRegistrationUrl(
@@ -49,11 +52,13 @@ export async function effectiveRegistrationUrl(
   return stdout.trim() ? resolveRegistrationUrl(stdout.trim(), path) : null;
 }
 
-async function expandRegistrationUrl(
+/** `remoteUrl` as git reaches it from the checkout at `path`, after its `insteadOf` rewrites. */
+export async function expandRegistrationUrl(
   path: string,
   remoteUrl: string,
-  names: readonly string[]
+  names?: readonly string[]
 ): Promise<string> {
+  names ??= await remoteNames(path);
   // A command-local remote preserves rewrite spelling without letting Git
   // interpret a relative URL as an existing remote's name.
   let expansionRemote = 'archon-ownership';
@@ -114,11 +119,9 @@ export async function checkoutHasRemote(
   remoteAliases?: Readonly<Record<string, string>>
 ): Promise<boolean> {
   const expected = await remoteIdentity(remoteUrl, path, remoteAliases);
-  const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
-  const names = stdout.split(/\r?\n/).map(name => name.trim());
+  const names = await remoteNames(path);
   const observed = new Set<string>();
   for (const name of names) {
-    if (!name) continue;
     const url = (await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])).stdout.trim();
     if (!url) continue;
     const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path, remoteAliases);
@@ -166,18 +169,29 @@ export async function assertSavedCheckoutRemote(
 ): Promise<void> {
   const isManagedSource = managedSource !== null && resolve(path) === resolve(managedSource);
   const checkout = isManagedSource ? resolve(path) : path;
-  let target: Stats | null;
+  let state: SavedCheckoutState;
   try {
-    target = await inspectPath(checkout);
+    state = await savedCheckoutState(checkout, managedSource);
   } catch (error) {
     throw new ProjectRegistrationError(
       `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
       { cause: error }
     );
   }
-  if (!target) return;
-  if (isManagedSource && (await readdir(checkout)).length === 0) return;
-  await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+  if (state === 'present') await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+}
+
+/** `empty` is the managed source/ project setup creates before the first clone. */
+export type SavedCheckoutState = 'missing' | 'empty' | 'present';
+
+/** What stands at a project's saved checkout path. Throws when the path cannot be inspected. */
+export async function savedCheckoutState(
+  path: string,
+  managedSource: string | null
+): Promise<SavedCheckoutState> {
+  if (!(await inspectPath(path))) return 'missing';
+  const managed = managedSource !== null && resolve(path) === resolve(managedSource);
+  return managed && (await readdir(path)).length === 0 ? 'empty' : 'present';
 }
 
 /**
@@ -314,9 +328,10 @@ export async function readRemoteIdentities(
 export async function findRemoteOwner<T extends RemoteOwnerCandidate>(
   registered: readonly T[],
   remoteUrl: string,
-  cwd = process.cwd()
+  cwd = process.cwd(),
+  known?: RemoteIdentities
 ): Promise<T | null> {
-  return remoteIdentityOwner(registered, await remoteIdentity(remoteUrl, cwd));
+  return remoteIdentityOwner(registered, await remoteIdentity(remoteUrl, cwd), known);
 }
 
 async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
