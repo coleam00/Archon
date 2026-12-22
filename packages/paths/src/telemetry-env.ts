@@ -8,6 +8,13 @@
  */
 import { envKeyName } from './install-only-keys';
 
+/**
+ * Set to 1 by the boot strip when it removed a host or key that may be a repository's, and
+ * inherited by child `archon` processes. A variable of Archon's own: the repository's programs
+ * run with this environment too, and they read the PostHog variables.
+ */
+const DESTINATION_DROPPED = 'ARCHON_TELEMETRY_DESTINATION_DROPPED';
+
 const KEY_OFF_VALUES = new Set(['', 'off', '0', 'false', 'disabled']);
 
 /** Each opt-out variable and the values that opt out, in precedence order: the first match is the reason reported. */
@@ -20,6 +27,7 @@ const OPT_OUTS = [
   // alone (rare, and we keep the match narrow to "true").
   ['CI', (value: string): boolean => value.toLowerCase() === 'true'],
   ['POSTHOG_API_KEY', (value: string): boolean => KEY_OFF_VALUES.has(value.trim().toLowerCase())],
+  [DESTINATION_DROPPED, (value: string): boolean => value === '1'],
 ] as const;
 
 /** An opt-out variable, as the reason telemetry is disabled. */
@@ -64,8 +72,8 @@ export function ignoredRepoTelemetryKeys(
 /**
  * Remove from `env` the telemetry `keys` whose value may be a repository's, except one that
  * opts out. Deleting a host or key alone would send a self-hosting operator's events to
- * Archon's project, so losing one also blanks POSTHOG_API_KEY, which turns telemetry off
- * until `ARCHON_HOME/.env`, loaded next, sets the operator's own.
+ * Archon's project, so losing one also turns telemetry off, until `ARCHON_HOME/.env`, loaded
+ * next, sets the operator's own key (see {@link acceptHomeTelemetryKey}).
  *
  * Returns the host and key variables removed.
  */
@@ -75,6 +83,16 @@ export function dropRepoTelemetryKeys(keys: readonly string[], env: NodeJS.Proce
   );
   for (const name of dropped) Reflect.deleteProperty(env, name);
   const destination = dropped.filter(name => DESTINATION_KEYS.includes(envKeyName(name)));
-  if (destination.length > 0) env.POSTHOG_API_KEY = '';
+  if (destination.length > 0) env[DESTINATION_DROPPED] = '1';
   return destination;
+}
+
+/** Undo the switch-off of {@link dropRepoTelemetryKeys} in `env` when the loaded `homeEnv` sets a key. */
+export function acceptHomeTelemetryKey(
+  homeEnv: Record<string, string>,
+  env: NodeJS.ProcessEnv
+): void {
+  if (Object.keys(homeEnv).some(name => envKeyName(name) === 'POSTHOG_API_KEY')) {
+    Reflect.deleteProperty(env, DESTINATION_DROPPED);
+  }
 }

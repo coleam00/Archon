@@ -26,6 +26,9 @@ function formatStatus(status: TelemetryStatus): string {
       DO_NOT_TRACK: 'DO_NOT_TRACK=1 is set',
       CI: 'CI=true detected (auto-disabled in CI environments)',
       POSTHOG_API_KEY: 'POSTHOG_API_KEY is set to an opt-out value (off/0/false/disabled/empty)',
+      ARCHON_TELEMETRY_DESTINATION_DROPPED:
+        "the exported POSTHOG_HOST or POSTHOG_API_KEY may be from this repository's .env; " +
+        'set your own in ~/.archon/.env',
     };
     lines.push(`Reason:      ${explanation[status.disabledReason]}`);
   }

@@ -940,7 +940,7 @@ Whether telemetry is sent, and to which host and key, is the operator's decision
 
 The rest of the file still loads. `LOG_LEVEL=debug` shows the file and the ignored names, never the values, in an `env.repo_telemetry_keys_ignored` record.
 
-The repository's root env files (`.env`, `.env.local`, `.env.development`, `.env.production`) supply no telemetry setting. direnv, or sourcing such a file, can still put its values in your shell. When an exported `POSTHOG_HOST` or `POSTHOG_API_KEY` equals the value in one of these files, or that value contains `$`, Archon takes it for the repository's: it drops the value and turns telemetry off, unless `~/.archon/.env` sets `POSTHOG_API_KEY`. Set your own host and key in `~/.archon/.env` and they apply whatever those files hold.
+The repository's root env files (`.env`, `.env.local`, `.env.development`, `.env.production`) supply no telemetry setting. direnv, or sourcing such a file, can still put its values in your shell. When an exported `POSTHOG_HOST` or `POSTHOG_API_KEY` equals the value in one of these files, or that value contains `$`, Archon takes it for the repository's: it drops the value and turns telemetry off, unless `~/.archon/.env` sets `POSTHOG_API_KEY`. `archon telemetry status` then names this as the reason. Set your own host and key in `~/.archon/.env` and they apply whatever those files hold.
 
 This rule covers env files only. `env:` in a repository's `.archon/config.yaml` is merged into the environment of workflow nodes, so an `archon` command that a node runs uses the telemetry variables set there.
 

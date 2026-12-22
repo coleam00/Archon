@@ -59,6 +59,8 @@ export async function checkTelemetry(): Promise<CheckResult> {
     DO_NOT_TRACK: 'DO_NOT_TRACK=1',
     CI: 'CI=true (auto-disabled)',
     POSTHOG_API_KEY: 'POSTHOG_API_KEY set to an opt-out value',
+    ARCHON_TELEMETRY_DESTINATION_DROPPED:
+      "exported PostHog host or key may be from the repository's .env; set your own in ~/.archon/.env",
   };
   return { label, status: 'skip', message: `disabled (${reasonText[status.disabledReason]})` };
 }

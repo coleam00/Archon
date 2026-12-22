@@ -45,7 +45,7 @@ import { getArchonEnvPath, getArchonHome, getRepoArchonEnvPath } from './home-pa
 import { INSTALL_ONLY_KEYS, installOnlyKeysIn } from './install-only-keys';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
-import { ignoredRepoTelemetryKeys } from './telemetry-env';
+import { acceptHomeTelemetryKey, ignoredRepoTelemetryKeys } from './telemetry-env';
 
 /**
  * Shorten a path with `~` when it lives under the current user's home directory.
@@ -131,7 +131,9 @@ export function loadArchonEnv(
       console.error('Hint: Check for syntax errors in your .env file.');
       process.exit(1);
     }
-    const count = Object.keys(result.parsed ?? {}).length;
+    const parsed = result.parsed ?? {};
+    acceptHomeTelemetryKey(parsed, env);
+    const count = Object.keys(parsed).length;
     if (count > 0 && isVerboseBoot()) {
       process.stderr.write(`[archon] loaded ${count} keys from ${displayPath(homePath)}\n`);
     }
