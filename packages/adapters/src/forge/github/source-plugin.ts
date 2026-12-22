@@ -13,7 +13,7 @@ import { githubRemoteAliases } from './api';
 import {
   type GitHubSourceBinding,
   type GitHubSourceConfig,
-  describeBinding,
+  loadBindings,
   readDecides,
   readServing,
 } from './binding-reads';
@@ -38,19 +38,13 @@ import {
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
 import type {
-  ConfiguredBinding,
-  SourceBindingDescription,
   SourceChange,
   SourceObservation,
   WebhookSourcePlugin,
   WebhookSourcePluginFactory,
   WebhookSourceResult,
 } from '@archon/workflows/webhook-source-plugin';
-import {
-  githubSourceBinding,
-  githubWebhookSourceConfigSchema,
-  prHeadCheckout,
-} from './source-config';
+import { githubWebhookSourceConfigSchema, prHeadCheckout } from './source-config';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
 
 type EvaluatedBinding = NonNullable<
@@ -788,32 +782,6 @@ async function labelAcceptance(
   return {
     kind: 'accepted',
     acceptance: { receipt, outcome: 'matched', bindings: [evaluated.start], route },
-  };
-}
-
-/**
- * The bindings of a source that run, and what each configured one is: its description, or why
- * it is refused.
- */
-function loadBindings(
-  source: Omit<GitHubSourceConfig, 'bindings'>,
-  configured: readonly ConfiguredBinding[]
-): { config: GitHubSourceConfig; descriptions: SourceBindingDescription[] } {
-  const checked = configured.map(entry => ({
-    bindingId: entry.binding.bindingId,
-    result: githubSourceBinding(entry),
-  }));
-  const config = {
-    ...source,
-    bindings: checked.flatMap(({ result }) => ('binding' in result ? [result.binding] : [])),
-  };
-  return {
-    config,
-    descriptions: checked.map(({ bindingId, result }) =>
-      'binding' in result
-        ? describeBinding(config, result.binding)
-        : { bindingId, refused: result.refused }
-    ),
   };
 }
 

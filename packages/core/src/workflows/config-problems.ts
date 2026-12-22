@@ -21,3 +21,13 @@ export function problemsText(error: unknown, root?: string): string {
       .join('; ');
   return error instanceof Error ? error.message : String(error);
 }
+
+/** An error's message with its causes', for the operator who reads the pass's report. */
+export function causeChain(error: unknown): string {
+  const messages: string[] = [];
+  for (let current = error; current !== undefined; ) {
+    messages.push(current instanceof Error ? current.message : String(current));
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return messages.join(': ');
+}

@@ -9,9 +9,17 @@ import {
   isObservedOnlyEvent,
   predicateValues,
 } from '@archon/forge';
-import type { DescribedBinding } from '@archon/workflows/webhook-source-plugin';
+import type {
+  ConfiguredBinding,
+  DescribedBinding,
+  SourceBindingDescription,
+} from '@archon/workflows/webhook-source-plugin';
 import type { z } from '@hono/zod-openapi';
-import type { GitHubSourceBinding, githubWebhookSourceConfigSchema } from './source-config';
+import {
+  type GitHubSourceBinding,
+  githubSourceBinding,
+  type githubWebhookSourceConfigSchema,
+} from './source-config';
 
 export type { GitHubSourceBinding } from './source-config';
 /** A source's configuration with the bindings it runs, each already checked. */
@@ -148,7 +156,7 @@ function describedReads(
 }
 
 /** What `binding` starts and how its events arrive, for the engine and every report. */
-export function describeBinding(
+function describeBinding(
   config: GitHubSourceConfig,
   binding: GitHubSourceBinding
 ): DescribedBinding {
@@ -176,5 +184,31 @@ export function describeBinding(
         ...(isObservedOnlyEvent(selector.kind) && { readPastDeadline: true as const }),
       },
     }),
+  };
+}
+
+/**
+ * The bindings of a source that run, and what each configured one is: its description, or why
+ * it is refused.
+ */
+export function loadBindings(
+  source: Omit<GitHubSourceConfig, 'bindings'>,
+  configured: readonly ConfiguredBinding[]
+): { config: GitHubSourceConfig; descriptions: SourceBindingDescription[] } {
+  const checked = configured.map(entry => ({
+    bindingId: entry.binding.bindingId,
+    result: githubSourceBinding(entry),
+  }));
+  const config = {
+    ...source,
+    bindings: checked.flatMap(({ result }) => ('binding' in result ? [result.binding] : [])),
+  };
+  return {
+    config,
+    descriptions: checked.map(({ bindingId, result }) =>
+      'binding' in result
+        ? describeBinding(config, result.binding)
+        : { bindingId, refused: result.refused }
+    ),
   };
 }

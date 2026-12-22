@@ -15,6 +15,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { bindingsWaking, type ObserveFailure, readBindings } from './binding-reads';
+import { causeChain } from './config-problems';
 import type { EventSet, LoadedSource } from './event-set';
 import { redeliverMappingRefusals } from './retry-start';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
@@ -358,16 +359,6 @@ function observedWaitOf({ bindings }: SourceReceiptAcceptance): string | undefin
   return wake?.observedItemKey === undefined
     ? undefined
     : JSON.stringify([wake.workflowName, wake.wait, wake.about, wake.observedItemKey]);
-}
-
-/** An error's message with its causes', for the operator who reads the pass's report. */
-function causeChain(error: unknown): string {
-  const messages: string[] = [];
-  for (let current = error; current !== undefined; ) {
-    messages.push(current instanceof Error ? current.message : String(current));
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return messages.join(': ');
 }
 
 /** One source's part of an observation pass. */
