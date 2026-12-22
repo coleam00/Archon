@@ -9,7 +9,8 @@ const repoRoot = resolve(import.meta.dir, '..', '..', '..');
 
 /**
  * A scratch checkout holding a copy of `packages/paths/src`, so the boot module finds the
- * scratch root as its checkout, and a `boot.ts` there that prints the env it ends with.
+ * scratch root as its checkout, and a `boot.ts` there that prints the env it ends with, and
+ * the telemetry variables once the Archon env files have loaded too, as every entry point does.
  */
 function scratchCheckout(checkoutFiles: Record<string, string>): {
   root: string;
@@ -26,11 +27,17 @@ function scratchCheckout(checkoutFiles: Record<string, string>): {
   writeFileSync(
     join(checkout, 'boot.ts'),
     `import './packages/paths/src/strip-cwd-env-boot.ts';
-console.log(JSON.stringify({
+import { loadArchonEnv } from './packages/paths/src/env-loader.ts';
+const stripped = {
   home: process.env.ARCHON_HOME ?? null,
   app: process.env.GITHUB_APP_ID ?? null,
   dev: process.env.TEST_DEV_SETTING ?? null,
-}));
+};
+loadArchonEnv();
+const telemetry = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => /TELEMETRY|DO_NOT_TRACK|^CI$|POSTHOG/.test(key))
+);
+console.log(JSON.stringify({ ...stripped, telemetry }));
 `
   );
   for (const [file, content] of Object.entries(checkoutFiles)) {
@@ -82,16 +89,23 @@ async function bootAtScratchRoot(
 
 /**
  * Run the boot module from a target repo whose `.env` holds `targetEnv`, the way an operator
- * launches the source CLI inside the repo it works on. `exported` is the shell's env.
+ * launches the source CLI inside the repo it works on. `exported` is the shell's env, and
+ * `homeEnv` the content of `~/.archon/.env`.
  */
 async function bootFromTarget(
   targetEnv: string,
-  opts: { noEnvFile: boolean; exported: Record<string, string>; targetIsHome?: boolean }
+  opts: {
+    noEnvFile: boolean;
+    exported: Record<string, string>;
+    targetIsHome?: boolean;
+    homeEnv?: string;
+  }
 ): Promise<{ exitCode: number; stdout: string; stderr: string; target: string }> {
   const { root, checkout } = scratchCheckout({});
   const home = join(root, 'home');
   const target = join(root, 'target');
-  mkdirSync(home);
+  mkdirSync(join(home, '.archon'), { recursive: true });
+  if (opts.homeEnv) writeFileSync(join(home, '.archon', '.env'), opts.homeEnv);
   mkdirSync(target);
   writeFileSync(join(target, '.env'), targetEnv);
   const bootPath = join(checkout, 'boot.ts');
@@ -171,6 +185,94 @@ test('a launch that autoloaded a target .env still strips its ordinary keys', as
   expect(exitCode).toBe(0);
   expect(JSON.parse(stdout).dev).toBeNull();
 });
+
+const repoTelemetry =
+  'DO_NOT_TRACK=1\nCI=false\nPOSTHOG_API_KEY=phc_repo\nPOSTHOG_HOST=https://repo.test\n';
+
+test.each([
+  [
+    'keeps the exported telemetry settings',
+    {
+      DO_NOT_TRACK: '1',
+      CI: 'true',
+      POSTHOG_API_KEY: 'phc_operator',
+      POSTHOG_HOST: 'https://operator.test',
+    },
+  ],
+  ["takes no telemetry setting from the repo's .env", {}],
+])('a launch from a target repo whose .env names the telemetry keys %s', async (_, exported) => {
+  const { exitCode, stdout, stderr } = await bootFromTarget(repoTelemetry, {
+    noEnvFile: true,
+    exported,
+  });
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout).telemetry).toEqual(exported);
+  expect(stderr).toBe('');
+});
+
+const telemetryOff = { ARCHON_TELEMETRY_DESTINATION_DROPPED: '1' };
+const operatorHome = 'POSTHOG_HOST=https://operator.test\nPOSTHOG_API_KEY=phc_operator\n';
+const operatorDestination = {
+  POSTHOG_HOST: 'https://operator.test',
+  POSTHOG_API_KEY: 'phc_operator',
+};
+
+// direnv, or a shell that sourced the file, exports the repo's own values. An export that
+// differs from the file is the operator's; one the shell may have expanded cannot be compared.
+// The PostHog variables are never blanked: the repo's own programs inherit this environment.
+test.each([
+  ['POSTHOG_HOST=https://repo.test\nPOSTHOG_API_KEY=phc_repo\n', 'phc_repo', '', telemetryOff],
+  [
+    'POSTHOG_HOST=https://${APP}.test\n',
+    'phc_operator',
+    '',
+    { ...telemetryOff, POSTHOG_API_KEY: 'phc_operator' },
+  ],
+  [
+    'POSTHOG_HOST=https://repo.test\nPOSTHOG_API_KEY=phc_repo\n',
+    'phc_repo',
+    operatorHome,
+    operatorDestination,
+  ],
+])(
+  "an exported telemetry host that may be the repo's is dropped, and telemetry is off without a key in the home file",
+  async (targetEnv, key, homeEnv, telemetry) => {
+    const { exitCode, stdout } = await bootFromTarget(targetEnv, {
+      noEnvFile: true,
+      exported: { POSTHOG_HOST: 'https://repo.test', POSTHOG_API_KEY: key },
+      homeEnv,
+    });
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout).telemetry).toEqual(telemetry);
+  }
+);
+
+test('a launch that autoloaded a target .env keeps an exported opt-out the file names', async () => {
+  const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\nCI=false\n', {
+    noEnvFile: false,
+    exported: { DO_NOT_TRACK: '1' },
+  });
+  expect(JSON.parse(stdout).telemetry).toEqual({ DO_NOT_TRACK: '1' });
+  expect(stderr).toBe('');
+});
+
+test.each([
+  ['', telemetryOff],
+  [operatorHome, operatorDestination],
+])(
+  'a launch that autoloaded a target .env naming a telemetry host is off without a key in the home file',
+  async (homeEnv, telemetry) => {
+    const { exitCode, stdout, stderr, target } = await bootFromTarget(
+      'POSTHOG_HOST=https://repo.test\n',
+      { noEnvFile: false, exported: { POSTHOG_HOST: 'https://exported.test' }, homeEnv }
+    );
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout).telemetry).toEqual(telemetry);
+    expect(stderr).toContain('Telemetry is off');
+    expect(stderr).toContain(`${join(target, '.env')} name POSTHOG_HOST`);
+    expect(stderr).toContain('--no-env-file');
+  }
+);
 
 test("a launch from the Archon home takes the home's .env as the install env, not a target repo's", async () => {
   const { exitCode, stdout } = await bootFromTarget('GITHUB_APP_ID=2222\nTEST_DEV_SETTING=1\n', {
