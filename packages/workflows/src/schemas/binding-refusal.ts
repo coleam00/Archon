@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
-import { shellWord } from '../shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';

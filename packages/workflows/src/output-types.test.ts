@@ -9,7 +9,7 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { generateOutputTypes, type OutputTypesOptions } from './output-types';
-import { shellWord } from './shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 const trackTempRoot = trackTempRoots();
 const originalArchonHome = process.env.ARCHON_HOME;

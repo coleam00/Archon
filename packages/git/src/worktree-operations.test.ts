@@ -290,6 +290,19 @@ describe('git utilities', () => {
       expect(await git.readWorktreeLock(worktreePath)).toEqual({ reason: '' });
     });
 
+    test('the removal refusal names a command that unlocks the worktree as printed', async () => {
+      const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon worktree lock ')));
+      const spaced = worktree(join(root, 'wt'));
+      await run('worktree', 'add', '-q', '--lock', spaced, '-b', 'spaced');
+
+      const blocker = await git.worktreeRemovalBlocker(repoPath, spaced);
+      expect(blocker?.kind).toBe('locked');
+      const command = blocker?.message.split('; run ')[1] ?? '';
+      await git.execFileAsync(git.resolveBashPath(), ['-c', command], { cwd: root });
+
+      expect(await git.readWorktreeLock(spaced)).toBeNull();
+    });
+
     test('git refuses to remove a locked worktree unless forced twice', async () => {
       await lock('archon: worktree setup in progress');
 

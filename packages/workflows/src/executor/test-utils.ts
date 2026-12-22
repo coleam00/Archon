@@ -105,6 +105,7 @@ export const mockChooseRemote = mock(
   async (): Promise<RemoteChoice> => ({ kind: 'remote', name: 'origin' })
 );
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
   getDefaultBranch: mockGetDefaultBranch,
@@ -127,6 +128,7 @@ export function dagCall(index = 0): Parameters<ExecuteDagWorkflow>[0] | undefine
 }
 
 mock.module('../logger', () => ({
+  logStartNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => undefined),
   logWorkflowResume: mock(async () => undefined),
   logWorkflowError: mock(async () => undefined),

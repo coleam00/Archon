@@ -20,7 +20,7 @@ import { problemsText } from '@archon/core/workflows/config-problems';
 import { EVENT_MOVE_COMMAND } from '@archon/core/workflows/old-event-sources';
 import { sameForgeLogin } from '@archon/forge';
 import { isRecord } from '@archon/paths/record';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { unmovedFiles } from './event-move';
 import {

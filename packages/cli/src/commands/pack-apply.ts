@@ -17,7 +17,7 @@
  * before its file. Event bindings come after the triggers and timers, so what starts work is
  * registered after what carries it on.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { mkdir, rm } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';

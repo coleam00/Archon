@@ -18,7 +18,7 @@ import { replaceFileAsync } from '@archon/paths/replace-file';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-provenance';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { eventBindingSettingsSchema } from '@archon/workflows/webhook-source-plugin';
 import { problemsText } from './config-problems';
 import { isTriggerFileName, readListedFile } from './trigger-files';
