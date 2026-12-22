@@ -139,8 +139,8 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
     const { workflows, errors } = expandWorkflowIncludes(mapOf(talk, block, parent));
     expect(errors).toEqual([]);
     const group = nodeById(workflows.get('parent')!, 'b__lg');
-    expect(loopGroupOf(group).until_bash).toBe('test "$local.output" = done');
-    const use = loopGroupNodes(group).find(n => n.id === 'use')!;
+    expect(loopGroupOf(group)?.until_bash).toBe('test "$local.output" = done');
+    const use = loopGroupNodes(group)?.find(n => n.id === 'use');
     expect(inlinePrompt(use)).toBe('read $local.output');
     expect(use).toMatchObject({ context: { resume: 'local' } });
   });
