@@ -259,6 +259,7 @@ describe('an entry no run holds that is not an ask', () => {
         stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
         // The server says its text offers the restart.
         restartable: true,
+        resumeAfterFix: false,
       },
       {
         ref: 'refused:receipt-2:b-2',
@@ -285,6 +286,25 @@ describe('an entry no run holds that is not an ask', () => {
     expect(
       (await listRunsNeedingAttention()).entries.map(entry =>
         entry.kind === 'stopped' ? entry.restartable : undefined
+      )
+    ).toEqual([false, true]);
+  });
+
+  test('a stop offers resume exactly when the server marks its failure resumeAfterFix', async () => {
+    const offBranch = {
+      ...stopped,
+      ref: 'stopped:run-8',
+      failed: { error: 'the run ended off its branch', resumeAfterFix: true as const },
+    };
+    respond({
+      runs: [],
+      items: [stopped, offBranch],
+      answerRefusals: {},
+      lines: { [stopped.ref]: stoppedLines, [offBranch.ref]: stoppedLines },
+    });
+    expect(
+      (await listRunsNeedingAttention()).entries.map(entry =>
+        entry.kind === 'stopped' ? entry.resumeAfterFix : undefined
       )
     ).toEqual([false, true]);
   });

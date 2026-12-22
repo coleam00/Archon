@@ -501,7 +501,7 @@ export interface TextEntry extends EntryFacts {
 
 /**
  * A stopped item: its card draws the server's text, links the run that stopped it, and offers
- * its restart where the text does (`restartable`).
+ * its resume and its restart where the text does (`resumeAfterFix`, `restartable`).
  */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
@@ -512,6 +512,11 @@ export interface StoppedEntry extends EntryFacts {
    * outcome, or a restart of it was refused. Its text names `archon workflow restart` then.
    */
   restartable: boolean;
+  /**
+   * The run's error says to fix and then resume it (`failed.resumeAfterFix` on the item): its
+   * text leads with `archon workflow resume`, the restart second.
+   */
+  resumeAfterFix: boolean;
 }
 
 /**
@@ -585,6 +590,7 @@ export function toAttentionEntries(
         lines: text,
         stoppedIn: { runId, workflow },
         restartable: item.restartable === true,
+        resumeAfterFix: item.failed?.resumeAfterFix === true,
       };
     }
     if (item.kind === 'run_failed') {

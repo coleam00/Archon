@@ -5,8 +5,9 @@
  * action on them. Every other card prints the lines `archon workflow attention` prints for it,
  * next step included, as the server sent them, its commands selectable text to copy. A stopped
  * item's and a failed run's card also link the run and offer the steps their text names as
- * buttons: a stopped item's restart, and a failed run's resume, restart and abandon. A refused
- * restart's card offers that restart again as a button.
+ * buttons: a stopped item's restart, with resume first when the run's error says to fix and
+ * resume it, and a failed run's resume, restart and abandon. A refused restart's card offers
+ * that restart again as a button.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -106,14 +107,14 @@ function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
   );
 }
 
-/** A stopped item's text, then its run's restart when the text offers one. */
+/** A stopped item's text, then the resume and restart buttons in the order the text names them. */
 function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
   return (
     <>
       <TextLines lines={entry.lines} />
       {entry.restartable ? (
         <div className="mt-2">
-          <StoppedRunActions run={entry.stoppedIn} />
+          <StoppedRunActions run={entry.stoppedIn} resumeAfterFix={entry.resumeAfterFix} />
         </div>
       ) : null}
     </>
