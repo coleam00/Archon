@@ -22,6 +22,29 @@ export function describeRunHoldConformance(getHarness: () => WorkflowStoreHarnes
     const on = (resource: string, intent: ResourceStartIntent) => ({ ...intent, resource });
     const idOf = (intent: ResourceStartIntent) => intent.launch.run.id;
 
+    test('cleanup and run-file retention keep an old held run until its hold is withdrawn', async () => {
+      const [held, free] = [start(), on('free', start())];
+      for (const intent of [held, free]) {
+        await store.admitResourceStart(intent);
+        await store.claimPendingWorkflowRun(idOf(intent));
+        await store.completeWorkflowRun(idOf(intent), { duration_ms: 1 });
+        await getHarness().backdate(idOf(intent), {
+          completed_at: new Date(Date.now() - 10 * 86_400_000),
+        });
+      }
+      await store.setRunHold(idOf(held), 'process group 42 was not confirmed gone');
+
+      const { eligible, kept } = await store.listRunFilesRetention(7);
+      expect(eligible.map(run => run.id)).toEqual([idOf(free)]);
+      expect(kept).toMatchObject([{ run: { id: idOf(held) }, reason: 'run_hold' }]);
+      expect((await store.retireRunFiles([idOf(held)], 7)).runIds).toEqual([]);
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([idOf(free)]);
+      expect(await store.getWorkflowRun(idOf(held))).not.toBeNull();
+
+      await store.withdrawHold({ scope: 'run', runId: idOf(held) });
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([idOf(held)]);
+    });
+
     test('a held ended run keeps its slot and checkout until the hold is withdrawn', async () => {
       const ended = start('queue', 'host', 1, checkout);
       await store.admitResourceStart(ended);

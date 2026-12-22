@@ -153,6 +153,13 @@ export const store: WorkflowOperationsDeps['store'] = {
   },
   requestRunStop: mockRequestRunStop,
   setRunHold: mockSetRunHold,
+  // The holds this file's stops set, as a store reports them.
+  listHolds: async () => ({
+    holds: await Promise.all(
+      mockSetRunHold.mock.results.flatMap(({ type, value }) => (type === 'return' ? [value] : []))
+    ),
+    allows: [],
+  }),
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
   listResumableRunsForConversation: mockListResumableRunsForConversation,
   findChildRuns: mockFindChildRuns,

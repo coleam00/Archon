@@ -267,13 +267,7 @@ async function itemsFor(
 ): Promise<RunAttentionQueueItem[]> {
   if (attention.kind === 'stalled_tool_calls' && (await isOwnerLost(run))) return [];
   return toAttentionQueueItems(run, attention, {
-    codebase: await codebaseFor(source, run, codebases),
-    branch: await source.branchOf(run),
-    // Only a run started for an item has one, so most reads skip the store.
-    ...(await queueItemOf(
-      source.store,
-      (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
-    )),
+    ...(await itemSources(source, run, codebases)),
     ...(attention.kind === 'usage_limit' ? { limit: await readRunLimit(source.store, run) } : {}),
   });
 }
@@ -297,8 +291,48 @@ async function ownQueuedAttention(
     : undefined;
 }
 
+/** What the queue item of a run says of the run beyond its attention. */
+async function itemSources(
+  source: AttentionQueueSource,
+  run: WorkflowRun,
+  codebases: CodebaseCache
+): Promise<AttentionQueueItemSources> {
+  return {
+    codebase: await codebaseFor(source, run, codebases),
+    branch: await source.branchOf(run),
+    // Only a run started for an item has one, so most reads skip the store.
+    ...(await queueItemOf(
+      source.store,
+      (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
+    )),
+  };
+}
+
+/** The `stopping` item of `run`, which its operator asked to stop. */
+async function stoppingItem(
+  source: AttentionQueueSource,
+  run: WorkflowRun,
+  stopRequested: RunStopRequest,
+  codebases: CodebaseCache
+): Promise<RunAttentionQueueItem> {
+  const sources = await itemSources(source, run, codebases);
+  return {
+    kind: 'stopping',
+    ref: runItemRef(run.id),
+    project: projectRefForRun(run, sources.codebase),
+    ...(sources.item === null ? {} : { item: sources.item }),
+    priority: sources.priority,
+    revision: 1,
+    labels: {},
+    pausedAt: stopRequested.at,
+    run: heldRun(run, sources),
+    stopRequested,
+  };
+}
+
 /**
- * The items `run` holds on its own: one for a paused run, one per stalled stream of a
+ * The items `run` holds on its own: one for a paused run, one for a run asked to stop, which
+ * its stalls no longer matter to, one per stalled stream of any other
  * running run, and none for any other run or for a parent whose walk reaches a child,
  * which is an item by its own row. The list and the stream use this one rule, and
  * each passes the owners it observed as `isOwnerLost`.
@@ -309,6 +343,9 @@ export async function attentionQueueItemsForRun(
   codebases: CodebaseCache = new Map(),
   isOwnerLost: OwnerLostCheck = () => false
 ): Promise<RunAttentionQueueItem[]> {
+  const stop = runStopRequest(run);
+  if (stop !== undefined)
+    return (await isOwnerLost(run)) ? [] : [await stoppingItem(source, run, stop, codebases)];
   const attention = await ownQueuedAttention(source, run);
   return attention === undefined ? [] : itemsFor(source, run, attention, codebases, isOwnerLost);
 }
@@ -326,14 +363,7 @@ async function ownerLostItem(
   lost: LostOwner,
   codebases: CodebaseCache
 ): Promise<RunAttentionQueueItem> {
-  const sources: AttentionQueueItemSources = {
-    codebase: await codebaseFor(source, run, codebases),
-    branch: await source.branchOf(run),
-    ...(await queueItemOf(
-      source.store,
-      (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
-    )),
-  };
+  const sources = await itemSources(source, run, codebases);
   return {
     kind: 'owner_lost',
     ref: runItemRef(run.id),
@@ -421,7 +451,7 @@ async function runAttentionQueueItems(
 /**
  * Every open item in the install: the one entry every surface lists through. The items
  * paused and stalled runs hold come first, in the store's order (most recently started run first),
- * then the runs whose owner is gone (`owner_lost`), oldest first, then the items no run
+ * then the other runs asked to stop (`stopping`), then the runs whose owner is gone (`owner_lost`), oldest first, then the items no run
  * holds. A host that also needs the queue rows passes the ones it
  * read as `runs`, so both come from one read.
  */
@@ -432,7 +462,14 @@ export async function listAttentionQueue(
   const rows = runs ?? (await source.store.listAttentionQueueRows());
   const unfinished = splitAttentionRead((await source.ownerLost?.runs()) ?? []);
   const lost = await lostOwnersOf(source, unfinished.values);
-  const held = await runAttentionQueueItems(source, rows, run => lost.has(run.id));
+  // The rows are the paused and stalled runs; a run asked to stop is often neither.
+  const listed = new Set(splitAttentionRead(rows).values.map(run => run.id));
+  const stopping = unfinished.values.filter(
+    run => runStopRequest(run) !== undefined && !listed.has(run.id)
+  );
+  const held = await runAttentionQueueItems(source, [...rows, ...stopping], run =>
+    lost.has(run.id)
+  );
   // A run both reads could not read is reported once.
   const reported = new Set(splitAttentionRead(held).degraded.map(report => report.runId));
   const codebases: CodebaseCache = new Map();
@@ -496,8 +533,8 @@ async function runQueueItems(
 ): Promise<RunAttentionQueueItem[]> {
   const lost = (await lostOwnersOf(source, [run])).get(run.id);
   if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
-  const own = await ownQueuedAttention(source, run);
-  if (own !== undefined) return itemsFor(source, run, own, new Map(), () => false);
+  const own = await attentionQueueItemsForRun(source, run);
+  if (own.length > 0) return own;
   const resolution = await resolveRunAttention(source.store, run);
   if (resolution.kind === 'attention' && resolution.attention.runId === run.id) return [];
   const standIns =

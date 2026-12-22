@@ -273,7 +273,7 @@ posixOnly(
         const prepared = trees.prepareTermination();
         expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: false }]);
         expect(await prepared.ready).toEqual([
-          expect.stringContaining("outside the run's process group still holds the node's output"),
+          expect.stringContaining("still holds the node's output"),
         ]);
         expect(
           signals.mock.calls.filter(([pid]) => pid === -root || Math.abs(pid) === escaped)

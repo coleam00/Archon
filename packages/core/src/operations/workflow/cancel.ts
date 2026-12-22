@@ -167,7 +167,7 @@ export async function cancelWorkflow(
     }
   }
 
-  const { cancelled, ...recorded } = await recordAbandoned(ctx, run, owner.unconfirmed);
+  const { cancelled, ...recorded } = await recordAbandoned(ctx, run, owner);
   if (!cancelled) {
     const latest = await ctx.store.getWorkflowRun(run.id);
     throw new Error(
@@ -175,12 +175,11 @@ export async function cancelWorkflow(
         `The run status is ${latest?.status ?? 'unknown'}; it was not reported as cancelled.`
     );
   }
-  const cleanupWarnings = [...(recorded.cleanupWarnings ?? [])];
-  // What the stop left running, which the run is held for, may still write scratch.
-  if (owner.unconfirmed.length === 0) {
-    await releaseRunScratch(run);
-    cleanupWarnings.push(...(await releaseRunResources(ctx, run.id)));
-  }
+  await releaseRunScratch(ctx.store, run);
+  const cleanupWarnings = [
+    ...(recorded.cleanupWarnings ?? []),
+    ...(await releaseRunResources(ctx, run.id)),
+  ];
   return {
     kind: 'stopped',
     pid: owner.pid,
@@ -262,7 +261,7 @@ async function cancelPendingRun(
       `Run ${run.id} is now ${latest?.status ?? 'gone'}; nothing to cancel.`
     );
   }
-  await releaseRunScratch(run);
+  await releaseRunScratch(ctx.store, run);
   const cleanupWarnings = await releaseRunResources(ctx, run.id);
   return { kind: 'pending', run, ...(cleanupWarnings.length ? { cleanupWarnings } : {}) };
 }

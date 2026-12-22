@@ -23,6 +23,7 @@ import {
 import {
   cancelRunAndCleanup,
   findParentBlockedOn,
+  holdLines,
   isSubrun,
   MAX_CASCADE_RUNS,
   reclaimCancelledRunContainer,
@@ -130,12 +131,10 @@ export async function abandonWorkflow(
   const owner = await stopLiveOwner(ctx, run);
   if (owner.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', owner.message);
   if (owner.kind === 'no_owner_answered') await assertNoExecutorElsewhere(ctx, run);
-  const unconfirmed = owner.kind === 'stopped' ? owner.unconfirmed : [];
-  const result = await recordAbandonment(ctx, run, unconfirmed);
+  const result = await recordAbandonment(ctx, run, owner);
   const { warnings, releasedWorktrees } = await releaseAbandonedWorktrees(ctx, run, result, owner);
-  // What the stop left running, which the run is held for, may still write scratch.
-  if (result.cancelled && unconfirmed.length === 0) {
-    await releaseRunScratch(run);
+  if (result.cancelled) {
+    await releaseRunScratch(ctx.store, run);
     warnings.push(...(await releaseRunResources(ctx, run.id)));
   }
   return {
@@ -191,17 +190,18 @@ function executorRefusal(
 async function recordAbandonment(
   ctx: OperationContext,
   run: WorkflowRun,
-  unconfirmed: string[]
+  owner: AbandonOwnerOutcome
 ): Promise<AbandonAttemptResult> {
   // A cancelled run reaches here only with a worktree not yet released: the retry finishes a
   // worktree release that an earlier abandonment reported as failed.
   if (run.status === 'cancelled') {
-    const persistenceWarnings = await persistCleanupWarnings(ctx, run, unconfirmed);
+    const heldWarnings = holdLines(owner);
+    const persistenceWarnings = await persistCleanupWarnings(ctx, run, heldWarnings);
     const tree = await collectAbandonmentTree(ctx, run);
     return {
       run,
       cancelled: false,
-      cleanupWarnings: [...unconfirmed, ...persistenceWarnings],
+      cleanupWarnings: [...heldWarnings, ...persistenceWarnings],
       cancelledDescendants: tree.runs.filter(
         row => row.id !== run.id && row.status === 'cancelled'
       ),
@@ -209,7 +209,7 @@ async function recordAbandonment(
       blockedParentRunId: null,
     };
   }
-  const result = await cancelRunAndCleanup(ctx, run, unconfirmed);
+  const result = await cancelRunAndCleanup(ctx, run, owner);
   if (!result.cancelled)
     throw new AbandonRefusedError(
       'not_running',
@@ -338,7 +338,7 @@ async function checkOwnerStopForRelease(
     return { safe: false, warnings: [`Retained checkout for run ${row.id}: ${outcome.message}`] };
   if (isSubrun(row) && outcome.kind === 'no_owner_answered')
     return retainUnresolvedSubrunCheckout(row, row);
-  const warnings = outcome.kind === 'stopped' ? outcome.unconfirmed : [];
+  const warnings = holdLines(outcome);
   return {
     safe: warnings.length === 0,
     warnings,
@@ -450,7 +450,7 @@ export async function abandonResumableRunsForConversation(
       const release = await releaseRunWorktree(ctx, run);
       cleanupWarnings.push(...release.warnings);
       if (release.released) releasedWorktrees.push(release.released);
-      await releaseRunScratch(run);
+      await releaseRunScratch(ctx.store, run);
       cleanupWarnings.push(...(await releaseRunResources(ctx, run.id)));
     }
     const blocked = await findParentBlockedOn(ctx, run);

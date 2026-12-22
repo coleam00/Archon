@@ -89,6 +89,8 @@ export interface Run {
   attention: components['schemas']['WorkflowRun']['attention'];
   /** An operator's pause, requested or in effect; null or absent otherwise. */
   operatorPause?: components['schemas']['WorkflowRun']['operator_pause'];
+  /** An operator cancelled the running run and its executor has not recorded it cancelled yet. */
+  stopping?: boolean;
   outcome: RunOutcome;
   terminalRecord: components['schemas']['WorkflowRunDetail']['run']['terminal_record'];
   startedAt: WorkflowRun['started_at'];
@@ -335,6 +337,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,
+    stopping: raw.status === 'running' && raw.metadata?.stop_requested !== undefined,
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     currentItem: raw.current_item,
@@ -436,6 +439,14 @@ function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'comma
       label,
       reason: 'Admitted but not started, and no process runs it.',
       command: `archon trigger execute ${item.start.requestId} --host ${item.start.hostId}`,
+      resumable: false,
+    };
+  // The process that would have recorded the cancel is gone; only abandon ends the run.
+  if (item.stopRequested !== undefined)
+    return {
+      label,
+      reason: 'Cancelled, but the process that would stop it is gone.',
+      command: null,
       resumable: false,
     };
   // A run that never began has nothing to resume.

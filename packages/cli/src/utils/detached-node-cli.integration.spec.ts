@@ -6,7 +6,7 @@
  * and that the tree is gone afterwards. The controller (`workflow cancel`) runs in this
  * test process, which is already separate from the owner; the owner's own signals are
  * logged by the fixture entry. Termination logic that needs no second process is proven
- * in packages/workflows/src/detached-node-processes.test.ts and
+ * in packages/workflows/src/node-processes.test.ts and
  * src/utils/owned-run-termination.test.ts.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
@@ -35,16 +35,21 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
   }
 }
 
-type FixtureMode = 'completed' | 'timeout' | 'live' | 'escaped-live';
+type FixtureMode = 'completed' | 'unreachable' | 'timeout' | 'live' | 'escaped-live';
 
 function commandBody(kind: 'bash' | 'script', mode: FixtureMode, dir: string): string {
   const rootFile = join(dir, 'root');
-  const completed = mode === 'completed';
+  const completed = mode === 'completed' || mode === 'unreachable';
+  // Ending the tree's keeper, found as the root's own child, leaves nothing to stop the job with.
+  const orphan =
+    mode === 'unreachable'
+      ? `kill -9 $(ps -A -o pid= -o ppid= -o args= | awk -v me=$$ '$2 == me && /archon-keeper/ { print $1 }'); `
+      : '';
   const role = completed || mode === 'escaped-live' ? 'grandchild' : 'child';
   const command = [process.execPath, worker, dir, role];
   const afterSpawn = completed ? 'c.unref();' : 'await c.exited;';
   const script = `require('fs').writeFileSync(${JSON.stringify(rootFile)}, String(process.pid)); const c = Bun.spawn(${JSON.stringify(command)}, {detached: ${mode === 'escaped-live'}, stdio: ${JSON.stringify(completed ? ['ignore', 'ignore', 'ignore'] : ['ignore', 'inherit', 'inherit'])}}); ${afterSpawn}`;
-  const shell = `echo $$ > '${rootFile}'; ${command.map(arg => `'${arg}'`).join(' ')} ${completed ? '</dev/null >/dev/null 2>&1' : ''} & ${completed ? 'exit 0' : 'wait'}`;
+  const shell = `echo $$ > '${rootFile}'; ${command.map(arg => `'${arg}'`).join(' ')} ${completed ? '</dev/null >/dev/null 2>&1' : ''} & ${orphan}${completed ? 'exit 0' : 'wait'}`;
   return kind === 'bash'
     ? `bash: ${JSON.stringify(shell)}`
     : `runtime: bun\n    script: ${JSON.stringify(script)}`;
@@ -52,7 +57,7 @@ function commandBody(kind: 'bash' | 'script', mode: FixtureMode, dir: string): s
 
 function workflowYaml(kind: 'bash' | 'script', mode: FixtureMode, dir: string): string {
   const active = `echo $$ > '${join(dir, 'active')}'; exec /bin/sleep 30`;
-  return `name: test\ndescription: detached command ownership fixture\nnodes:\n  - id: wrapped\n    ${commandBody(kind, mode, dir)}\n${mode === 'timeout' ? '    timeout: 1200\n' : ''}${mode === 'completed' ? `  - id: active\n    depends_on: [wrapped]\n    bash: ${JSON.stringify(active)}\n` : ''}`;
+  return `name: test\ndescription: detached command ownership fixture\nnodes:\n  - id: wrapped\n    ${commandBody(kind, mode, dir)}\n${mode === 'timeout' ? '    timeout: 1200\n' : ''}${mode === 'completed' || mode === 'unreachable' ? `  - id: active\n    depends_on: [wrapped]\n    bash: ${JSON.stringify(active)}\n` : ''}`;
 }
 
 type Signal = { pid: number; signal: string | number };
@@ -140,19 +145,20 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
 }
 
 type Run = Awaited<ReturnType<typeof launch>>;
-let runs: Record<'timeout' | 'live' | 'other' | 'escapedLive' | 'completed', Run>;
+let runs: Record<'timeout' | 'live' | 'other' | 'escapedLive' | 'completed' | 'unreachable', Run>;
 
 // Each launch costs a CLI start plus a detached owner start; start them together.
 beforeAll(async () => {
   if (process.platform === 'win32') return;
-  const [timeout, live, other, escapedLive, completed] = await Promise.all([
+  const [timeout, live, other, escapedLive, completed, unreachable] = await Promise.all([
     launch('bash', 'timeout'),
     launch('script', 'live'),
     launch('bash', 'live'),
     launch('script', 'escaped-live'),
     launch('bash', 'completed'),
+    launch('bash', 'unreachable'),
   ]);
-  runs = { timeout, live, other, escapedLive, completed };
+  runs = { timeout, live, other, escapedLive, completed, unreachable };
 }, 30000);
 
 afterAll(async () => {
@@ -211,7 +217,7 @@ posix(
     expect(processHasExited(survivor)).toBe(false);
     expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
     const warning = result.cleanupWarnings?.join('\n') ?? '';
-    expect(warning).toContain("outside the run's process group still holds the node's output");
+    expect(warning).toContain("of node wrapped still holds the node's output");
     expect(warning).toContain('it was not signalled');
     expect(warning).not.toContain(`PID ${String(survivor)}`);
     // The holder may still write the checkout: the run is held until an operator withdraws it.
@@ -222,12 +228,31 @@ posix(
       event => event.event_type === 'workflow_cancelled'
     );
     expect(cancelled?.data?.cancel_reason).toBe('operator');
-    expect(String(cancelled?.data?.reason)).toContain("outside the run's process group");
+    expect(String(cancelled?.data?.reason)).toContain('a process outside process group');
     expect(processHasExited(root)).toBe(true);
     // The keeper signals from inside the root's group; Archon never signals the group id.
     const signals = [...run.ownerSignals(), ...controller];
     expect(signals.filter(signal => signal.pid === -root)).toEqual([]);
     expect(signals.filter(signal => Math.abs(signal.pid) === survivor)).toEqual([]);
+  },
+  15000
+);
+
+posix(
+  'cancelling a run whose leftover group cannot be stopped holds it before recording the cancel',
+  async () => {
+    const run = runs.unreachable;
+    await until(
+      () => existsSync(join(run.dir, 'active')) && existsSync(join(run.dir, 'grandchild'))
+    );
+    const root = run.pid('root');
+    const { result } = await run.cancel();
+    expect(result.ok).toBe(true);
+    expect(processHasExited(run.pid('grandchild'))).toBe(false);
+    expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
+    const [hold] = (await run.store.listHolds()).holds;
+    expect(hold?.target).toEqual({ scope: 'run', runId: run.runId });
+    expect(hold?.reason).toContain(`process group ${String(root)}`);
   },
   15000
 );

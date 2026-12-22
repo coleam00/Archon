@@ -245,6 +245,20 @@ const ownerLostItemSchema = z
       'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is.',
   });
 
+const stoppingItemSchema = z
+  .object({
+    kind: z.literal('stopping'),
+    ...itemBase,
+    run: z.object(heldRunFields),
+    /** The cancel that asked for the stop; `pausedAt` is when it did. */
+    stopRequested: runStopRequestSchema,
+  })
+  .meta({
+    id: 'AttentionQueueStoppingItem',
+    description:
+      'A running run an operator cancelled (`runCancel`), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead.',
+  });
+
 const overdueWaitItemSchema = z
   .object({
     kind: z.literal('overdue_wait'),
@@ -607,6 +621,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   stalledItemSchema,
   unreadableItemSchema,
   ownerLostItemSchema,
+  stoppingItemSchema,
   overdueWaitItemSchema,
   stoppedItemSchema,
   runFailedItemSchema,
@@ -635,6 +650,7 @@ export const attentionQueueItemVariants = {
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,
   owner_lost: ownerLostItemSchema,
+  stopping: stoppingItemSchema,
   overdue_wait: overdueWaitItemSchema,
   stopped: stoppedItemSchema,
   run_failed: runFailedItemSchema,

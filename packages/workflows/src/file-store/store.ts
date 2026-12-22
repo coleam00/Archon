@@ -1,6 +1,10 @@
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
-import { createAdmissionTransaction, type AdmissionTransaction } from './admission-transaction';
+import {
+  createAdmissionTransaction,
+  readHeldRuns,
+  type AdmissionTransaction,
+} from './admission-transaction';
 import { claimCheckout, listCheckoutPaths, type CheckoutClaim } from './checkout-claim';
 import { decideStart } from '../start-admission';
 import {
@@ -117,7 +121,8 @@ export async function createFileWorkflowStore(
         runs,
         events ? await eventsFor([...runs.keys()]) : [],
         getCodebase,
-        new Map()
+        new Map(),
+        () => readHeldRuns(root)
       )
     );
   }
@@ -160,7 +165,7 @@ export async function createFileWorkflowStore(
         options.resourceCapacity
       );
       const result = await call(
-        createTransactionView(runs, events, getCodebase, artifacts),
+        createTransactionView(runs, events, getCodebase, artifacts, admission.heldRuns),
         admission
       );
       const next = byRun(events);

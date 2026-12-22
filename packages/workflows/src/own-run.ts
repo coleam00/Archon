@@ -14,7 +14,7 @@
  */
 import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
-import { runHoldReason } from './schemas/hold';
+import { holdUnconfirmed } from './run-hold';
 import { readRunStopRequest } from './schemas/run-stop-request';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
@@ -32,7 +32,7 @@ async function endRunHere(store: IWorkflowStore, runId: string): Promise<void> {
   const unconfirmed = await endRunProcessTrees(runId);
   if (unconfirmed.length === 0) return;
   const run = await store.getWorkflowRun(runId);
-  await store.setRunHold(runId, runHoldReason(runId, run?.working_path ?? null, unconfirmed));
+  await holdUnconfirmed(store, run ?? { id: runId, working_path: null }, unconfirmed);
 }
 
 /**

@@ -47,6 +47,7 @@ export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codeb
  */
 export const RUN_FILES_KEPT_REASONS = [
   'not_ended',
+  'run_hold',
   'open_asks_or_waits',
   'live_sub_run',
   'live_continuation',

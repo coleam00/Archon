@@ -16,7 +16,8 @@ import {
 } from '../../services/run-owner-stop';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { z } from 'zod';
-import { describeHold, runHoldReason } from '@archon/workflows/schemas/hold';
+import { holdUnconfirmed } from '@archon/workflows/run-hold';
+import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
 import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { getLog, releaseRunResources, type OperationContext } from './context';
 
@@ -37,14 +38,14 @@ export const MAX_CASCADE_RUNS = 500;
  * What abandon found at the run's live-owner endpoint before it recorded `cancelled`.
  *
  * `stopped`: an owner answered and its process was stopped. `unconfirmed` names each node
- * process tree, or output holder, the stop could not confirm gone; the run is held for them
- * (`cancelRunAndCleanup`).
+ * process tree, or output holder, the stop could not confirm gone, and `hold` is the run hold
+ * set for them.
  * `no_owner_answered`: nothing is listening at the endpoint on this host. Recording
  * `cancelled` is then the operator's explicit call that the run is dead, so the
  * recorded facts travel with the result for every surface to show.
  */
 export type AbandonOwnerOutcome =
-  | { kind: 'stopped'; pid: number; unconfirmed: string[] }
+  | { kind: 'stopped'; pid: number; unconfirmed: string[]; hold?: Hold }
   | {
       kind: 'no_owner_answered';
       /** The connection error that showed nothing answered. */
@@ -383,26 +384,22 @@ export async function reclaimCancelledRunContainer(
 
 /**
  * Record the run `cancelled` by its operator, with its unfinished sub-runs. When the stop of
- * its owner left `unconfirmed` process trees, the run is held first (`setRunHold`), so its
- * slots and checkout stay occupied, and nothing of the tree's scratch or resources is
- * released: its commands may still write there.
+ * its owner left process trees unconfirmed, the run is already held (`stopLiveOwner`), so its
+ * slots and checkout stay occupied and nothing of the run tree's scratch or resources is
+ * released (`nothingCanWrite`): its commands may still write there.
  */
 export async function cancelRunAndCleanup(
   ctx: OperationContext,
   run: WorkflowRun,
-  unconfirmed: string[] = []
+  owner: AbandonOwnerOutcome
 ): Promise<AbandonAttemptResult> {
-  const holdWarnings =
-    unconfirmed.length === 0
-      ? []
-      : [
-          `Set ${describeHold(
-            await ctx.store.setRunHold(run.id, runHoldReason(run.id, run.working_path, unconfirmed))
-          )}`,
-        ];
   let cancelled: boolean;
   try {
-    ({ cancelled } = await cancelByOperator(ctx, run.id, unconfirmed));
+    ({ cancelled } = await cancelByOperator(
+      ctx,
+      run.id,
+      owner.kind === 'stopped' ? owner.unconfirmed : []
+    ));
   } catch (error) {
     const err = error as Error;
     getLog().error(
@@ -419,12 +416,10 @@ export async function cancelRunAndCleanup(
     const cascade = await cascadeCancelChildren(ctx, run.id);
     cascadeFailures = cascade.failures;
     cancelledDescendants = cascade.cancelledDescendants;
-    // What the stop left running may still write a descendant's scratch.
-    if (holdWarnings.length === 0)
-      for (const child of cascade.cancelledRuns) {
-        await releaseRunScratch(child);
-        imageWarnings.push(...(await releaseRunResources(ctx, child.id)));
-      }
+    for (const child of cascade.cancelledRuns) {
+      await releaseRunScratch(ctx.store, child);
+      imageWarnings.push(...(await releaseRunResources(ctx, child.id)));
+    }
   }
   const blockedParentRunId = cancelled ? await findParentBlockedOn(ctx, run) : null;
 
@@ -432,7 +427,7 @@ export async function cancelRunAndCleanup(
   // owner now controls the run and its environment.
   const cleanupWarnings = [
     ...imageWarnings,
-    ...holdWarnings,
+    ...holdLines(owner),
     ...(cancelled ? await reclaimCancelledRunContainer(ctx, run) : []),
   ];
   return {
@@ -445,8 +440,15 @@ export async function cancelRunAndCleanup(
   };
 }
 
+/** The hold the owner's stop set, as a cleanup warning names it. */
+export function holdLines(owner: AbandonOwnerOutcome): string[] {
+  return owner.kind === 'stopped' && owner.hold ? [`Set ${describeHold(owner.hold)}`] : [];
+}
+
 /**
- * Stop the run's live owner through the shared stop path, or report that none answered.
+ * Stop the run's live owner through the shared stop path, or report that none answered. A
+ * process tree the stop could not confirm gone holds the run here, before any caller records
+ * it ended or releases what it used.
  * `not_stopped` means an owner answered but could not be stopped, or the endpoint could
  * not be asked; nothing about the run has changed. Cancel and abandon each translate it
  * into their own error; cancel carries its `next`.
@@ -472,8 +474,9 @@ export async function stopLiveOwner(
     }
     return ownerNotStopped(run.id, error);
   }
+  let unconfirmed: string[];
   try {
-    return { kind: 'stopped', pid: target.pid, unconfirmed: (await target.stop()).warnings };
+    unconfirmed = (await target.stop()).warnings;
   } catch (error) {
     return {
       kind: 'not_stopped',
@@ -483,6 +486,8 @@ export async function stopLiveOwner(
         "check that the run's owner and the processes it started are still this run's before you act on them.",
     };
   }
+  const hold = await holdUnconfirmed(ctx.store, run, unconfirmed);
+  return { kind: 'stopped', pid: target.pid, unconfirmed, ...(hold ? { hold } : {}) };
 }
 
 /** The top of `runId`'s `parent_run_id` chain; undefined when no ancestor row remains. */
@@ -508,9 +513,9 @@ export function cancelByOperator(
 export async function recordAbandoned(
   ctx: OperationContext,
   run: WorkflowRun,
-  unconfirmed: string[] = []
+  owner: AbandonOwnerOutcome
 ): Promise<AbandonWorkflowResult> {
-  const result = await cancelRunAndCleanup(ctx, run, unconfirmed);
+  const result = await cancelRunAndCleanup(ctx, run, owner);
   return {
     run: result.run,
     cancelled: result.cancelled,

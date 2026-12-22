@@ -3242,11 +3242,13 @@ continue the parent it was blocking, at any depth. Cancel, resume, pause and
 [`workflow wait`](#workflow-wait) find that process by one rule: an ancestor's endpoint, or
 a finished sub-run's, answers for the run when both record the same process (or the
 ancestor records none). When no owner answers for the run itself but one answers by that
-rule, cancel records the run and its unfinished sub-runs `cancelled`, and that executor
-stops the run at its next status check; the process is not stopped, because it was started
-for another run and may serve others. A sub-run that another process continues apart from
-its parent (a durable wait that `wake` resumes) is cancelled too, so it starts no further
-node. Sub-runs that could not be cancelled are counted in `cascadeFailures`. When the endpoint that
+rule, cancel records a stop request on the run and on each of its running sub-runs, and
+records its other unfinished sub-runs `cancelled`. Each executor stops its run at its next
+status check and records it `cancelled` itself; the process is not stopped, because it was
+started for another run and may serve others. A running sub-run that another process continues
+apart from its parent (a durable wait that `wake` resumes) gets the request too, so it starts
+no further node. Sub-runs that could not be asked or cancelled are counted in
+`cascadeFailures`. When the endpoint that
 would answer cannot be asked, cancel refuses `not_stopped` and names that run. When nothing
 answers, cancel refuses and points at abandon, as for any other running run. A sub-run resumed on its own (after a
 durable wait or a scheduled resume) has its own owner, and cancel stops that owner like
@@ -3289,11 +3291,10 @@ the run stays `cancelled`, but container resources may remain allocated. Every c
 surface reports a warning identifying the run and environment; inspect the managed
 containers before retrying cleanup. Each cancelled run in a successful `--json` response
 carries a `cleanupWarnings` array, empty when there are none, for container reclamation
-failures, owner-stop cleanup failures, output pipes still held by an unsignalled process,
-and possible untracked background work from started or completed host commands.
-Owner-stop warnings retain run scratch and owned checkouts for inspection. Inspect
-processes using the checkout, verify ownership, and stop any leftovers before reusing or
-removing it. A cleanup warning does not change `ok: true`.
+failures, image removal failures and the [run hold](#run-holds) the stop set for processes it
+could not confirm gone. A held run keeps its scratch and owned checkouts for inspection, and
+its resource slots and checkout stay occupied, until you stop those processes and run
+`archon hold withdraw --run <run-id>`. A cleanup warning does not change `ok: true`.
 
 ### `workflow abandon`
 
@@ -3304,13 +3305,10 @@ the run's executor, as `workflow cancel` does: the root whose process runs a sub
 finished sub-run whose process continues its parent.
 
 - **An owner answers:** abandon stops it through the same path as `workflow cancel`
-  (proves the owner, stops safely targetable groups, waits), then records `cancelled`.
-  The output-holder and possible-leftovers warnings and inspection steps described
-  above apply here too; inspect warnings before reusing or removing the checkout.
-  Abandon retains owned checkouts
-  when owner-stop warnings report held output or possible leftovers, including
-  descendant checkouts and their root. Owner-check warnings learned after cancellation
-  during descendant cleanup or conversation reset are appended to that run as
+  (proves the owner, stops its process trees, waits), then records `cancelled`.
+  A process it cannot confirm gone sets the same [run hold](#run-holds), and abandon then
+  retains owned checkouts, including descendant checkouts and their root. A hold set
+  while the owner of a descendant is stopped, or during a conversation reset, is appended to that run as
   `workflow_cleanup_warning` events. If writing a warning event fails, cleanup continues
   and the command reports the persistence failure with the cleanup warnings.
   Verification-image inventory warnings are returned in the immediate result only;
@@ -3619,7 +3617,8 @@ delete uses. Every latest revision survives, including tombstones:
 removing a tombstone would allow revision numbers to repeat and a stale replacement to overwrite recreated state.
 A run that left asks or waits open on its item is kept, and so is a run with a `workflow:`
 sub-run, at any depth, that has not ended: deleting it would split the run tree the
-[run limit](/reference/configuration/#run-limit) counts as one. A run that a run which has
+[run limit](/reference/configuration/#run-limit) counts as one. A run a [run hold](#run-holds)
+names is kept, at any age, until the hold is withdrawn. A run that a run which has
 not ended continues from is kept too, because an adopter reads its artifacts. A later
 cleanup removes it once they have closed or ended.
 
@@ -3650,7 +3649,7 @@ streamed reply and reasoning text and heartbeats, on PostgreSQL too. The runs ke
 asks and audit records, and a later `--retention` does not list them again. With
 `store: files` it says the file store keeps every event, since its run logs are
 append-only. Each run past the window that
-keeps its files is printed with why: it has not ended, it left asks or waits open on its
+keeps its files is printed with why: it has not ended, a run hold keeps it, it left asks or waits open on its
 item, a sub-run of it has not ended, a run that continues from it has not ended, or one
 of its files or run directories is, or holds, a link Archon does not follow, or this install uses a
 PostgreSQL database other Archon homes may share (then every run is kept). A run whose
@@ -4994,13 +4993,17 @@ fails or is cancelled, its executor stops each process tree a node left running 
 background job, a detached command) and waits for it to exit. A tree it cannot confirm gone
 (a process that survives the kill, one outside the node's process group that still holds its
 output, or on Windows any tree whose root exited before the node ended) holds the run
-before its end is recorded. Cancel sets the same hold when it stops a run's owner and cannot
-confirm what it left. A run whose trees are confirmed gone gets no hold.
+before its end is recorded. The same holds when a node was killed by its timeout or a cancel,
+when a CLI run is ended by Ctrl-C or SIGTERM, and when cancel or abandon stops a run's owner
+and cannot confirm what it left. A process that leaves the group and also closes the node's
+output is not seen. A run whose trees are confirmed gone gets no hold.
 
 A held run keeps the resource slots it was admitted to and its checkout occupied, in the
 SQL stores and the file store alike: a start that needs that slot or checkout stays queued
 behind the run, and `trigger drain` does not admit it. A start on another resource or
-checkout is not affected, nor are the item rule and the run limit. The hold's `reason` names
+checkout is not affected, nor are the item rule and the run limit. The run also keeps its row,
+its scratch and its recorded images: `workflow cleanup` and run-file retention pass it over
+until the hold is withdrawn. The hold's `reason` names
 the run, its checkout and each process tree that was not confirmed, and `setBy` is `engine`.
 The hold is stored, so it survives restarts and is read by every process on the install:
 `hold list`, `workflow attention` and `GET /api/hold/list` show it.

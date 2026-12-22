@@ -392,13 +392,11 @@ describe('cancelWorkflow', () => {
         })
       );
 
-      mockReleaseRunResources.mockClear();
       if (!kept) mockReleaseRunResources.mockRejectedValueOnce(new Error('image removal denied'));
       const result = await cancelWorkflow(run.id, operator);
       const reported = result.kind === 'stopping' ? [] : (result.cleanupWarnings ?? []);
       if (!kept) expect(reported.join(' ')).toContain('image removal denied');
 
-      expect(mockReleaseRunResources.mock.calls).toEqual(kept ? [] : [[run.id]]);
       expect(existsSync(checkout)).toBe(kept);
       expect(mockSetRunHold.mock.calls.map(([id]) => id)).toEqual(kept ? [run.id] : []);
       if (kept) {

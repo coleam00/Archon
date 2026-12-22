@@ -67,6 +67,12 @@ export async function documentPaths(root: string, kind: string): Promise<string[
   return names.filter(name => name.endsWith('.json')).map(name => `resource/${kind}/${name}`);
 }
 
+/** The runs a run hold names (`setRunHold`). */
+export async function readHeldRuns(root: string): Promise<ReadonlySet<string>> {
+  const rows = await readRunHolds(root, await documentPaths(root, RUN_HOLDS_KIND));
+  return new Set(rows.map(row => row.runId));
+}
+
 export function disposition(row: Request): ResourceStartDisposition {
   if (row.status === 'admitted') return { status: 'admitted', requestId: row.id, runId: row.id };
   if ((row.status === 'queued' || row.status === 'skipped') && row.blocker)
@@ -154,9 +160,7 @@ export function createAdmissionTransaction(
   let held: Promise<ReadonlySet<string>> | undefined;
   /** Read once per transaction; only the engine writes run holds, never inside admission. */
   function heldRuns(): Promise<ReadonlySet<string>> {
-    held ??= documentPaths(root, RUN_HOLDS_KIND)
-      .then(paths => readRunHolds(root, paths))
-      .then(rows => new Set(rows.map(row => row.runId)));
+    held ??= readHeldRuns(root);
     return held;
   }
   async function live(resource: string): Promise<Slot> {
@@ -415,7 +419,7 @@ export function createAdmissionTransaction(
       (await isRunArchived(root, row.id))
     )
       throw new Error(`Run already exists: ${row.id}`);
-    await createTransactionView(runs, [], async () => null, new Map()).createWorkflowRun(
+    await createTransactionView(runs, [], async () => null, new Map(), heldRuns).createWorkflowRun(
       row.launch.run
     );
     row.status = 'admitted';
@@ -536,7 +540,7 @@ export function createAdmissionTransaction(
       )
         return;
       runs.set(notice.runId, state.run);
-      const view = createTransactionView(runs, history, async () => null, new Map());
+      const view = createTransactionView(runs, history, async () => null, new Map(), heldRuns);
       await view.persistWorkflowEvent({
         workflow_run_id: notice.runId,
         event_type: 'workflow_notice',

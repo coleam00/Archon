@@ -781,7 +781,7 @@ async function releaseScratchOnExit(
       getLog().warn({ workflowRunId: executed.id, err }, 'executor.exit_scratch_lookup_failed');
       return null;
     });
-    if (run && isTerminalRunStatus(run.status)) await releaseRunScratch(run);
+    if (run && isTerminalRunStatus(run.status)) await releaseRunScratch(deps.store, run);
   };
   if (deferCleanup) deferCleanup(cleanup);
   else await cleanup();

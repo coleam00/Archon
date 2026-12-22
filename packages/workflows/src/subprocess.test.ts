@@ -102,21 +102,15 @@ test.each([
     }
 
     if (exited) {
-      await expect(trees.end()).rejects.toThrow(
-        'could not end node process trees: 424242 (root exited before output closed; descendants may still be running)'
-      );
-    } else if (terminationFails) {
-      await expect(trees.end()).rejects.toThrow(
-        'could not end node process trees: 424242 (termination failed)'
-      );
+      expect(await trees.end()).toEqual([
+        'process group 424242 (its root exited, and the tree can no longer be reached)',
+      ]);
     } else {
-      await trees.end();
+      expect(await trees.end()).toEqual(
+        terminationFails ? ['process group 424242 (termination failed)'] : []
+      );
     }
     if (exited) {
-      expect(terminate).not.toHaveBeenCalled();
-      child.emit('close', 0, null);
-      await pending;
-      await trees.end();
       expect(terminate).not.toHaveBeenCalled();
     } else
       expect(terminate).toHaveBeenCalledWith(
@@ -130,8 +124,8 @@ test.each([
     expect(spawn).toHaveBeenCalledTimes(1);
   } finally {
     child.emit('close', 0, null);
-    await pending;
     trees.release();
+    await pending;
     Object.defineProperty(process, 'platform', platform);
     terminate.mockRestore();
     spawn.mockRestore();
@@ -173,13 +167,9 @@ test.each([false, true])(
       await pending[0];
       expect(spawn).toHaveBeenCalledTimes(2);
 
-      if (terminationFails) {
-        await expect(trees.end()).rejects.toThrow(
-          'could not end node process trees: 424242 (termination failed)'
-        );
-      } else {
-        await trees.end();
-      }
+      expect(await trees.end()).toEqual(
+        terminationFails ? ['process group 424242 (termination failed)'] : []
+      );
       expect(terminate).toHaveBeenCalledTimes(1);
       expect(terminate).toHaveBeenCalledWith(
         expect.objectContaining({ pid: 424242 }),
@@ -187,8 +177,8 @@ test.each([false, true])(
       );
     } finally {
       for (const child of children) child.emit('close', 0, null);
-      await Promise.all(pending);
       trees.release();
+      await Promise.all(pending);
       Object.defineProperty(process, 'platform', platform);
       terminate.mockRestore();
       spawn.mockRestore();
@@ -230,10 +220,11 @@ posixOnly('ending recorded node trees ends the in-flight node and its descendant
     );
     const descendant = Number(readFileSync(pidFile, 'utf8'));
 
-    await trees.end();
+    expect(await trees.end()).toEqual([]);
 
+    expect(processHasExited(descendant)).toBe(true);
+    trees.release();
     expect(await settled).toBe('rejected');
-    await waitUntil('the descendant to exit', () => processHasExited(descendant));
   } finally {
     trees.release();
   }
@@ -254,9 +245,10 @@ posixOnly('a node whose root exited stays endable while its job holds the output
     );
     const descendant = Number(readFileSync(pidFile, 'utf8'));
 
-    await trees.end();
+    expect(await trees.end()).toEqual([]);
 
-    await waitUntil('the descendant to exit', () => processHasExited(descendant));
+    expect(processHasExited(descendant)).toBe(true);
+    trees.release();
     expect(await settled).toBe('settled');
   } finally {
     trees.release();

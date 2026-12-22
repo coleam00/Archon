@@ -94,6 +94,10 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       return stalledLines(item);
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
+    case 'stopping':
+      return [
+        `running, stopping since ${item.stopRequested.at}; its executor records it cancelled, nobody has to act`,
+      ];
     case 'owner_lost': {
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const holding = item.item === undefined ? '' : `, holding item ${item.item.key}`;
@@ -127,6 +131,7 @@ function heldSince(item: RunAttentionQueueItem): string {
   if (item.kind === 'owner_lost') return 'owner gone';
   if (item.pausedAt === null) return 'pause time not recorded';
   const age = `${formatAge(item.pausedAt)} ago`;
+  if (item.kind === 'stopping') return `stopping, asked ${age}`;
   return item.kind === 'stalled' ? `stalled, noticed ${age}` : `paused ${age}`;
 }
 

@@ -11174,6 +11174,14 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
+      /** @description An operator cancelled the running run and its executor has not stopped it yet. Read it only while the run is running. */
+      stop_requested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+        /** @enum {string} */
+        reason: 'operator';
+      };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
@@ -11557,6 +11565,7 @@ export interface components {
       | components['schemas']['AttentionQueueStalledItem']
       | components['schemas']['AttentionQueueUnreadableItem']
       | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueStoppingItem']
       | components['schemas']['AttentionQueueOverdueWaitItem']
       | components['schemas']['AttentionQueueStoppedItem']
       | components['schemas']['AttentionQueueRunFailedItem']
@@ -11887,6 +11896,56 @@ export interface components {
         hostId: string;
       };
       stopRequested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+        /** @enum {string} */
+        reason: 'operator';
+      };
+    };
+    /** @description A running run an operator cancelled (`runCancel`), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
+    AttentionQueueStoppingItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'stopping';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      stopRequested: {
         /** Format: date-time */
         at: string;
         by: string | null;
@@ -12577,6 +12636,7 @@ export interface components {
             | components['schemas']['AttentionQueueStalledItem']
             | components['schemas']['AttentionQueueUnreadableItem']
             | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueStoppingItem']
             | components['schemas']['AttentionQueueOverdueWaitItem']
             | components['schemas']['AttentionQueueStoppedItem']
             | components['schemas']['AttentionQueueRunFailedItem']
@@ -15779,6 +15839,7 @@ export interface components {
         /** @enum {string} */
         reason:
           | 'not_ended'
+          | 'run_hold'
           | 'open_asks_or_waits'
           | 'live_sub_run'
           | 'live_continuation'
@@ -15848,6 +15909,7 @@ export interface components {
               /** @enum {string} */
               reason:
                 | 'not_ended'
+                | 'run_hold'
                 | 'open_asks_or_waits'
                 | 'live_sub_run'
                 | 'live_continuation'
@@ -20487,6 +20549,14 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
+      /** @description An operator cancelled the running run and its executor has not stopped it yet. Read it only while the run is running. */
+      stop_requested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+        /** @enum {string} */
+        reason: 'operator';
+      };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;

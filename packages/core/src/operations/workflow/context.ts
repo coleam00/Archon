@@ -33,6 +33,7 @@ export interface WorkflowOperationsDeps {
     | 'requestOperatorPause'
     | 'requestRunStop'
     | 'setRunHold'
+    | 'listHolds'
     | 'answerAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'listResumableRunsForConversation'

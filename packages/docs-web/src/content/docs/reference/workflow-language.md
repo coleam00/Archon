@@ -167,11 +167,13 @@ instead of taking `on_timeout: skip`. Once the node's own process has exited, an
 process left in its group is killed with `SIGKILL` before the timeout is reported, and the
 node still times out.
 
-Foreground and serve timeouts do not confirm group disappearance or send a later group
-`SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
-when that process is the node's own process, timeout reporting waits for its exit.
+Foreground and serve timeouts do not confirm group disappearance. A process that handles or
+ignores `SIGTERM` can outlive their reported timeout; when that process is the node's own
+process, timeout reporting waits for its exit. Once the node's own process has exited, a
+process in its group that still holds the node's output a second later is killed with its tree.
 A process that deliberately leaves the node's group, for example with `setsid`, escapes
-group cleanup. Background jobs left by an already-completed node are ended when the run ends, as
+group cleanup. While it still holds the node's output it holds the run
+([run holds](/reference/cli/#run-holds)). Background jobs left by an already-completed node are ended when the run ends, as
 described below.
 
 If a tree cannot be ended, the node fails with the termination error instead of timing

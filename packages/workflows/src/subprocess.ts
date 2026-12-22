@@ -1,6 +1,6 @@
 import type { ChildProcess, ExecFileException } from 'node:child_process';
 import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
-import { DetachedNodeProcesses, type PreparedNodeTermination } from './detached-node-processes';
+import { NodeProcesses, type PreparedNodeTermination } from './node-processes';
 import { retainStreamTail } from './executor-shared';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { dockerExecPrefix } from '@archon/provider-contract';
@@ -10,7 +10,7 @@ import {
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { logExecOutput } from './logger';
-import { endRunTrees, keepForRun, takeAllRunTrees } from './run-trees';
+import { endKeptTrees, forgetRunTrees, keepForRun, outputEnds } from './run-trees';
 import { GIT_CREDENTIAL_ENV_KEY } from './run-git-credential-binding';
 
 export { retainStreamTail } from './executor-shared';
@@ -150,16 +150,16 @@ export function redactSubprocessError(
   return e;
 }
 
-interface SharedNodeProcessRecorder {
-  mode: 'shared';
-  roots: Set<OwnedTree>;
-  ended: boolean;
-}
-type NodeProcessRecorder = SharedNodeProcessRecorder | DetachedNodeProcesses;
-let nodeProcessRecorder: NodeProcessRecorder | undefined;
+let nodeProcessRecorder: NodeProcesses | undefined;
 
 interface RecordedNodeTrees {
-  end(): Promise<void>;
+  /**
+   * End every tree this process still owns, a running node's or one an ended node left for its
+   * run, and confirm it gone. Refuses every later node subprocess, and until `release` lets no
+   * node settle and no run end, so the caller records the run's end first. Resolves to what
+   * could not be confirmed gone, one line each (`endTrees`).
+   */
+  end(): Promise<string[]>;
   release(): void;
 }
 
@@ -172,16 +172,13 @@ interface RecordedNodeTrees {
  *
  * Process-scoped on purpose, because process-group membership belongs to the owning
  * process. Two owners turn this on:
- * - A foreground CLI owner, which drives exactly one run and holds the process-wide
- *   signal handlers for it, ends every tree through `end()` on interrupt, so a resume does
- *   not overlap the interrupted attempt (#3552).
+ * - A CLI owner, which drives exactly one run and holds the process-wide signal handlers for
+ *   it, ends every tree through `end()` on interrupt, so a resume does not overlap the
+ *   interrupted attempt (#3552).
  * - `archon serve` ends one run's trees through each node's `abortSignal` when that run
  *   stops, and never calls `end()`.
  *
  * Detached POSIX owners also stop their trees when a controller prepares the run's stop.
- *
- * `end()` refuses every later node subprocess, so a sibling or retry the executor
- * starts while the owner exits never runs.
  */
 export function recordNodeProcessTrees(options: { mode: 'detached-posix' }): RecordedNodeTrees & {
   prepareTermination(): PreparedNodeTermination;
@@ -190,55 +187,16 @@ export function recordNodeProcessTrees(): RecordedNodeTrees;
 export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): RecordedNodeTrees & {
   prepareTermination?: () => PreparedNodeTermination;
 } {
-  if (options) {
-    const recorder = new DetachedNodeProcesses();
-    nodeProcessRecorder = recorder;
-    return {
-      end: () => recorder.end(),
-      prepareTermination: () => recorder.prepareTermination(),
-      release: () => {
-        if (nodeProcessRecorder === recorder) nodeProcessRecorder = undefined;
-      },
-    };
-  }
-  const recorder: SharedNodeProcessRecorder = { mode: 'shared', roots: new Set(), ended: false };
+  const recorder = new NodeProcesses(options?.mode ?? 'shared');
   nodeProcessRecorder = recorder;
   return {
-    end: async () => {
-      recorder.ended = true;
-      const failed: string[] = [];
-      const kept = takeAllRunTrees();
-      await Promise.all(
-        [...new Set([...recorder.roots, ...kept])].map(async tree => {
-          const pid = String(tree.child.pid);
-          try {
-            if (!(await tree.stop('SIGKILL')))
-              failed.push(
-                `${pid} (root exited before output closed; descendants may still be running)`
-              );
-          } catch (error) {
-            failed.push(`${pid} (${error instanceof Error ? error.message : String(error)})`);
-          }
-        })
-      );
-      if (failed.length > 0) {
-        throw new Error(`could not end node process trees: ${failed.join(', ')}`);
-      }
-    },
+    end: () => recorder.end(),
+    prepareTermination: () => recorder.prepareTermination(),
     release: () => {
+      recorder.release();
       if (nodeProcessRecorder === recorder) nodeProcessRecorder = undefined;
     },
   };
-}
-
-function recordNodeProcess(tree: OwnedTree, recorder: NodeProcessRecorder | undefined): void {
-  if (!recorder || tree.child.pid === undefined) return;
-  if (recorder.mode === 'detached-posix') {
-    recorder.record(tree);
-    return;
-  }
-  recorder.roots.add(tree);
-  tree.child.once('close', () => recorder.roots.delete(tree));
 }
 
 interface SubprocessRetention {
@@ -460,15 +418,15 @@ function execHostSubprocess(
  * recorded trees endable.
  */
 interface NodeProcessOptions {
-  recorder: NodeProcessRecorder | undefined;
+  recorder: NodeProcesses | undefined;
   endTreeOnTimeout: boolean;
   abortSignal?: AbortSignal;
   /** The run and node it runs for: what the node leaves running is the run's to end. */
   run?: { runId: string; nodeId: string };
 }
 
-function assertRecorderActive(recorder: NodeProcessRecorder | undefined): void {
-  if (recorder?.ended || (recorder?.mode === 'detached-posix' && recorder.held)) {
+function assertRecorderActive(recorder: NodeProcesses | undefined): void {
+  if (recorder?.ended || recorder?.held) {
     throw new Error('The run owner is terminating; node subprocess not started');
   }
 }
@@ -491,7 +449,7 @@ interface OwnedGroup {
   readonly tree: OwnedTree;
   readonly child: ChildProcess;
   readonly node: NodeProcessOptions | undefined;
-  readonly recorder: NodeProcessRecorder | undefined;
+  readonly recorder: NodeProcesses | undefined;
   readonly posix: boolean;
   /**
    * A POSIX command that is not a node body: its leftovers end with it. A node body's
@@ -512,6 +470,10 @@ interface OwnedGroup {
   exited: boolean;
   /** A SIGKILL stop ended the tree: the keeper found nothing left, and owns it no more. */
   killed: boolean;
+  /** Its output stayed open after its tree was stopped: a process outside the tree holds it. */
+  outputHeld: boolean;
+  /** The output was let go (`closeOutput`). */
+  outputClosed?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
   termination?: Promise<void>;
   terminationError?: Error;
@@ -530,7 +492,7 @@ export async function execOwnedProcessGroup(
 ): Promise<{ stdout: string; stderr: string }> {
   assertRecorderActive(options.node?.recorder);
   const group = spawnOwnedGroup(cmd, args, options);
-  recordNodeProcess(group.tree, group.recorder);
+  group.recorder?.record(group.tree, options.node?.run?.nodeId);
   armTimeout(group);
   const disarmAbort = armAbort(group);
   watchChild(group, options.input);
@@ -571,6 +533,7 @@ function spawnOwnedGroup(
     cancelled: false,
     exited: false,
     killed: false,
+    outputHeld: false,
   };
 }
 
@@ -634,17 +597,34 @@ function stopGroup(group: OwnedGroup, whole: boolean): void {
   endTree(group, group.deadlineSignal);
 }
 
+/**
+ * Stop reading a stopped command's output, so it can settle. A POSIX node's output is read until
+ * its tree is gone first: an output still open then is held by a process that left the tree.
+ */
 function closeOutput(group: OwnedGroup): void {
-  const { child, recorder } = group;
+  const { child, node, recorder } = group;
   const destroy = (): void => {
     child.stdout?.destroy();
     child.stderr?.destroy();
   };
-  if (recorder?.mode === 'detached-posix') {
-    void Promise.resolve(group.termination)
-      .then(() => recorder.waitForOutput(child))
-      .then(destroy);
-  } else destroy();
+  if (group.posix && (node?.run || recorder?.mode === 'detached-posix'))
+    group.outputClosed ??= noteOutputHolder(group).then(destroy);
+  else destroy();
+}
+
+async function noteOutputHolder(group: OwnedGroup): Promise<void> {
+  await group.termination;
+  // The node may still handle its SIGTERM. One that writes past the output limit is cut off.
+  while (!group.exited && !group.failure) await new Promise<void>(done => setTimeout(done, 25));
+  if ((await outputEnds(group.child)) || !group.exited) return;
+  if (group.termination && !group.killed && !group.terminationError) {
+    // A member that outlived the deadline's SIGTERM may hold it, and the deadline ends the tree.
+    await stopTree(group, 'SIGKILL').catch((error: unknown) => {
+      group.terminationError = error instanceof Error ? error : new Error(String(error));
+    });
+    if (await outputEnds(group.child)) return;
+  }
+  group.outputHeld = true;
 }
 
 function armTimeout(group: OwnedGroup): void {
@@ -728,26 +708,26 @@ async function releaseGroup(group: OwnedGroup): Promise<void> {
   const { child, recorder } = group;
   child.stdin?.destroy();
   await group.termination;
-  if (recorder?.mode === 'detached-posix') await recorder.waitForRelease();
+  await group.outputClosed;
+  await recorder?.waitForRelease();
   const run = group.node?.run;
-  const kept =
-    run === undefined ? 'none' : await keepForRun({ ...run, pgid: group.child.pid, ...group });
-  // A detached owner's stop reaches a tree the run still owns (`prepareTermination`).
-  if (recorder?.mode === 'detached-posix' && kept !== 'tree') recorder.forget(group.tree);
-  if (kept === 'none') group.tree.release();
+  const kept = run !== undefined && (await keepForRun({ ...run, pgid: group.child.pid, ...group }));
+  recorder?.forget(group.tree);
+  if (!kept) group.tree.release();
 }
 
 /**
  * End every tree the nodes of run `runId` left running in this process and confirm them gone
- * (`endRunTrees`). The executor calls it before the run's terminal write, and a run hold fences
- * what it returns (`withOwnRun`).
+ * (`endTrees`). The executor calls it before the run's terminal write, and a run hold fences
+ * what it returns (`withOwnRun`). While this process's owner is stopping its trees itself
+ * (`NodeProcesses.held`), it waits: that stop records the run's end. What is not confirmed gone
+ * stays the run's until its hold is recorded (`holdUnconfirmed`).
  */
 export async function endRunProcessTrees(runId: string): Promise<string[]> {
-  const recorder = nodeProcessRecorder;
-  return endRunTrees(runId, tree => {
-    // A detached owner's stop no longer needs to reach a tree the run has ended.
-    if (recorder?.mode === 'detached-posix') recorder.forget(tree);
-  });
+  await nodeProcessRecorder?.waitForRelease();
+  const unconfirmed = await endKeptTrees(runId);
+  if (unconfirmed.length === 0) forgetRunTrees(runId);
+  return unconfirmed;
 }
 
 function settleOwnedGroup(

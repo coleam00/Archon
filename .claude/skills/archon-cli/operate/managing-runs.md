@@ -164,7 +164,8 @@ classification without answering. Archon never routes by them.
 
 Only `ask` (a question or approval a live run holds, or an ask a completed run left)
 takes an answer, and
-its lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item
+its lines carry `needs: "answer"`. A `stopping` item (a cancelled run its executor has not
+stopped yet) needs nothing and closes by itself. Every other kind is `needs: "look"`: read the item
 and the run, then act with the verbs above. The kinds name what happened, for example
 `run_failed`, `stopped`, `owner_lost`, `refused_start`, `stalled` or
 `usage_limited_start` (a queued start a provider usage limit holds until `resetAt`;
