@@ -23,11 +23,16 @@ export function registerComposedSessionInputTests(
       from: string,
       depends_on: string[] = []
     ) => ({ id, include: target, with: { implementor: from }, depends_on });
-    const group = (id: string, nodes: unknown[], depends_on: string[] = []) => ({
-      id,
-      depends_on,
-      loop_group: { max_iterations: 2, until_bash: 'test "$LOOP_PREV_OUTPUT" = continue', nodes },
-    });
+    // Each round starts a process and nested rounds multiply, so only the groups that prove
+    // which session a later iteration continues run twice.
+    const group = (
+      id: string,
+      nodes: unknown[],
+      depends_on: string[] = [],
+      until_bash = 'true'
+    ) => ({ id, depends_on, loop_group: { max_iterations: 2, until_bash, nodes } });
+    const twoRounds = (id: string, nodes: unknown[], depends_on: string[] = []) =>
+      group(id, nodes, depends_on, 'test "$LOOP_PREV_OUTPUT" = continue');
     const leaf = wf('leaf', [fix('fix')], { inputs });
     const forward = wf('forward', [staticInclude('leaf', 'leaf', inherited)], { inputs });
     const nested = wf('nested', [group('inner', [staticInclude('deep', 'forward', inherited)])], {
@@ -36,14 +41,14 @@ export function registerComposedSessionInputTests(
     const two = wf('two', [group('middle', [staticInclude('inner', 'nested', inherited)])], {
       inputs,
     });
-    const ownLoop = wf('own', [group('own-loop', [fix('fix')])], { inputs });
+    const ownLoop = wf('own', [twoRounds('own-loop', [fix('fix')])], { inputs });
     const local = { id: 'local', prompt: 'local' };
     const common = [audit];
     const composed = wf('composed', [
       ...common,
       staticInclude('review', 'forward', 'audit', ['audit']),
       staticInclude('draft', 'leaf', 'audit', ['review']),
-      group(
+      twoRounds(
         'outer',
         [
           local,
@@ -59,7 +64,7 @@ export function registerComposedSessionInputTests(
       ...common,
       fix('review__leaf__fix', 'audit', ['audit']),
       fix('draft__fix', 'audit', ['review__leaf__fix']),
-      group(
+      twoRounds(
         'outer',
         [
           local,
@@ -73,7 +78,7 @@ export function registerComposedSessionInputTests(
         [group('two__middle', [group('inner__inner', [fix('deep__leaf__fix', 'audit')])])],
         ['outer']
       ),
-      group('own__own-loop', [fix('fix', 'audit')], ['outer-two']),
+      twoRounds('own__own-loop', [fix('fix', 'audit')], ['outer-two']),
     ]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(composed, twin, forward, leaf, nested, two, ownLoop)
