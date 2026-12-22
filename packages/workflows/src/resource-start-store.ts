@@ -34,6 +34,7 @@ import type {
   Holds,
   HoldStart,
   HoldTarget,
+  SetTarget,
 } from './schemas/hold';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
@@ -62,6 +63,7 @@ import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusedState } from './store';
 import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
+import type { IStartAcceptanceStore } from './schemas/start-acceptance';
 import type { IStartGrantStore } from './schemas/start-grant';
 
 export type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
@@ -159,6 +161,8 @@ export interface StartReceiptInspection {
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];
+  /** Bindings that do not read, never prepared or run; `error` is text, as inspect prints JSON. */
+  damagedBindings: { bindingId: string; error: string }[];
 }
 
 export interface ResourceStartRequestInspection {
@@ -556,8 +560,8 @@ export type QueuedResourceStartInspection =
   | ResourceStartRequestInspection
   | { id: string; resource?: string; receiptId?: string; error: unknown };
 
-/** A stored receipt, or one binding row of it, that does not read. `receiptId` and `bindingId` are
- * set when the store can tell: the SQL store reads each row on its own; a file-store document cannot. */
+/** A stored receipt, or one binding of it, that does not read. `receiptId` and `bindingId` are
+ * unset only for a file-store receipt document whose own fields do not read. */
 export interface DamagedStartReceipt {
   document: string;
   receiptId?: string;
@@ -567,7 +571,10 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
+export interface IResourceStartStore
+  extends IHandOffStore,
+    IStartGrantStore,
+    IStartAcceptanceStore {
   /** Every hold and allow set. A store without holds reports none. */
   listHolds(): Promise<Holds>;
   /**
@@ -576,10 +583,18 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
    * for `withdrawHold`'s `expected`.
    */
   setHold(input: {
-    target: HoldTarget;
+    target: SetTarget;
     setBy: string;
     reason: string | null;
   }): Promise<{ hold: Hold; alreadySet: boolean }>;
+  /**
+   * The engine's hold on run `runId`, which ended or is ending without its host process trees
+   * confirmed gone: its resource slots and checkout stay occupied, whatever its status, until
+   * an operator withdraws it (`withdrawHold({ scope: 'run', runId })`). Set before the run's
+   * terminal write, so no admission sees the run ended and unheld. A hold already set on the
+   * run is kept as it was. Every store keeps run holds, the file store too.
+   */
+  setRunHold(runId: string, reason: string): Promise<Hold>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
@@ -659,15 +674,6 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
    * belong to a first acceptance; `acceptStartReceipt` still decides replay versus conflict.
    */
   hasStartReceiptForDelivery(sourceInstanceId: string, deliveryId: string): Promise<boolean>;
-  /**
-   * Record a receipt and the starts its bindings make. A binding with `wake` is resolved
-   * here, in the same transaction, against the open waits (see `wake` on the binding
-   * intent): it starts on the wait's item or is recorded as not started, so an event that
-   * arrives twice wakes a set once. A replayed delivery resolves nothing.
-   */
-  acceptStartReceipt(
-    input: SourceReceiptAcceptance
-  ): Promise<{ receiptId: string; replay: boolean }>;
   getStartReceipt(id: string): Promise<StartReceiptInspection | null>;
   listStartReceipts(
     limit?: number
@@ -793,8 +799,8 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
     intent: ResourceStartBindingIntent;
   }): Promise<boolean>;
   /**
-   * Take a queued request of this receipt's binding out of its queue and put the binding
-   * back to pending, in one write under admission, so it is prepared again. The request is
+   * Take a queued request of this receipt's binding, readable or not, out of its queue and put
+   * the binding back to pending, in one write under admission, to prepare again. The request is
    * kept as withdrawn, no longer one of the binding's requests. Returns the launch it held,
    * whose captured source the caller releases, or null when the request is no longer queued
    * (another process admitted or withdrew it) or its launch does not read.

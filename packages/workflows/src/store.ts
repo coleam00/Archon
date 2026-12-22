@@ -15,6 +15,7 @@ import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { LiveRunStatus } from './schemas/workflow-run';
+import type { RunStopRequest } from './schemas/run-stop-request';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
@@ -719,10 +720,10 @@ export interface IWorkflowStore
    * outcome in place, so the caller must not announce its own failure. Missing runs and
    * other start states reject unless a supplied failure condition mismatches.
    * `pendingOnly` refuses claimed, settled, or missing runs without writing.
-   * `exitReason` is recorded on that event as the run's categorical failure cause, and — with
-   * `signal`, when a signal arriving at the owning process is what stopped the run —
-   * on the run row as `metadata.stop_reason`, which is what the operator surfaces
-   * read (#3479). Reports terminal telemetry after a won commit (see completeWorkflowRun).
+   * `exitReason` is the run's categorical failure cause, recorded with `preflightRefusal` on that
+   * event and, with the `signal` that stopped the run at its owning process, on the run row as
+   * `metadata.stop_reason`, which the operator surfaces read (#3479). Reports terminal telemetry
+   * after a won commit (see completeWorkflowRun).
    */
   failWorkflowRun(
     id: string,
@@ -756,6 +757,13 @@ export interface IWorkflowStore
    * carries another claim or has no pending request is left unchanged with no event.
    */
   pauseWorkflowRunForOperator(id: string, claimId: string | null): Promise<{ paused: boolean }>;
+  /**
+   * Record an operator's stop request on a run a live process executes (`runStopRequestWrite`),
+   * checked and written atomically: a request already pending is returned unchanged. Undefined
+   * when the run is missing, or neither running nor paused. The run keeps its status until its
+   * executor records the cancel.
+   */
+  requestRunStop(id: string, requested: RunStopRequest): Promise<RunStopRequest | undefined>;
   /**
    * Pause a running run on a wait, committing `wait_started` for a new wait or
    * `wait_continued` (`waitContinuedEvent`) for one a resume reached again.

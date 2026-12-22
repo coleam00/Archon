@@ -476,14 +476,16 @@ function recommendationText(totals: AttentionCountEntry['recommendations']): str
 }
 
 /**
- * The holds and allows that bear on `scope`: every one for the install, else the install hold
- * and those on the project or its items. A hold is not an attention item, since it asks no
- * question; it is listed beside them so an operator reading the queue sees what keeps work out.
+ * The holds and allows that bear on `scope`: every one for the install, else the install hold,
+ * the run holds (a held run's resource slot can keep any project's starts), and those on the
+ * project or its items. A hold is not an attention item, since it asks no question; it is
+ * listed beside them so an operator reading the queue sees what keeps work out.
  */
 function scopedHolds(holds: Holds, scope: AttentionQueueScope): Holds {
   if (scope.kind === 'all') return holds;
   const inScope = (target: HoldScope | HoldAllow['target']) =>
     target.scope === 'install' ||
+    target.scope === 'run' ||
     (target.scope === 'project' ? target.projectKey : target.item.projectKey) === scope.project.key;
   return {
     holds: holds.holds.filter(hold => inScope(hold.target)),

@@ -17,7 +17,6 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
@@ -47,7 +46,13 @@ import {
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-import { readStartBack, type RefusedStart } from './start-read-back';
+import {
+  readStartBack,
+  type RefusedStart,
+  startStandingOf,
+  startStandingSchema,
+  startUnreadableRefusalSchema,
+} from './start-read-back';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
   resolveRunContinuation,
@@ -217,15 +222,11 @@ export function startIsolation(
   };
 }
 
-/**
- * A start written and read back: `status` is where its start stands (`pending` while no
- * drain of its host has prepared it), and `runId` the run it admitted or queued, else null.
- */
+/** A start written and read back, with where it stands. */
 export const runStartResultSchema = z.object({
   receiptId: z.string(),
   workflowName: z.string(),
-  status: z.enum(['admitted', 'queued', 'pending']),
-  runId: z.string().nullable(),
+  ...startStandingSchema.shape,
   start: attentionStartSchema,
 });
 export type RunStarted = z.infer<typeof runStartResultSchema>;
@@ -258,6 +259,7 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
   }),
+  startUnreadableRefusalSchema,
   inputInvalidRefusalSchema,
 ]);
 export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
@@ -273,12 +275,13 @@ export const runStartRefusals = refusalSet({
     unknown_run: 'unknown',
     continuation_refused: 'conflict',
     refused: 'conflict',
+    start_unreadable: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
     unknown: 'No project, workflow or run matches the one named',
     forbidden: 'The caller may not start the run, or act on the run it continues',
-    conflict: 'The run it continues cannot be continued, or its start was refused',
+    conflict: 'The run it continues cannot be continued, or its start was refused or does not read',
     invalid: 'The input is not a start, a required input has no value, or the project is ambiguous',
   },
 });
@@ -531,14 +534,6 @@ function refusalOfStart(
   };
 }
 
-/** Where a written start stands: the run it admitted or queued, else still to be prepared. */
-function standing(inspected: StartReceiptInspection | null): Pick<RunStarted, 'status' | 'runId'> {
-  const disposition = inspected?.bindings[0]?.disposition ?? null;
-  if (disposition?.status === 'admitted') return { status: 'admitted', runId: disposition.runId };
-  if (disposition?.status === 'queued') return { status: 'queued', runId: disposition.requestId };
-  return { status: 'pending', runId: null };
-}
-
 const operation = operationOver<RunStartDeps>();
 
 /**
@@ -560,6 +555,7 @@ const runStart = operation(operatorDeclarations.runStart, {
       'unknown_run',
       'continuation_refused',
       'refused',
+      'start_unreadable',
     ],
   },
   run: async (deps, input, actor) => {
@@ -571,6 +567,7 @@ const runStart = operation(operatorDeclarations.runStart, {
     await deps.runStart.store.acceptStartReceipt(acceptance);
     await deps.runStart.started([acceptance]);
     const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
+    if ('unreadable' in read) return refuse(read.unreadable);
     if (read.refused !== undefined)
       return refuse(
         refusalOfStart(
@@ -585,7 +582,7 @@ const runStart = operation(operatorDeclarations.runStart, {
       result: {
         receiptId,
         workflowName: input.workflow,
-        ...standing(read.inspected),
+        ...startStandingOf(read.inspected),
         start: read.start,
       },
     };

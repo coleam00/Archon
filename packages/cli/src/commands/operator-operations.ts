@@ -92,6 +92,7 @@ import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
+import { cliItemOrderDeps } from './item-order-deps';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
@@ -562,7 +563,7 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
  */
 function startedHere(
   host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart' | 'run_start'
+  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
     const failures = await startWrittenStarts(host, written);
@@ -653,6 +654,7 @@ export async function cliOperatorDeps(
       hostId: triggerHostId,
       started: startedHere(host, 'run_restart'),
     }),
+    itemOrder: cliItemOrderDeps(host, startedHere(host, 'item_order')),
     // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
     ...runStartDeps(host, {
       hostId: triggerHostId,
@@ -667,7 +669,7 @@ export async function cliOperatorDeps(
  * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
  * a workflow host of its own. An operation that continues a run in this process (`workflow
  * signal`) builds a host that executes workflows, and a start this process prepares
- * (`workflow run`, whose preparation fetches the project's base with the forge credential) one
+ * (`workflow run` and `item order`, whose preparation fetches the project's base with the forge credential) one
  * that prepares only, so a misconfigured GitHub App fails before anything is written.
  */
 export async function cliOperatorOperation(
@@ -688,7 +690,7 @@ export async function cliOperatorOperation(
   const { forgeTrustedEnv, cwd, subcommand, caller } = context;
   const execution = isContinueSubcommand(subcommand)
     ? { forgeTrustedEnv }
-    : name === 'runStart'
+    : name === 'runStart' || name === 'itemOrder'
       ? { forgeTrustedEnv, preparesOnly: true as const }
       : undefined;
   const host = await createCliWorkflowHost(execution);
@@ -720,7 +722,7 @@ export async function invokeCliOperation<N extends OperatorOperationName>(
   actor: RunActor,
   via: RecordSurface,
   forgeTrustedEnv: NodeJS.ProcessEnv
-) {
+): Promise<Awaited<ReturnType<typeof invokeOperation<OperatorOperations[N]>>>> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const deps = await cliOperatorDeps(await createCliWorkflowHost(), process.cwd(), forgeTrustedEnv);
   return invokeOperation(
@@ -747,12 +749,10 @@ export async function operatorOperationCommand(
   cwd: string = process.cwd(),
   caller: CliCaller = OPERATOR_CALLER
 ): Promise<number> {
-  // The store the command's text reads beside what the operations read.
   const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller);
-  const deps = { ...operator, store: host.deps.store };
   return runOperationCommand(
     operatorOperations,
-    deps,
+    { ...operator, store: host.deps.store },
     name,
     flags,
     json,

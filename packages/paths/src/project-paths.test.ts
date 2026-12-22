@@ -542,29 +542,45 @@ describe('createProjectSourceSymlink', () => {
     );
   });
 
-  // Parallel first registrations of one checkout each create the structure and the link.
+  test('creates the other project directories beside the link', async () => {
+    await createProjectSourceSymlink('acme', 'widget', tempTarget);
+
+    for (const dir of ['worktrees', 'artifacts', 'logs']) {
+      expect((await lstat(join(getProjectRoot('acme', 'widget'), dir))).isDirectory()).toBe(true);
+    }
+  });
+
   test.skipIf(isWindows)('links once when concurrent callers name the same target', async () => {
     for (let round = 0; round < 10; round++) {
       await removeTempTree(tempArchonHome);
       await Promise.all(
-        Array.from({ length: 10 }, async () => {
-          await ensureProjectStructure('acme', 'widget');
-          await createProjectSourceSymlink('acme', 'widget', tempTarget);
-        })
+        Array.from({ length: 10 }, () => createProjectSourceSymlink('acme', 'widget', tempTarget))
       );
       expect(await readlink(getProjectSourcePath('acme', 'widget'))).toBe(tempTarget);
     }
   });
+
+  test.skipIf(isWindows)(
+    'links once when concurrent callers replace a leftover empty source',
+    async () => {
+      const source = getProjectSourcePath('acme', 'widget');
+      for (let round = 0; round < 20; round++) {
+        await removeTempTree(tempArchonHome);
+        await mkdir(source, { recursive: true });
+        await Promise.all(
+          Array.from({ length: 50 }, () => createProjectSourceSymlink('acme', 'widget', tempTarget))
+        );
+        expect(await readlink(source)).toBe(tempTarget);
+      }
+    }
+  );
 
   test.skipIf(isWindows)('refuses every concurrent caller naming the losing target', async () => {
     const otherTarget = join(tempTarget, 'other-target');
     await mkdir(otherTarget, { recursive: true });
     const targets = Array.from({ length: 10 }, (_, i) => (i % 2 ? otherTarget : tempTarget));
     const results = await Promise.allSettled(
-      targets.map(async target => {
-        await ensureProjectStructure('acme', 'widget');
-        await createProjectSourceSymlink('acme', 'widget', target);
-      })
+      targets.map(target => createProjectSourceSymlink('acme', 'widget', target))
     );
 
     const winner = await readlink(getProjectSourcePath('acme', 'widget'));

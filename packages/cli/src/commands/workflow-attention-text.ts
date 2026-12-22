@@ -9,12 +9,12 @@
  */
 import {
   isHeldByRun,
-  usageLimitName,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { type AttentionQueueScope } from '@archon/workflows/attention-query';
+import { briefLine, heldItemLead, usageLimitItemName } from '@archon/workflows/attention-brief';
 import {
   attentionItemWithoutRunLines,
   stalledLines,
@@ -44,21 +44,10 @@ import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
  */
 export type AttentionItemDetail = 'brief' | 'full';
 
-const BRIEF_QUESTION_LENGTH = 200;
-
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
-/** The first line of a message that says anything, cut to a length a block can carry. */
-function firstLine(message: string): string {
-  const line = message.split('\n').find(candidate => candidate.trim() !== '') ?? '';
-  const text = line.trim();
-  return text.length > BRIEF_QUESTION_LENGTH
-    ? `${text.slice(0, BRIEF_QUESTION_LENGTH - 1)}…`
-    : text;
-}
-
 const question = (message: string, detail: AttentionItemDetail): string =>
-  detail === 'full' ? message : firstLine(message);
+  detail === 'full' ? message : briefLine(message);
 
 /**
  * A pause a run holds: what is asked, and every way to answer it by its ref, which names
@@ -86,7 +75,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       return pauseLines(item, detail);
     case 'usage_limit':
       return [
-        `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
+        heldItemLead(item),
         ...limitSwitchLines(item),
         `retry sooner: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
@@ -94,22 +83,25 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       return stalledLines(item);
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
+    case 'stopping':
+      return [heldItemLead(item)];
     case 'owner_lost': {
-      // It still holds what it took: its item, and the slot of a resource it runs under.
-      const holding = item.item === undefined ? '' : `, holding item ${item.item.key}`;
+      const lead = heldItemLead(item);
       if (item.start !== undefined)
         return [
-          `admitted but not started, and no process runs it${holding}`,
+          lead,
           `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
+        ];
+      if (item.stopRequested !== undefined)
+        return [
+          lead,
+          `end it once its processes are gone: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       // A pending sub-run never started, so there is nothing to resume.
       if (item.observedStatus === 'pending')
-        return [
-          `never started, and the process that made it is gone${holding}`,
-          `end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
-        ];
+        return [lead, `end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`];
       return [
-        `${item.observedStatus} but its owner is gone${holding}`,
+        lead,
         `continue it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
     }
@@ -121,6 +113,7 @@ function heldSince(item: RunAttentionQueueItem): string {
   if (item.kind === 'owner_lost') return 'owner gone';
   if (item.pausedAt === null) return 'pause time not recorded';
   const age = `${formatAge(item.pausedAt)} ago`;
+  if (item.kind === 'stopping') return `stopping, asked ${age}`;
   return item.kind === 'stalled' ? `stalled, noticed ${age}` : `paused ${age}`;
 }
 
@@ -196,15 +189,6 @@ export function attentionItemLines(
 
 type UsageLimitItem = Extract<AttentionQueueItem, { kind: 'usage_limit' }>;
 
-/**
- * The limit a usage-limit item waits on, by its provider when the wait recorded one, and the
- * credential that ran out when its failure recorded it.
- */
-const limitName = (item: UsageLimitItem): string =>
-  item.provider === undefined
-    ? 'usage or rate limit (provider not recorded)'
-    : usageLimitName({ ...item, provider: item.provider });
-
 /** How to move off the credential that ran out, when the failure recorded one. */
 const limitSwitchLines = (item: UsageLimitItem): string[] =>
   limitCredentialLines(item.credential, 'it goes again on the next wake pass');
@@ -256,7 +240,7 @@ export function attentionListBlocks(items: readonly AttentionQueueItem[]): strin
 function usageLimitLines(group: LimitGroup): string[] {
   const runs = group.length === 1 ? '1 run' : `${String(group.length)} runs`;
   const lines = [
-    `  ${limitName(group[0])}, holding ${runs}`,
+    `  ${usageLimitItemName(group[0])}, holding ${runs}`,
     ...limitSwitchLines(group[0]).map(line => `    ${line}`),
   ];
   for (const item of group)

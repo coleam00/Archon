@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { IWorkflowStore, RunFilesRetention } from '../store';
 import { listArchivedRunIds, readRunEventCount } from './commit';
+import { readHeldRuns } from './admission-transaction';
 import { createTransactionView } from './transaction-view';
 
 /**
@@ -59,6 +60,6 @@ export async function readFileStoreSnapshot(
     if (log && log.events > 0) events.set(id, log.events);
   }
   // The same view the store answers through; retention reads no events.
-  const view = createTransactionView(runs, [], getCodebase, new Map());
+  const view = createTransactionView(runs, [], getCodebase, new Map(), () => readHeldRuns(root));
   return { runs, events, listRunFilesRetention: days => view.listRunFilesRetention(days) };
 }

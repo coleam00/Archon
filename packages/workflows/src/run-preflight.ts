@@ -28,7 +28,7 @@ import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration'
 import type { NodeCredential } from './schemas/node-execution';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
 import type { RunCredentialSelection, WorkflowConfig, WorkflowDeps } from './deps';
-import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowRun } from './schemas';
+import type { DagNode, ResolvedWorkflow, WorkflowRun } from './schemas';
 import {
   buildBaseAiProfile,
   readUserAiPrefs,
@@ -61,6 +61,7 @@ import type {
   WorkflowRunConfigMetadata,
 } from './schemas/run-config';
 import { createLogger } from '@archon/paths';
+import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 
 export { assistantModelDefaults, resolveWorkflowModelScope } from './node-model-resolution';
 
@@ -107,6 +108,7 @@ export function applyRunEnvironment(
     { ...fileConfig, envVars: { ...fileConfig.envVars, ...dbEnvVars } },
     layer
   );
+  config.envVars = withoutTelemetryChoice(config.envVars ?? {});
   config.protectedCredentialValues = [
     ...new Set([
       ...(config.protectedCredentialValues ?? []),
@@ -303,7 +305,7 @@ function incompleteProfileError(profile: ResolvedAiProfile): UserAiPrefsError | 
  * The nodes that start a child run. A child resolves its models against this run's recorded
  * profile, so these need that profile complete whatever the child's own models are.
  */
-function childRunNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+function childRunNodes(nodes: readonly DagNode[]): DagNode[] {
   return nodes.flatMap(node => {
     if (node.kind === 'workflow') return [node];
     if (node.kind === 'loop_group') return childRunNodes(node.loop_group.nodes);
@@ -318,7 +320,7 @@ function childRunNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[
  */
 export function userAiPrefsRefusals(
   workflow: Parameters<typeof resolveWorkflowModelScope>[0] & {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
+    readonly nodes: readonly DagNode[];
   },
   config: Pick<WorkflowConfig, 'assistant'> & Parameters<typeof assistantModelDefaults>[0],
   aiProfile: ResolvedAiProfile

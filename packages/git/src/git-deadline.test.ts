@@ -8,7 +8,7 @@ import { GitFailure } from './errors';
 import { execFileAsync } from './exec';
 import { gitDeadline } from './git-deadline';
 import { GIT_TIMEOUT_MS } from './git-timeouts';
-import { fetchWithRetry } from './repo';
+import { fetchWithRetry } from './fetch';
 import { toRepoPath } from './types';
 
 const trackTempRoot = trackTempRoots();

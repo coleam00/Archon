@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { RunEnding } from '../../run-ending';
 import { createProviderLimitDeadlineResolver } from '../../../executor-shared';
 import { expect, mock, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -31,6 +32,7 @@ import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { NODE_STATE_EVENT_TYPES } from '../../../store';
+import { makeTestResolvedNode } from '../../../test-utils';
 
 const body = (() => {
   const parsed = dagNodeSchema.parse({ id: 'work', bash: 'echo work' });
@@ -38,7 +40,7 @@ const body = (() => {
   return parsed;
 })();
 const node = (() => {
-  const parsed = dagNodeSchema.parse({
+  const parsed = makeTestResolvedNode({
     id: 'grp',
     loop_group: {
       max_iterations: 3,
@@ -177,7 +179,7 @@ test('a body node waiting for its retry leaves its iteration interrupted and unf
     event(lineage, { status: 'failed', error: 'transient' }),
     retry,
   ];
-  expect(await findInterruptedIteration(fixture(rows).run, groupInvocation)).toEqual({
+  expect(await findInterruptedIteration(fixture(rows).run, groupInvocation)).toMatchObject({
     iteration: 1,
     finished: false,
   });
@@ -264,7 +266,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       wait: { attention: 'Continue?', form: 'approval' },
     });
     if (check.kind !== 'wait') throw new Error('Expected wait');
-    const group = dagNodeSchema.parse({
+    const group = makeTestResolvedNode({
       id: 'grp',
       loop_group: {
         max_iterations: 2,
@@ -307,6 +309,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         workflowPack: undefined,
         providerLimitDeadline: createProviderLimitDeadlineResolver(),
         toolAttention: createRunToolCallAttention({ store, runId: 'run' }),
+        ending: new RunEnding(options.deps, 'run'),
         workflowName: 'scope',
         workflowSourceRoots: liveSourceRoots(root),
         execContext: { kind: 'host' },

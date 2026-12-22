@@ -88,8 +88,26 @@ export async function getRun(
   };
 }
 
-export async function cancelRun(id: string): Promise<void> {
-  await requestJson('/api/run/cancel', 'post', { body: { run: id } });
+/**
+ * Cancels the run; resolves to what the console tells the operator: that it is still stopping,
+ * the sub-runs the cancel could not reach, and what its cleanup left, a run hold among them.
+ * Null when it ended with nothing to say.
+ */
+export async function cancelRun(id: string): Promise<string | null> {
+  const { runs } = await requestJson('/api/run/cancel', 'post', { body: { run: id } });
+  const said = runs.flatMap(run => {
+    const missed = 'cascadeFailures' in run ? (run.cascadeFailures ?? 0) : 0;
+    return [
+      ...(run.stop === 'stopping'
+        ? ['Cancel requested; the run reads cancelled once its executor has stopped it.']
+        : []),
+      ...(missed > 0
+        ? [`${String(missed)} sub-run(s) could not be stopped and may still be running.`]
+        : []),
+      ...run.cleanupWarnings,
+    ];
+  });
+  return said.length === 0 ? null : said.join(' ');
 }
 
 /** Requests a pause at the run's next node boundary; says whether one was already requested. */

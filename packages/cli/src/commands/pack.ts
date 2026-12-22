@@ -15,7 +15,8 @@
  * operator adds to the source plugin's configuration. A timer is scheduled with
  * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
  * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
- * operator passes to `archon trigger fire`. `--apply` brings the triggers directory, `--out`
+ * operator passes to `archon trigger fire`; one with `order` is registered too, where
+ * `archon item order` finds it. `--apply` brings the triggers directory, `--out`
  * and the installed timers in step with the pack, and names the event bindings it dropped
  * (`pack-apply`).
  *
@@ -48,6 +49,7 @@ import {
   type PackBinding,
   type PackBindingInput,
   type PackEventBinding,
+  type PackFireBinding,
   runEndedOutcomes,
 } from '@archon/workflows/schemas/pack-bindings';
 import {
@@ -72,7 +74,7 @@ import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
-import { assertRunChecks, assertRunChecksSupported, readConfig } from './pack-run-checks';
+import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
 import { type Generated, nextSteps } from './pack-next-steps';
 import {
   appliedJson,
@@ -194,6 +196,17 @@ function onFiles(
   });
 }
 
+/** The file of a fire-only binding: `config`, with the item it maps and the orders it takes. */
+function fireOnlyFile(
+  id: string,
+  path: string,
+  { item, order }: PackFireBinding,
+  config: Record<string, unknown>
+): Generated {
+  const document = { ...config, ...(item ? { item } : {}), ...(order ? { order } : {}) };
+  return { id, kind: 'fire', path, document, ...(order ? { order: true } : {}) };
+}
+
 function generate(
   id: string,
   binding: PackBinding,
@@ -247,17 +260,7 @@ function generate(
   };
   switch (kinded.kind) {
     case 'fire':
-      return [
-        {
-          id,
-          kind: kinded.kind,
-          path,
-          document: {
-            ...fireConfig,
-            ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
-          },
-        },
-      ];
+      return [fireOnlyFile(id, path, kinded.binding, fireConfig)];
     case 'timer':
       return [
         {
@@ -432,7 +435,7 @@ async function findPack(
   packKey: string,
   explicitSource: boolean
 ): Promise<DeclaredPack> {
-  const discovered = await loadWorkflows(cwd, readConfig);
+  const discovered = await loadWorkflows(cwd, loadConfig);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
   if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
@@ -575,8 +578,8 @@ function writtenLine(
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
   const triggers = plan.triggers.directory;
   return dryRun
-    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended and asks-settled files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
-    : `Wrote ${files} to ${target.outDir}, applied its run-ended and asks-settled files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
+    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended, asks-settled and order files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
+    : `Wrote ${files} to ${target.outDir}, applied its run-ended, asks-settled and order files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
 }
 
 async function packBindings(
@@ -623,7 +626,7 @@ async function packBindings(
           dryRun,
           runChecksSkipped,
         },
-        { triggers: getTriggersPath(), out: target.outDir },
+        target.outDir,
         schedules
       )
     : undefined;

@@ -17,9 +17,7 @@ import { writeStdout } from '../utils/stdout';
 export async function activateConfiguredTracker(
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<ItemTracker | undefined> {
-  // A database-backed execution host runs this on creation, including for `trigger check`,
-  // so reading the tracker config must not create the global config.
-  const { itemTracker } = await loadConfig(undefined, { readOnly: true });
+  const { itemTracker } = await loadConfig();
   if (!itemTracker) return undefined;
   const tracker = new ItemTracker(itemTracker, hostItemTrackerForge(forgeTrustedEnv));
   await tracker.activate();

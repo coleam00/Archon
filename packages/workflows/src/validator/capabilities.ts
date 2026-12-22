@@ -1,10 +1,5 @@
 import { collectNamedResumeProblems } from '../dag/capability-preflight';
-import {
-  type DagNode,
-  type IncludeDirective,
-  isNodeContextSame,
-  sessionCapabilityProblem,
-} from '../schemas';
+import { type DagNode, isNodeContextSame, sessionCapabilityProblem } from '../schemas';
 import {
   type IgnoredField,
   type ScopedCapability,
@@ -164,7 +159,7 @@ export function validateProviderCapabilities(
  */
 export function validateNamedResumes(
   validation: ResourceValidation,
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   invocations: ReadonlyMap<DagNode, NodeInvocation>
 ): void {
   const providerOf = (node: DagNode) => invocations.get(node)?.provider;

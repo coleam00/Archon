@@ -7,7 +7,6 @@ import { registeredProjectForPath } from '@archon/core/services/codebase-checkou
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
-import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import type { WorkflowLoadResult, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
@@ -132,7 +131,7 @@ async function resolveRecommendedWorkflows(
 function listNode(node: DagNode): Record<string, unknown> {
   const kind = nodeTypeName(node);
   if (!isLoopGroupNode(node)) return { ...node, kind };
-  const nodes = resolvedBodyNodes(node.loop_group).map(listNode);
+  const nodes = node.loop_group.nodes.map(listNode);
   return { ...node, kind, loop_group: { ...node.loop_group, nodes } };
 }
 

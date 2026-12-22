@@ -5,9 +5,11 @@ import { GitFailure } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { fetchWithRetry } from './fetch';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, BranchName, WorktreePath } from './types';
 import { toBranchName } from './types';
+import { runWorktreeCommand } from './worktree-command';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -43,8 +45,9 @@ export async function getDefaultBranch(
 }
 
 /**
- * Count commits that would become unreachable if a local branch and its remote
- * counterpart were deleted.
+ * Count commits that would become unreachable if a local branch, its worktree and its
+ * counterpart on `remote` were deleted. The worktree's own `HEAD` counts because a detached
+ * one can hold commits the branch does not. Null means there is no worktree, or no remote.
  *
  * Every other local branch, remote branch, and tag is treated as a surviving
  * ref that can keep the candidate branch's commits reachable.
@@ -52,7 +55,8 @@ export async function getDefaultBranch(
 export async function getUniqueCommitCount(
   repoPath: RepoPath,
   branchName: BranchName,
-  remote = 'origin'
+  remote: string | null,
+  worktreePath: WorktreePath | null
 ): Promise<number> {
   try {
     const { stdout: refsOutput } = await execFileAsync(
@@ -68,10 +72,8 @@ export async function getUniqueCommitCount(
       ],
       { timeout: 10000 }
     );
-    const deletedRefs = new Set([
-      `refs/heads/${branchName}`,
-      `refs/remotes/${remote}/${branchName}`,
-    ]);
+    const deletedRefs = new Set([`refs/heads/${branchName}`]);
+    if (remote !== null) deletedRefs.add(`refs/remotes/${remote}/${branchName}`);
     const survivingRefs = refsOutput
       .split('\n')
       .map(ref => ref.trim())
@@ -79,7 +81,15 @@ export async function getUniqueCommitCount(
 
     const { stdout: commitsOutput } = await execFileAsync(
       'git',
-      ['-C', repoPath, 'rev-list', branchName, '--not', ...survivingRefs],
+      [
+        '-C',
+        worktreePath ?? repoPath,
+        'rev-list',
+        branchName,
+        ...(worktreePath ? ['HEAD'] : []),
+        '--not',
+        ...survivingRefs,
+      ],
       { timeout: 15000 }
     );
 
@@ -245,13 +255,10 @@ export async function isBranchMerged(
   mainBranch: BranchName
 ): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', [
-      '-C',
-      repoPath,
-      'branch',
-      '--merged',
-      mainBranch,
-    ]);
+    const stdout = await runWorktreeCommand(repoPath, {
+      run: 'list-merged-branches',
+      into: mainBranch,
+    });
     const mergedBranches = stdout.split('\n').map(b => b.trim().replace(/^\* /, ''));
     return mergedBranches.includes(branchName);
   } catch (error) {
@@ -373,9 +380,7 @@ export async function isRevCoveredBy(
 ): Promise<boolean> {
   if (!(await hasCommitObject(workingPath, headSha))) {
     try {
-      await execFileAsync('git', ['-C', workingPath, 'fetch', '--no-tags', remote, headSha], {
-        timeout: 60000,
-      });
+      await fetchWithRetry(workingPath, ['--no-tags', remote, headSha], { timeout: 60000 });
     } catch (error) {
       throw new GitFailure(
         'coverage_fetch',

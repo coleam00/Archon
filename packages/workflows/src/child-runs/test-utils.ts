@@ -23,7 +23,7 @@ import { mkdir, cp } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { dirname, join, sep } from 'path';
-import { tmpdir } from 'os';
+import { hostname, tmpdir } from 'os';
 
 // --- Mock logger + telemetry (passthrough real path utilities like loader.test.ts) ---
 export const mockLogger = {
@@ -353,3 +353,6 @@ nodes:
       if [ "$ARGUMENTS" = "boom" ]; then exit 3; fi
       printf 'ok:%s' "$ARGUMENTS"
 `;
+
+/** The recorded owner of a run whose process has exited: no live process has this pid. */
+export const goneOwner = () => ({ host: hostname(), pid: 2 ** 31 - 1 });

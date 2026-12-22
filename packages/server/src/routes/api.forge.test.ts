@@ -287,6 +287,28 @@ describe('GET /api/forge/subjects', () => {
     expect(asked).toEqual([7, 8, 7]);
   });
 
+  test('an issue the forge could not read says why, and one it read has no reason', async () => {
+    const url = `${REMOTE}/issues/8`;
+    const { read } = appWith({
+      runs: {},
+      view: async number =>
+        number === 7
+          ? { number, unknown: 'gh: rate limited' }
+          : { number, title: 'Issue 8', state: 'open', url },
+    });
+    expect((await read('issue=7&issue=8')).body.issues).toEqual([
+      {
+        number: 7,
+        title: null,
+        state: null,
+        url: null,
+        pending: false,
+        reason: 'gh: rate limited',
+      },
+      { number: 8, title: 'Issue 8', state: 'open', url, pending: false },
+    ]);
+  });
+
   test('refuses a changeRun without its changeUrl', async () => {
     const { read } = appWith({ runs: {} });
     expect((await read('changeRun=r1')).status).toBe(400);
@@ -333,6 +355,24 @@ describe('GET /api/forge/subjects discloses nothing secret', () => {
       expect(shown).toContain('[REDACTED]');
       expect(shown).toContain('***@github.com');
     }
+  });
+
+  test("a failed issue's reason carries no secret into the response", async () => {
+    process.env[ENV_KEY] = ENV_SECRET;
+    const remote = 'https://user:tokcanary44@github.com/acme/app.git';
+    const { read } = appWith({
+      runs: {},
+      remotes: { p: remote },
+      view: async number => ({
+        number,
+        unknown: `${remote} refused ${ENV_SECRET} at https://github.com/login?code=tokcanary45`,
+      }),
+    });
+    const { text, body } = await read('issue=5');
+    expect(text).not.toContain(ENV_SECRET);
+    expect(text).not.toContain('tokcanary44');
+    expect(text).not.toContain('tokcanary45');
+    expect(body.issues[0]?.reason).toContain('refused [REDACTED]');
   });
 
   test("the caller's own change URL and a recorded merge's carry no credential into the response", async () => {
@@ -583,9 +623,9 @@ describe('GET /api/forge/subjects with an answer file', () => {
       },
     });
     const { body } = await read('issue=5&issue=9');
-    expect(body.issues.map(entry => [entry.title, entry.pending])).toEqual([
-      ['Kept title', false],
-      [null, false],
+    expect(body.issues.map(entry => [entry.title, entry.pending, entry.reason])).toEqual([
+      ['Kept title', false, undefined],
+      [null, false, 'gh: not found'],
     ]);
     expect(asked.issues).toBe(1);
   });

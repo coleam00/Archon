@@ -11,7 +11,6 @@ import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '@archon/core/services/codebase-checkout-resolver';
-import { loadConfig } from '@archon/core/config/config-loader';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { checkFireBindings } from '../triggers/fire-binding-check';
@@ -60,8 +59,6 @@ export async function checkTriggers(
   // One read of each base and project for the whole check, not one per binding.
   const deps = withOneDefinitionsRead({
     ...host.deps,
-    // A check changes nothing: a missing global config.yaml stays missing.
-    loadConfig: (cwd: string) => loadConfig(cwd, { readOnly: true }),
     projectKeyOf: (cwd: string) => registeredProjectKeyForPath(cwd, host.records.codebases),
     projectOf: (cwd: string) => registeredProjectForPath(cwd, host.records.codebases),
   });

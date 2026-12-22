@@ -75,10 +75,10 @@ export {
 } from './wait-node';
 
 /**
- * Loop-group node config — iteration control (`loopControlSchema`) plus a `nodes:` sub-DAG
- * body that is re-executed in full each iteration. The body nodes are themselves
- * `dagNodeSchema` instances, so a `loop_group` body may contain any node type — including
- * another `loop_group` (nested loops).
+ * Loop-group node config as parsed, before include expansion — iteration control
+ * (`loopControlSchema`) plus a `nodes:` sub-DAG body that is re-executed in full each
+ * iteration. The body nodes are themselves `dagNodeSchema` instances, so a `loop_group`
+ * body may contain any node type — including another `loop_group` (nested loops).
  *
  * The body is recursive (`loopGroupNodeConfigSchema` ← `dagNodeSchema` ←
  * `loopGroupNodeConfigSchema`). zod v4 infers recursive types cleanly via getter
@@ -86,19 +86,20 @@ export {
  * (https://zod.dev/v4?id=refinements-live-inside-schemas) — the annotation breaks the
  * type-inference cycle (TS7022) that a plain `z.lazy(() => dagNodeSchema)` trips over.
  * At runtime the getter returns a full `z.array(dagNodeSchema)`, so the body is validated
- * as real DagNodes — including nested loop_groups.
+ * as real nodes — including nested loop_groups.
  */
-export type LoopGroupNodeConfig = LoopControl & {
+export type AuthoredLoopGroupNodeConfig = LoopControl & {
   /**
    * Sub-DAG body re-executed in full each iteration. At least one node required.
-   * Widened to admit `IncludeDirective` because `dagNodeSchema` (below) parses to
-   * `DagNode | IncludeDirective` at this pre-expansion stage — a loop_group body
-   * may itself contain an `include:` directive, expanded away by the same
-   * `expandWorkflowIncludes` pass that handles top-level nodes (#2486).
+   * Admits an `include:` directive, as `dagNodeSchema` (below) parses it; the same
+   * `expandWorkflowIncludes` pass that handles top-level nodes expands it away (#2486).
    */
-  nodes: (DagNode | IncludeDirective)[];
+  readonly nodes: readonly AuthoredNode[];
 };
-export const loopGroupNodeConfigSchema: z.ZodType<LoopGroupNodeConfig> = loopControlSchema
+
+/** Loop-group node config after include expansion: the body holds only `DagNode`s, at any depth. */
+export type LoopGroupNodeConfig = LoopControl & { readonly nodes: readonly DagNode[] };
+export const loopGroupNodeConfigSchema: z.ZodType<AuthoredLoopGroupNodeConfig> = loopControlSchema
   .extend({
     /** Sub-DAG body re-executed in full each iteration. At least one node required. */
     get nodes(): z.ZodArray<typeof dagNodeSchema> {
@@ -129,8 +130,26 @@ export const loopGroupNodeSchema = dagNodeBaseSchema.extend({
   timeout: execNodeSchema.shape.timeout,
 });
 
+/** A loop_group node as parsed: its body may still hold an `include:`. */
+export type AuthoredLoopGroupNode = z.infer<typeof loopGroupNodeSchema>;
+
 /** DAG node that runs a multi-node sub-DAG in a loop until a completion condition is met */
-export type LoopGroupNode = z.infer<typeof loopGroupNodeSchema>;
+export type LoopGroupNode = Omit<AuthoredLoopGroupNode, 'loop_group'> & {
+  loop_group: LoopGroupNodeConfig;
+};
+
+/**
+ * A graph entry as parsed, before include expansion: an `include:` may stand at the top
+ * level or in any loop body. Every `DagNode` is one too, so code that serves both stages
+ * takes this type. `resolveWorkflow` (graph-plan.ts) is where it becomes `DagNode`.
+ */
+export type AuthoredNode =
+  | Exclude<DagNode, LoopGroupNode>
+  | AuthoredLoopGroupNode
+  | IncludeDirective;
+
+/** An authored entry that is not itself an include, though its loop body may hold one. */
+export type AuthoredDagNode = Exclude<AuthoredNode, IncludeDirective>;
 
 /**
  * A single executable node in a DAG workflow, discriminated on `kind` (#2486).
@@ -362,14 +381,14 @@ function validateModelessNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
 const dagNodeVariantSchema = z
   .preprocess(rejectRetiredThinking, dagNodeFlatSchema)
   .superRefine((data, ctx) => validateDagNode(data, ctx))
-  .transform((data): DagNode | IncludeDirective => {
+  .transform((data): AuthoredNode => {
     const [mode] = selectedModes(data);
     if (mode === undefined)
       throw new Error('unreachable: a mode must be selected after superRefine');
     return normalizeDagNode(data, mode);
   });
 
-export const dagNodeSchema: z.ZodType<DagNode | IncludeDirective> = z
+export const dagNodeSchema: z.ZodType<AuthoredNode> = z
   .preprocess(validateRawDagNode, dagNodeVariantSchema)
   // Refinements do not reach OpenAPI; retain the include-specific fan-out contract
   // structurally so generated authoring types cannot offer workflow-only concurrency.
@@ -399,7 +418,7 @@ export const dagNodeSchema: z.ZodType<DagNode | IncludeDirective> = z
  * workflow is resolved and the property added (`withEngineResultSchemas`); its paths are
  * the same whatever options the workflow declares.
  */
-export function definedOutputPaths(node: DagNode): DeclaredOutputPaths | undefined {
+export function definedOutputPaths(node: AuthoredDagNode): DeclaredOutputPaths | undefined {
   if (isLoopGroupNode(node)) return undefined;
   const schema = node.output_format;
   if (node.asks !== true || schema === undefined) return declaredOutputPathsFromSchema(schema);

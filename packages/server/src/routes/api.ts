@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { loadConfig, type CloneOptions, type ConversationLockManager } from '@archon/core';
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
+import { changeMergeState, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
 import {
   registeredProjectForPath,
@@ -25,6 +25,7 @@ import {
 } from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
+import { serverForgeOptions } from '../services/forge-options';
 import { type OperatorRoutes, webOnlyOperatorRoutes } from '../services/operator-routes';
 import { routeStores } from '../services/route-stores';
 import { identifyOptionalWebUser, requireWebUser } from './api-request-auth';
@@ -144,21 +145,14 @@ export function registerApiRoutes(
     loadConfig,
   });
   registerObservingRoute(app, { observing, lastPass: () => readWakeLastPass() });
-  // One forge plugin search for every lookup these routes make (`forgePluginsOnce`), made on
-  // the first lookup: registering the routes reads nothing, not even the home.
-  let forgePlugins: ReturnType<typeof forgePluginsOnce> | undefined;
-  const forgeOptions = {
-    plugins: () => (forgePlugins ??= forgePluginsOnce(process.env))(),
-    env: process.env,
-  };
   registerForgeRoutes(app, {
     remote: async id => {
       const codebase = await codebaseDb.getCodebase(id);
       return codebase === null ? undefined : codebase.repository_url;
     },
     deliveredRun: deliveredRunFrom(stores.store, run => operator.attention.queue.branchOf(run)),
-    changeMergeState: (lookup, branches) => changeMergeState(lookup, branches, forgeOptions),
-    viewWorkItem: (number, remote) => viewWorkItem(number, remote, forgeOptions),
+    changeMergeState: (lookup, branches) => changeMergeState(lookup, branches, serverForgeOptions),
+    viewWorkItem: (number, remote) => viewWorkItem(number, remote, serverForgeOptions),
     answerFile: forgeAnswerFile(() => join(getArchonHome(), 'cache', 'forge-subjects.json')),
   });
   const packDiscovery = createDiscoveryCache(loadConfig, root =>

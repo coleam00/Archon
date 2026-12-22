@@ -544,14 +544,14 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Close the stalls of runs whose own owner this stream reported gone. A dead owner commits no
+   * Close the stalls and stops of runs whose own owner this stream reported gone. A dead owner commits no
    * event that would reconcile its run, so this runs each time the tail reaches the head. A run
    * that cannot be read keeps its stalls until a later pass, and an event still to be delivered
    * owns any other change to the run.
    */
   const closeLostStalls = async (): Promise<void> => {
     for (const item of [...open.values()]) {
-      if (item.kind !== 'stalled' || !lost.has(item.run.id)) continue;
+      if ((item.kind !== 'stalled' && item.kind !== 'stopping') || !lost.has(item.run.id)) continue;
       try {
         const run = await store.getWorkflowRun(item.run.id);
         if (run?.status === 'running' && isOwnerLost(run)) await resolve(item, position(), run);

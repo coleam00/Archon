@@ -89,6 +89,7 @@ mock.module('@archon/core/workflows/resource-start-host', () => ({
 const getStartReceipt = mock(async (id: string) => ({
   // The second binding was recorded as unmatched: no host, nothing started.
   bindings: id === 'woken' ? [{ hostId: 'build-host' }, { hostId: null }] : [],
+  damagedBindings: id === 'damaged' ? [{ bindingId: 'b', error: 'binding b does not read' }] : [],
 }));
 const host = {
   deps: { store: { getWorkflowRun: getRun, getStartReceipt } },
@@ -1302,6 +1303,19 @@ test('watch says what it observes, and starts what an observed wait admitted on 
   });
   expect(observedDrains()).toEqual(['build-host']);
   expect(observed.dispatch).toHaveBeenCalledWith('request-1', 'build-host');
+});
+
+test('a wake reports an observed start whose binding does not read, and still drains the others', async () => {
+  const observed = observation(['woken', 'damaged']);
+  expect(
+    await workflowContinuationCommand(host, [], { json: true }, async () => observed.value)
+  ).toBe(1);
+  expect(output.find(line => (line as { action?: string }).action === 'observe')).toMatchObject({
+    ok: false,
+    started: 1,
+    error: 'binding b does not read',
+  });
+  expect(observedDrains()).toEqual(['build-host']);
 });
 
 test('a host whose drain failed is drained again on the next pass, with no new observation', async () => {

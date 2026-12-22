@@ -1,8 +1,10 @@
 /**
  * Holds (`archon hold set|allow|withdraw`) as stored: the install hold in its own one-row table
  * (`remote_agent_install_hold`, which older binaries read too), holds on a project or item in
- * `remote_agent_holds`, and allows in `remote_agent_hold_allows`, each naming the one hold it
- * excepts. The rule that decides a start is `keepingHolds`; this module reads its facts.
+ * `remote_agent_holds`, allows in `remote_agent_hold_allows`, each naming the one hold it
+ * excepts, and the engine's run holds in `remote_agent_run_holds`. The rule that decides a
+ * start is `keepingHolds`; this module reads its facts. A run hold's occupancy is read where
+ * a run's is (`liveRunHolderCondition`, `liveAdmissionRunsSql`).
  *
  * Every write takes `lockAdmission`, and every admission reads the holds under the same lock
  * (`readHoldCover`), so an admission and a hold write are ordered: none commits after a hold
@@ -22,6 +24,7 @@ import {
   type HoldScope,
   type HoldStart,
   type HoldTarget,
+  type SetTarget,
 } from '@archon/workflows/schemas/hold';
 import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
@@ -44,7 +47,12 @@ interface ScopedRow {
   reason: string | null;
 }
 
-function scopeOf(row: ScopedRow): Exclude<HoldScope, { scope: 'install' }> {
+type RunHoldRow = Pick<ScopedRow, 'id' | 'set_by' | 'set_at' | 'reason'> & {
+  scope: 'run';
+  run_id: string;
+};
+
+function scopeOf(row: ScopedRow): Extract<HoldScope, { scope: 'project' | 'item' }> {
   if (row.scope === 'project') return { scope: 'project', projectKey: row.project_key };
   return {
     scope: 'item',
@@ -58,7 +66,7 @@ function scopeOf(row: ScopedRow): Exclude<HoldScope, { scope: 'install' }> {
 }
 
 const scopedColumns = (alias: string) =>
-  `${alias}.id, ${alias}.scope, ${alias}.project_key, ${alias}.item_id, i.key AS item_key,
+  `CAST(${alias}.id AS TEXT) AS id, ${alias}.scope, ${alias}.project_key, ${alias}.item_id, i.key AS item_key,
    i.title AS item_title, ${alias}.set_by, ${alias}.set_at, ${alias}.reason`;
 
 /**
@@ -78,10 +86,14 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
       INSTALL_HOLD_ID,
     ])
   ).rows[0];
-  const scoped = await query<ScopedRow>(
-    `SELECT ${scopedColumns('h')} FROM remote_agent_holds h
+  // One statement: every admission reads the holds under the install-wide lock.
+  const scopedAndRun = await query<ScopedRow | RunHoldRow>(
+    `SELECT ${scopedColumns('h')}, NULL AS run_id FROM remote_agent_holds h
        LEFT JOIN remote_agent_items i ON i.id = h.item_id
-      ORDER BY h.set_at, h.id`
+     UNION ALL
+     SELECT set_id, 'run', NULL, NULL, NULL, NULL, set_by, set_at, reason, CAST(run_id AS TEXT)
+       FROM remote_agent_run_holds
+      ORDER BY set_at, id`
   );
   const holds: Hold[] = [
     ...(install
@@ -96,10 +108,10 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
           },
         ]
       : []),
-    // A scoped hold's id is new on each set, so it is its set id.
-    ...scoped.rows.map(row => ({
+    // A scoped or run hold's id is new on each set, so it is its set id.
+    ...scopedAndRun.rows.map(row => ({
       id: String(row.id),
-      target: scopeOf(row),
+      target: row.scope === 'run' ? { scope: row.scope, runId: row.run_id } : scopeOf(row),
       setBy: row.set_by,
       setAt: toIsoTimestamp(row.set_at),
       reason: row.reason,
@@ -257,7 +269,7 @@ function sameScope(
 
 /** See `IResourceStartStore.setHold`. */
 export async function setHold(input: {
-  target: HoldTarget;
+  target: SetTarget;
   setBy: string;
   reason: string | null;
 }): Promise<{ hold: Hold; alreadySet: boolean }> {
@@ -293,6 +305,24 @@ export async function setHold(input: {
     const hold = (await readHolds(query)).holds.find(entry => entry.id === id);
     if (!hold) throw new Error(`The hold on ${describeHoldTarget(target)} was not recorded.`);
     return { hold, alreadySet: false };
+  });
+}
+
+/** See `IResourceStartStore.setRunHold`. */
+export async function setRunHold(runId: string, reason: string): Promise<Hold> {
+  return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'hold.set_run');
+    await lockAdmission(query);
+    await query(
+      `INSERT INTO remote_agent_run_holds (run_id, set_id, set_by, reason)
+         VALUES ($1, $2, 'engine', $3) ON CONFLICT (run_id) DO NOTHING`,
+      [runId, crypto.randomUUID(), reason]
+    );
+    const hold = (await readHolds(query)).holds.find(
+      entry => entry.target.scope === 'run' && entry.target.runId === runId
+    );
+    if (!hold) throw new Error(`The hold on run ${runId} was not recorded.`);
+    return hold;
   });
 }
 
@@ -361,6 +391,22 @@ export async function allowHold(input: {
   });
 }
 
+/** A run hold has no allows; only its own row goes, and only while it is the expected set. */
+async function withdrawRunHold(
+  query: TransactionQuery,
+  holds: readonly Hold[],
+  runId: string,
+  expected: { setId: string } | undefined
+): Promise<HoldWithdrawal> {
+  const hold = holds.find(entry => entry.target.scope === 'run' && entry.target.runId === runId);
+  if (!hold || (expected && hold.setId !== expected.setId)) return { withdrawn: null };
+  await query('DELETE FROM remote_agent_run_holds WHERE run_id = $1 AND set_id = $2', [
+    runId,
+    hold.setId,
+  ]);
+  return { withdrawn: 'hold', hold, allows: [] };
+}
+
 /** See `IResourceStartStore.withdrawHold`. */
 export async function withdrawHold(
   target: HoldTarget,
@@ -383,6 +429,7 @@ export async function withdrawHold(
         allows: allows.filter(allow => allow.excepts.id === INSTALL_HOLD_ID),
       };
     }
+    if (target.scope === 'run') return withdrawRunHold(query, holds, target.runId, expected);
     const scope = await resolveTarget(query, target, false);
     if (scope === null) return { withdrawn: null };
     const hold = holds.find(entry => sameScope(entry.target, scope));

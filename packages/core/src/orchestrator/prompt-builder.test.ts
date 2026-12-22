@@ -133,6 +133,20 @@ describe('formatWorkflowSection', () => {
       '  Inputs:\n    - base_branch (required): Branch to release from\n    - dry_run (default: false)\n    - note (optional)\n  Type:'
     );
   });
+
+  test('leaves out a block with a session input, which runs only when included', () => {
+    const section = formatWorkflowSection([
+      { name: 'implement', description: 'Implement', nodes: [] },
+      {
+        name: 'review-cycle',
+        description: 'Review cycle',
+        nodes: [],
+        inputs: { implementor: { session: true } },
+      },
+    ]);
+    expect(section).toContain('**implement**');
+    expect(section).not.toContain('review-cycle');
+  });
 });
 
 describe('buildOrchestratorSystemAppend', () => {
@@ -464,7 +478,7 @@ describe('buildRunManagementSection', () => {
     }
     expect(section).toContain('--json');
     expect(section).toContain('--no-follow');
-    expect(section).toContain('has that process stopped first');
+    expect(section).toContain('its process is stopped first');
     expect(section).toContain('discard a run whose owner is gone');
   });
 

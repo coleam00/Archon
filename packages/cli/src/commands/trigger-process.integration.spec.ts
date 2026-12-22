@@ -47,6 +47,7 @@ import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
 import { operatorOperationCommand } from './operator-operations';
 import { processHasExited } from '@archon/paths/test-utils';
+import { isPidProvablyGone } from '@archon/paths/process-owner';
 
 registerTriggerScratch();
 
@@ -1049,7 +1050,10 @@ nodes:
         pids = await recordedPids(fixture.pidFile);
         const [ownerPid] = pids;
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processHasExited(ownerPid) ? true : undefined), 'owner to die');
+        // Wait by the rule cancel and abandon apply, not for `ps` to show a zombie: on Linux a
+        // killed owner can read as a zombie before its socket closes, and a probe then gets
+        // ECONNRESET, which proves nothing. Only a reaped owner fails signal 0 with ESRCH.
+        await waitFor(() => (isPidProvablyGone(ownerPid) ? true : undefined), 'owner to be reaped');
         activeRuns.delete(first);
 
         const cancel = await serverSideCancel(fixture.archonHome, first);
@@ -1079,7 +1083,7 @@ nodes:
         const [ownerPid] = pids;
 
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processHasExited(ownerPid) ? true : undefined), 'owner to die');
+        await waitFor(() => (isPidProvablyGone(ownerPid) ? true : undefined), 'owner to be reaped');
         activeRuns.delete(first);
         // Nothing settled the row: SIGKILL gives the owner no chance to.
         expect(fixture.runs()[0]?.status).toBe('running');

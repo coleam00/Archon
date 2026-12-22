@@ -118,6 +118,14 @@ test('standalone setup merges project variables over file configuration', async 
   expect(rows).toHaveLength(0);
 });
 
+test('standalone setup reads the project PostHog host, with telemetry off for the archon it runs', async () => {
+  fileEnv.POSTHOG_HOST = 'https://repo.test';
+  await executeStandaloneWorktreeSetup(
+    input(['printf "%s|%s" "$POSTHOG_HOST" "$ARCHON_TELEMETRY_PARENT_OFF" > environment'])
+  );
+  expect(await readFile(join(root, 'environment'), 'utf8')).toBe('https://repo.test|1');
+});
+
 test('setup stdin is empty rather than waiting for its timeout', async () => {
   await createRunWorktreeSetupExecutor(
     deps,

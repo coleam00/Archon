@@ -48,7 +48,8 @@ export function exitReasonAsksResume(reason: RunExitReason | undefined): boolean
 /**
  * What attention says of a `launch_failed` run in place of its error. Launch preparation errors
  * can carry setup output and local paths; the full error stays in `workflow get` and
- * `trigger inspect`.
+ * `trigger inspect`. A preflight refusal is written for the operator, so it is shown instead
+ * (`launchFailureReason`).
  */
 export const LAUNCH_FAILED_REASON = 'launch failed before the first node';
 
@@ -85,8 +86,37 @@ export type RunStopSignal = z.infer<typeof runStopSignalSchema>;
 export const runStopReasonSchema = z.object({
   reason: runExitReasonSchema,
   signal: runStopSignalSchema.optional(),
+  /**
+   * Set when run start refused the run in preflight (`isRunPreflightRefusal`). Absent on every
+   * other failure, and on a refusal recorded before this field existed.
+   */
+  preflight_refusal: z.literal(true).optional(),
 });
 export type RunStopReason = z.infer<typeof runStopReasonSchema>;
+
+/**
+ * A preflight refusal's own message, from the run's recorded stop reason and error; undefined
+ * for any other failure. It can quote a provider's error, with credential values redacted.
+ */
+export function preflightRefusalText(
+  stop: RunStopReason | undefined,
+  error: unknown
+): string | undefined {
+  if (stop?.preflight_refusal !== true) return undefined;
+  return typeof error === 'string' && error.trim() !== '' ? error : undefined;
+}
+
+/**
+ * What attention says of a launch failure: a preflight refusal's message, else
+ * `LAUNCH_FAILED_REASON`. Undefined when the run did not fail at launch.
+ */
+export function launchFailureReason(
+  stop: RunStopReason | undefined,
+  error: unknown
+): string | undefined {
+  if (stop?.reason !== 'launch_failed') return undefined;
+  return preflightRefusalText(stop, error) ?? LAUNCH_FAILED_REASON;
+}
 
 /**
  * Metadata key for a run ended by its own `cancel:` node: which node, and the reason it gave.

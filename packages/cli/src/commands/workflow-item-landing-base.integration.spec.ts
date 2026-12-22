@@ -6,7 +6,14 @@
  * would. Apart from the other item commands because each start cuts a real worktree.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -241,8 +248,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
 
   // The file store cannot record a landing, so the remote is left untouched.
   const config = join(archonHome, 'config.yaml');
-  const saved = readFileSync(config, 'utf8');
-  writeFileSync(config, `${saved}\nstore: files\n`);
+  writeFileSync(config, 'store: files\n');
   try {
     succeeded(
       await invoke(host =>
@@ -259,7 +265,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
     expect(onFiles.exitCode).not.toBe(0);
     expect(`${onFiles.stdout}${onFiles.stderr}`).toContain('store: files');
   } finally {
-    writeFileSync(config, saved);
+    unlinkSync(config);
   }
   expect(remoteSha('feat/on-files')).toBe('');
 

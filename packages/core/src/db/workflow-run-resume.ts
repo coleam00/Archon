@@ -3,6 +3,7 @@
  * fan-out child recovery and paused-run slot release. Re-exported from the
  * `./workflows` entry.
  */
+import { STOP_REQUEST_METADATA_KEY } from '@archon/workflows/schemas/run-stop-request';
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
 import { toHydratedTimestamp } from './timestamps';
@@ -544,6 +545,7 @@ export async function recoverCancelledFanOutRun(
         id,
         JSON.stringify({
           [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
+          [STOP_REQUEST_METADATA_KEY]: null,
           [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
           [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
         }),

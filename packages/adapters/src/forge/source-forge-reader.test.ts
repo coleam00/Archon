@@ -191,3 +191,18 @@ test('a credentialed read the forge refuses logs neither the credential nor the 
   expect(logged).not.toContain('vendor-text-sentinel');
   expect(logged).not.toContain(credential);
 });
+
+test('observe reads let the plugin keep answers in its own directory under the Archon home', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'source-forge-reader-'));
+  roots.push(root);
+  const plugin = join(import.meta.dir, '../../../forge/src/fixtures/test-plugin.ts');
+  writeFileSync(
+    join(root, 'config.yaml'),
+    `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "cache-dir"]\n`
+  );
+  // The fixture refuses every operation with the directory it was given.
+  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  await expect(
+    reader.prReviews({ remote: 'https://forge.example/a/b.git', number: 7 })
+  ).rejects.toThrow(join(root, 'cache', 'forge', 'test'));
+});

@@ -411,6 +411,28 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
   });
 });
 
+test('a drain failed only on a damaged receipt document names the document and the drain', () => {
+  const document = 'resource/receipts/abc.json';
+  expect(
+    attentionItemWithoutRunLines({
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: '2026-12-16T18:00:00.000Z',
+      kind: 'drain_failed',
+      ref: 'drain-failed:h1',
+      host: { hostId: 'h1', cause: 'boom', failedAt: '2026-12-16T18:00:00.000Z' },
+      starts: [{ kind: 'damaged_receipt', document }],
+      drainWith: 'archon trigger drain --host h1',
+    })
+  ).toEqual([
+    'the drain of host h1 has failed since 2026-12-16T18:00:00.000Z: boom',
+    `receipt document ${document} does not read; repair or remove it`,
+    'once what the cause names is fixed, drain it again: archon trigger drain --host h1',
+  ]);
+});
+
 test('a start a usage limit holds names the credential and the command that switches it', () => {
   const lines = attentionItemWithoutRunLines({
     project: null,

@@ -16,9 +16,6 @@ import type { WorkflowDeps } from './deps';
 import type { IWorkflowStore } from './store';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
-import { skipFsyncInThisFile } from './file-store/test-utils';
-
-skipFsyncInThisFile();
 
 /** Inputs, returns and typed values cross the parent/child run boundary (#2470, #2637). */
 // ---------------------------------------------------------------------------
@@ -80,6 +77,29 @@ nodes:
     await removeTempTree(cwd);
     if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
     else process.env.ARCHON_HOME = originalArchonHome;
+  });
+
+  it('CHECK-12 INTEG-3 refuses a session-input target before the child starts', async () => {
+    await writeDeclaringChild('  implementor: { session: true }', 'echo must-not-run');
+    await writeWorkflow(
+      'parent',
+      'name: parent\ndescription: Parent\nnodes:\n  - id: sub\n    workflow: child-declares\n'
+    );
+    const store = new InMemoryStore();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('parent'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+    expect(result.success).toBe(false);
+    const failed = store.events.find(event => event.event_type === 'node_failed');
+    expect(String(failed?.data?.error)).toMatch(/session input 'implementor'.*must be included/);
+    expect(childRun(store)).toBeUndefined();
   });
 
   it('applies the child declared default for an omitted with: key', async () => {
