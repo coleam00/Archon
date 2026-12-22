@@ -187,15 +187,19 @@ export function sourceReleaseMetadata(
 }
 
 /**
- * What a won cancellation merges into the run's metadata: the ending `cancel:` node, or nothing
- * for every other cancel. A store merges it only into a run that had not failed, so a run
- * another writer failed first ends as a plain cancel that names no node.
+ * What a won cancellation merges into the run's metadata: the ending `cancel:` node, or the
+ * reason a start was refused (as `error`, the field every reader of a run that did not succeed
+ * reads), or nothing for every other cancel. A store merges it in the cancelling update and only
+ * into a run that had not failed, so a run another writer failed first keeps its own `error`
+ * and names no node.
  */
-export function cancelledByNodeMetadata(
+export function cancellationMetadata(
   event: WorkflowCancellationEventDetails | undefined
-): { [CANCELLED_BY_NODE_METADATA_KEY]: CancelledByNodeMetadata } | undefined {
-  if (event?.cancel_reason !== 'halt_node') return undefined;
-  return { [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason } };
+): { [CANCELLED_BY_NODE_METADATA_KEY]: CancelledByNodeMetadata } | { error: string } | undefined {
+  if (event?.cancel_reason === 'halt_node')
+    return { [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason } };
+  if (event?.cancel_reason === 'precondition_failed') return { error: event.reason };
+  return undefined;
 }
 
 /** The row every store's source release commits with its write. */
@@ -324,7 +328,10 @@ export const FAN_OUT_CANCEL_REASONS = [
 ] as const;
 export type FanOutCancelReason = (typeof FAN_OUT_CANCEL_REASONS)[number];
 
-/** A cancellation's event details; a `cancel:` node always names itself and gives its reason. */
+/**
+ * A cancellation's event details; a `cancel:` node always names itself and gives its reason,
+ * and a refused start always gives its reason.
+ */
 export type WorkflowCancellationEventDetails = {
   warnings?: string[];
   /** A start refused because this run held its item (`holdsItem`), so item reads can name it. */
@@ -334,9 +341,10 @@ export type WorkflowCancellationEventDetails = {
       step_name?: string;
       reason?: string;
       /** Categorical cause, reported to telemetry; `reason` is free text and never is. */
-      cancel_reason?: Exclude<RunCancelReason, 'halt_node'>;
+      cancel_reason?: Exclude<RunCancelReason, 'halt_node' | 'precondition_failed'>;
     }
   | { step_name: string; reason: string; cancel_reason: 'halt_node' }
+  | { step_name?: string; reason: string; cancel_reason: 'precondition_failed' }
 );
 
 /** How a cancellation writes, besides its event details. */

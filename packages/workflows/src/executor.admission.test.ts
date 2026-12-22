@@ -194,17 +194,24 @@ describe('concurrent-run guard', () => {
     expect(result.error).toContain('already active');
     expect(cancelSpy).toHaveBeenCalledWith(
       'self-run-789',
-      { cancel_reason: 'precondition_failed', held_by_run_id: 'other-run-456' },
+      {
+        cancel_reason: 'precondition_failed',
+        reason: result.error,
+        held_by_run_id: 'other-run-456',
+      },
       { pendingOnly: true }
     );
     // Blocked before the execution window, so keep-awake must never have fired.
     expect(keepAwake.activeCount()).toBe(0);
   });
 
-  it('propagates a rolled-back self-cancellation after it told the user', async () => {
+  // Until the cancel commits the row can still be claimed, so the user is told the refusal was
+  // not recorded, never that the run did not start.
+  it('propagates a rolled-back self-cancellation, saying the refusal was not recorded', async () => {
     const cause = new Error('self cancellation rolled back');
-    const platform = makePlatform();
+    const platform = makeCliPlatform();
     const store = heldStore(makeRun({ id: 'other-run' }), {
+      createWorkflowRun: mock(async () => makeRun({ id: 'self-run' })),
       cancelWorkflowRun: mock(async () => {
         throw cause;
       }),
@@ -216,11 +223,33 @@ describe('concurrent-run guard', () => {
     if (!(error instanceof TerminalStatusWriteError))
       throw new Error('Expected terminal write rejection');
     expect(error.cause).toBe(cause);
-    expect(sentMessages(platform)[0]).toContain('This worktree is in use');
+    const messages = sentMessages(platform);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toStartWith(
+      '❌ **Workflow refusal not recorded**: cancelling run self-run failed (self cancellation rolled back), so it may still be pending'
+    );
+    // The refusal keeps its own punctuation, and the operator is given the commands to act.
+    expect(messages[0]).toContain('\nRefused because: Workflow already active on this path');
+    expect(messages[0]).not.toContain('..');
+    expect(messages[0]).toContain('• Inspect it: `archon workflow get self-run`');
+    expect(messages[0]).toContain('• Discard it: `archon workflow abandon --run self-run`');
+    expect(messages[0]).not.toContain('This worktree is in use');
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('still cancels after notification fails', async () => {
+  it('says nothing when the row left pending before its cancel', async () => {
+    const platform = makePlatform();
+    const store = heldStore(makeRun({ id: 'other-run' }), {
+      cancelWorkflowRun: mock(async () => ({ cancelled: false })),
+    });
+    const result = await startWorkflow({ store, platform, options: { noWait: true } });
+    if (result.success) throw new Error('Expected checkout refusal');
+    expect(result.error).toBe('Workflow run is no longer pending');
+    expect(sentMessages(platform)).toEqual([]);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it('cancels before it tells the user, and a failed notification does not undo the cancel', async () => {
     const order: string[] = [];
     const store = heldStore(makeRun({ id: 'other-run' }), {
       cancelWorkflowRun: mock(async () => {
@@ -257,7 +286,7 @@ describe('concurrent-run guard', () => {
     for (const message of messages) {
       expect(JSON.stringify(deliveryLogs)).not.toContain(message.slice(0, 100));
     }
-    expect(order).toEqual(['notify', 'notify', 'notify', 'cancel']);
+    expect(order).toEqual(['cancel', 'notify', 'notify', 'notify']);
     expect(store.cancelWorkflowRun).toHaveBeenCalledTimes(1);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
@@ -758,23 +787,28 @@ describe('a refused pending start on a real store', () => {
       });
       expect(result.success).toBe(false);
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-      return (await store.getWorkflowRun(run.id))?.status;
+      return await store.getWorkflowRun(run.id);
     } finally {
       await removeTempTree(root);
     }
   }
 
-  it('cancels its own pending row', async () => {
-    expect(await refused(async () => {})).toBe('cancelled');
+  it('cancels its own pending row, recording why as its error', async () => {
+    expect(await refused(async () => {})).toMatchObject({
+      status: 'cancelled',
+      metadata: { error: expect.stringContaining("declares returns.asks 'asks'") },
+    });
   });
 
   // Before the claim this dispatcher does not own the row; cancelling it would stop a
   // run another dispatcher claimed meanwhile and is running.
   it('leaves a row another dispatcher claimed running', async () => {
     expect(
-      await refused(async (store, runId) => {
-        await store.claimPendingWorkflowRun(runId);
-      })
+      (
+        await refused(async (store, runId) => {
+          await store.claimPendingWorkflowRun(runId);
+        })
+      )?.status
     ).toBe('running');
   });
 });
@@ -808,7 +842,7 @@ describe('asks without an item', () => {
     expect(sentMessages(platform)[0]).toContain('--item <key>');
     expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
       'run-123',
-      { cancel_reason: 'precondition_failed' },
+      { cancel_reason: 'precondition_failed', reason: result.error },
       { pendingOnly: true }
     );
     expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
@@ -843,7 +877,7 @@ describe('result_of inputs without an item', () => {
     expect(result.error).toContain("reads input 'prior' from result_of 'build'");
     expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
       'run-123',
-      { cancel_reason: 'precondition_failed' },
+      { cancel_reason: 'precondition_failed', reason: result.error },
       { pendingOnly: true }
     );
     expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
@@ -1264,6 +1298,34 @@ describe('a start on a held checkout', () => {
       expect.stringContaining('second-holder'),
     ]);
     expect(store.updateWorkflowRunMetadataIfPending).toHaveBeenCalledTimes(2);
+  });
+
+  // The read is a shortcut past the locked claim, so a failed one hands the decision to the claim.
+  it('a failed status read sends the start to the claim, which decides it', async () => {
+    let failNextRead = false;
+    const { store, claimPendingWorkflowRun, sleeps } = await startHeld({
+      holders: [{ id: 'holder-run' }],
+      status: id => {
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error('status read failed');
+        }
+        return id === 'holder-run' ? 'running' : 'pending';
+      },
+      onPoll: () => {
+        failNextRead = true;
+      },
+    });
+    expect(sleeps).toHaveLength(1);
+    expect(claimPendingWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(
+      (mockLogFn.mock.calls as unknown[][]).some(
+        call => call[1] === 'workflow.checkout_hold_read_failed'
+      )
+    ).toBe(true);
   });
 
   it('a waiting start that is cancelled ends without running', async () => {

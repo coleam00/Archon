@@ -24,7 +24,7 @@ import {
 import { readWorkflowRunConfigMetadata } from '@archon/workflows/run-config';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
 import { stoppedItems } from '@archon/workflows/queue-items-without-run';
-import { refusePendingStart } from '@archon/workflows/start-refusal';
+import { pendingStartRefusal } from '@archon/workflows/start-refusal';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { loadConfig } from '../config/config-loader';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
@@ -799,8 +799,7 @@ test('a binding whose stage is gone, beside a file that does not read, refuses n
     { codebase_id: other.codebaseId, user_message: '', workflow_name: 'stage-a' },
   ]) {
     const run = await store.createWorkflowRun(created);
-    expect(await refusePendingStart(host.deps, stageA, run, {})).toBeUndefined();
-    expect((await store.getWorkflowRun(run.id))?.status).toBe('pending');
+    expect(pendingStartRefusal(stageA, run, {})).toBeUndefined();
   }
 });
 
