@@ -12,6 +12,11 @@ import ts from 'typescript';
  * wrapped in `promisify`) or of `Bun.spawn`/`Bun.spawnSync`, whose command is the literal
  * `'git'`, an array starting with it, or a command string starting with `git `. A command held
  * in a variable is not seen; the check guards against the plain call, not against evasion.
+ *
+ * It also refuses the git commands that read every worktree's admin entry anywhere but
+ * `runWorktreeCommand`, which owns the wait for an entry another start is still writing. It
+ * looks at any array holding the arguments, not only at an `execFileAsync` call, so one built
+ * in a variable or passed to a runner is seen too.
  */
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -34,6 +39,14 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
     'a probe of the installed git that only tests import',
   ],
 ]);
+
+/** The one file that may spell a command that reads worktree entries. */
+export const WORKTREE_COMMAND_FILE = 'packages/git/src/worktree-command.ts';
+
+/** `git worktree` subcommands that read every entry; `prune` succeeds on a half-written one. */
+const ENTRY_READERS = new Set(['add', 'list', 'lock', 'unlock', 'remove', 'move', 'repair']);
+/** `git branch` options that succeed on a half-written entry; any other is refused. */
+const SAFE_BRANCH_OPTIONS = new Set(['--no-track', '--set-upstream-to', '--show-current']);
 
 const CHILD_PROCESS = new Set(['child_process', 'node:child_process']);
 const STARTERS = new Set(['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync']);
@@ -92,6 +105,35 @@ function promisifiedStarter(
     : undefined;
 }
 
+/** Whether an array spells a git command that reads every worktree's admin entry. */
+function readsWorktreeEntries(node: ts.ArrayLiteralExpression): boolean {
+  return node.elements.some((element, index) => {
+    const next = node.elements[index + 1];
+    if (!ts.isStringLiteralLike(element) || !next || !ts.isStringLiteralLike(next)) return false;
+    if (element.text === 'worktree') return ENTRY_READERS.has(next.text);
+    return (
+      element.text === 'branch' && next.text.startsWith('-') && !SAFE_BRANCH_OPTIONS.has(next.text)
+    );
+  });
+}
+
+/** The `line: message` of each command in `text` that only `runWorktreeCommand` may run. */
+export function checkWorktreeCommands(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const failures: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isArrayLiteralExpression(node) && readsWorktreeEntries(node)) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      failures.push(
+        `${file}:${line} runs a git command that reads every worktree's entry; use runWorktreeCommand from @archon/git/worktree-command, which waits out an entry another start is writing`
+      );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return failures;
+}
+
 /** The `line: message` of each place `source` starts git itself. */
 export function checkSource(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -128,11 +170,17 @@ export function checkRepository(root = ROOT): string[] {
     .map(file => file.replaceAll('\\', '/'))
     .filter(file => !isTestSource(file) && !file.endsWith('.d.ts'));
   for (const file of files) {
-    const starts = checkSource(file, readFileSync(resolve(root, file), 'utf8'));
+    const text = readFileSync(resolve(root, file), 'utf8');
+    const starts = checkSource(file, text);
     if (!ALLOWED.has(file)) failures.push(...starts);
     else if (starts.length === 0)
       failures.push(`${file} no longer starts git; remove it from ALLOWED in check-git-exec.ts`);
+    if (file !== WORKTREE_COMMAND_FILE) failures.push(...checkWorktreeCommands(file, text));
+    else if (checkWorktreeCommands(file, text).length === 0)
+      failures.push(`${file} no longer spells a worktree command; update check-git-exec.ts`);
   }
+  if (!files.includes(WORKTREE_COMMAND_FILE))
+    failures.push(`${WORKTREE_COMMAND_FILE} owns the worktree commands but does not exist`);
   for (const file of ALLOWED.keys())
     if (!files.includes(file)) failures.push(`${file} is allowed to start git but does not exist`);
   return failures;

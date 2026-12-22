@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { checkRepository, checkSource, isTestSource } from './check-git-exec';
+import {
+  checkRepository,
+  checkSource,
+  checkWorktreeCommands,
+  isTestSource,
+} from './check-git-exec';
 
 const check = (text: string): string[] => checkSource('packages/x/src/a.ts', text);
 
@@ -32,6 +37,30 @@ describe('git exec boundary', () => {
     expect(check(text)).toEqual([]);
   });
 
+  test.each([
+    ["await execFileAsync('git', ['-C', repo, 'worktree', 'list', '--porcelain']);"],
+    ["const args = ['-C', repo, 'worktree', 'remove'];\nargs.push(path);"],
+    ["await git(['worktree', 'lock', path], 10000);"],
+    ["await execFileAsync('git', ['worktree', 'unlock', path]);"],
+    ["await execFileAsync('git', ['worktree', 'add', ...args]);"],
+    ["await execFileAsync('git', ['-C', repo, 'branch', '-D', name]);"],
+    ["await execFileAsync('git', ['-C', repo, 'branch', '--merged', base]);"],
+  ])('refuses a command that reads worktree entries: %s', text => {
+    const failures = checkWorktreeCommands('packages/x/src/a.ts', text);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toStartWith('packages/x/src/a.ts:1 ');
+    expect(failures[0]).toContain('runWorktreeCommand from @archon/git/worktree-command');
+  });
+
+  test.each([
+    ["await execFileAsync('git', ['-C', repo, 'worktree', 'prune']);"],
+    ["await execFileAsync('git', ['-C', repo, 'branch', '--no-track', name, commit]);"],
+    ["const kinds = ['worktree', 'container'];"],
+    ["runWorktreeCommand(repo, { run: 'remove', path, force: 'none' });"],
+  ])('allows what does not read worktree entries: %s', text => {
+    expect(checkWorktreeCommands('packages/x/src/a.ts', text)).toEqual([]);
+  });
+
   test('test code is not engine code', () => {
     for (const file of [
       'packages/x/src/a.test.ts',
@@ -46,7 +75,7 @@ describe('git exec boundary', () => {
     expect(isTestSource('packages/x/src/latest.ts')).toBe(false);
   });
 
-  test('the repository starts git only through the primitive and its allowed files', () => {
+  test('the repository starts git and runs worktree commands only where they are owned', () => {
     expect(checkRepository()).toEqual([]);
   });
 });
