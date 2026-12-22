@@ -20844,6 +20844,7 @@ export interface components {
                     | 'precondition_failed'
                     | 'conversation_reset'
                     | 'fan_out';
+                  error?: string;
                 }
             )[];
           };
@@ -21004,6 +21005,7 @@ export interface components {
                       | 'precondition_failed'
                       | 'conversation_reset'
                       | 'fan_out';
+                    error?: string;
                   }
               )[];
             };
@@ -21337,6 +21339,7 @@ export interface components {
                     | 'precondition_failed'
                     | 'conversation_reset'
                     | 'fan_out';
+                  error?: string;
                 }
             )[];
           };
@@ -21468,6 +21471,7 @@ export interface components {
                       | 'precondition_failed'
                       | 'conversation_reset'
                       | 'fan_out';
+                    error?: string;
                   }
               )[];
             };

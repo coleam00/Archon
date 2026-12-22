@@ -4038,6 +4038,9 @@ order, plus a tally that always agrees with the slots. Each slot is one of:
 | `cancelled_out_of_band` | an operator, or a conversation reset, cancelled the child |
 | `cancelled_unattributed` | the child was cancelled before cancellation reasons were recorded, so who cancelled it cannot be told |
 
+A `failed` slot carries the child's failure as `error`, and a cancelled slot carries the
+reason its child recorded, such as the precondition that refused its start.
+
 Each slot is read from the child's durable run, so the same child gets the same outcome
 whatever `max_parallel` was and however many resumes it took. When a completed node has
 unfinished slots, the engine logs `workflow.fan_out_completed_with_unfinished_children` and

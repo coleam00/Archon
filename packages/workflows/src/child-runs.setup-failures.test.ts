@@ -342,3 +342,59 @@ describe('a failed child whose checkout another run took', () => {
     expect((await store.getWorkflowRun(child.id))?.status).toBe('completed');
   });
 });
+
+describe('a child whose setup failed before it started', () => {
+  const originalArchonHome = process.env.ARCHON_HOME;
+  let cwd: string;
+
+  beforeEach(async () => {
+    cwd = join(tmpdir(), `subrun-setup-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await mkdir(join(cwd, '.archon', 'workflows'), { recursive: true });
+    process.env.ARCHON_HOME = join(cwd, 'home');
+  });
+
+  afterEach(async () => {
+    await removeTempTree(cwd);
+    if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = originalArchonHome;
+  });
+
+  it('is named once with its own reason, on the first pass and on resume', async () => {
+    const write = (name: string, node: string) =>
+      writeFile(
+        join(cwd, '.archon', 'workflows', `${name}.yaml`),
+        `name: ${name}\ndescription: ${name}\nnodes:\n  - id: work\n    ${node}\n`
+      );
+    await write('kid', `bash: 'echo hi'`);
+    await write('parent', 'workflow: kid');
+    const { workflows } = await discoverWorkflows(cwd, { loadDefaults: false });
+    const parent = workflows.find(({ workflow }) => workflow.name === 'parent')!.workflow;
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    // The child's setup reads config while its row is still pending, before the executor's
+    // own failure handling can settle it, so the parent's cleanup cancels it.
+    const loadConfig = deps.loadConfig;
+    deps.loadConfig = (...args) =>
+      [...store.runs.values()].some(run => run.parent_run_id && run.status === 'pending')
+        ? Promise.reject(new Error('config unreadable'))
+        : loadConfig(...args);
+    const drive = (opts?: Awaited<ReturnType<typeof hydrateResumableRun>>) =>
+      executeWorkflow(
+        ...([deps, makePlatform(), 'conv-plat', cwd, parent, 'goal'] as const),
+        { conversationId: 'conv-db' },
+        opts
+      );
+    const nodeFailures = () =>
+      store.events.filter(e => e.event_type === 'node_failed').map(e => e.data?.error);
+
+    const parentId = (await drive()).workflowRunId!;
+    const child = [...store.runs.values()].find(run => run.parent_run_id === parentId)!;
+    expect(child.status).toBe('cancelled');
+    expect(child.metadata?.error).toBe('config unreadable');
+    const expected = "Sub-run 'kid' was cancelled: config unreadable";
+    expect(nodeFailures()).toEqual([expected]);
+
+    await drive(await hydrateResumableRun(deps, (await store.getWorkflowRun(parentId))!));
+    expect(nodeFailures()).toEqual([expected, expected]);
+  });
+});

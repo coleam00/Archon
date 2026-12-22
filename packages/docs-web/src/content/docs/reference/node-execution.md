@@ -509,6 +509,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `diagnostics.fanOutOutcome.slots[].outcome` | `"cancelled_by_engine" \| "cancelled_by_workflow" \| "cancelled_out_of_band" \| "cancelled_unattributed"` | required | `diagnostics.fanOutOutcome.slots[] alternative 4` |
 | `diagnostics.fanOutOutcome.slots[].child_run_id` | `string` | required | `diagnostics.fanOutOutcome.slots[] alternative 4` |
 | `diagnostics.fanOutOutcome.slots[].cancel_reason` | `"approval_rejected" \| "operator" \| "halt_node" \| "precondition_failed" \| "conversation_reset" \| "fan_out"` | optional | `diagnostics.fanOutOutcome.slots[] alternative 4` |
+| `diagnostics.fanOutOutcome.slots[].error` | `string` | optional | `diagnostics.fanOutOutcome.slots[] alternative 4` |
 | `diagnostics.identity` | `string` | optional | — |
 | `diagnostics.ordinal` | `number` | optional | — |
 | `diagnostics.approvalDecision` | `string` | optional | — |
@@ -1434,6 +1435,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `fan_out_outcome.slots[].outcome` | `"cancelled_by_engine" \| "cancelled_by_workflow" \| "cancelled_out_of_band" \| "cancelled_unattributed"` | required | `fan_out_outcome.slots[] alternative 4` |
 | `fan_out_outcome.slots[].child_run_id` | `string` | required | `fan_out_outcome.slots[] alternative 4` |
 | `fan_out_outcome.slots[].cancel_reason` | `"approval_rejected" \| "operator" \| "halt_node" \| "precondition_failed" \| "conversation_reset" \| "fan_out"` | optional | `fan_out_outcome.slots[] alternative 4` |
+| `fan_out_outcome.slots[].error` | `string` | optional | `fan_out_outcome.slots[] alternative 4` |
 | `identity` | `string` | optional | — |
 | `ordinal` | `number` | optional | — |
 | `approval_decision` | `string` | optional | — |

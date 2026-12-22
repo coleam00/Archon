@@ -198,6 +198,51 @@ nodes:
     );
   });
 
+  // The same refusal in a fan-out slot: the slot record keeps the child's reason, and the
+  // join's failure names it once, under the slot rather than a second `Sub-run` frame.
+  it('keeps the reason a refused fan-out child was cancelled on its slot', async () => {
+    await writeDeclaringChild('  prior:\n    result_of: build', 'echo "prior=$INPUTS_PRIOR"');
+    await writeWorkflow(
+      'parent-refused-fan-out',
+      `
+name: parent-refused-fan-out
+description: fans out a child that reads a result_of input it does not supply
+nodes:
+  - id: sub
+    workflow: child-declares
+    fan_out:
+      items: '[1]'
+      join: all_success
+`
+    );
+
+    const store = new InMemoryStore();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('parent-refused-fan-out'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+
+    expect(result.success).toBe(false);
+    const refusal = "Workflow 'child-declares' reads input 'prior' from result_of 'build'";
+    const failed = store.events.find(e => e.event_type === 'node_failed');
+    const error = String(failed?.data?.error);
+    expect(error.split(refusal)).toHaveLength(2);
+    expect(error).not.toContain('Sub-run');
+    const slots = (failed?.data?.fan_out_outcome as { slots: Record<string, unknown>[] }).slots;
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      outcome: 'cancelled_by_engine',
+      cancel_reason: 'precondition_failed',
+    });
+    expect(String(slots[0].error)).toStartWith(refusal);
+  });
+
   it('fails the node on a with: key the child does not declare', async () => {
     await writeDeclaringChild('  style:\n    default: strict', 'echo "style=$INPUTS_STYLE"');
     await writeWorkflow(
