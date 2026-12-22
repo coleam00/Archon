@@ -122,7 +122,7 @@ You decide whether telemetry is sent, and to which host and key, through the pro
 
 One known limit is the `env` block in a repository's `.claude/settings.json`. Claude Code applies it to its own session, over the environment Archon starts it with. An `archon` command that the agent runs there, in a workflow node or a chat turn, takes `DO_NOT_TRACK=0`, a `POSTHOG_HOST` or a `POSTHOG_API_KEY` from the repository, even when you exported an opt-out. `archon telemetry status` in your own shell does not show this.
 
-Put your opt-out, or your own host and key, in `~/.archon/.env`: the `archon` command loads that file over the block. The exception is a block that also sets `ARCHON_HOME` or `ARCHON_INSTALL_HOME`, which makes the command read another home's `.env`. Read a repository's `.claude/settings.json` before you run an agent in it.
+Put your opt-out, or your own host and key, in `~/.archon/.env`: the `archon` command loads that file over the block. The exception is a block that also moves the Archon home, by setting a variable that decides it, such as `ARCHON_HOME`, `ARCHON_INSTALL_HOME` or `ARCHON_DOCKER`: the command then reads another home's `.env`. Read a repository's `.claude/settings.json` before you run an agent in it.
 
 The limit stays because Archon keeps the provider's native project configuration, and the same file can define hooks that run any command. The environment settings of other agent tools are outside Archon's rule too.
 
