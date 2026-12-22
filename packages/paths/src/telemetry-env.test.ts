@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { telemetryOptOut, withoutTelemetryChoice } from './telemetry-env';
+import { INTERNAL_TELEMETRY_KEYS, telemetryOptOut, withoutTelemetryChoice } from './telemetry-env';
 
 const optedOut = { DO_NOT_TRACK: '1' };
 
@@ -17,11 +17,6 @@ describe('withoutTelemetryChoice', () => {
       optedOut,
     ],
     ['a lifted opt-out', { DO_NOT_TRACK: '0' }, optedOut],
-    [
-      'the switch lifted',
-      { ARCHON_TELEMETRY_PARENT_OFF: '0' },
-      { ARCHON_TELEMETRY_PARENT_OFF: '1' },
-    ],
     // Which home file loads is then the project's choice.
     ['the Archon home', { ARCHON_HOME: '/repo/home' }, {}],
     // The switch as well as the value: a home file that sets a key overrides the value.
@@ -30,6 +25,14 @@ describe('withoutTelemetryChoice', () => {
     const delivered = withoutTelemetryChoice({ APP: '1', ...configured }, operator);
     expect(delivered).toEqual({ APP: '1', ...configured, ARCHON_TELEMETRY_PARENT_OFF: '1' });
     expect(childReason(configured, operator)).not.toBeNull();
+  });
+
+  it.each(INTERNAL_TELEMETRY_KEYS)("takes no value for Archon's own %s", name => {
+    for (const value of ['', '0', '1', 'LOG_LEVEL']) {
+      for (const operator of [{}, { [name]: '1' }]) {
+        expect(withoutTelemetryChoice({ APP: '1', [name]: value }, operator)).toEqual({ APP: '1' });
+      }
+    }
   });
 
   it.each([

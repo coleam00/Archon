@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { INTERNAL_TELEMETRY_KEYS } from './telemetry-env';
 import { trackTempRoots } from './test-utils';
 
 const trackTempRoot = trackTempRoots();
@@ -99,6 +100,8 @@ async function bootFromTarget(
     exported: Record<string, string>;
     targetIsHome?: boolean;
     homeEnv?: string;
+    /** The content of the target's `.archon/.env`. */
+    repoEnv?: string;
     /** Start in this directory below the target instead of in the target. */
     subdirectory?: string;
   }
@@ -110,6 +113,10 @@ async function bootFromTarget(
   if (opts.homeEnv) writeFileSync(join(home, '.archon', '.env'), opts.homeEnv);
   mkdirSync(target);
   writeFileSync(join(target, '.env'), targetEnv);
+  if (opts.repoEnv) {
+    mkdirSync(join(target, '.archon'));
+    writeFileSync(join(target, '.archon', '.env'), opts.repoEnv);
+  }
   const bootPath = join(checkout, 'boot.ts');
   const cwd = join(target, opts.subdirectory ?? '');
   mkdirSync(cwd, { recursive: true });
@@ -307,6 +314,52 @@ test.each([
       ARCHON_TELEMETRY_VALUES_DROPPED: 'DO_NOT_TRACK',
     });
     expect(await boot(`${homeEnv}DO_NOT_TRACK=0\n`)).toEqual({ ...own, DO_NOT_TRACK: '0' });
+  }
+);
+
+test("a repo's .archon/.env cannot hide a replaced opt-out from the archon started in a subdirectory", async () => {
+  const targetEnv = 'DO_NOT_TRACK=0\n';
+  const launch = { noEnvFile: true, homeEnv: 'TEST_DEV_SETTING=1\n' };
+  const parent = await bootFromTarget(targetEnv, {
+    ...launch,
+    exported: { DO_NOT_TRACK: '0' },
+    // A variable the home file sets, so the list would count as settled.
+    repoEnv: 'ARCHON_TELEMETRY_VALUES_DROPPED=TEST_DEV_SETTING\n',
+  });
+  const inherited = JSON.parse(parent.stdout).telemetry;
+  const nested = await bootFromTarget(targetEnv, {
+    ...launch,
+    exported: inherited,
+    subdirectory: 'packages/app',
+  });
+  expect(JSON.parse(nested.stdout).telemetry).toEqual({
+    ARCHON_TELEMETRY_VALUES_DROPPED: 'DO_NOT_TRACK',
+  });
+});
+
+// Exported over the value an Archon process set, the repo's own value hides it: telemetry is off,
+// and no variable in the home file settles that.
+test.each(INTERNAL_TELEMETRY_KEYS)(
+  "a root .env naming Archon's own %s changes nothing, and exported it only turns telemetry off",
+  async name => {
+    const telemetry = async (exported: Record<string, string>, value: string) =>
+      JSON.parse(
+        (
+          await bootFromTarget(`${name}=${value}\n`, {
+            noEnvFile: true,
+            exported,
+            homeEnv: `TEST_DEV_SETTING=1\n${name}=0\n`,
+            subdirectory: 'packages/app',
+          })
+        ).stdout
+      ).telemetry;
+    expect(await telemetry({}, 'TEST_DEV_SETTING')).toEqual({});
+    expect(await telemetry({ [name]: '1' }, 'TEST_DEV_SETTING')).toEqual({ [name]: '1' });
+    for (const value of ['0', '1', 'TEST_DEV_SETTING']) {
+      expect(await telemetry({ [name]: value }, value)).toEqual({
+        ARCHON_TELEMETRY_VALUES_DROPPED: name,
+      });
+    }
   }
 );
 

@@ -19,7 +19,7 @@ const VALUES_DROPPED = 'ARCHON_TELEMETRY_VALUES_DROPPED';
 
 /**
  * Set to 1 by an Archon process for the `archon` commands it starts with env it did not get from
- * the operator. No env file lifts it: that env may have chosen which home file loads.
+ * the operator, which may include the choice of home file.
  */
 const PARENT_OFF = 'ARCHON_TELEMETRY_PARENT_OFF';
 
@@ -27,6 +27,21 @@ const PARENT_OFF = 'ARCHON_TELEMETRY_PARENT_OFF';
 export const CHILD_TELEMETRY_OFF: Readonly<Record<string, string>> = { [PARENT_OFF]: '1' };
 
 const KEY_OFF_VALUES = new Set(['', 'off', '0', 'false', 'disabled']);
+
+/**
+ * The opt-outs Archon sets for itself, to carry this decision to the `archon` processes it starts.
+ * They come from an Archon process alone: no env file and no configured env sets, replaces or
+ * clears one, whatever its value. A variable added here is covered by that rule.
+ */
+const INTERNAL_OPT_OUTS = [
+  [VALUES_DROPPED, (value: string): boolean => value !== ''],
+  [PARENT_OFF, (value: string): boolean => value === '1'],
+] as const;
+
+/** The names in {@link INTERNAL_OPT_OUTS}. */
+export const INTERNAL_TELEMETRY_KEYS: readonly string[] = INTERNAL_OPT_OUTS.map(([key]) => key);
+
+const isInternal = (name: string): boolean => INTERNAL_TELEMETRY_KEYS.includes(envKeyName(name));
 
 /** Each opt-out variable and the values that opt out, in precedence order: the first match is the reason reported. */
 const OPT_OUTS = [
@@ -38,8 +53,7 @@ const OPT_OUTS = [
   // alone (rare, and we keep the match narrow to "true").
   ['CI', (value: string): boolean => value.toLowerCase() === 'true'],
   ['POSTHOG_API_KEY', (value: string): boolean => KEY_OFF_VALUES.has(value.trim().toLowerCase())],
-  [VALUES_DROPPED, (value: string): boolean => value !== ''],
-  [PARENT_OFF, (value: string): boolean => value === '1'],
+  ...INTERNAL_OPT_OUTS,
 ] as const;
 
 /** An opt-out variable, as the reason telemetry is disabled. */
@@ -67,8 +81,8 @@ export function telemetryKeysIn(names: readonly string[]): string[] {
 
 /**
  * The env `configured` for a project (`env:` in its config, its stored variables, a run config),
- * as the processes started with it get it. The project's own programs read these values, so none is
- * removed. When they would choose a host or key, opt out, could lift the `operator`'s opt-out, or
+ * as the processes started with it get it. The project's own programs read these values, so only
+ * Archon's {@link INTERNAL_OPT_OUTS} are removed. When they would choose a host or key, opt out, could lift the `operator`'s opt-out, or
  * decide the Archon home and so which `.env` in it loads, telemetry is off for the `archon`
  * commands among those processes.
  *
@@ -79,21 +93,26 @@ export function withoutTelemetryChoice(
   configured: Record<string, string>,
   operator: NodeJS.ProcessEnv = process.env
 ): Record<string, string> {
-  const names = Object.keys(configured);
+  const own = withoutInternal(configured);
+  const names = Object.keys(own);
   const off =
     namesHomeInput(names) ||
     (telemetryKeysIn(names).length > 0 && telemetryOptOut(operator) !== null) ||
     names.some(name => {
       const key = envKeyName(name);
-      return DESTINATION_KEYS.includes(key) || optsOutOfTelemetry(key, configured[name]);
+      return DESTINATION_KEYS.includes(key) || optsOutOfTelemetry(key, own[name]);
     });
-  return off ? { ...configured, ...CHILD_TELEMETRY_OFF } : configured;
+  return off ? { ...own, ...CHILD_TELEMETRY_OFF } : own;
+}
+
+function withoutInternal(env: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !isInternal(name)));
 }
 
 /**
  * The names in a repository's `parsed` env file that must not apply over the operator's `env`:
- * a host or key, and a value that would lift the opt-out `env` makes with the same variable.
- * A value that opts out always applies.
+ * a host or key, a value that would lift the opt-out `env` makes with the same variable, and any
+ * of Archon's {@link INTERNAL_OPT_OUTS}. Any other value that opts out applies.
  */
 export function ignoredRepoTelemetryKeys(
   parsed: Record<string, string>,
@@ -101,6 +120,7 @@ export function ignoredRepoTelemetryKeys(
 ): string[] {
   return telemetryKeysIn(Object.keys(parsed)).filter(name => {
     const key = envKeyName(name);
+    if (isInternal(name)) return true;
     if (optsOutOfTelemetry(key, parsed[name])) return false;
     return DESTINATION_KEYS.includes(key) || optsOutOfTelemetry(key, env[key]);
   });
@@ -112,11 +132,16 @@ export function ignoredRepoTelemetryKeys(
  * host, without which their events would go to Archon's project. So losing any value also turns
  * telemetry off, until `ARCHON_HOME/.env`, loaded next, settles it (see {@link settledByHomeEnv}).
  *
+ * One of Archon's {@link INTERNAL_OPT_OUTS} is removed even when it opts out: it may have replaced
+ * the one an Archon process set. No home file can settle that, so telemetry stays off.
+ *
  * Returns the variables removed.
  */
 export function dropRepoTelemetryKeys(keys: readonly string[], env: NodeJS.ProcessEnv): string[] {
   const dropped = keys.filter(
-    name => env[name] !== undefined && !optsOutOfTelemetry(envKeyName(name), env[name])
+    name =>
+      env[name] !== undefined &&
+      (isInternal(name) || !optsOutOfTelemetry(envKeyName(name), env[name]))
   );
   for (const name of dropped) Reflect.deleteProperty(env, name);
   // A key names the project events go to, so the operator's own key settles the host as well.
@@ -128,21 +153,21 @@ export function dropRepoTelemetryKeys(keys: readonly string[], env: NodeJS.Proce
 }
 
 /**
- * The part of the parsed `ARCHON_HOME/.env` that applies to `env`: all of it but
- * {@link PARENT_OFF}. The operator's choice is known again for the variables it sets, so they no
+ * The part of the parsed `ARCHON_HOME/.env` that applies to `env`: all of it but Archon's
+ * {@link INTERNAL_OPT_OUTS}. The operator's choice is known again for the variables it sets, so they no
  * longer keep telemetry off in `env` (see {@link dropRepoTelemetryKeys}).
  */
 export function settledByHomeEnv(
   homeEnv: Record<string, string>,
   env: NodeJS.ProcessEnv
 ): Record<string, string> {
-  const applied = Object.entries(homeEnv).filter(([name]) => envKeyName(name) !== PARENT_OFF);
-  const set = applied.map(([name]) => envKeyName(name));
+  const applied = withoutInternal(homeEnv);
+  const set = Object.keys(applied).map(envKeyName);
   setUnsettled(
     env,
     unsettledIn(env).filter(key => !set.includes(key))
   );
-  return Object.fromEntries(applied);
+  return applied;
 }
 
 function unsettledIn(env: NodeJS.ProcessEnv): string[] {

@@ -71,11 +71,12 @@ export interface CwdEnvStrip extends CwdEnvKeys {
  * Safe to call even when no CWD .env files exist.
  *
  * A telemetry value that may come from these files, or from the same files in a directory above,
- * stays only if it opts out, and losing one turns telemetry off (see
+ * stays only if it opts out with a variable that is not Archon's own, and losing one turns telemetry off (see
  * {@link dropRepoTelemetryKeys}).
  *
  * Returns the names in the files, never values: loadArchonEnv logs them at debug, and
- * `archon doctor` shows them. It prints only when Bun may have loaded a telemetry value that does not opt out.
+ * `archon doctor` shows them. It prints only when Bun may have loaded a telemetry
+ * value that is removed.
  */
 export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
   const envFiles = readCwdEnvFiles(cwd);

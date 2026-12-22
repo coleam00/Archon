@@ -12,7 +12,7 @@ import {
 import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
-import { telemetryOptOut } from './telemetry-env';
+import { INTERNAL_TELEMETRY_KEYS, telemetryOptOut } from './telemetry-env';
 
 /**
  * loadArchonEnv covers the read side of the three-path env model (#1302):
@@ -417,8 +417,6 @@ describe("telemetry keys in a repository's .archon/.env", () => {
     ['POSTHOG_API_KEY=phc_operator\n', ''],
     ['POSTHOG_API_KEY=phc_operator\nPOSTHOG_HOST=https://operator.test\n', ''],
     ['ARCHON_TELEMETRY_DISABLED=0\n', ''],
-    ['ARCHON_TELEMETRY_PARENT_OFF=0\n', ''],
-    ['', 'ARCHON_TELEMETRY_PARENT_OFF=0\n'],
   ])(
     'keeps telemetry off when the parent process turned it off: home %j, repo %j',
     (home, repo) => {
@@ -426,6 +424,17 @@ describe("telemetry keys in a repository's .archon/.env", () => {
       expect(telemetryOptOut(loaded(inherited, home, repo))).toBe('ARCHON_TELEMETRY_PARENT_OFF');
     }
   );
+
+  it.each(INTERNAL_TELEMETRY_KEYS)("takes Archon's own %s from no env file", name => {
+    const home = 'TEST_EL_OTHER=1\n';
+    for (const inherited of [{}, { [name]: '1' }]) {
+      const expected = loaded(inherited, home, '');
+      for (const value of ['', '0', '1', 'TEST_EL_OTHER']) {
+        expect(loaded(inherited, home, `${name}=${value}\n`)).toEqual(expected);
+        expect(loaded(inherited, `${home}${name}=${value}\n`, '')).toEqual(expected);
+      }
+    }
+  });
 });
 
 describe('LOG_LEVEL from an Archon env file', () => {

@@ -10,7 +10,8 @@
  *   2. <cwd>/.archon/.env     — repo-scope overrides for this project, except the keys
  *                                in INSTALL_ONLY_KEYS, which only the install env sets, and
  *                                telemetry values that would lift the operator's opt-out or
- *                                choose a host or key (see telemetry-env.ts).
+ *                                choose a host or key, or that Archon sets for itself
+ *                                (see telemetry-env.ts).
  *                                When it is the install's own file (cwd is the directory
  *                                holding ARCHON_HOME), there is no repo scope: it loads once,
  *                                as step 1.
