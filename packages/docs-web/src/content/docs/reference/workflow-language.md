@@ -1447,6 +1447,33 @@ without stripping independently configured `INPUTS_*` settings. Generated
 bindings override same-key project settings; removing a generated key does not
 restore the shadowed project value.
 
+Exec nodes also receive `ARCHON_ENV_FILES`, a JSON object that maps each of the node's run
+values (every input and binding, the user message, `LOOP_PREV_OUTPUT` and the context) to a
+file holding that value whole, at `$NODE_SCRATCH_DIR/archon-env/<KEY>` for as long as the node
+invocation lasts. **Reading the file works at every size**, so it is the read to use for a
+value that can grow, such as a `history_of` input or a plan's result:
+
+```bash
+plan="$(cat "$(jq -r .INPUTS_PLAN <<<"$ARCHON_ENV_FILES")")"
+```
+
+```python
+import json, os
+plan = open(json.loads(os.environ['ARCHON_ENV_FILES'])['INPUTS_PLAN']).read()
+```
+
+A Bun script's [`input(name)`](/guides/script-nodes/) reads the file for you. The environment
+variable also carries the value while it fits: Linux refuses to start a process with an
+environment string (`KEY=value`) over 128 KiB (131,072 bytes, counting its terminating NUL), so
+a value over that size is left out of the environment and its key is set empty. The limit
+applies on every platform, so a workflow behaves on a developer's Mac as it does on a Linux
+server or in a container; on Windows the lower 32,767-character limit applies too. Project
+env is not measured. A literal environment read of an oversized value in the node's own body
+(`$INPUTS_PLAN`, `${#INPUTS_PLAN}`, `os.environ['INPUTS_PLAN']`, `process.env.INPUTS_PLAN`)
+fails the node before it starts, with an error naming the value, its size and the limit, and
+giving the file read above. A read the engine cannot see (a computed name, a helper module)
+finds the key empty.
+
 Host exec nodes also receive `ARCHON_RUN_REPOSITORY`, the repository the run's forge calls
 act on as JSON: `{"repo":{"host":…,"path":…}}` when the run sets both of its pack's
 `forge.repository` inputs, else `{"remote":"<url>"}` for the project's registered repository
