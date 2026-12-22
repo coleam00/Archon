@@ -99,7 +99,8 @@ const status =
     new Response('{}', { status: code });
 
 function world({ github = named(NEW), token = TOKEN, ...options }: World) {
-  const plugins = [githubPluginMetadata, other].map(metadata => ({
+  const enterprise = { ...githubPluginMetadata, hosts: ['github.com', 'ghe.example'] };
+  const plugins = [enterprise, other].map(metadata => ({
     metadata,
     command: 'unused',
     args: [],
@@ -265,7 +266,10 @@ test('a taken name blocks the move too, and a store that cannot rename prints no
 
 test('letter case alone is no move, on github.com or another host', async () => {
   await registered(OLD, `https://github.com/${OLD}`);
-  expect(await doctor({ github: named(OLD.toUpperCase()) })).not.toContain('which is now');
+  await registered('enterprise', `https://ghe.example/${OLD}`);
+  const report = await doctor({ github: named(OLD.toUpperCase()) });
+  expect(report).toContain('✓ Project repositories: 2 recorded remote(s)');
+  expect(report).not.toContain('which is now');
 });
 
 const aborted = AbortSignal.abort(new Error('out of time'));
