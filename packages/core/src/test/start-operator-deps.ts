@@ -68,6 +68,7 @@ function inspectionOf(
       retriedBy: null,
       ...(answer.status === 'refused' ? { refusal: answer.refusal } : {}),
     })),
+    damagedBindings: [],
   };
 }
 

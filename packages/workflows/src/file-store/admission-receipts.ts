@@ -2,10 +2,13 @@ import {
   bindingSchema,
   deliveryPathFor,
   pathFor,
+  readReceiptDocument,
   receiptFieldsSchema,
   receiptSchema,
+  storedReceiptSchema,
   type Binding,
   type Receipt,
+  type ReceiptDocument,
 } from './admission-documents';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -34,6 +37,26 @@ export type AdmissionWrite = <T>(
   call: (tx: AdmissionTransaction, runs: Map<string, WorkflowRun>) => Promise<T>
 ) => Promise<T>;
 export type AdmissionQuery = <T>(call: (tx: AdmissionTransaction) => Promise<T>) => Promise<T>;
+
+/** The columns that select a binding for a host's pending list, read apart from its intent. */
+const pendingOn = bindingSchema.pick({ hostId: true, status: true });
+
+/**
+ * The damaged bindings of `read` that `hostId`'s pending list reports: those its host and status
+ * select, as the SQL store's columns still select a row whose intent does not read.
+ */
+function pendingDamage(read: ReceiptDocument, path: string, hostId: string): DamagedStartReceipt[] {
+  return read.damaged.flatMap(({ bindingId, error }) => {
+    const stored = pendingOn.safeParse(
+      read.document.bindings.find(item => item.bindingId === bindingId)
+    );
+    return stored.success &&
+      stored.data.hostId === hostId &&
+      CLAIMABLE_START_BINDING_STATUSES.includes(stored.data.status)
+      ? [{ document: path, receiptId: read.receipt.id, bindingId, error: new Error(error) }]
+      : [];
+  });
+}
 
 type ReceiptOperations = Pick<
   IResourceStartStore,
@@ -71,7 +94,7 @@ export function createReceiptOperations(
   async function retriedBy(row: Receipt): Promise<Map<string, string>> {
     const retried = new Map<string, string>();
     if (!row.bindings.some(item => item.status === 'rejected')) return retried;
-    for (const retry of await list('receipts', receiptSchema))
+    for (const retry of await list('receipts', storedReceiptSchema))
       if (retry.retries === row.id)
         for (const item of retry.bindings) retried.set(item.bindingId, retry.id);
     return retried;
@@ -176,7 +199,8 @@ export function createReceiptOperations(
       ),
     getStartReceipt: id =>
       query(async tx => {
-        const row = await tx.receipt(id);
+        const read = await tx.receiptDocument(id);
+        const row = read?.receipt;
         const fields = row && receiptFieldsSchema.parse(row);
         const retried = row ? await retriedBy(row) : new Map<string, string>();
         return row && fields
@@ -196,12 +220,15 @@ export function createReceiptOperations(
                     )
                   )
               ),
+              damagedBindings: (read?.damaged ?? []).sort((a, b) =>
+                compareCodeUnits(a.bindingId, b.bindingId)
+              ),
             }
           : null;
       }),
     listStartReceipts: limit =>
       query(async () =>
-        (await list('receipts', receiptSchema))
+        (await list('receipts', storedReceiptSchema))
           .sort(compareStartReceipts)
           .slice(0, validateStartReceiptLimit(limit))
           .map(({ id, sourceInstanceId, deliveryId, outcome, reason, receivedAt }) => ({
@@ -217,15 +244,15 @@ export function createReceiptOperations(
       ),
     listPendingStartBindings: options =>
       query(async tx => {
-        // Each receipt is read on its own: one damaged document must not hide every host's
-        // pending bindings.
+        // Each receipt, and each binding of it, is read on its own: one damaged document or
+        // binding must not hide every host's pending bindings.
         const damaged: DamagedStartReceipt[] = [];
         const rows: { binding: Binding; createdAt: string }[] = [];
         const wanted = options.receiptIds && new Set(options.receiptIds);
         for (const path of await documentPaths(root, 'receipts')) {
-          let receipt: z.output<typeof receiptSchema>;
+          let read: ReceiptDocument;
           try {
-            receipt = receiptSchema.parse(await readJson(join(root, path)));
+            read = readReceiptDocument(await readJson(join(root, path)), path);
           } catch (error) {
             if (wanted) continue;
             damaged.push({
@@ -238,9 +265,11 @@ export function createReceiptOperations(
             });
             continue;
           }
+          const { receipt } = read;
           if (wanted && !wanted.has(receipt.id)) continue;
           for (const binding of receipt.bindings)
             rows.push({ binding, createdAt: receipt.createdAt });
+          damaged.push(...pendingDamage(read, path, options.hostId));
         }
         const bindings = await Promise.all(
           rows

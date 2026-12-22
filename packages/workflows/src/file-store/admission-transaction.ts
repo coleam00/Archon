@@ -8,8 +8,9 @@ import {
   requestSchema,
   queuedRequestSchema,
   requestEnvelopeSchema,
-  receiptSchema,
+  readReceiptDocument,
   pathFor,
+  type ReceiptDocument,
   type Request,
   type Slot,
   type Receipt,
@@ -85,6 +86,8 @@ export interface AdmissionTransaction {
   read<S extends z.ZodType>(path: string, schema: S): Promise<z.output<S> | null>;
   request(id: string): Promise<Request | null>;
   receipt(id: string): Promise<Receipt | null>;
+  /** The receipt with the bindings of its document that do not read (`readReceiptDocument`). */
+  receiptDocument(id: string): Promise<ReceiptDocument | null>;
   /** The slot document; a `declaredCapacity` replaces its recorded capacity. */
   slot(resource: string, declaredCapacity?: number): Promise<Slot>;
   /** The slot document with only its live holders, as occupancy counts them. */
@@ -120,18 +123,26 @@ export function createAdmissionTransaction(
   const documents: Record<string, unknown> = {};
   const events: WorkflowEventRow[] = [];
   const slots = new Map<string, Slot>();
-  const receipts = new Map<string, z.infer<typeof receiptSchema>>();
+  const receipts = new Map<string, ReceiptDocument>();
   async function read<S extends z.ZodType>(path: string, schema: S): Promise<z.output<S> | null> {
     const raw = path in documents ? documents[path] : await readJson(join(root, path));
     return raw === undefined ? null : schema.parse(raw);
   }
   const request = (id: string): Promise<Request | null> =>
     read(pathFor('requests', id), requestSchema);
-  async function receipt(id: string): Promise<Receipt | null> {
-    const row = receipts.get(id) ?? (await read(pathFor('receipts', id), receiptSchema));
+  async function receiptDocument(id: string): Promise<ReceiptDocument | null> {
+    const path = pathFor('receipts', id);
+    const row =
+      receipts.get(id) ??
+      (await read(
+        path,
+        z.unknown().transform(raw => readReceiptDocument(raw, path))
+      ));
     if (row) receipts.set(id, row);
     return row;
   }
+  const receipt = async (id: string): Promise<Receipt | null> =>
+    (await receiptDocument(id))?.receipt ?? null;
   async function slot(resource: string, declaredCapacity?: number): Promise<Slot> {
     const path = pathFor('slots', resource);
     const schema = slotSchema(join(root, path));
@@ -526,9 +537,10 @@ export function createAdmissionTransaction(
     }
   }
   async function binding(input: BindingIdentity): Promise<Binding | undefined> {
-    const row = await receipt(input.receiptId);
-    const item = row?.bindings.find(item => item.bindingId === input.bindingId);
-    if (row && item) documents[pathFor('receipts', row.id)] = row;
+    const row = await receiptDocument(input.receiptId);
+    const item = row?.receipt.bindings.find(item => item.bindingId === input.bindingId);
+    // The document, not the readable view: a write keeps a damaged sibling as stored.
+    if (row && item) documents[pathFor('receipts', input.receiptId)] = row.document;
     return item;
   }
   async function owned(input: PreparationOwner): Promise<Binding | undefined> {
@@ -604,6 +616,7 @@ export function createAdmissionTransaction(
     read,
     request,
     receipt,
+    receiptDocument,
     slot,
     live,
     occupancy,

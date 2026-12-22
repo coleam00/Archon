@@ -179,7 +179,11 @@ async function endA(
   issue: string,
   metadata: Record<string, unknown> = {},
   asks: readonly ItemAsk[] = [],
-  retries?: string
+  receiptOptions: {
+    retries?: string;
+    /** A second binding written on the same receipt, as the first with these fields. */
+    sibling?: { bindingId: string };
+  } = {}
 ): Promise<string> {
   const run = await store.createWorkflowRun({
     ...runs,
@@ -209,9 +213,19 @@ async function endA(
   });
   const [receipt] = starts.receipts;
   if (!receipt) throw new Error('no start matched');
+  const { retries, sibling } = receiptOptions;
+  const accepted =
+    retries === undefined ? receipt : { ...receipt, receipt: { ...receipt.receipt, retries } };
+  const [first] = receipt.bindings;
   return (
     await store.acceptStartReceipt(
-      retries === undefined ? receipt : { ...receipt, receipt: { ...receipt.receipt, retries } }
+      sibling && first
+        ? {
+            receipt: accepted.receipt,
+            outcome: 'matched',
+            bindings: [first, { ...first, ...sibling }],
+          }
+        : accepted
     )
   ).receiptId;
 }
@@ -348,6 +362,43 @@ for (const damage of ['malformed', 'retyped'] as const) {
     ]);
   });
 }
+
+test('a readable start beside an unreadable sibling of its receipt is prepared, and the sibling stays reported', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  // A run's end writes one binding per receipt; a fire or webhook receipt carries several.
+  const receiptId = await endA(setupped, 'Fix the login page', {}, [], {
+    sibling: { bindingId: 'sibling' },
+  });
+  await getDatabase().query(
+    "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1 AND binding_id = 'sibling'",
+    [receiptId]
+  );
+
+  for (const _pass of [1, 2]) {
+    const error = await setupped.pass().catch((caught: unknown) => caught);
+    if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
+    expect(error.failures).toHaveLength(1);
+    expect(String(error.failures[0]?.error)).toContain(
+      `Unreadable start binding 'sibling' of receipt '${receiptId}'`
+    );
+  }
+  expect(setupped.started).toHaveLength(1);
+  const receipt = await setupped.store.getStartReceipt(receiptId);
+  expect(receipt?.bindings).toMatchObject([
+    { bindingId: 'stage-b', disposition: { status: 'admitted' } },
+  ]);
+  expect(receipt?.damagedBindings).toMatchObject([{ bindingId: 'sibling' }]);
+  expect(
+    (
+      await getDatabase().query(
+        "SELECT preparation_status FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = 'sibling'",
+        [receiptId]
+      )
+    ).rows
+  ).toEqual([{ preparation_status: 'pending' }]);
+});
 
 /** Fill the capacity-1 `pool` with a holder, and the release that frees it. */
 async function holdPool({ store, codebaseId }: Setup): Promise<() => Promise<void>> {
@@ -552,7 +603,9 @@ test.each([
     await trigger(afterA({ issue: { input: 'issue' } }), 1);
     const release = await holdPool(setupped);
     // A retry of an earlier refused receipt, queued behind the held pool.
-    const receiptId = await endA(setupped, 'Fix the login page', {}, [], crypto.randomUUID());
+    const receiptId = await endA(setupped, 'Fix the login page', {}, [], {
+      retries: crypto.randomUUID(),
+    });
     await setupped.pass();
     expect(
       (await setupped.store.getStartReceipt(receiptId))?.bindings[0]?.disposition?.status

@@ -427,9 +427,7 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       const damaged = listed.filter((entry): entry is DamagedStartReceipt => 'document' in entry);
       expect(damaged).toHaveLength(1);
       expect(damaged[0]?.error).toBeInstanceOf(Error);
-      // The file store keeps a receipt as one document and cannot name it once it is damaged.
-      if (damaged[0]?.receiptId !== undefined)
-        expect(damaged[0]).toMatchObject({ receiptId: older.receipt.id, bindingId: 'binding' });
+      expect(damaged[0]).toMatchObject({ receiptId: older.receipt.id, bindingId: 'binding' });
       expect(listed.filter(entry => !('document' in entry))).toMatchObject([
         {
           receiptId: newer.receipt.id,
@@ -438,6 +436,42 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
           intent: { bindingId: 'next' },
         },
       ]);
+    });
+    test('a binding that does not read is reported beside its readable sibling, which still prepares', async () => {
+      const input: SourceReceiptAcceptance = {
+        receipt: acceptance().receipt,
+        outcome: 'matched',
+        bindings: [binding, { ...binding, bindingId: 'sibling', hostId: 'other-host' }],
+      };
+      await store.acceptStartReceipt(input);
+      const id = input.receipt.id;
+      const before = await store.getStartReceipt(id);
+      await harness.damageStartBinding(id, 'sibling');
+
+      const read = await store.getStartReceipt(id);
+      expect(read?.bindings).toEqual(
+        before?.bindings.filter(entry => entry.bindingId !== 'sibling')
+      );
+      expect(read?.damagedBindings).toEqual([
+        { bindingId: 'sibling', error: expect.stringContaining(`'sibling' of receipt '${id}'`) },
+      ]);
+      expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([
+        { receiptId: id, bindingId: 'binding', status: 'pending' },
+      ]);
+      const other = await store.listPendingStartBindings({ hostId: 'other-host' });
+      expect(other).toMatchObject([{ receiptId: id, bindingId: 'sibling' }]);
+      expect(other[0]).toHaveProperty('document');
+
+      const identity = { receiptId: id, bindingId: 'binding', ownerId: 'owner' };
+      expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+      expect(
+        await store.completeStartBindingPreparation({ ...identity, launch: launch() })
+      ).toMatchObject({ status: 'admitted' });
+      // Writing the readable binding kept the damaged one as it was stored.
+      expect(await store.getStartReceipt(id)).toMatchObject({
+        bindings: [{ bindingId: 'binding', status: 'complete' }],
+        damagedBindings: [{ bindingId: 'sibling' }],
+      });
     });
     test('preparation failure and reset require the exact current owner', async () => {
       const store = harness.store,

@@ -48,6 +48,8 @@ import {
   triggerStoreFixtures,
 } from '../test-support/trigger-store-fixture';
 import { drainHost, triggerCommand } from './trigger';
+import { drainReceipt } from './trigger-receipt';
+import { retryRefusedStart } from '@archon/core/workflows/retry-start';
 import { operatorOperationCommand } from './operator-operations';
 import { routeContext } from '../test-support/cli-route';
 import { operationOf } from '../routes/operator-operations';
@@ -973,6 +975,66 @@ test('a damaged receipt does not stop preparing a healthy binding on the same ho
     expect((await store.getResourceStartRequest(started[0]!))?.launch.run.metadata).toMatchObject({
       resource_start: { receiptId: healthy.receipt.id, bindingId: 'healthy' },
     });
+  } finally {
+    restore();
+  }
+});
+
+test('a binding that does not read is shown by inspect, refused by retry, and named by the fire after its sibling drains', async () => {
+  const { host, project, userId, stateRoot, restore } = await fireFixture(true);
+  const store = host.deps.store;
+  const binding = (bindingId: string, hostId: string): ResourceStartBindingIntent => ({
+    bindingId,
+    bindingRevision: null,
+    hostId,
+    runAsUserId: userId,
+    resource: bindingId,
+    capacity: 1,
+    overlap: 'queue',
+    launch: { cwd: project, workflowName: 'portable', inputs: {}, isolation: { kind: 'in-place' } },
+  });
+  const input: SourceReceiptAcceptance = {
+    receipt: acceptance(binding('healthy', 'host'), 'two-bindings').receipt,
+    outcome: 'matched',
+    bindings: [binding('healthy', 'host'), binding('damaged', 'other-host')],
+  };
+  const id = input.receipt.id;
+  try {
+    await store.acceptStartReceipt(input);
+    const path = join(
+      stateRoot,
+      `resource/receipts/${createHash('sha256').update(id).digest('hex')}.json`
+    );
+    const document = JSON.parse(await readFile(path, 'utf8')) as {
+      bindings: { bindingId: string; intent: unknown }[];
+    };
+    for (const item of document.bindings) if (item.bindingId === 'damaged') item.intent = '{';
+    await writeFile(path, JSON.stringify(document));
+
+    const printed = await printedJson(() => triggerCommand(host, 'inspect', [id], {}));
+    expect(printed.bindings).toMatchObject([{ bindingId: 'healthy', status: 'pending' }]);
+    expect(printed.damagedBindings).toEqual([
+      {
+        bindingId: 'damaged',
+        error: expect.stringContaining(`Unreadable start binding 'damaged' of receipt '${id}'`),
+      },
+    ]);
+    expect(await retryRefusedStart(host, id, 'damaged')).toEqual({
+      kind: 'not_refused',
+      message: expect.stringContaining(`Binding damaged of receipt ${id} does not read:`),
+    });
+
+    const drained: string[] = [];
+    await expect(
+      drainReceipt(host, id, async hostId => {
+        drained.push(hostId);
+        await drainResourceStartHost({ ...host, hostId, startAdmitted: noDispatch });
+      })
+    ).rejects.toThrow(`Receipt ${id} is retained, but binding(s) damaged do not read`);
+    expect(drained).toEqual(['host']);
+    expect((await store.getStartReceipt(id))?.bindings).toMatchObject([
+      { bindingId: 'healthy', status: 'complete', disposition: { status: 'admitted' } },
+    ]);
   } finally {
     restore();
   }

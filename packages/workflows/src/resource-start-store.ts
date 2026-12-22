@@ -159,6 +159,8 @@ export interface StartReceiptInspection {
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];
+  /** Bindings that do not read, never prepared or run; `error` is text, as inspect prints JSON. */
+  damagedBindings: { bindingId: string; error: string }[];
 }
 
 export interface ResourceStartRequestInspection {
@@ -556,8 +558,8 @@ export type QueuedResourceStartInspection =
   | ResourceStartRequestInspection
   | { id: string; resource?: string; receiptId?: string; error: unknown };
 
-/** A stored receipt, or one binding row of it, that does not read. `receiptId` and `bindingId` are
- * set when the store can tell: the SQL store reads each row on its own; a file-store document cannot. */
+/** A stored receipt, or one binding of it, that does not read. `receiptId` and `bindingId` are
+ * unset only for a file-store receipt document whose own fields do not read. */
 export interface DamagedStartReceipt {
   document: string;
   receiptId?: string;

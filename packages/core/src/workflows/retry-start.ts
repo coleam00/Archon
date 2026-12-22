@@ -376,12 +376,19 @@ function refusedBinding(
   receipt: StartReceiptInspection,
   bindingId: string | undefined
 ): StartBindingInspection | NotRetried {
-  const statuses = receipt.bindings
-    .map(entry => `binding ${entry.bindingId} is ${entry.status}`)
-    .join(', ');
+  const statuses = [
+    ...receipt.bindings.map(entry => `binding ${entry.bindingId} is ${entry.status}`),
+    ...receipt.damagedBindings.map(entry => `binding ${entry.bindingId} does not read`),
+  ].join(', ');
   if (bindingId !== undefined) {
     const named = receipt.bindings.find(entry => entry.bindingId === bindingId);
     if (named?.status === 'rejected') return named;
+    const damaged = receipt.damagedBindings.find(entry => entry.bindingId === bindingId);
+    if (damaged)
+      return {
+        kind: 'not_refused',
+        message: `Binding ${bindingId} of receipt ${receipt.id} does not read: ${damaged.error}`,
+      };
     return {
       kind: 'not_refused',
       message: `Binding ${bindingId} of receipt ${receipt.id} was not refused: ${named === undefined ? `the receipt has no such binding (${statuses || 'it has none'})` : `it is ${named.status}`}.`,
