@@ -238,10 +238,45 @@ function testCli(): Promise<string[]> {
   return testCliArgv;
 }
 
-async function run(command: string[], cwd: string): Promise<number> {
+/** The repository-relative directory of the pack's tests: the `pack` plan step's selector. */
+const PACK_TEST_DIRECTORIES = ROOT_TEST_PLAN.flatMap((step: RootTestStep): string[] =>
+  step.kind === 'root' && step.shard === 'pack'
+    ? step.selectors.map(selector =>
+        normalizePath(relative(REPO_ROOT, resolve(REPO_ROOT, selector)))
+      )
+    : []
+);
+
+/**
+ * Whether a root run's path selectors reach the pack's tests. Only those run the CLI that
+ * `ARCHON_CLI_COMMAND` names, so only those need the compiled test CLI.
+ */
+export function runsPackTests(selectors: readonly string[]): boolean {
+  return selectors.some(selector => {
+    const path = normalizePath(relative(REPO_ROOT, resolve(REPO_ROOT, selector)));
+    return PACK_TEST_DIRECTORIES.some(
+      directory => path === directory || path.startsWith(`${directory}/`)
+    );
+  });
+}
+
+/**
+ * Runs one test command. A run started from the repository root names this checkout's CLI in
+ * `ARCHON_CLI_COMMAND`: the compiled test CLI when its `selectors` reach the pack's tests, the
+ * source CLI otherwise, so a run without pack tests never compiles.
+ */
+async function run(
+  command: string[],
+  cwd: string,
+  selectors: readonly string[] = []
+): Promise<number> {
+  const env =
+    cwd === REPO_ROOT
+      ? rootTestEnv(runsPackTests(selectors) ? await testCli() : archonCliInvocation())
+      : process.env;
   const child = Bun.spawn(command, {
     cwd,
-    env: bunTestEnv(cwd === REPO_ROOT ? rootTestEnv(await testCli()) : process.env),
+    env: bunTestEnv(env),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
   return await child.exited;
@@ -250,7 +285,9 @@ async function run(command: string[], cwd: string): Promise<number> {
 async function runPlan(shard?: TestShard): Promise<number> {
   for (const step of ROOT_TEST_PLAN) {
     if (shard !== undefined && step.shard !== shard) continue;
+    let selectors: readonly string[] = [];
     if (step.kind === 'root') {
+      selectors = step.selectors;
       const skipped = selectTestSetFiles(REPO_ROOT, rootStepFiles(step), 'scheduled').length;
       if (skipped > 0) {
         console.log(
@@ -258,7 +295,7 @@ async function runPlan(shard?: TestShard): Promise<number> {
         );
       }
     }
-    const code = await run(planStepCommand(step), REPO_ROOT);
+    const code = await run(planStepCommand(step), REPO_ROOT, selectors);
     if (code !== 0) return code;
   }
   return 0;
@@ -357,7 +394,8 @@ async function runRequested(requested: string[]): Promise<number> {
     const runOwner = (ownerArgs: string[]) =>
       run(
         owner.cwd === REPO_ROOT ? rootTestCommand(ownerArgs) : ['bun', 'run', 'test', ...ownerArgs],
-        owner.cwd
+        owner.cwd,
+        parseTestArguments(ownerArgs).positionals.map(token => token.value)
       );
     if (destination === undefined) {
       code = await runOwner(args);
@@ -481,7 +519,7 @@ async function runTestSet(set: TestSet): Promise<number> {
   for (const { owner, args } of runs) {
     const command =
       owner.cwd === REPO_ROOT ? rootTestCommand(args) : ['bun', 'run', 'test', ...args];
-    const code = await run(command, owner.cwd);
+    const code = await run(command, owner.cwd, args);
     if (firstFailure === 0) firstFailure = code;
   }
   return firstFailure;

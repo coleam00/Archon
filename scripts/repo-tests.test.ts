@@ -13,6 +13,7 @@ import {
   planRequestedRuns,
   planShard,
   rootTestEnv,
+  runsPackTests,
   planStepCommand,
   ROOT_TEST_PLAN,
   type RootTestStep,
@@ -252,6 +253,21 @@ describe('rootTestEnv', () => {
     expect(
       JSON.parse(rootTestEnv(cli, { ARCHON_CLI_COMMAND: '["archon"]' }).ARCHON_CLI_COMMAND ?? '')
     ).toEqual(cli);
+  });
+});
+
+describe('runsPackTests', () => {
+  test('only the pack step and selectors under .archon/scripts/ get the compiled test CLI', () => {
+    const steps: readonly RootTestStep[] = ROOT_TEST_PLAN;
+    expect(
+      steps
+        .filter(step => step.kind === 'root' && runsPackTests(step.selectors))
+        .map(step => step.shard)
+    ).toEqual(['pack']);
+    expect(runsPackTests(['./.archon/scripts/__tests__/split.test.ts'])).toBe(true);
+    expect(runsPackTests(['./scripts/repo-tests.test.ts', '.archon/scripts/'])).toBe(true);
+    expect(runsPackTests(['./scripts/', './scripts/repo-tests.test.ts'])).toBe(false);
+    expect(runsPackTests([])).toBe(false);
   });
 });
 

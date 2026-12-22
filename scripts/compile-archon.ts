@@ -78,9 +78,16 @@ function compile(
       {
         name: 'archon-bundled-modules',
         setup(build) {
+          // Only the two substituted modules carry these names. Loading one from any other
+          // path would compile a binary that runs in source mode while reporting success.
           build.onLoad({ filter: /[\\/]bundled-(build|data)\.ts$/ }, args => {
             const contents = substitutes.get(resolve(args.path));
-            return contents === undefined ? undefined : { contents, loader: 'ts' };
+            if (contents === undefined) {
+              throw new Error(
+                `${args.path} matches a substituted module name but is not ${[...substitutes.keys()].join(' or ')}`
+              );
+            }
+            return { contents, loader: 'ts' };
           });
         },
       },
