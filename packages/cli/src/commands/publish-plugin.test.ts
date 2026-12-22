@@ -3,12 +3,14 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import type { HandleRetryClock } from '@archon/paths/windows-handles';
 
 const real = { ...fs };
 let fail: (operation: string, path: string) => boolean = () => false;
 /** Fails a rename (by its target) or a remove with EBUSY, as Windows does for a held file. */
 let busy: (operation: string, path: string) => boolean = () => false;
-const ebusy = () => Object.assign(new Error('injected EBUSY'), { code: 'EBUSY' });
+const ebusy = (call: string) =>
+  Object.assign(new Error(`EBUSY: resource busy or locked, ${call}`), { code: 'EBUSY' });
 mock.module('node:fs/promises', () => ({
   ...real,
   async lstat(path: string) {
@@ -22,23 +24,45 @@ mock.module('node:fs/promises', () => ({
   },
   async rename(source: string, target: string) {
     if (fail('rename', source)) throw new Error('injected rename failure');
-    if (busy('rename', target)) throw ebusy();
+    if (busy('rename', target)) throw ebusy(`rename '${source}' -> '${target}'`);
     return real.rename(source, target);
   },
   async rm(path: string, options: Parameters<typeof fs.rm>[1]) {
     if (fail('rm', path)) throw new Error('injected remove failure');
-    if (busy('rm', path)) throw ebusy();
+    if (busy('rm', path)) throw ebusy(`rm '${path}'`);
     return real.rm(path, options);
   },
 }));
 const { publishPlugin } = await import('./publish-plugin');
 const isBackup = (path: string): boolean => /[a-f0-9]{12}\.partial$/.test(path);
 const trackRoot = trackTempRoots();
+const platform = Object.getOwnPropertyDescriptor(process, 'platform');
 afterEach(() => {
   fail = () => false;
   busy = () => false;
   mock.restore();
+  if (platform) Object.defineProperty(process, 'platform', platform);
 });
+
+/** Runs the rest of the test as if on `name`; `afterEach` restores the real platform. */
+function onPlatform(name: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: name, configurable: true });
+}
+
+/** A clock whose sleeps advance virtual time at once, so a held file costs no real wait. */
+function virtualClock(): HandleRetryClock {
+  let time = 0;
+  return {
+    now: () => time,
+    sleep: ms => {
+      time += ms;
+      return Promise.resolve();
+    },
+    sleepSync: ms => {
+      time += ms;
+    },
+  };
+}
 
 async function fixture(update: boolean, renamed: boolean) {
   const root = trackRoot(await real.mkdtemp(join(tmpdir(), 'archon-plugin-publication-')));
@@ -184,7 +208,7 @@ test('backup cleanup after commit warns and preserves installed success', async 
 
 test('rollback waits out a briefly locked receipt', async () => {
   const data = await fixture(true, false);
-  const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  onPlatform('win32');
   let binaryFailed = false;
   let receiptFailures = 0;
   fail = (op, path) => {
@@ -197,16 +221,15 @@ test('rollback waits out a briefly locked receipt', async () => {
     receiptFailures++;
     return true;
   };
-  await expect(publishPlugin(data)).rejects.toThrow('previous install restored');
+  await expect(publishPlugin(data, virtualClock())).rejects.toThrow('previous install restored');
   expect(receiptFailures).toBe(3);
-  expect(sleep).toHaveBeenCalledTimes(3);
   expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
   expect(await Bun.file(data.target).text()).toBe('old binary');
 });
 
 test('backup cleanup after commit waits out a briefly locked backup', async () => {
   const data = await fixture(true, true);
-  const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  onPlatform('win32');
   let failures = 0;
   busy = (op, path) => {
     if (op !== 'rm' || !isBackup(path) || failures >= 3) return false;
@@ -214,20 +237,19 @@ test('backup cleanup after commit waits out a briefly locked backup', async () =
     return true;
   };
   const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
-  await publishPlugin(data);
+  await publishPlugin(data, virtualClock());
   expect(failures).toBe(3);
-  expect(sleep).toHaveBeenCalledTimes(3);
   expect(warn).not.toHaveBeenCalled();
   expect((await real.readdir(data.root)).sort()).toEqual(['binary', 'receipt.json']);
 });
 
 test('a failed update discards the backup of an executable it never replaced, even while that executable is held', async () => {
   const data = await fixture(true, false);
-  spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  onPlatform('win32');
   fail = (op, path) => op === 'rename' && path === data.stagedBinary;
   // Renaming the backup back over the untouched executable would never get through.
   busy = (op, target) => op === 'rename' && target === data.target;
-  await expect(publishPlugin(data)).rejects.toThrow('previous install restored');
+  await expect(publishPlugin(data, virtualClock())).rejects.toThrow('previous install restored');
   expect(await Bun.file(data.target).text()).toBe('old binary');
   expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
   expect((await real.readdir(data.root)).filter(isBackup)).toEqual([]);
@@ -235,10 +257,10 @@ test('a failed update discards the backup of an executable it never replaced, ev
 
 test('a failed update names a backup that stays locked instead of leaving it silently', async () => {
   const data = await fixture(true, false);
-  spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  onPlatform('win32');
   fail = (op, path) => op === 'rename' && path === data.stagedBinary;
   busy = (op, path) => op === 'rm' && isBackup(path);
-  const error = await publishPlugin(data).then(
+  const error = await publishPlugin(data, virtualClock()).then(
     () => undefined,
     (error: unknown) => error
   );
@@ -250,4 +272,48 @@ test('a failed update names a backup that stays locked instead of leaving it sil
   );
   expect(await Bun.file(data.target).text()).toBe('old binary');
   expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
+});
+
+test('publication waits out a staged executable held for longer than the shared default', async () => {
+  onPlatform('win32');
+  const data = await fixture(true, false);
+  const clock = virtualClock();
+  busy = (op, target) => op === 'rename' && target === data.target && clock.now() < 5000;
+  await publishPlugin(data, clock);
+  expect(clock.now()).toBe(5000);
+  expect(await Bun.file(data.receiptFile).text()).toBe('new receipt');
+  expect(await Bun.file(data.target).text()).toBe('new binary');
+  expect((await real.readdir(data.root)).sort()).toEqual(['binary', 'receipt.json']);
+});
+
+test('a staged executable that is never released fails by name after 10 s and restores the previous install', async () => {
+  onPlatform('win32');
+  const data = await fixture(true, false);
+  const clock = virtualClock();
+  busy = (op, target) => op === 'rename' && target === data.target;
+  await expect(publishPlugin(data, clock)).rejects.toThrow(
+    `previous install restored: ${data.receiptFile}. EBUSY: resource busy or locked, rename '${data.stagedBinary}'`
+  );
+  expect(clock.now()).toBe(10_000);
+  expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
+  expect(await Bun.file(data.target).text()).toBe('old binary');
+  expect((await real.readdir(data.root)).filter(isBackup)).toEqual([]);
+});
+
+test.each(['rename', 'rm'])('off Windows a handle code from %s fails at once', async operation => {
+  onPlatform('linux');
+  const data = await fixture(true, true);
+  const refused = operation === 'rename' ? data.target : data.oldBinary;
+  const clock = virtualClock();
+  let attempts = 0;
+  busy = (op, path) => {
+    if (op !== operation || path !== refused) return false;
+    attempts++;
+    return true;
+  };
+  await expect(publishPlugin(data, clock)).rejects.toThrow('previous install restored');
+  expect(attempts).toBe(1);
+  expect(clock.now()).toBe(0);
+  expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
+  expect(await Bun.file(data.oldBinary).text()).toBe('old binary');
 });
