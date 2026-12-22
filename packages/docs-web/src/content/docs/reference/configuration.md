@@ -510,7 +510,7 @@ error that names those surfaces.
 
 ### Project env and the Archon home
 
-A project's configured env (`env:` here or in a run config file, and the project's environment variables in the console) cannot choose the Archon home for the `archon` commands Archon starts on the host. In workflow nodes, dry runs with `--exec-code`, worktree setup and chat turns, those commands act on the install that started them. `ARCHON_HOME`, `ARCHON_INSTALL_HOME` and `ARCHON_DOCKER` are Archon's own there: a project's value for one has no effect on the home. `HOME`, `USERPROFILE` and `WORKSPACE_PATH` arrive as configured and do not move the home. A command that sets `ARCHON_HOME` itself still chooses the home it names.
+A project's configured env (`env:` here or in a run config file, and the project's environment variables in the console) cannot choose the Archon home for the `archon` commands Archon starts on the host. In workflow nodes, dry runs with `--exec-code`, worktree setup, chat turns and the forge calls Archon makes for a run, those commands act on the install that started them. `ARCHON_HOME`, `ARCHON_INSTALL_HOME` and `ARCHON_DOCKER` are Archon's own there: a project's value for one has no effect on the home. `HOME`, `USERPROFILE` and `WORKSPACE_PATH` arrive as configured and do not move the home. A command that sets `ARCHON_HOME` itself still chooses the home it names.
 
 ### Claude settingSources
 
