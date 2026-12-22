@@ -22,13 +22,12 @@ import {
   registerLocalProject,
 } from '../handlers/register-local-project';
 import {
-  CodebaseFollowRefusedError,
   CodebaseNameTakenError,
   CodebaseNotFoundError,
-  CodebaseRemoteHeldError,
   CodebaseStorageIdentityChangeError,
   type RenamedCodebase,
 } from '../db/codebases';
+import { ProjectFollowRefusedError, ProjectRemoteHeldError } from '../services/project-follow';
 import type { Codebase } from '../schemas/codebase';
 import { resolveProjectReference } from '../services/project-reference';
 import { storedCheckoutProblem, storedCheckoutProblemSchema } from '../utils/codebase-path';
@@ -520,9 +519,9 @@ const projectRename = operation(operatorDeclarations.projectRename, {
     } catch (error) {
       if (error instanceof CodebaseNameTakenError)
         return refuse({ code: 'name_taken', message: error.message });
-      if (error instanceof CodebaseRemoteHeldError)
+      if (error instanceof ProjectRemoteHeldError)
         return refuse({ code: 'remote_held', message: error.message });
-      if (error instanceof CodebaseFollowRefusedError)
+      if (error instanceof ProjectFollowRefusedError)
         return refuse({ code: 'follow_refused', message: error.message });
       // Removed after it was found.
       if (error instanceof CodebaseNotFoundError)

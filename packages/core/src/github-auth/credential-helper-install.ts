@@ -18,7 +18,8 @@
  */
 import { resolve } from 'node:path';
 import { createLogger } from '@archon/paths';
-import { execFileAsync, listRemoteUrls, replaceRemoteUrl, resolveGitHubHost } from '@archon/git';
+import { execFileAsync, resolveGitHubHost } from '@archon/git';
+import { listRemoteUrls, replaceRemoteUrl } from '@archon/git/remote-urls';
 import {
   archonCredentialHelperPath,
   credentialHelperCommand,

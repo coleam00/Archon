@@ -41,8 +41,10 @@ import {
   planProjectFollow,
   projectNameHolder,
   type ProjectFollow,
+  ProjectFollowRefusedError,
+  ProjectRemoteHeldError,
 } from '../services/project-follow';
-import { PREVIOUS_REMOTE, releasePreviousRemote } from '@archon/git';
+import { PREVIOUS_REMOTE, releasePreviousRemote } from '@archon/git/remote-urls';
 
 function validateCodebase<T extends Pick<Codebase, 'name' | 'default_cwd'>>(row: T): T {
   assertAbsoluteDefaultCwd(row.default_cwd, row.name);
@@ -374,25 +376,6 @@ export class CodebaseStorageIdentityChangeError extends Error {
 // Retain the shipped rename lock key so registrations serialize with older binaries' renames too.
 const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
 
-/** A follow refused because another project already holds the repository it leads to. */
-export class CodebaseRemoteHeldError extends Error {
-  constructor(name: string, repository: string, holder: string) {
-    super(
-      `Project "${holder}" already holds the repository ${repository}, so "${name}" was not changed. ` +
-        'Two projects cannot share one repository.'
-    );
-    this.name = 'CodebaseRemoteHeldError';
-  }
-}
-
-/** A follow the project or its checkout does not allow; nothing was changed. */
-export class CodebaseFollowRefusedError extends Error {
-  constructor(reason: string) {
-    super(`${reason} Nothing was changed.`);
-    this.name = 'CodebaseFollowRefusedError';
-  }
-}
-
 export interface RenamedCodebase {
   project: Codebase;
   /** The checkout's git remotes that now point at the new repository. */
@@ -481,10 +464,10 @@ function readyFollow(
   { name, repository }: { name: string; repository: string }
 ): Extract<ProjectFollow, { kind: 'ready' }> {
   if (follow.kind === 'ready') return follow;
-  if (follow.kind === 'refused') throw new CodebaseFollowRefusedError(follow.reason);
+  if (follow.kind === 'refused') throw new ProjectFollowRefusedError(follow.reason);
   throw follow.holds === 'name'
     ? new CodebaseNameTakenError(name)
-    : new CodebaseRemoteHeldError(project, repository, follow.by.name);
+    : new ProjectRemoteHeldError(project, repository, follow.by.name);
 }
 
 /** The follow is recorded by now, so a remote that cannot be removed is reported, not thrown. */

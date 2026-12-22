@@ -10,7 +10,7 @@ import {
   PREVIOUS_REMOTE,
   previousRemote,
   replaceRemoteUrl,
-} from '@archon/git';
+} from '@archon/git/remote-urls';
 import { getManagedSourcePath } from '@archon/paths';
 import { maskRemoteCredentials, withRepository } from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
@@ -44,6 +44,25 @@ export type ProjectFollow =
     }
   | { kind: 'blocked'; by: Codebase; holds: 'name' | 'remote' }
   | { kind: 'refused'; reason: string };
+
+/** A follow refused because another project already holds the repository it leads to. */
+export class ProjectRemoteHeldError extends Error {
+  constructor(name: string, repository: string, holder: string) {
+    super(
+      `Project "${holder}" already holds the repository ${repository}, so "${name}" was not changed. ` +
+        'Two projects cannot share one repository.'
+    );
+    this.name = 'ProjectRemoteHeldError';
+  }
+}
+
+/** A follow the project or its checkout does not allow; nothing was changed. */
+export class ProjectFollowRefusedError extends Error {
+  constructor(reason: string) {
+    super(`${reason} Nothing was changed.`);
+    this.name = 'ProjectFollowRefusedError';
+  }
+}
 
 /**
  * Another project that keeps `project` from being called `name`, compared as registration does.

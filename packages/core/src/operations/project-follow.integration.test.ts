@@ -10,7 +10,8 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as gitPackage from '@archon/git';
-import { chooseRemote, PREVIOUS_REMOTE, toRepoPath } from '@archon/git';
+import { chooseRemote, toRepoPath } from '@archon/git';
+import { holdPreviousRemote, PREVIOUS_REMOTE } from '@archon/git/remote-urls';
 import { removeTempTree } from '@archon/paths/test-utils';
 import * as codebases from '../db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
@@ -153,7 +154,7 @@ for (const stop of [1, 2, 3, 4, 5, 'commit'] as const)
 test('a repeat finishes when only the clean-up was lost', async () => {
   const { id, default_cwd: cwd } = await registered(OLD, { origin: `https://github.com/${OLD}` });
   await codebases.renameCodebase(id, NEW, NEW);
-  await gitPackage.holdPreviousRemote(cwd, `https://github.com/${OLD}`);
+  await holdPreviousRemote(cwd, `https://github.com/${OLD}`);
   await codebases.renameCodebase(id, NEW, NEW);
   expect(git(cwd, 'remote')).toBe('origin');
 });

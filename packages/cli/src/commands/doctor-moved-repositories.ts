@@ -211,7 +211,7 @@ async function whereabouts(
       doctorLog().debug({ err, project: project.id }, 'doctor.repository_credential_failed');
       return {
         kind: 'unknown',
-        reason: `Archon could not resolve the forge credential for this project${MAYBE_MOVED}`,
+        reason: `Archon could not resolve the forge credential for this project (archon --verbose doctor shows why)${MAYBE_MOVED}`,
       };
     }
   }
