@@ -423,8 +423,10 @@ describe('executeDagWorkflow -- script nodes', () => {
     const failed = events.find(
       event => event.event_type === 'node_failed' && event.step_name === 'literal'
     );
+    // Script discovery names a script by its forward-slash path on every platform.
+    const label = literal.replaceAll('\\', '/');
     expect(String(failed?.data?.error)).toContain(
-      `Node 'literal' (${literal} line 1) reads input 'big' (INPUTS_BIG) from the environment`
+      `Node 'literal' (${label} line 1) reads input 'big' (INPUTS_BIG) from the environment`
     );
   });
 
