@@ -12,6 +12,7 @@ import {
   type ReleasedWorktree,
   type RunWorktreeRelease,
 } from '../../services/cleanup/run-worktree';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import type { RunActor } from '../run-authorization';
 import { isCancellableRun } from './cancel';
 import { getLog, releaseRunResources, type OperationContext } from './context';
@@ -131,7 +132,7 @@ export async function abandonWorkflow(
   const owner = await stopLiveOwner(ctx, run);
   if (owner.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', owner.message);
   if (owner.kind === 'no_owner_answered') await assertNoExecutorElsewhere(ctx, run);
-  const result = await recordAbandonment(ctx, run, owner);
+  const result = await recordAbandonment(ctx, run, owner, actor);
   const { warnings, releasedWorktrees } = await releaseAbandonedWorktrees(ctx, run, result, owner);
   if (result.cancelled) {
     await releaseRunScratch(ctx.store, run);
@@ -190,7 +191,8 @@ function executorRefusal(
 async function recordAbandonment(
   ctx: OperationContext,
   run: WorkflowRun,
-  owner: AbandonOwnerOutcome
+  owner: AbandonOwnerOutcome,
+  actor: RunActor
 ): Promise<AbandonAttemptResult> {
   // A cancelled run reaches here only with a worktree not yet released: the retry finishes a
   // worktree release that an earlier abandonment reported as failed.
@@ -205,11 +207,12 @@ async function recordAbandonment(
       cancelledDescendants: tree.runs.filter(
         row => row.id !== run.id && row.status === 'cancelled'
       ),
+      stoppingDescendants: tree.runs.filter(row => runStopRequest(row) !== undefined),
       cascadeFailures: tree.failures,
       blockedParentRunId: null,
     };
   }
-  const result = await cancelRunAndCleanup(ctx, run, owner);
+  const result = await cancelRunAndCleanup(ctx, run, owner, actor);
   if (!result.cancelled)
     throw new AbandonRefusedError(
       'not_running',
@@ -238,7 +241,9 @@ async function releaseAbandonedWorktrees(
     owner
   );
   const retainRoot =
-    result.cascadeFailures > 0 || ownerChecks.some(check => check.run.id !== run.id && !check.safe);
+    result.cascadeFailures > 0 ||
+    result.stoppingDescendants.length > 0 ||
+    ownerChecks.some(check => check.run.id !== run.id && !check.safe);
   const rootProof = readOwnedWorktree(run.metadata);
   if (retainRoot) {
     warnings.push(

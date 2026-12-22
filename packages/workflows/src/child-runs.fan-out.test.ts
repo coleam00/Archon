@@ -839,7 +839,7 @@ nodes:
       working_path: join(cwd, 'legacy'),
       metadata: { parent_node_id: 'work' }, // no child_index
     });
-    await store.updateWorkflowRun(legacy.id, { status: 'running' });
+    await store.updateWorkflowRun(legacy.id, { status: 'paused' });
 
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
     const r = await executeWorkflow(

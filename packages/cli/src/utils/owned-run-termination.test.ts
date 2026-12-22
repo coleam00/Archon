@@ -45,6 +45,8 @@ async function runningRun(): Promise<WorkflowRun> {
 function runStore(run: WorkflowRun | null) {
   return {
     getWorkflowRun: async () => run,
+    listHolds: async () => ({ holds: [], allows: [] }),
+    getRunAncestry: async () => [],
     setRunHold: async (): Promise<never> => {
       throw new Error('Unexpected run hold');
     },
@@ -184,7 +186,7 @@ posixOnly.each([false, true])(
     let reason = '';
     const deregister = registerOwnedRunTermination({
       store: {
-        getWorkflowRun: async () => run,
+        ...runStore(run),
         setRunHold: async (runId, held) => {
           order.push('held');
           reason = held;

@@ -1,7 +1,6 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
-import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
@@ -16,6 +15,7 @@ import {
   cascadeCancelChildren,
   abandonOwnerFacts,
   describeAbandonOwner,
+  operatorStopRequest,
   recordAbandoned,
   stopLiveOwner,
   type AbandonOwnerOutcome,
@@ -167,7 +167,7 @@ export async function cancelWorkflow(
     }
   }
 
-  const { cancelled, ...recorded } = await recordAbandoned(ctx, run, owner);
+  const { cancelled, ...recorded } = await recordAbandoned(ctx, run, owner, actor);
   if (!cancelled) {
     const latest = await ctx.store.getWorkflowRun(run.id);
     throw new Error(
@@ -311,11 +311,7 @@ async function requestStop(
   run: WorkflowRun,
   actor: RunActor
 ): Promise<CancelWorkflowResult> {
-  const request: RunStopRequest = {
-    at: new Date().toISOString(),
-    by: actorName(actor),
-    reason: 'operator',
-  };
+  const request = operatorStopRequest(actor);
   if ((await ctx.store.requestRunStop(run.id, request)) === undefined) {
     const latest = await ctx.store.getWorkflowRun(run.id);
     throw new CancelRefusedError(
@@ -323,12 +319,8 @@ async function requestStop(
       `Run ${run.id} is now ${latest?.status ?? 'gone'}; nothing to cancel.`
     );
   }
-  const { failures } = await cascadeCancelChildren(ctx, run.id, request);
+  const { failures } = await cascadeCancelChildren(ctx, run.id, request, {
+    abandoning: false,
+  });
   return { kind: 'stopping', run, cascadeFailures: failures };
-}
-
-/** Who a stop request records as asking: a user's id, or the name an operator declared. */
-function actorName(actor: RunActor): string | null {
-  if (actor.kind === 'user') return actor.userId;
-  return actor.kind === 'operator' ? (actor.declared ?? null) : null;
 }

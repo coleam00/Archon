@@ -718,13 +718,13 @@ nodes:
       { ...hydrated! }
     );
 
-    // Index 0 ran fresh and the node completed; the out-of-range orphan was cancelled + tagged.
+    // Index 0 ran fresh and the node completed. The out-of-range orphan may be running in another
+    // process, so it was asked to stop; its own executor records it cancelled.
     expect(r.success).toBe(true);
-    const orphanAfter = await store.getWorkflowRun(orphan.id);
-    expect(orphanAfter?.status).toBe('cancelled');
-    expect((orphanAfter?.metadata as Record<string, unknown>).cancelled_reason).toBe(
-      'fan_out_orphan'
-    );
+    expect(await store.getWorkflowRun(orphan.id)).toMatchObject({
+      status: 'running',
+      metadata: { stop_requested: { reason: 'fan_out_orphan' } },
+    });
   });
 
   it('propagates orphan cancellation rollback without completing its parent', async () => {
@@ -764,7 +764,7 @@ nodes:
       step_name: 'plan',
       data: { node_output: '["only-one"]' },
     });
-    // A leftover child at index 5 (items now length 1) still 'running'.
+    // A leftover child at index 5 (items now length 1) still 'paused'.
     const orphan = await store.createWorkflowRun({
       workflow_name: 'fan-child-echo2',
       origin: { conversationId: 'conv-db' },
@@ -773,7 +773,7 @@ nodes:
       working_path: join(cwd, 'orphan-wt'),
       metadata: { parent_node_id: 'work', child_index: 5 },
     });
-    await store.updateWorkflowRun(orphan.id, { status: 'running' });
+    await store.updateWorkflowRun(orphan.id, { status: 'paused' });
 
     store.cancelFanOutRun = async () => {
       throw new Error('terminal projection read failed');
@@ -795,7 +795,7 @@ nodes:
       )
     ).rejects.toThrow('terminal projection read failed');
     expect((await store.getWorkflowRun(parentRun.id))?.status).not.toBe('completed');
-    expect((await store.getWorkflowRun(orphan.id))?.status).toBe('running');
+    expect((await store.getWorkflowRun(orphan.id))?.status).toBe('paused');
   });
 
   it('a user-cancelled fan-out child (untagged) is NOT resurrected on resume (C2)', async () => {

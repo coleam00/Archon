@@ -10,9 +10,11 @@ import {
   CheckoutHeldError,
   cancellationMetadata,
   FAN_OUT_CANCEL_REASONS,
+  runStopRequestWrite,
   waitCompletionEvents,
   WorkflowRunPauseConflictError,
 } from '../store';
+import { STOP_REQUEST_METADATA_KEY } from '../schemas/run-stop-request';
 import type { WorkflowRun, WorkflowWaitContext } from '../schemas/workflow-run';
 
 // ---------------------------------------------------------------------------
@@ -180,7 +182,11 @@ export class InMemoryStore {
     }
     r.status = 'running';
     r.completed_at = null;
-    const { [CANCELLED_REASON_METADATA_KEY]: _cancelledReason, ...metadata } = r.metadata;
+    const {
+      [CANCELLED_REASON_METADATA_KEY]: _cancelledReason,
+      [STOP_REQUEST_METADATA_KEY]: _stopRequest,
+      ...metadata
+    } = r.metadata;
     r.metadata = metadata;
     return Promise.resolve(this.clone(r));
   };
@@ -302,6 +308,13 @@ export class InMemoryStore {
 
   claimWriteback = (): Promise<{ claimed: boolean }> => Promise.resolve({ claimed: true });
   releaseWritebackClaim = (): Promise<void> => Promise.resolve();
+
+  requestRunStop: IWorkflowStore['requestRunStop'] = async (id, requested) => {
+    const r = this.runs.get(id);
+    const write = r && runStopRequestWrite(r, requested);
+    if (r && write?.metadata) r.metadata = { ...r.metadata, ...write.metadata };
+    return write?.request;
+  };
 
   // Both cancels write their terminal event in the same step, as the SQL transitions do.
   cancelWorkflowRun: IWorkflowStore['cancelWorkflowRun'] = (id, event, options) => {

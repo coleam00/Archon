@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
 import * as processTools from '@archon/paths/plugin-process';
+import * as windowsTree from '@archon/paths/windows-process-tree';
 import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
 import { registerSecret } from '@archon/paths/credential-redaction';
@@ -64,14 +65,22 @@ posixOnly('an owned probe group reports a surviving tree even after root success
   }
 });
 
+/** The Windows process table showing `pids`: the root of the stubbed tree, or children of it. */
+function listsWindowsProcesses(pids: readonly number[]) {
+  return spyOn(windowsTree, 'readWindowsProcesses').mockImplementation(() => ({
+    takenAt: windowsTree.toFileTime(Date.now()),
+    rows: pids.map(pid => ({ pid, parentPid: 424242, name: 'node.exe', created: null })),
+  }));
+}
+
 test.each([
-  { exit: 'running', terminationFails: false },
-  { exit: 'code', terminationFails: false },
-  { exit: 'running', terminationFails: true },
-  { exit: 'code', terminationFails: true },
-  { exit: 'signal', terminationFails: false },
-  { exit: 'signal', terminationFails: true },
-])('ending Windows node trees: %j', async ({ exit, terminationFails }) => {
+  { exit: 'running', terminationFails: false, left: [] },
+  { exit: 'running', terminationFails: true, left: [424242] },
+  { exit: 'code', terminationFails: false, left: [] },
+  { exit: 'code', terminationFails: false, left: [77] },
+  { exit: 'signal', terminationFails: false, left: [] },
+  { exit: 'signal', terminationFails: false, left: [77] },
+])('ending Windows node trees: %j', async ({ exit, terminationFails, left }) => {
   const exited = exit !== 'running';
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   const child = Object.defineProperties(new childProcess.ChildProcess(), {
@@ -84,6 +93,7 @@ test.each([
   const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
     if (terminationFails) throw new Error('termination failed');
   });
+  const table = listsWindowsProcesses(left);
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
   const trees = recordNodeProcessTrees();
   const run = () =>
@@ -101,15 +111,12 @@ test.each([
       child.emit('exit', child.exitCode, child.signalCode);
     }
 
-    if (exited) {
-      expect(await trees.end()).toEqual([
-        'process group 424242 (its root exited, and the tree can no longer be reached)',
-      ]);
-    } else {
-      expect(await trees.end()).toEqual(
-        terminationFails ? ['process group 424242 (termination failed)'] : []
-      );
-    }
+    const reason = exited
+      ? 'its root exited, and the tree can no longer be reached'
+      : 'termination failed';
+    expect(await trees.end()).toEqual(
+      left.map(pid => `process group 424242 (${reason}: ${String(pid)})`)
+    );
     if (exited) {
       expect(terminate).not.toHaveBeenCalled();
     } else
@@ -127,6 +134,7 @@ test.each([
     trees.release();
     await pending;
     Object.defineProperty(process, 'platform', platform);
+    table.mockRestore();
     terminate.mockRestore();
     spawn.mockRestore();
   }
@@ -149,6 +157,7 @@ test.each([false, true])(
     const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
       if (terminationFails) throw new Error('termination failed');
     });
+    const table = listsWindowsProcesses(terminationFails ? [424242] : []);
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
     const trees = recordNodeProcessTrees();
     const pending: ReturnType<typeof runSubprocess>[] = [];
@@ -168,7 +177,7 @@ test.each([false, true])(
       expect(spawn).toHaveBeenCalledTimes(2);
 
       expect(await trees.end()).toEqual(
-        terminationFails ? ['process group 424242 (termination failed)'] : []
+        terminationFails ? ['process group 424242 (termination failed: 424242)'] : []
       );
       expect(terminate).toHaveBeenCalledTimes(1);
       expect(terminate).toHaveBeenCalledWith(
@@ -180,6 +189,7 @@ test.each([false, true])(
       trees.release();
       await Promise.all(pending);
       Object.defineProperty(process, 'platform', platform);
+      table.mockRestore();
       terminate.mockRestore();
       spawn.mockRestore();
     }

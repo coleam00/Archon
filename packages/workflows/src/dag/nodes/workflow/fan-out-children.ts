@@ -129,7 +129,7 @@ function warnOnItemDrift(
  * Re-entry: find THIS node's existing children (a parent may run several workflow nodes →
  * filter by parent_node_id) and index them by metadata.child_index. Empty on the first
  * run; carries the ordered instance set on resume. A child that cannot belong to an item
- * is never silently dropped: it is logged, and cancelled through `cancelOrphan` while live.
+ * is never silently dropped: it is logged, and ended through `endOrphan` while live.
  */
 export async function indexExistingChildren(
   store: WorkflowDeps['store'],
@@ -137,7 +137,7 @@ export async function indexExistingChildren(
   node: WorkflowNode,
   stepName: string,
   items: readonly unknown[],
-  cancelOrphan: (childId: string) => Promise<void>
+  endOrphan: (childId: string) => Promise<void>
 ): Promise<Map<number, WorkflowRun>> {
   const existingByIndex = new Map<number, WorkflowRun>();
   const children = await findFanOutChildRuns(store, parentRunId, stepName);
@@ -153,11 +153,11 @@ export async function indexExistingChildren(
         { parentRunId, nodeId: node.id, childRunId: child.id, status: child.status },
         'workflow.fan_out_child_missing_index'
       );
-      if (isLiveRunStatus(child.status)) await cancelOrphan(child.id);
+      if (isLiveRunStatus(child.status)) await endOrphan(child.id);
       continue;
     }
     // I2: a child_index beyond the (now-shorter) item list — the items producer shrank
-    // between attempts. Never silently dropped: WARN for visibility, and cancel a
+    // between attempts. Never silently dropped: WARN for visibility, and end a
     // still-live orphan (tagged) so it stops billing (a terminal one no-ops).
     if (idx < 0 || idx >= items.length) {
       getLog().warn(
@@ -170,7 +170,7 @@ export async function indexExistingChildren(
         },
         'workflow.fan_out_child_index_out_of_range'
       );
-      if (isLiveRunStatus(child.status)) await cancelOrphan(child.id);
+      if (isLiveRunStatus(child.status)) await endOrphan(child.id);
       continue;
     }
     // S4: a duplicate child_index (two rows for one index) is anomalous — last write

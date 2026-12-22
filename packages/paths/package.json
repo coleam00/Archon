@@ -28,6 +28,7 @@
     "./test-utils": "./src/test-utils.ts",
     "./telemetry-events": "./src/telemetry-events.ts",
     "./plugin-process": "./src/plugin-process.ts",
+    "./windows-process-tree": "./src/windows-process-tree.ts",
     "./owned-tree": "./src/owned-tree.ts",
     "./plugin-command": "./src/plugin-command.ts",
     "./skills": "./src/skills.ts",

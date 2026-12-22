@@ -57,6 +57,7 @@ import {
   runStopRequestWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
+import { STOP_REQUEST_METADATA_KEY } from '../schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
   isResumableRunStatus,
@@ -660,6 +661,7 @@ export function createTransactionView(
       run.metadata[EXECUTION_OWNER_METADATA_KEY] = currentExecutionOwner();
       run.last_activity_at = run.active_phase_started_at;
       delete run.metadata[CANCELLED_REASON_METADATA_KEY];
+      Reflect.deleteProperty(run.metadata, STOP_REQUEST_METADATA_KEY);
       Reflect.deleteProperty(run.metadata, TOOL_CALL_ATTENTION_METADATA_KEY);
       for (let index = events.length - 1; index >= 0; index--) {
         const event = events[index];

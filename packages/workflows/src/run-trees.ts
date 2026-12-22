@@ -46,15 +46,13 @@ interface EndedNodeTree {
   outputHeld: boolean;
   /** Why a stop of the tree failed. */
   terminationError?: Error;
-  posix: boolean;
 }
 
 /**
  * Keep for the run what its ended node left: a tree a stop could not end, one its keeper lists
  * members of or cannot list, and a process outside the tree that still holds the node's output.
  * Resolves to whether the run now owns the tree; the caller releases one it does not, so a long
- * run does not keep a keeper per node. On Windows a tree whose root exited cannot be listed or
- * reached any more, so the run keeps it and its end reports it unconfirmed.
+ * run does not keep a keeper per node.
  */
 export async function keepForRun(node: EndedNodeTree): Promise<boolean> {
   const { runId, nodeId, pgid, outputHeld } = node;
@@ -70,11 +68,11 @@ export async function keepForRun(node: EndedNodeTree): Promise<boolean> {
 
 async function leftOf(node: EndedNodeTree): Promise<'nothing' | 'members' | 'unknown'> {
   if (node.killed) return 'nothing';
-  if (node.terminationError || !node.posix) return 'unknown';
+  if (node.terminationError) return 'unknown';
   try {
     return (await node.tree.members()).length === 0 ? 'nothing' : 'members';
   } catch {
-    // A tree its keeper cannot list proves nothing: the run's end stops it or reports it.
+    // A tree that cannot be listed proves nothing: the run's end stops it or reports it.
     return 'unknown';
   }
 }
@@ -132,8 +130,9 @@ const TREE_CONFIRM_MS = 5000;
 
 /**
  * End `trees` and confirm them gone: SIGKILL each through its keeper, then wait for its process
- * group to leave the process listing (`awaitProcessGroupsGone`). The listing decides, so a tree
- * that is already gone needs no stop to succeed. Returns what could not be confirmed gone, one
+ * group to leave the process listing (`awaitProcessGroupsGone`), or on Windows for the process
+ * table to show nothing of it. The listing decides, so a tree that is already gone needs no
+ * stop to succeed. Returns what could not be confirmed gone, one
  * line each, naming the process group and the node; empty when everything is gone.
  */
 export async function endTrees(trees: readonly NodeTree[]): Promise<string[]> {
@@ -152,8 +151,7 @@ async function stillRunning(
   trees: readonly NodeTree[],
   failures: ReadonlyMap<NodeTree, string>
 ): Promise<ReadonlyMap<NodeTree, string>> {
-  // Windows lists no process groups: a stop that did not fail is the confirmation.
-  if (process.platform === 'win32') return failures;
+  if (process.platform === 'win32') return stillListed(failures);
   const owned = trees.filter(entry => entry.tree !== undefined);
   const stopped = owned.filter(entry => !failures.has(entry)).map(entry => entry.pgid);
   try {
@@ -174,6 +172,26 @@ async function stillRunning(
     const reason = error instanceof Error ? error.message : String(error);
     return new Map(owned.map(entry => [entry, reason]));
   }
+}
+
+/**
+ * Windows lists no process groups. A stop there confirms its own tree, so only a tree a stop
+ * failed for is looked up: it is unconfirmed while the process table shows a member of it, or
+ * cannot be read.
+ */
+async function stillListed(
+  failures: ReadonlyMap<NodeTree, string>
+): Promise<ReadonlyMap<NodeTree, string>> {
+  const running = new Map<NodeTree, string>();
+  for (const [entry, reason] of failures) {
+    try {
+      const pids = (await entry.tree?.members()) ?? [];
+      if (pids.length > 0) running.set(entry, `${reason}: ${pids.join(', ')}`);
+    } catch (error) {
+      running.set(entry, error instanceof Error ? error.message : String(error));
+    }
+  }
+  return running;
 }
 
 /** End what run `runId`'s ended nodes left in this process (`endTrees`). */

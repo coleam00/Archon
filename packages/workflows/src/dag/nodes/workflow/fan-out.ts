@@ -25,7 +25,6 @@ import type {
   FanOutConfig,
   WorkflowRun,
 } from '../../../schemas';
-import type { FanOutCancelReason } from '../../../store';
 import {
   TerminalStatusWriteError,
   requireTerminalStatusWrite,
@@ -291,20 +290,17 @@ export async function executeFanOutWorkflowNode(
     return failResult(msg, 'unknown');
   };
 
-  // Cancel a child the fan-out path OWNS, stamping WHY (C2/I4) so the cancel is
-  // attributable AND — unlike a user's out-of-band cancel — recoverable on resume.
-  let childCancellationFailure: TerminalStatusWriteError | undefined;
-  const cancelChild = async (childId: string, reason: FanOutCancelReason): Promise<void> => {
-    if (!childId) return;
-    try {
-      await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, reason), {
-        workflowRunId: childId,
-        site: 'dag.fan_out_cancel',
-      });
-    } catch (error) {
-      if (error instanceof TerminalStatusWriteError) childCancellationFailure = error;
-      throw error;
-    }
+  // End a child whose item is gone, stamping WHY (C2/I4) so the cancel is attributable AND,
+  // unlike a user's out-of-band cancel, recoverable on resume. A running child is asked to
+  // stop and its own executor records it: only that process knows when its nodes have stopped.
+  const endOrphan = async (childId: string): Promise<void> => {
+    const reason = 'fan_out_orphan';
+    const request = { at: new Date().toISOString(), by: null, reason } as const;
+    if ((await deps.store.requestRunStop(childId, request)) !== undefined) return;
+    await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, reason), {
+      workflowRunId: childId,
+      site: 'dag.fan_out_cancel',
+    });
   };
 
   // 1. Resolve the item list and the static `with:` inputs.
@@ -329,7 +325,7 @@ export async function executeFanOutWorkflowNode(
       node,
       stepName,
       items,
-      childId => cancelChild(childId, 'fan_out_orphan')
+      endOrphan
     );
   } catch (err) {
     // Notify like every other early-failure branch — this one was the odd one out, so a
@@ -386,6 +382,7 @@ export async function executeFanOutWorkflowNode(
   //    `max_parallel` bounds concurrency, not total spend — a wide fan-out whose first
   //    child fails still runs every remaining child. The workflow `budget:` does not cover
   //    fan-out yet; a budgeted workflow rejects it at load (#2815).
+  let childCancellationFailure: TerminalStatusWriteError | undefined;
   const spawn = async (i: number): Promise<ChildWorkflowOutcome> => {
     // A rolled-back cancellation has not released the child's checkout.
     // Let claimed siblings settle, but do not start another child against that lock.

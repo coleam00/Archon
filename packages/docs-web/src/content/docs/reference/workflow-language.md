@@ -194,9 +194,10 @@ and ends the tree it keeps.
 When a run ends, whether it completes, fails or is cancelled, its executor ends what its
 host nodes left running. A node whose process exited while its group still had members (a
 background job, a detached command) keeps that group until the run ends; the executor then
-sends it `SIGKILL` and waits up to five seconds for it to be gone. A tree it cannot confirm
-gone, a process outside the group that still holds a node's output, and on Windows any tree
-whose root exited before its node ended, hold the run: the engine sets a
+sends it `SIGKILL` and waits up to five seconds for it to be gone. On Windows such leftovers
+cannot be stopped, and the executor looks them up in the process table instead. A tree it cannot
+confirm gone, and a process outside the group that still holds a node's output, hold the run: the
+engine sets a
 [run hold](/reference/cli/#run-holds) before it records the run's end, and the run keeps its
 resource slots and checkout until an operator stops those processes and runs
 `archon hold withdraw --run <run-id>`. Cancelling a detached run sets the same hold when its
@@ -1194,7 +1195,7 @@ A node whose latest stored record cannot be read is an unknown outcome too. A re
 The rule: while a run holds a live unknown outcome, nothing continues it by itself. A node's failure is live while its latest stored record is that failure, unless it sits in a composed fan-out whose join, in the same loop round, completed after it (`join: all_done` absorbs a failed instance, as today).
 
 - The node is never retried, whatever its `retry.on_error` says.
-- When a node fails over a live unknown outcome it owns, the walk it ran in starts nothing more: no queued node of the same layer and no later layer, an `always_run` node or one with `trigger_rule: all_done` included. At the top level Archon fails the run right then with stop reason `outcome_unknown`, and nodes still running beside it are stopped, as at any run end. Inside a `loop_group` body or a composed fan-out instance, the body or instance ends there and its aggregate fails over it.
+- When a node fails over a live unknown outcome it owns, the walk it ran in starts nothing more: no queued node of the same layer and no later layer, an `always_run` node or one with `trigger_rule: all_done` included. At the top level Archon stops the nodes still running beside it, then fails the run with stop reason `outcome_unknown`. Inside a `loop_group` body or a composed fan-out instance, the body or instance ends there and its aggregate fails over it.
 - A node owns its own record and the records of what ran under it: the body of the `loop_group` it is, and the instances of the composed fan-out it is. Another node's record does not stop its walk. So a node that fails ordinarily while an instance of a running `join: all_done` fan-out holds such a failure records an ordinary failure (stop reason `node_error`), and a resume by hand past an ordinary failure still reaches the uncertain node and runs it again.
 - A pause that a parallel `wait:` of the same pass published does not survive: the pass fails the run, not leaves it paused.
 - Every claim that would continue the run by itself is refused while the run holds a live unknown outcome anywhere: a timed or event wait coming due, an answered attention wait, a source release, and a parent continued after the child it waited on. A run whose sibling's source is unreadable is failed instead of released. A node that fails this way after a provider usage limit fails the run before it waits.
@@ -3777,7 +3778,7 @@ when the child declares named `inputs:` or when its `command:` bodies need named
   `archon workflow resume --run <childRunId>`, which continues the child and then the parent.
 - **Cancel cascade.** Abandoning the parent attempts to cancel discovered descendants except completed
   and cancelled runs, within the [500-parent expansion bound](#max_parallel-bounds-concurrency-not-count).
-  A running descendant gets a stop request: its executor stops at the next status check, within
+  A running descendant that a process still executes gets a stop request: its executor stops at the next status check, within
   ~10s, ends what its nodes left running and records itself `cancelled`. A running
   host `bash:` or `script:` node of a run that `archon serve` executes is ended as described
   under [Bash and script node timeouts](#bash-and-script-node-timeouts), and cancelling a
@@ -4263,8 +4264,10 @@ what makes a parent resume cheap and predictable:
 
 Because the key is the index, the `items` list changing between attempts matters:
 
-- **The list got shorter**: a child whose index no longer exists is logged and, if still
-  running, cancelled as an orphan. It is never silently dropped.
+- **The list got shorter**: a child whose index no longer exists is logged and, if it has not
+  ended, cancelled as an orphan. A running one gets a stop request, and its own executor
+  records it `cancelled`; if that process is gone, `workflow attention` lists it with `abandon`
+  as the next action. It is never silently dropped.
 - **An item at some index changed** (a non-deterministic producer): resume still re-keys by
   index and warns (`workflow.fan_out_item_content_changed`) that a child's item is not the
   one it was spawned with. In the normal case this can't happen: the producer's output is

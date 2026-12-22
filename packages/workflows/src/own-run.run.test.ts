@@ -60,6 +60,11 @@ function recordingStore(): { store: InMemoryStore; order: string[]; holds: Hold[
     order.push('cancelled');
     return cancel(...args);
   };
+  const cancelFanOut = store.cancelFanOutRun;
+  store.cancelFanOutRun = async (...args) => {
+    order.push('cancelled');
+    return cancelFanOut(...args);
+  };
   store.failWorkflowRun = async (...args) => {
     order.push('failed');
     return fail(...args);
@@ -77,10 +82,11 @@ function recordingStore(): { store: InMemoryStore; order: string[]; holds: Hold[
     holds.push(hold);
     return hold;
   };
+  store.listHolds = async () => ({ holds, allows: [] });
   return { store, order, holds };
 }
 
-async function run(store: InMemoryStore, bash: string, then = '') {
+async function run(store: InMemoryStore, bash: string, then = '', platform = makePlatform()) {
   await writeFile(
     join(cwd, '.archon', 'workflows', 'leftover.yaml'),
     `name: leftover\ndescription: leaves a process running\nnodes:\n  - id: start\n    bash: |\n${bash
@@ -93,7 +99,7 @@ async function run(store: InMemoryStore, bash: string, then = '') {
   if (!workflow) throw new Error(JSON.stringify(found.errors));
   const result = await executeWorkflow(
     makeDeps(store),
-    makePlatform(),
+    platform,
     'conv-plat',
     cwd,
     workflow,
@@ -107,6 +113,14 @@ async function run(store: InMemoryStore, bash: string, then = '') {
   const pid = Number(String(output).trim());
   if (Number.isInteger(pid)) leftovers.push(pid);
   return { result, pid };
+}
+
+/** The pids the `start` nodes of every run printed. */
+function pidsOf(store: InMemoryStore): number[] {
+  return store.events
+    .filter(event => event.event_type === 'node_completed' && event.step_name === 'start')
+    .map(event => Number(String(event.data?.node_output).trim()))
+    .filter(pid => Number.isInteger(pid) && pid > 0);
 }
 
 const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -152,37 +166,102 @@ describe.skipIf(process.platform === 'win32')("a run's end and its nodes' leftov
     expect(order.slice(0, 2)).toEqual(['held', 'failed']);
   });
 
+  // The slots a sub-run works on are its parent's, so what it left keeps those too.
+  it('holds a completed run whose sub-run is held', async () => {
+    const { store, order, holds } = recordingStore();
+    await run(store, UNREACHABLE);
+    const child = await readFile(join(cwd, '.archon', 'workflows', 'leftover.yaml'), 'utf8');
+    await writeFile(
+      join(cwd, '.archon', 'workflows', 'below.yaml'),
+      child.replace('name: leftover', 'name: below')
+    );
+    order.length = holds.length = 0;
+    const { result } = await run(store, 'true', '  - id: sub\n    workflow: below\n');
+
+    expect(result.success).toBe(true);
+    expect(order).toEqual(['held', 'completed', 'held', 'completed']);
+    const [below, above] = holds;
+    if (below?.target.scope !== 'run') throw new Error('The sub-run was not held');
+    leftovers.push(...pidsOf(store));
+    expect(above?.target).toEqual({ scope: 'run', runId: result.workflowRunId ?? '' });
+    expect(above?.reason).toContain(`sub-run ${below.target.runId}`);
+  });
+
   // The holder leaves the node's process group but keeps its output, so killing the node's tree
   // does not end it. A run's owner records its trees, as `archon serve` and the CLI do.
-  it.each(['timeout', 'cancel'] as const)(
-    'holds a run whose node a %s killed while a process outside its tree holds its output',
+  it.each(['timeout', 'cancel', 'orphaned'] as const)(
+    'holds a run whose node was killed by its end (%s) while a process outside its tree holds its output',
     async mode => {
       const { store, order, holds } = recordingStore();
       const trees = recordNodeProcessTrees();
       const ready = join(cwd, 'holder');
       const escape = `const c = Bun.spawn(['/bin/sleep', '300'], {detached: true, stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(ready)}, String(c.pid)); process.exit(0);`;
-      const bash = `'${process.execPath}' -e ${quoted(escape)}\n${mode === 'cancel' ? `mv '${ready}' '${ready}.up'\n` : ''}sleep 300`;
+      const bash = `'${process.execPath}' -e ${quoted(escape)}\n${mode !== 'timeout' ? `mv '${ready}' '${ready}.up'\n` : ''}sleep 300`;
       try {
         const running = run(store, bash, mode === 'timeout' ? '    timeout: 2000\n' : '');
-        if (mode === 'cancel') {
+        if (mode !== 'timeout') {
           while (!existsSync(`${ready}.up`)) await Bun.sleep(20);
           const [started] = store.runs.values();
-          await store.updateWorkflowRunMetadataIfRunning(started?.id ?? '', {
-            stop_requested: { at: new Date().toISOString(), by: null, reason: 'operator' },
+          await store.requestRunStop(started?.id ?? '', {
+            at: new Date().toISOString(),
+            by: null,
+            reason: mode === 'cancel' ? 'operator' : 'fan_out_orphan',
           });
         }
         const { result } = await running;
-        const holder = Number(await readFile(mode === 'cancel' ? `${ready}.up` : ready, 'utf8'));
+        const holder = Number(await readFile(mode === 'timeout' ? ready : `${ready}.up`, 'utf8'));
         leftovers.push(holder);
 
         expect(result.success).toBe(false);
         expect(alive(holder)).toBe(true);
-        expect(order.slice(0, 2)).toEqual(['held', mode === 'cancel' ? 'cancelled' : 'failed']);
+        expect(order.slice(0, 2)).toEqual(['held', mode === 'timeout' ? 'failed' : 'cancelled']);
         expect(holds[0]?.reason).toMatch(/of node start still holds the node's output/);
+        const [ended] = store.runs.values();
+        expect(ended?.metadata.cancelled_reason).toBe(
+          mode === 'orphaned' ? 'fan_out_orphan' : undefined
+        );
       } finally {
         trees.release();
       }
     },
     15000
   );
+
+  // The end frees the checkout, so a node that ends the run waits for the ones beside it.
+  it('a cancel node records the end only after the node beside it stopped and was held', async () => {
+    const { store, order, holds } = recordingStore();
+    const trees = recordNodeProcessTrees();
+    const pids = join(cwd, 'pids');
+    const escape = `const c = Bun.spawn(['/bin/sleep', '300'], {detached: true, stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(pids)}, process.argv[1] + ' ' + c.pid); process.exit(0);`;
+    const platform = makePlatform();
+    // The cancel node says so before it ends the run: hold it until the other node is running.
+    platform.sendMessage = async (_conversation, message) => {
+      if (message.includes('Workflow cancelled'))
+        while (!existsSync(`${pids}.up`)) await Bun.sleep(20);
+    };
+    const cancel = store.cancelWorkflowRun;
+    let writerAtCancel: boolean | undefined;
+    store.cancelWorkflowRun = async (...args) => {
+      writerAtCancel = alive(Number((await readFile(`${pids}.up`, 'utf8')).split(' ')[0]));
+      return cancel(...args);
+    };
+    try {
+      const { result } = await run(
+        store,
+        `'${process.execPath}' -e ${quoted(escape)} $$\nmv '${pids}' '${pids}.up'\nsleep 300`,
+        '  - id: stop\n    cancel: rejected on purpose\n',
+        platform
+      );
+      const holder = Number((await readFile(`${pids}.up`, 'utf8')).split(' ')[1]);
+      leftovers.push(holder);
+
+      expect(alive(holder)).toBe(true);
+      expect(writerAtCancel).toBe(false);
+      expect(order).toEqual(['held', 'cancelled']);
+      expect(holds[0]?.reason).toContain('of node start');
+      expect(result).toMatchObject({ success: true, cancelledByNode: { nodeId: 'stop' } });
+    } finally {
+      trees.release();
+    }
+  }, 15000);
 });

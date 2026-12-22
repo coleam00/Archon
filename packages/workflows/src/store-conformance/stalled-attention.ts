@@ -97,7 +97,9 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
 
       expect(await listed(ids, owners())).toMatchObject(ids.map(stopping));
       expect(await readAttentionQueueItem(owners(), quiet.id)).toMatchObject(stopping(quiet.id));
-      expect(await listed(ids, owners(...ids))).toMatchObject(
+      // Runs of one second are listed in id order on SQLite, so the order says nothing here.
+      const lost = await listed(ids, owners(...ids));
+      expect(lost.sort((a, b) => ids.indexOf(a.ref) - ids.indexOf(b.ref))).toMatchObject(
         ids.map(id => ({ ...stopping(id), kind: 'owner_lost' }))
       );
       for (const id of ids) await store.cancelWorkflowRun(id);

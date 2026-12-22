@@ -102,6 +102,19 @@ export class WindowsProcessTree {
     return tree;
   }
 
+  /**
+   * The tree of a root its owner saw exit, spawned after `spawnedAt`. A listed process with the
+   * root's PID is another one by now, so the root is pinned by its spawn time alone. A process
+   * whose own parent also exited before `listing` is not found.
+   */
+  static fromExitedRoot(
+    rootPid: number,
+    listing: WindowsProcessListing,
+    spawnedAt: bigint
+  ): WindowsProcessTree {
+    return new WindowsProcessTree({ pid: rootPid, created: spawnedAt, goneBy: listing.takenAt });
+  }
+
   /** Record `listing` and return the members it still shows running. */
   observe(listing: WindowsProcessListing): WindowsProcessIdentity[] {
     for (const member of this.members) {

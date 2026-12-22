@@ -9,19 +9,38 @@ import type { WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
 /**
- * Hold `run` for what a stop left `unconfirmed`, one line per process tree; nothing when
- * everything was confirmed gone. Every end of a run calls it before its terminal write, so no
+ * Hold `run` for what a stop left `unconfirmed`, one line per process tree, and for each sub-run
+ * of it that is held: a sub-run works on the slots its parent was admitted to, so what it left
+ * keeps those too. Nothing when everything was confirmed gone. Every end of a run calls it before its terminal write, so no
  * admission sees the run ended and unheld while its commands may still write its checkout.
  */
 export async function holdUnconfirmed(
-  store: Pick<IWorkflowStore, 'setRunHold'>,
+  store: Pick<IWorkflowStore, 'setRunHold' | 'listHolds' | 'getRunAncestry'>,
   run: Pick<WorkflowRun, 'id' | 'working_path'>,
   unconfirmed: readonly string[]
 ): Promise<Hold | undefined> {
-  if (unconfirmed.length === 0) return undefined;
-  const hold = await store.setRunHold(run.id, runHoldReason(run.id, run.working_path, unconfirmed));
+  const lines = [...unconfirmed, ...(await heldSubruns(store, run.id))];
+  if (lines.length === 0) return undefined;
+  const hold = await store.setRunHold(run.id, runHoldReason(run.id, run.working_path, lines));
   forgetRunTrees(run.id);
   return hold;
+}
+
+async function heldRunIds(store: Pick<IWorkflowStore, 'listHolds'>): Promise<string[]> {
+  return (await store.listHolds()).holds.flatMap(({ target }) =>
+    target.scope === 'run' ? [target.runId] : []
+  );
+}
+
+async function heldSubruns(
+  store: Pick<IWorkflowStore, 'listHolds' | 'getRunAncestry'>,
+  runId: string
+): Promise<string[]> {
+  const lines: string[] = [];
+  for (const id of await heldRunIds(store))
+    if (id !== runId && (await store.getRunAncestry(id)).some(ancestor => ancestor.id === runId))
+      lines.push(`sub-run ${id}, which has its own hold`);
+  return lines;
 }
 
 /**
@@ -32,11 +51,7 @@ export async function isRunHeld(
   store: Pick<IWorkflowStore, 'listHolds' | 'getRunAncestry'>,
   runId: string
 ): Promise<boolean> {
-  const held = new Set(
-    (await store.listHolds()).holds.flatMap(({ target }) =>
-      target.scope === 'run' ? [target.runId] : []
-    )
-  );
+  const held = new Set(await heldRunIds(store));
   if (held.size === 0) return false;
   return held.has(runId) || (await store.getRunAncestry(runId)).some(({ id }) => held.has(id));
 }

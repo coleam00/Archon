@@ -4,6 +4,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { envPath } from './env-path';
 import { stopOwnedGroup, terminateTree } from './plugin-process';
+import { readWindowsProcesses, toFileTime, WindowsProcessTree } from './windows-process-tree';
 
 /**
  * A spawned command and every process it starts, held so that a stop can always reach them.
@@ -16,8 +17,8 @@ import { stopOwnedGroup, terminateTree } from './plugin-process';
  * way, which a single `kill(-pgid)` can miss on macOS.
  *
  * On Windows the tree is stopped through `stopOwnedGroup` until the command's exit is observed;
- * a tree whose root exit was already observed cannot be reached there yet (the Job Object
- * side of issue 7039).
+ * a tree whose root exit was already observed cannot be stopped there yet (the Job Object
+ * side of issue 7039), but the process table still names what it left (`members`).
  */
 export interface OwnedTree {
   /** The command itself: its pid, stdio, exit code and signal are its own. */
@@ -31,8 +32,10 @@ export interface OwnedTree {
   stop(signal?: 'SIGTERM' | 'SIGKILL'): Promise<boolean>;
   /**
    * The pids of the tree's processes, the keeper's own left out, without signalling any.
-   * Rejects when the tree cannot be listed: on Windows, or once the keeper is gone or the
-   * tree is no longer owned.
+   * Rejects when the tree cannot be listed: the process table cannot be read, the keeper is
+   * gone, or the tree is no longer owned. On Windows, ask once as soon as the command exited:
+   * that listing pins what it left, and later ones follow it. A process whose own parent exited
+   * before that listing is not found there.
    */
   members(): Promise<number[]>;
   /** End ownership after a normal end. Processes still in the tree keep running. */
@@ -133,6 +136,7 @@ export function spawnOwnedTree(
       detached: process.platform !== 'win32',
       stdio: [...options.stdio],
     });
+    let left: WindowsProcessTree | undefined;
     return {
       child,
       stop: async () => {
@@ -141,7 +145,16 @@ export function spawnOwnedTree(
         await stopOwnedGroup(child, spawnedAt);
         return true;
       },
-      members: () => Promise.reject(new Error('this process tree cannot be listed')),
+      members: async () => {
+        if (child.pid === undefined) return [];
+        const listing = readWindowsProcesses();
+        const spawned = toFileTime(spawnedAt);
+        const exited = child.exitCode !== null || child.signalCode !== null;
+        const tree = exited
+          ? (left ??= WindowsProcessTree.fromExitedRoot(child.pid, listing, spawned))
+          : WindowsProcessTree.fromRoot(child.pid, listing, spawned);
+        return tree?.observe(listing).map(({ pid }) => pid) ?? [];
+      },
       release: () => undefined,
     };
   }

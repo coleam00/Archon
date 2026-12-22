@@ -5,6 +5,8 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
+import type { OwnedTree } from '@archon/paths/owned-tree';
+import { endKeptTrees, forgetRunTrees, keepForRun } from './run-trees';
 import {
   isSubprocessTimeout,
   recordNodeProcessTrees,
@@ -379,3 +381,40 @@ posixOnly(
     }
   }
 );
+
+// Windows has no process group to list, so only the process table can show a survivor. The
+// platform is stubbed; `windows-process-tree.test.ts` covers reading the table.
+test.each([
+  { left: 'nothing', listings: [[]], held: undefined },
+  { left: 'a job that ended before the run did', listings: [[41], []], held: undefined },
+  {
+    left: 'a job still running',
+    listings: [[41], [41]],
+    held: /process group 40 of node build .*41/,
+  },
+  { left: 'a table that cannot be read', listings: [], held: /process group 40 .*unreadable/ },
+])('on Windows, a node whose root exited and left $left', async ({ listings, held }) => {
+  const reads = [...listings];
+  const tree: OwnedTree = {
+    child: {} as OwnedTree['child'],
+    stop: async () => false,
+    members: async () => {
+      const pids = reads.shift();
+      if (pids === undefined) throw new Error('unreadable');
+      return [...pids];
+    },
+    release: () => undefined,
+  };
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    const node = { runId: 'windows-run', nodeId: 'build', pgid: 40, tree };
+    await keepForRun({ ...node, killed: false, outputHeld: false });
+    const unconfirmed = await endKeptTrees('windows-run');
+    if (held === undefined) expect(unconfirmed).toEqual([]);
+    else expect(unconfirmed).toEqual([expect.stringMatching(held)]);
+  } finally {
+    forgetRunTrees('windows-run');
+    if (platform) Object.defineProperty(process, 'platform', platform);
+  }
+});

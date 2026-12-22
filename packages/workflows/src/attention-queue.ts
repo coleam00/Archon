@@ -308,7 +308,7 @@ async function itemSources(
   };
 }
 
-/** The `stopping` item of `run`, which its operator asked to stop. */
+/** The `stopping` item of `run`, which was asked to stop. */
 async function stoppingItem(
   source: AttentionQueueSource,
   run: WorkflowRun,
@@ -350,7 +350,7 @@ export async function attentionQueueItemsForRun(
   return attention === undefined ? [] : itemsFor(source, run, attention, codebases, isOwnerLost);
 }
 
-/** A stop an operator requested that `run`'s gone executor never carried out. */
+/** A requested stop that `run`'s gone executor never carried out. */
 function stopRequestOf(run: WorkflowRun): { stopRequested?: RunStopRequest } {
   const stop = runStopRequest(run);
   return stop === undefined ? {} : { stopRequested: stop };

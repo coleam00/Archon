@@ -3,7 +3,7 @@ import { describeHold } from '@archon/workflows/schemas/hold';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import type { RunLiveOwner } from '@archon/core/services/run-live-owner';
 import type { RunStopSignal } from '@archon/workflows/schemas/run-terminal-reason';
-import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
+import { endNodeTreesWithProcess, recordNodeProcessTrees } from '@archon/workflows/subprocess';
 import { createLogger } from '@archon/paths';
 import { exitWithDrain } from './exit-with-drain';
 
@@ -12,7 +12,8 @@ import { exitWithDrain } from './exit-with-drain';
 type TerminationSignal = RunStopSignal;
 
 export interface OwnedRunTerminationInput {
-  store: Pick<IWorkflowStore, 'failWorkflowRun' | 'getWorkflowRun' | 'setRunHold'>;
+  store: Pick<IWorkflowStore, 'failWorkflowRun' | 'getWorkflowRun'> &
+    Parameters<typeof holdUnconfirmed>[0];
   /** The one run this process proved it executes. Never a conversation-wide lookup. */
   runId: string;
   /** The engine supplies this execution's claim; undefined until admission. */
@@ -44,6 +45,8 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
   const { runId, liveOwner } = input;
   const log = createLogger(input.logModule);
   const detached = input.detachedProcessOwner && process.platform !== 'win32';
+  // A detached Windows owner runs in its Job Object (`claimDetachedRunProcessOwner`).
+  if (input.detachedProcessOwner && !detached) endNodeTreesWithProcess();
   const detachedTrees = detached ? recordNodeProcessTrees({ mode: 'detached-posix' }) : undefined;
   const nodeTrees =
     detachedTrees ?? (input.detachedProcessOwner ? undefined : recordNodeProcessTrees());

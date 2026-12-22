@@ -3320,6 +3320,12 @@ finished sub-run whose process continues its parent.
   that process has exited. An endpoint that cannot be asked is refused the same way.
   A failed or cancelled sub-run is refused the same way while its root's or parent's
   process answers: that process may still continue the parent from the sub-run's outcome.
+- **A sub-run below it is still executed by another process** (one resumed on its own): abandon
+  holds the run first, since the sub-run works on its slots, then records a stop request on the
+  sub-run, as cancel does, and names it in `cleanupWarnings`. The sub-run's own process stops its
+  nodes and records it `cancelled`. Once it has, withdraw the hold with
+  `archon hold withdraw --run <run-id>`, and abandon the run again to remove its checkout. A
+  running sub-run whose process is gone is recorded `cancelled` at once.
 - **Nothing answers for the run's executor:** abandon records `cancelled` and prints what the run recorded:
   the host and pid of the process that last executed it, and its last activity. If that
   host is not this one, or the owner ran as another user on this host, it says so:
@@ -4991,12 +4997,19 @@ The engine sets a run hold, never an operator, when a run ends and it cannot con
 the processes its host `bash:` and `script:` nodes started are gone. When a run completes,
 fails or is cancelled, its executor stops each process tree a node left running (a
 background job, a detached command) and waits for it to exit. A tree it cannot confirm gone
-(a process that survives the kill, one outside the node's process group that still holds its
-output, or on Windows any tree whose root exited before the node ended) holds the run
-before its end is recorded. The same holds when a node was killed by its timeout or a cancel,
+(a process that survives the kill, or one outside the node's process group that still holds
+its output) holds the run before its end is recorded. A node that ends the run, such as
+`cancel:`, ends it only once the nodes beside it have stopped. A sub-run works on the resource slots of the run that started it, so a run whose
+sub-run is held when it ends is held too. The same holds when a node was killed by its timeout or a cancel,
 when a CLI run is ended by Ctrl-C or SIGTERM, and when cancel or abandon stops a run's owner
 and cannot confirm what it left. A process that leaves the group and also closes the node's
 output is not seen. A run whose trees are confirmed gone gets no hold.
+
+On Windows a process a node left behind cannot be stopped once the node's own process has
+exited, so the run is held while the process table still shows one, or when a stop failed or
+the table cannot be read. A process whose own parent exited before the node ended is not
+seen there. A detached run on Windows is not held for what its nodes left: it runs in a Job
+Object that ends those processes when the run's process exits.
 
 A held run keeps the resource slots it was admitted to and its checkout occupied, in the
 SQL stores and the file store alike: a start that needs that slot or checkout stays queued

@@ -152,6 +152,16 @@ export function redactSubprocessError(
 
 let nodeProcessRecorder: NodeProcesses | undefined;
 
+let nodeTreesEndWithProcess = false;
+
+/**
+ * Say that whatever this process started ends when it exits (a detached Windows owner, which runs
+ * in a kill-on-close Job Object), so what a node left is no run's to end or hold.
+ */
+export function endNodeTreesWithProcess(): void {
+  nodeTreesEndWithProcess = true;
+}
+
 interface RecordedNodeTrees {
   /**
    * End every tree this process still owns, a running node's or one an ended node left for its
@@ -710,7 +720,7 @@ async function releaseGroup(group: OwnedGroup): Promise<void> {
   await group.termination;
   await group.outputClosed;
   await recorder?.waitForRelease();
-  const run = group.node?.run;
+  const run = nodeTreesEndWithProcess ? undefined : group.node?.run;
   const kept = run !== undefined && (await keepForRun({ ...run, pgid: group.child.pid, ...group }));
   recorder?.forget(group.tree);
   if (!kept) group.tree.release();

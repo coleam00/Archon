@@ -11181,7 +11181,7 @@ export interface components {
         at: string;
         by: string | null;
         /** @enum {string} */
-        reason: 'operator';
+        reason: 'operator' | 'fan_out_orphan';
       };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
@@ -11901,10 +11901,10 @@ export interface components {
         at: string;
         by: string | null;
         /** @enum {string} */
-        reason: 'operator';
+        reason: 'operator' | 'fan_out_orphan';
       };
     };
-    /** @description A running run an operator cancelled (`runCancel`), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
+    /** @description A running run that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
     AttentionQueueStoppingItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11951,7 +11951,7 @@ export interface components {
         at: string;
         by: string | null;
         /** @enum {string} */
-        reason: 'operator';
+        reason: 'operator' | 'fan_out_orphan';
       };
     };
     /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it. */
@@ -20561,7 +20561,7 @@ export interface components {
         at: string;
         by: string | null;
         /** @enum {string} */
-        reason: 'operator';
+        reason: 'operator' | 'fan_out_orphan';
       };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
