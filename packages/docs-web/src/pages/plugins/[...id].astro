@@ -1,6 +1,6 @@
 ---
 import MarketplaceShell from '../../components/MarketplaceShell.astro';
-import { kindLabel, OFFICIAL_NOTICE, UNVETTED_NOTICE } from '../../data/plugin-labels';
+import { kindLabel, nextStep, OFFICIAL_NOTICE, UNVETTED_NOTICE } from '../../data/plugin-labels';
 import { getPluginIndex, type ListedPlugin } from '../../data/plugins';
 export async function getStaticPaths() {
   return (await getPluginIndex()).map(plugin => ({ params: { id: plugin.id }, props: { plugin } }));
@@ -8,6 +8,8 @@ export async function getStaticPaths() {
 interface Props { plugin: ListedPlugin }
 const { plugin } = Astro.props;
 const { manifest } = plugin;
+const next = nextStep(plugin);
+const report = `https://github.com/coleam00/Archon/issues/new?${new URLSearchParams({ title: `Plugin report: ${plugin.id}` })}`;
 ---
 <MarketplaceShell title={manifest.name} description={manifest.description}>
   <div class="page detail">
@@ -28,21 +30,37 @@ const { manifest } = plugin;
       <code>{plugin.installCommand}</code>
       <button type="button" data-copy={plugin.installCommand}>Copy</button>
     </div>
+    <div class="links">
+      <a class="button" href={plugin.readmeUrl}>Read the README</a>
+      <a class="button" href={plugin.sourceUrl}>Inspect the source</a>
+    </div>
+    <section class="use">
+      <h2 class="shelf-title">After installing</h2>
+      <p>{next.text}</p>
+      <div class="install"><code>{next.command}</code><button type="button" data-copy={next.command}>Copy</button></div>
+      <p class="fineprint"><a href={next.guide}>How {kindLabel(manifest.kind).toLowerCase()} plugins work</a></p>
+    </section>
+    <section class="use">
+      <h2 class="shelf-title">Update or remove</h2>
+      <div class="install"><code>archon plugin update {plugin.id}</code><button type="button" data-copy={`archon plugin update ${plugin.id}`}>Copy</button></div>
+      <div class="install"><code>archon plugin remove {plugin.id}</code><button type="button" data-copy={`archon plugin remove ${plugin.id}`}>Copy</button></div>
+    </section>
+    <h2 class="shelf-title">Details</h2>
     <dl class="facts">
       <dt>Source</dt><dd><a href={plugin.sourceUrl}>{plugin.id}</a></dd>
-      <dt>README</dt><dd><a href={plugin.readmeUrl}>Read on GitHub</a></dd>
       <dt>Repository stars</dt><dd>{plugin.stars}</dd>
       <dt>Repository last push</dt><dd><time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></dd>
-      <dt>Latest tag</dt><dd>{plugin.latestTag ?? 'No tags published'}</dd>
+      <dt>Latest repository tag</dt><dd>{plugin.latestTag ?? 'No tags published'}</dd>
       <dt>Archon compatibility</dt><dd>{manifest.compatibility?.archon ?? 'Not declared'}</dd>
       <dt>Indexed commit</dt><dd><code>{plugin.commit}</code></dd>
       <dt>{manifest.kind === 'workflow-pack' ? 'Workflows' : 'Executable'}</dt>
       <dd>
         {manifest.kind === 'workflow-pack'
-          ? <ul>{Object.entries(manifest.entrypoints).map(([name, path]) => <li><code>{name}</code> <span class="fineprint">{path}</span></li>)}</ul>
+          ? <ul>{Object.keys(manifest.entrypoints).map(name => <li><code>{name}</code></li>)}</ul>
           : <code>{manifest.executable}</code>}
       </dd>
     </dl>
     <p class="fineprint">This manifest was read at the indexed commit. Install resolves the current default branch for workflow packs, or the latest GitHub release for forge, provider and chat plugins. Use <code>@tag</code> to choose a version. Stars and last push belong to the GitHub repository as of this build; plugins in the same repository share them.</p>
+    <p class="fineprint"><a href={report}>Report this plugin</a></p>
   </div>
 </MarketplaceShell>

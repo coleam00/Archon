@@ -17,6 +17,8 @@ const repositorySchema = z.object({
   stargazers_count: z.number().int().nonnegative(),
   pushed_at: z.iso.datetime(),
 });
+// A lookup by name also returns private repositories the token can read; the search does not.
+const namedRepositorySchema = repositorySchema.extend({ private: z.boolean() });
 const searchSchema = z.object({
   total_count: z.number(),
   incomplete_results: z.boolean(),
@@ -52,6 +54,15 @@ export interface ListedPlugin {
 /** `owner/repo` of a plugin id, which may continue with the plugin's folder. */
 const repositoryOf = (id: string): string => id.split('/').slice(0, 2).join('/');
 
+/**
+ * `id` in the form two spellings of one plugin share. GitHub ignores case in `owner/repo`,
+ * but folders are Git paths: `tools/Review` and `tools/review` are different plugins.
+ */
+function pluginKey(id: string): string {
+  const repo = repositoryOf(id);
+  return repo.toLowerCase() + id.slice(repo.length);
+}
+
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export async function discoverPlugins({
@@ -73,7 +84,7 @@ export async function discoverPlugins({
     'X-GitHub-Api-Version': '2022-11-28',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
-  const officialIds = new Set(officialPlugins.map(id => id.toLowerCase()));
+  const officialIds = new Set(officialPlugins.map(pluginKey));
   async function github(
     path: string,
     { emptyRepository = false, missingRepository = false } = {}
@@ -81,11 +92,12 @@ export async function discoverPlugins({
     const response = await request(`https://api.github.com${path}`, {
       headers,
       signal: AbortSignal.timeout(30_000),
-      redirect: 'error',
+      // GitHub redirects a renamed repository. Its old name is as gone as a deleted one.
+      redirect: missingRepository ? 'manual' : 'error',
     });
     // GitHub answers 409 for a commit lookup in a repository with no commits yet.
     if (emptyRepository && response.status === 409) return null;
-    if (missingRepository && response.status === 404) return null;
+    if (missingRepository && [301, 404].includes(response.status)) return null;
     // Without a token GitHub allows few API requests an hour, so a local build soon gets a 403
     // or 429 that says nothing about the missing token.
     if (!token && (response.status === 403 || response.status === 429)) {
@@ -119,11 +131,15 @@ export async function discoverPlugins({
   // repository did not ask to be listed, so it contributes its official plugins only.
   const officialOnly = new Set<string>();
   const listed = new Set([...repositories.keys()].map(name => name.toLowerCase()));
-  for (const repo of new Set(officialPlugins.map(repositoryOf))) {
-    if (listed.has(repo.toLowerCase())) continue;
+  for (const repo of new Set(officialPlugins.map(id => repositoryOf(id).toLowerCase()))) {
+    if (listed.has(repo)) continue;
     const found = await github(`/repos/${repo}`, { missingRepository: true });
     if (found === null) continue;
-    const repository = repositorySchema.parse(found);
+    const repository = namedRepositorySchema.parse(found);
+    if (repository.private) {
+      log(`[plugins] Skipping ${repo}: private repository`);
+      continue;
+    }
     repositories.set(repository.full_name, repository);
     officialOnly.add(repository.full_name.toLowerCase());
   }
@@ -152,7 +168,7 @@ export async function discoverPlugins({
       if (file.path.split('/').at(-1) !== PLUGIN_MANIFEST_FILE) continue;
       const directory = file.path.slice(0, -PLUGIN_MANIFEST_FILE.length).replace(/\/$/, '');
       const id = directory ? `${repo}/${directory}` : repo;
-      const official = officialIds.has(id.toLowerCase());
+      const official = officialIds.has(pluginKey(id));
       if (officialOnly.has(repo.toLowerCase()) && !official) continue;
       if (
         file.type !== 'blob' ||
@@ -199,10 +215,10 @@ export async function discoverPlugins({
     }
   }
   // A stale entry must not stop the daily build, and must not pass unseen either.
-  const found = new Set(plugins.map(plugin => plugin.id.toLowerCase()));
+  const found = new Set(plugins.map(plugin => pluginKey(plugin.id)));
   for (const id of officialPlugins) {
-    if (!found.has(id.toLowerCase()))
-      log(`[plugins] Official plugin ${id} is not listed: no valid manifest was found for it`);
+    if (!found.has(pluginKey(id)))
+      log(`[plugins] Official plugin ${id} is not listed: no public repository holds a valid manifest at that id`);
   }
   // Catalog order: the name printed on each card, then id for plugins that share a name.
   return plugins.sort(

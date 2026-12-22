@@ -31,6 +31,7 @@ export const officialOnlyRepositories = {
     full_name: 'test-author/official-pack',
     default_branch: 'main',
     archived: false,
+    private: false,
     stargazers_count: 99,
     pushed_at: '2026-12-01T00:00:00Z',
   },
@@ -44,7 +45,7 @@ export function fixtureResponse(url) {
   const { pathname, searchParams } = new URL(url);
   // A repository lookup by name: how an official plugin without the topic is found.
   const lookup = pathname.match(/^\/repos\/([^/]+\/[^/]+)$/);
-  if (lookup) return officialOnlyRepositories[lookup[1]] ?? null;
+  if (lookup) return officialOnlyRepositories[lookup[1].toLowerCase()] ?? null;
   if (pathname === '/search/repositories') {
     if (searchParams.get('q') !== 'topic:archon-plugin is:public fork:true')
       throw new Error('Expected topic search');

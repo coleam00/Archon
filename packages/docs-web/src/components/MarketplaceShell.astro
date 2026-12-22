@@ -15,6 +15,11 @@ const REPO = 'https://github.com/coleam00/Archon';
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{title} — Archon</title>
   <meta name="description" content={description} />
+  <meta property="og:title" content={`${title} — Archon`} />
+  <meta property="og:description" content={description} />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content={new URL(Astro.url.pathname, Astro.site).href} />
+  <meta property="og:image" content="https://archon.diy/brand/assets/archon-logo.png" />
   <link rel="icon" href="/favicon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -69,7 +74,7 @@ const REPO = 'https://github.com/coleam00/Archon';
   }
   .mono, code, pre { font-family: 'JetBrains Mono', ui-monospace, monospace; }
   a { color: #c4b5fd; }
-  main { display: flex; flex-direction: column; min-height: 100vh; }
+  main { display: flex; flex-direction: column; min-height: 100vh; overflow-x: clip; }
   .page { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 1.5rem; }
 
   .nav {
@@ -107,7 +112,7 @@ const REPO = 'https://github.com/coleam00/Archon';
   }
   .hero-title {
     position: relative; margin: 0.75rem 0 1rem;
-    font-size: clamp(2.5rem, 7vw, 4.25rem); line-height: 1.05;
+    font-size: clamp(2.5rem, 7vw, 4.25rem); line-height: 1.05; padding-bottom: 0.12em;
     font-weight: 800; letter-spacing: -0.03em;
     background: linear-gradient(90deg, #ffffff 30%, #a855f7 100%);
     -webkit-background-clip: text; background-clip: text; color: transparent;
@@ -145,10 +150,12 @@ const REPO = 'https://github.com/coleam00/Archon';
   .chip[aria-pressed='true'] { color: #0f1219; background: #f1f5f9; border-color: #f1f5f9; font-weight: 600; }
 
   .shelf { margin-top: 2.25rem; }
-  .shelf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.875rem; }
+  .shelf[id] { scroll-margin-top: 80px; }
+  .shelf[id] > * + * { margin-top: 0.875rem; }
+  .shelf-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.875rem; }
   .shelf-title { font-size: 1.375rem; font-weight: 700; color: #f1f5f9; }
   .shelf-note { font-size: 0.875rem; color: #94a3b8; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 1rem; }
   .empty { color: #94a3b8; padding: 1.5rem 0; }
 
   .card {
@@ -175,8 +182,19 @@ const REPO = 'https://github.com/coleam00/Archon';
     color: #cbd5e1; background: #131824; border: 0; border-left: 1px solid #1e293b; padding: 0 0.75rem;
   }
   .install button:hover { color: #f1f5f9; }
+  .card-copy {
+    font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; padding: 0.5625rem;
+    color: #e2e8f0; background: #0b0e14; border: 1px solid #334155; border-radius: 10px;
+  }
+  .card-copy:hover { border-color: #64748b; }
+  :is(a, button, input, select):focus-visible { outline: 2px solid #c084fc; outline-offset: 2px; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 1rem; list-style: none; counter-reset: step; }
+  .steps li { counter-increment: step; border: 1px solid #1e293b; border-radius: 14px; padding: 1.125rem; color: #cbd5e1; background: rgba(255,255,255,0.03); }
+  .steps li::before { content: counter(step); display: block; font-weight: 700; color: #c084fc; }
+  .steps code { font-size: 0.8125rem; }
+  .use { display: grid; gap: 0.625rem; min-width: 0; }
 
-  .detail { padding-top: 3rem; padding-bottom: 1rem; display: grid; gap: 1.25rem; }
+  .detail { padding-top: 3rem; padding-bottom: 1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
   .back { font-size: 0.875rem; color: #94a3b8; text-decoration: none; }
   .back:hover { color: #f1f5f9; }
   .detail-title { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.02em; color: #f1f5f9; line-height: 1.1; }
@@ -184,7 +202,8 @@ const REPO = 'https://github.com/coleam00/Archon';
   .facts { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0.625rem 1.5rem; border: 1px solid #1e293b; border-radius: 14px; padding: 1.25rem; background: rgba(255,255,255,0.03); }
   .facts dt { color: #94a3b8; font-size: 0.875rem; }
   .facts dd { overflow-wrap: anywhere; }
-  .facts ul { list-style: none; display: grid; gap: 0.25rem; }
+  .facts ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+  .links { display: flex; flex-wrap: wrap; gap: 0.625rem; }
   .facts code { font-size: 0.8125rem; color: #cbd5e1; }
   .fineprint { font-size: 0.875rem; color: #94a3b8; max-width: 46rem; }
 
@@ -197,5 +216,5 @@ const REPO = 'https://github.com/coleam00/Archon';
   .footer-links a { color: #94a3b8; text-decoration: none; }
   .footer-links a:hover { color: #f1f5f9; }
   [hidden] { display: none !important; }
-  @media (max-width: 640px) { .nav-links a:nth-child(2) { display: none; } .facts { grid-template-columns: 1fr; gap: 0.125rem; } .facts dd { margin-bottom: 0.625rem; } }
+  @media (max-width: 640px) { .nav-links a:nth-child(2) { display: none; } .nav-links { gap: 0; } .nav-links a { padding-inline: 0.625rem; } .facts { grid-template-columns: 1fr; gap: 0.125rem; } .facts dd { margin-bottom: 0.625rem; } }
 </style>

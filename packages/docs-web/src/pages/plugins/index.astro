@@ -3,7 +3,8 @@ import MarketplaceShell from '../../components/MarketplaceShell.astro';
 import PluginCard from '../../components/PluginCard.astro';
 import { kindLabel, kindsIn, OFFICIAL_NOTICE, UNVETTED_NOTICE } from '../../data/plugin-labels';
 import { getPluginIndex } from '../../data/plugins';
-const plugins = await getPluginIndex();
+// Most recently updated first: what the community is working on now leads the page.
+const plugins = [...(await getPluginIndex())].sort((a, b) => b.pushedAt.localeCompare(a.pushedAt));
 const official = plugins.filter(plugin => plugin.official);
 const community = plugins.filter(plugin => !plugin.official);
 const kinds = kindsIn(plugins);
@@ -13,10 +14,10 @@ const kinds = kindsIn(plugins);
     <div class="hero-glow" aria-hidden="true"></div>
     <div class="hero-eyebrow mono">{plugins.length} plugins · refreshed daily</div>
     <h1 class="hero-title">Plugins for Archon</h1>
-    <p class="hero-sub">Workflow packs, agent providers and forges, shared on GitHub by the people who built them. One command installs one.</p>
+    <p class="hero-sub">Add workflows, coding agents and Git hosts to Archon with one command. Built and shared on GitHub by the people who use them.</p>
     <div class="hero-actions">
-      <a class="button button-primary" href="/guides/publishing-plugins/">Publish yours</a>
-      <a class="button" href="/reference/cli/#plugin">Plugin commands</a>
+      <a class="button button-primary" href="#publish">Publish yours</a>
+      <a class="button" href="#manage">Manage plugins</a>
     </div>
   </section>
 
@@ -32,9 +33,9 @@ const kinds = kindsIn(plugins);
         ))}
       </div>
       <label class="shelf-note">Sort <select id="plugin-sort">
+        <option value="updated">Recently updated</option>
+        <option value="stars">Repo stars</option>
         <option value="name">Name</option>
-        <option value="stars">Stars</option>
-        <option value="pushed">Last push</option>
       </select></label>
     </div>
 
@@ -54,28 +55,46 @@ const kinds = kindsIn(plugins);
         <span class="shelf-note">Found by the <code>archon-plugin</code> topic on GitHub. Nobody approves a listing.</span>
       </div>
       {community.length === 0 && <p class="empty">No community plugins are listed yet.</p>}
-      <div class="grid" id="plugin-list">{community.map(plugin => <PluginCard plugin={plugin} />)}</div>
+      <div class="grid">{community.map(plugin => <PluginCard plugin={plugin} />)}</div>
     </section>
     <p class="empty" id="plugin-none" hidden>No plugin matches.</p>
+
+    <section class="shelf" id="manage">
+      <h2 class="shelf-title">Manage what you installed</h2>
+      <dl class="facts">
+        <dt>See what is installed</dt><dd><code>archon plugin list</code></dd>
+        <dt>Move to the latest version</dt><dd><code>archon plugin update &lt;id&gt;</code></dd>
+        <dt>Pin a version</dt><dd><code>archon plugin update &lt;id&gt;@&lt;tag&gt;</code></dd>
+        <dt>Change a workflow pack</dt><dd><code>archon plugin copy &lt;id&gt;</code> <span class="fineprint">makes it your project's own copy</span></dd>
+        <dt>Remove</dt><dd><code>archon plugin remove &lt;id&gt;</code></dd>
+      </dl>
+      <p class="fineprint">An id is the <code>owner/repo</code> path on each card. Nothing updates in the background. <a href="/reference/cli/#plugin">All plugin commands</a></p>
+    </section>
+
+    <section class="shelf" id="publish">
+      <h2 class="shelf-title">Share what you built</h2>
+      <ol class="steps">
+        <li><b>Describe it.</b> Add an <code>archon-plugin.json</code> to a public GitHub repository.</li>
+        <li><b>Tag it.</b> Give the repository the <code>archon-plugin</code> topic.</li>
+        <li><b>Share it.</b> It gets its own page here at the next daily refresh, with nobody to ask.</li>
+      </ol>
+      <p class="fineprint"><a href="/guides/publishing-plugins/">Read the publishing guide</a> · <a href="https://github.com/topics/archon-plugin">See the topic on GitHub</a></p>
+    </section>
   </div>
 
   <script>
-    // The build renders the community shelf in name order (discoverPlugins owns it), so Name
-    // restores the rendered order. Stars and Last push sort a copy of it by the card's data
-    // attributes; the sort is stable, so ties keep name order.
+    // Each shelf sorts on its own. The build renders both most recently updated first, and the
+    // sort is stable, so plugins that tie keep that order.
     const select = document.querySelector<HTMLSelectElement>('#plugin-sort');
-    const list = document.querySelector<HTMLElement>('#plugin-list');
-    if (select && list) {
-      const rendered = Array.from(list.querySelectorAll<HTMLElement>(':scope > article'));
-      const by: Record<string, (a: HTMLElement, b: HTMLElement) => number> = {
-        stars: (a, b) => Number(b.dataset.stars) - Number(a.dataset.stars),
-        // ISO 8601 UTC timestamps order correctly as strings.
-        pushed: (a, b) => (b.dataset.pushed ?? '').localeCompare(a.dataset.pushed ?? ''),
-      };
-      select.addEventListener('change', () => {
-        const compare = by[select.value];
-        list.append(...(compare ? [...rendered].sort(compare) : rendered));
-      });
+    const by: Record<string, (a: HTMLElement, b: HTMLElement) => number> = {
+      // ISO 8601 UTC timestamps order correctly as strings.
+      updated: (a, b) => (b.dataset.pushed ?? '').localeCompare(a.dataset.pushed ?? ''),
+      stars: (a, b) => Number(b.dataset.stars) - Number(a.dataset.stars),
+      name: (a, b) => (a.dataset.name ?? '').localeCompare(b.dataset.name ?? ''),
+    };
+    for (const grid of document.querySelectorAll<HTMLElement>('[data-shelf] .grid')) {
+      const rendered = Array.from(grid.querySelectorAll<HTMLElement>(':scope > article'));
+      select?.addEventListener('change', () => grid.append(...[...rendered].sort(by[select.value])));
     }
   </script>
   <script>

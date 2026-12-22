@@ -21,3 +21,44 @@ export function kindsIn(plugins: readonly ListedPlugin[]): Kind[] {
 export const UNVETTED_NOTICE =
   'Community plugins are not reviewed by the Archon team. A plugin runs code as your user. Read its source before you install it.';
 export const OFFICIAL_NOTICE = 'Published or maintained by the Archon team.';
+
+/** The next step after `archon plugin add`, by kind, with the guide that explains it. */
+export function nextStep({ id, manifest }: Pick<ListedPlugin, 'id' | 'manifest'>): {
+  text: string;
+  command: string;
+  guide: string;
+} {
+  switch (manifest.kind) {
+    case 'workflow-pack': {
+      const names = Object.keys(manifest.entrypoints);
+      const workflow = names.length === 1 ? names[0] : '<workflow>';
+      return {
+        text:
+          names.length === 1
+            ? 'Run its workflow on a project:'
+            : `Run one of its ${names.length} workflows, named under Details, on a project:`,
+        command: `archon workflow run --workflow ${id.split('/')[0]}/${manifest.name}:${workflow} --project <project>`,
+        guide: '/guides/global-workflows/#installed-workflow-packs',
+      };
+    }
+    case 'provider':
+      return {
+        text: 'Restart a running server, then name the provider in a workflow:',
+        // The executable's suffix is the provider id; an install refuses any other.
+        command: `provider: ${manifest.executable.replace(/^archon-provider-/, '')}`,
+        guide: '/guides/publishing-plugins/#provider-plugins',
+      };
+    case 'forge':
+      return {
+        text: 'Check that Archon finds it for your Git host and has a credential:',
+        command: `archon forge check --data '{"host":"<host>","operations":["pr.view"]}'`,
+        guide: '/reference/forge/#check-forge-access-before-a-run-spends',
+      };
+    case 'chat':
+      return {
+        text: "Set the credentials its README names in the server's environment, then restart the server:",
+        command: 'archon serve',
+        guide: '/guides/publishing-plugins/#chat-plugins',
+      };
+  }
+}

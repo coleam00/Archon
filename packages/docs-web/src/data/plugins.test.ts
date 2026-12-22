@@ -4,6 +4,7 @@ import {
   commit,
   fixtureFetchResponse,
   fixtureResponse,
+  officialOnlyRepositories,
   searchItems,
 } from '../../tests/github-fixture.mjs';
 
@@ -282,6 +283,38 @@ test('official plugins are marked, and listed from a repository without the topi
   });
   expect(plugins.find(plugin => plugin.id === 'test-author/test-pack')?.official).toBe(false);
   expect(messages).toContain(
-    '[plugins] Official plugin test-author/gone is not listed: no valid manifest was found for it'
+    '[plugins] Official plugin test-author/gone is not listed: no public repository holds a valid manifest at that id'
   );
 });
+
+test('an official id matches its folder by exact case', async () => {
+  const { options } = fixture();
+  const plugins = await discoverPlugins({
+    ...options,
+    officialPlugins: ['test-author/test-pack/packs/Second', 'Test-Author/Official-Pack/packs/Second'],
+  });
+  expect(plugins.filter(plugin => plugin.official)).toEqual([]);
+  expect(plugins.some(plugin => plugin.id.startsWith('test-author/official-pack'))).toBe(false);
+});
+
+for (const [condition, answer] of [
+  ['private', () => Response.json({ ...officialOnlyRepositories['test-author/official-pack'], private: true })],
+  ['renamed', () => new Response('{}', { status: 301 })],
+] as const) {
+  test(`an official plugin in a ${condition} repository is left out and the build goes on`, async () => {
+    const { options, messages } = fixture();
+    const plugins = await discoverPlugins({
+      ...options,
+      officialPlugins: ['test-author/official-pack'],
+      fetch: async (url, init) => {
+        if (!url.endsWith('/repos/test-author/official-pack')) return options.fetch(url, init);
+        // With 'error', fetch itself rejects on the redirect GitHub sends for a rename.
+        expect(init?.redirect).toBe('manual');
+        return answer();
+      },
+    });
+    expect(plugins).toHaveLength(4);
+    expect(plugins.some(plugin => plugin.official)).toBe(false);
+    expect(messages.some(message => message.includes('test-author/official-pack is not listed'))).toBe(true);
+  });
+}

@@ -9,6 +9,7 @@ const { manifest } = plugin;
   class="card"
   data-official={String(plugin.official)}
   data-kind={manifest.kind}
+  data-name={manifest.name}
   data-stars={plugin.stars}
   data-pushed={plugin.pushedAt}
 >
@@ -23,12 +24,8 @@ const { manifest } = plugin;
   <div class="card-source mono">{plugin.id}</div>
   <p class="card-desc">{manifest.description}</p>
   <div class="signals">
-    <span>★ <b>{plugin.stars}</b> on GitHub</span>
-    <span>Pushed <time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></span>
-    <span>{plugin.latestTag ?? 'No tags published'}</span>
+    <span>★ <b>{plugin.stars}</b> repo stars</span>
+    <span>Updated <time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></span>
   </div>
-  <div class="install">
-    <code>{plugin.installCommand}</code>
-    <button type="button" data-copy={plugin.installCommand}>Copy</button>
-  </div>
+  <button type="button" class="card-copy" data-copy={plugin.installCommand} aria-label={`Copy the install command for ${plugin.id}`}>Copy install command</button>
 </article>
