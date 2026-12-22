@@ -54,8 +54,8 @@ export async function checkDatabase(
 
     const reachable = `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`;
 
-    // A table still missing here is one startup will not recreate: PostgreSQL skips
-    // convergence while its fingerprint matches, and SQLite just re-ran it on this open.
+    // This open converged a store that lacked a table, on both dialects, so one still
+    // missing is one this build's convergence does not create: a defect in Archon.
     // Like the vintage, a failed catalog read degrades the message, not the status;
     // the note is fixed text so no error detail (or connection string) is echoed.
     let missing: string[];
@@ -71,7 +71,8 @@ export async function checkDatabase(
       status: 'fail',
       message:
         `${reachable}; missing ${missing.length} engine table(s): ${missing.join(', ')}. ` +
-        'Starting Archon again does not recreate them; restore this database from a backup.',
+        'Opening the database just ran schema setup and did not create them. ' +
+        'This is a bug in Archon: report it with this output.',
     };
   } catch (err) {
     doctorLog().error({ err }, 'doctor.db_query_failed');
