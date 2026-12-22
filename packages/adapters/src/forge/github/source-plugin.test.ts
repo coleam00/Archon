@@ -9,6 +9,7 @@ import {
 } from '@archon/core/workflows/source-plugins';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { githubPluginMetadata } from './operations';
 import createGitHubWebhookSource from './source-plugin';
 import { githubWebhookSourceConfigSchema } from './source-config';
 import type {
@@ -192,6 +193,9 @@ async function adapter(triggerConfig: GitHubTriggerConfig, intake: Intake) {
     },
   };
 }
+
+/** The aliases the GitHub forge plugin declares, which every wake hands the engine. */
+const declaredAliases = githubPluginMetadata.remoteAliases;
 
 describe('GitHub source plugin', () => {
   test('starts every matching binding in configuration order with its own mapped inputs', async () => {
@@ -546,6 +550,7 @@ describe('GitHub source plugin', () => {
       about: 'c0ffee',
       subject: { kind: 'pr', number: 34 },
       repo: { host: 'github.com', path: 'fork/repo' },
+      remoteAliases: declaredAliases,
     });
   });
 
@@ -569,6 +574,7 @@ describe('GitHub source plugin', () => {
       wait: 'checks',
       about: 'opaque-revision-id',
       repo: { host: 'github.com', path: 'fork/repo' },
+      remoteAliases: declaredAliases,
     });
   });
 
@@ -1303,6 +1309,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
           wait: 'branch-green',
           about: { branch: 'dev' },
           repo: { host: 'github.com', path: 'owner/repo' },
+          remoteAliases: declaredAliases,
           observedItemKey: item,
         },
         inputs: { head },

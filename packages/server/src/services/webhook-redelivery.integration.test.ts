@@ -7,6 +7,7 @@
  * content, so the redelivery is the only thing that can bring the event back.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -41,7 +42,10 @@ beforeEach(async () => {
     `INSERT INTO remote_agent_users (id, display_name) VALUES ($1, 'Trigger actor')`,
     [USER_ID]
   );
-  // A registered project, so a wake has items to look for its waits on.
+  // A registered project whose checkout has the events' repository as a remote, so a wake has
+  // items to look for its waits on.
+  execFileSync('git', ['-C', root, 'init', '-q']);
+  execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/owner/repo.git']);
   await getDatabase().query(
     `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'project', $2, 'claude')`,
     ['33333333-3333-4333-8333-333333333333', root]
@@ -159,6 +163,10 @@ async function preparationError(receiptId: string): Promise<string | undefined> 
   return row.rows[0]?.preparation_error;
 }
 
+/** The reason of a check wake that looked for its wait and found none open. */
+const NO_OPEN_WAIT =
+  "no open wait 'checks' about 'opaque-revision-id' from 'host' on item 'check-build' in github.com/owner/repo";
+
 const refusedStarts = async () =>
   (
     await listAttentionQueue(
@@ -230,6 +238,8 @@ describe('a GitHub delivery refused while its event was mapped', () => {
         retries_receipt_id: refusedId,
       });
       expect((await bindingOf(retry?.id ?? '')).status).toBe(started);
+      if (started === 'unmatched')
+        expect(await preparationError(retry?.id ?? '')).toBe(NO_OPEN_WAIT);
 
       // A second redelivery after the one that evaluated it is a replay.
       expect(await fixedHost.receive('github', delivery('d-1'))).toBe('accepted');
@@ -345,6 +355,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     const all = await receipts();
     expect(all.map(entry => entry.retries_receipt_id)).toEqual([null, refusedId]);
     expect((await bindingOf(all[1]?.id ?? '')).status).toBe('unmatched');
+    expect(await preparationError(all[1]?.id ?? '')).toBe(NO_OPEN_WAIT);
   });
 
   test('a redelivery with a different body under the same id is a conflict', async () => {

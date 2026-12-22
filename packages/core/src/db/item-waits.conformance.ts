@@ -733,8 +733,8 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
   // A fork shares its upstream's commits, its `main` and its pull request numbers.
   const forkShared = [
     ['a review', { event: 'review', about: HEAD, subject: { kind: 'pr', number: 34 } }],
-    ['a check', { event: 'checks', about: HEAD }],
-    ['a branch', { event: 'checks', about: { branch: 'main' } }],
+    ['a check', { event: 'checks', about: HEAD, subject: null }],
+    ['a branch', { event: 'checks', about: { branch: 'main' }, subject: null }],
   ] as const;
   test.each(forkShared)(
     '%s wakes a wait only from a repository of the launch checkout',
@@ -756,7 +756,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         const wake = (path: string) =>
           wakeReceipt(wait.about, {
             wait: wait.event,
-            ...('subject' in wait ? { subject: wait.subject } : {}),
+            ...(wait.subject && { subject: wait.subject }),
             repo: { host: 'github.com', path },
             cwd: checkout,
           });

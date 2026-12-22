@@ -25,7 +25,8 @@ import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin'
 
 const trackTempRoot = trackTempRoots();
 
-const REMOTE = 'https://github.com/acme/widgets.git';
+// GitHub's SSH-over-443 address: an alias its forge plugin declares for `github.com`.
+const REMOTE = 'ssh://git@ssh.github.com:443/acme/widgets.git';
 const HEAD = 'c'.repeat(40);
 const DEV_GREEN = {
   event: 'dev-green',
