@@ -63,6 +63,7 @@ test('a sources entry naming archon:github observes its label bindings with no m
       isKnownUser: async () => true,
       hasDeliveryReceipt: async () => false,
       getReceipt: async () => null,
+      bells: { ring: async () => undefined, recent: async () => [] },
     },
     { observingOnly: true, bundled: bundledSourcePlugins }
   );

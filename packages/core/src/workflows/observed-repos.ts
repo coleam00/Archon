@@ -18,6 +18,15 @@ export interface ObservedRepos {
   /** Whether `wait` may be read at `remote`: its registered URL, or one `pinnedRead` gave it. */
   admits(wait: ObservedItemWait, remote: string): boolean;
   pinnedRead: PinnedReadOf;
+  /**
+   * Whether the project of `wait` owns `repo`, for picking the waits a delivery is about. True
+   * when Git cannot say: a read too many is harmless, and the read then reports why it fails.
+   */
+  owns(
+    wait: ObservedItemWait,
+    repo: { host: string; path: string },
+    remoteAliases: RemoteAliases
+  ): Promise<boolean>;
 }
 
 /**
@@ -91,5 +100,13 @@ export function observedRepos(checkouts: ReadonlyMap<string, string>): ObservedR
   return {
     admits: (wait, remote) => wait.remote === remote || granted.has(grant(wait, remote)),
     pinnedRead,
+    owns: async (wait, repo, remoteAliases) => {
+      try {
+        const remote = `https://${repo.host}/${repo.path}`;
+        return (await readAt(wait, remote, remoteAliases)) !== null;
+      } catch {
+        return true;
+      }
+    },
   };
 }

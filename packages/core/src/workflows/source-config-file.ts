@@ -20,7 +20,10 @@ const sourceConfigSchema = z
           sourceInstanceId: sourceInstanceIdSchema,
           module: z.string().min(1),
           config: jsonValueSchema,
-          /** Observe the open item waits this often, for an install that receives no webhooks. */
+          /**
+           * Poll the open item waits and declared reads this often. Required of a source whose
+           * deliveries only say what to read; the poll finds what a lost delivery missed.
+           */
           observe: z
             .object({ everySeconds: z.number().int().min(15) })
             .strict()

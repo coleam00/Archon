@@ -49,8 +49,10 @@ import { hostItemTrackerForge, ItemTracker } from '@archon/adapters/item-tracker
 import { WebPushDestination } from './services/web-push';
 import {
   createItemWaitObserver,
+  type ItemWaitObserver,
   loadWebhookSourcePlugins,
 } from '@archon/core/workflows/source-plugins';
+import { sourceBells } from '@archon/core/db/source-bells';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
@@ -523,6 +525,29 @@ async function startChatHosting(
   return { host, webPush, router };
 }
 
+/**
+ * Between continuation ticks, ask each second whether a delivery rang or a wait opened, and
+ * run the pass when one did. The delivery may have been taken here or by another server.
+ */
+function observeWhenRung(observer: ItemWaitObserver, observe: () => void): void {
+  let asking = false;
+  setInterval(() => {
+    if (asking) return;
+    asking = true;
+    observer
+      .rung(new Date())
+      .then(rung => {
+        if (rung) observe();
+      })
+      .catch((error: unknown) => {
+        getLog().error({ err: error }, 'source_observe_failed');
+      })
+      .finally(() => {
+        asking = false;
+      });
+  }, 1_000).unref();
+}
+
 async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: InstallTriggerHost;
@@ -542,6 +567,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
           hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
             workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
           getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
+          bells: sourceBells,
         },
         { bundled: bundledSourcePlugins }
       )
@@ -564,7 +590,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
       forge: hostSourceForgeReader(),
     });
   for (const source of observer?.observing ?? []) getLog().info(source, 'webhook_source_observing');
-  // Runs on the continuation tick; the observer keeps each source's interval itself.
+  // Runs on the continuation tick and when a bell rings; the observer keeps each source's interval itself.
   const observeWaits = observer
     ? (): void =>
         void observer
@@ -576,6 +602,8 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
             getLog().error({ err: error }, 'source_observe_failed');
           })
     : undefined;
+  if (observer && observeWaits && observer.observing.some(source => source.bells))
+    observeWhenRung(observer, observeWaits);
   return { webhookSources, triggerHost, requestDrain, drain: host.drain, observeWaits };
 }
 

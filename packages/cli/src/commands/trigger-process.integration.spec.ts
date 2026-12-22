@@ -496,6 +496,7 @@ describe('trigger durable execution', () => {
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};
       import { createSqlWorkflowHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/sql-host.ts'))};
+      import { sourceBells } from ${JSON.stringify(join(packagesRoot, 'core/src/db/source-bells.ts'))};
       import { hasStartReceiptForDelivery } from ${JSON.stringify(join(packagesRoot, 'core/src/db/resource-starts.ts'))};
       const workflowHost = createSqlWorkflowHost();
       const host = await loadWebhookSourcePlugins(${JSON.stringify(forgeConfigPath)}, {
@@ -503,6 +504,7 @@ describe('trigger durable execution', () => {
         isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
         hasDeliveryReceipt: hasStartReceiptForDelivery,
         getReceipt: workflowHost.deps.store.getStartReceipt,
+        bells: sourceBells,
       });
       const app = new OpenAPIHono();
       registerWebhookSourceRoutes(app, host);
@@ -515,14 +517,13 @@ describe('trigger durable execution', () => {
         },
       });
       if(response.status !== 200) throw Error('Not accepted: '+response.status);
-      const changed = payload + ' ';
-      const conflict = await app.request('/webhooks/sources/integration-github', {
-        method: 'POST', body: changed, headers: {
-          'x-hub-signature-256': 'sha256='+createHmac('sha256','test-secret').update(changed).digest('hex'),
-          'x-github-delivery': 'delivery-one', 'x-github-event': 'pull_request',
+      // The body is the delivery: sent again under another id, it is the same one.
+      const again = await app.request('/webhooks/sources/integration-github', {
+        method: 'POST', body: payload, headers: {
+          'x-hub-signature-256': signature, 'x-github-delivery': 'delivery-two', 'x-github-event': 'pull_request',
         },
       });
-      if(conflict.status !== 409) throw Error('Not a conflict: '+conflict.status);
+      if(again.status !== 200) throw Error('Not a replay: '+again.status);
       await closeDatabase();
     `
     );
@@ -548,7 +549,7 @@ describe('trigger durable execution', () => {
       expect.arrayContaining([
         expect.objectContaining({
           sourceInstanceId: 'integration-github',
-          deliveryId: 'delivery-one',
+          deliveryId: expect.stringMatching(/^payload:[0-9a-f]{64}$/),
           outcome: 'matched',
         }),
       ])
@@ -678,6 +679,7 @@ nodes:
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};
       import { createSqlWorkflowHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/sql-host.ts'))};
+      import { sourceBells } from ${JSON.stringify(join(packagesRoot, 'core/src/db/source-bells.ts'))};
       import { hasStartReceiptForDelivery } from ${JSON.stringify(join(packagesRoot, 'core/src/db/resource-starts.ts'))};
       const workflowHost = createSqlWorkflowHost();
       process.env.ARCHON_STANDARD_WEBHOOKS_TEST_SECRET = 'whsec_' + Buffer.from('test-secret').toString('base64');
@@ -687,6 +689,7 @@ nodes:
         isKnownUser: async id => !runAsUserRemoved && (await workflowHost.records.users.getUserById(id)) !== null,
         hasDeliveryReceipt: hasStartReceiptForDelivery,
         getReceipt: workflowHost.deps.store.getStartReceipt,
+        bells: sourceBells,
       });
       const app = new OpenAPIHono();
       registerWebhookSourceRoutes(app, host);

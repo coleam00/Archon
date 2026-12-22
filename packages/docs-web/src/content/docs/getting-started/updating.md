@@ -416,7 +416,10 @@ above).
    Whenever the apply adds or replaces an event binding's file in `--out`, copy
    that file's `binding` object into the config, in place of the entry with the
    same `bindingId`. Copy `binding`, not the whole file: the plugin refuses keys
-   it does not know. Delete each entry the apply names as dropped. The server
+   it does not know. Delete each entry the apply names as dropped. A source
+   that receives webhooks needs `observe` in its entry for the bindings
+   [a read serves](/guides/workflow-triggers/#what-a-delivery-starts), or the
+   server does not start. The server
    reads the config only when it starts, so a change reaches it at the next
    start (step 7 above). A wake watcher that a `wake schedule` job runs starts
    again on its own when the file changes.
