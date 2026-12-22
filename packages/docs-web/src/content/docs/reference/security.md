@@ -342,6 +342,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `itemChangeRecord` | `archon item change-record` | `POST /api/item/change-record` | Admin only |
 | `itemMergeRecord` | `archon item merge-record` | `POST /api/item/merge-record` | Admin only |
 | `itemEnd` | `archon item end` | `POST /api/item/end` | Admin only |
+| `itemOrder` | `archon item order` | `POST /api/item/order` | Admin only |
 | `itemPriorityWithdraw` | `archon item priority-withdraw` | `POST /api/item/priority-withdraw` | Admin only |
 | `itemPrioritySet` | `archon item priority-set` | `POST /api/item/priority-set` | Admin only |
 | `itemTitleSet` | `archon item title-set` | `POST /api/item/title-set` | Admin only |

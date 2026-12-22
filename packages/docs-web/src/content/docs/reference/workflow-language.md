@@ -3420,6 +3420,16 @@ bindings:
     resource: follow-up
     overlap: queue
     item: { field: number, prefix: pr- }  # a key of the fire's event inputs
+  review-order:
+    workflow: review-pull-request
+    resource: order
+    overlap: queue
+    item: { field: key }              # the input the ordered item's key fills
+    order:                            # optional, fire-only: `archon item order --url <url>` starts it
+      kind: pr                        # issue | pr: the subject it takes orders for
+      item: { field: subject.number, prefix: pr- }  # makes the item's key
+      inputs: { source: { event: subject.url } }    # inputs read from the subject
+      accepts: [focus]                # optional: further inputs an operator may give
   fix:
     workflow: review-fix
     resource: fix
@@ -3592,6 +3602,18 @@ An event binding's `field` is a source plugin event field, checked when the bind
 generated; a fire-only binding's is a key of the fire's event inputs (`--inputs` or
 `--input`). A timer binding with `item:` is refused at load, since a tick is about no
 item, and so is a run-ended binding with `item:`, since its start is on the ended run's item.
+
+`order:` lets an operator order an item through a fire-only binding by its forge URL, with
+[`archon item order`](/reference/cli/#item-order), instead of naming the binding file, the item key
+and the inputs to `trigger fire`. `kind` is the subject the binding takes, and each `field` or
+`event` is `subject.kind`, `subject.number` or `subject.url`. The binding's own `item:` stays the
+one rule for the start's item: `order.item` makes the key, and that key fills the input `item.field`
+names, so `item:` is required and takes no `prefix`. `order.inputs` fill further inputs of the
+start, and `accepts` names those an operator may add with `--input`; a name filled or accepted twice
+is refused at load. All values are text, as `trigger fire --input` gives them.
+`pack bindings --apply` registers the file of such a binding, and one repository has one: with two
+registered, an order is refused and names both. An Archon from before this key refuses a pack that
+declares it, so raise the `compatibility.archon` range in the pack's manifest with it.
 
 ### Pack forge needs
 
