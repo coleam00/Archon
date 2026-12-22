@@ -6,7 +6,8 @@
  * two meet.
  */
 import { expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { summarizeChecks } from '@archon/forge/operations';
@@ -82,6 +83,11 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
       REMOTE,
       CONFORMANCE_CODEBASE_ID,
     ]);
+    // The launch checkout: the wake names the branch's repository, which a remote must point at.
+    const checkout = join(root, 'checkout');
+    await mkdir(checkout);
+    execFileSync('git', ['-C', checkout, 'init', '-q']);
+    execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
     const first = await completeWithWaits(harness, [DEV_GREEN], { workflow: 'land' });
     const project = await projectKey(harness);
     const configPath = join(root, 'sources.json');
@@ -105,7 +111,7 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
                   resource: 'land',
                   overlap: 'queue',
                   launch: {
-                    cwd: '/srv/conformance',
+                    cwd: checkout,
                     workflowName: 'land',
                     inputs: {},
                     isolation: { kind: 'default' },

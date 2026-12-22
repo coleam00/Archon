@@ -467,7 +467,7 @@ export const resourceStartBindingIntentSchema = z
      * `workflowName` left, on an item of the project this binding launches in, whose `about` is
      * exactly this `about`, in the same form (a branch meets only a branch), and whose `subject` is
      * the event's: an event about another subject at the same commit, or one that names none (a
-     * check), meets no wait that names one. `repo` is the subject's repository: a remote of the
+     * check), meets no wait that names one. `repo` is the event's repository: a remote of the
      * launch checkout must point there. With `itemKey`, the item the event names, only a wait on
      * that item matches, and that one also when it names no subject. With `observedItemKey`, only
      * the wait on the item an observation was for matches. The store resolves the wake when it
