@@ -1,8 +1,12 @@
 // @archon-test-isolated
 import { describe, expect, it, mock, spyOn } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import * as processTools from '@archon/paths/plugin-process';
 import * as liveOwner from './run-live-owner';
 import {
+  abandonWorkflow,
+  AbandonRefusedError,
   cancelWorkflow,
   makePausedRun,
   mockGetWorkflowRun,
@@ -74,3 +78,53 @@ posix.each(['inspection failure', 'surviving group'] as const)(
     }
   }
 );
+
+describe('abandon while the owner endpoint drops connections', () => {
+  it('finds no owner when the owner is closing normally', async () => {
+    const id = `closing-${crypto.randomUUID()}`;
+    mockGetWorkflowRun.mockResolvedValue(makePausedRun({ id }));
+    mockCancelWorkflowRun.mockClear();
+    mockRequestDetachedRunStop.mockImplementation(async runId => {
+      const owner = await liveOwner.startRunLiveOwner(runId, { detachedProcessPid: process.pid });
+      const closing = owner.close();
+      try {
+        return await requestDetachedRunStop(runId);
+      } finally {
+        await closing;
+      }
+    });
+
+    expect(await abandonWorkflow(id, operator)).toMatchObject({
+      cancelled: true,
+      owner: { kind: 'no_owner_answered' },
+    });
+    expect(mockCancelWorkflowRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('still refuses, and changes nothing, when a listener keeps dropping connections', async () => {
+    const id = `dropping-${crypto.randomUUID()}`;
+    const path = liveOwner.runLiveOwnerPath(id);
+    let connections = 0;
+    const server = createServer(socket => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(path, resolve);
+    });
+    mockGetWorkflowRun.mockResolvedValue(makePausedRun({ id }));
+    mockCancelWorkflowRun.mockClear();
+    mockRequestDetachedRunStop.mockImplementation(requestDetachedRunStop);
+    try {
+      const error = await rejectionFrom(() => abandonWorkflow(id, operator));
+      expect(error).toBeInstanceOf(AbandonRefusedError);
+      expect(error).toMatchObject({ reason: 'not_stopped' });
+      expect(connections).toBeGreaterThan(1);
+      expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      if (process.platform !== 'win32') rmSync(path, { force: true });
+    }
+  });
+});
