@@ -204,32 +204,45 @@ export function checkSource(file: string, text: string): string[] {
   return failures;
 }
 
+/**
+ * What `check` finds in `sources` outside the `allowed` files. An allowed file in which it finds
+ * nothing, or that is gone, fails too, so the list stays true.
+ */
+function foundOutside(
+  sources: ReadonlyMap<string, string>,
+  check: (file: string, text: string) => string[],
+  allowed: readonly string[],
+  what: string
+): string[] {
+  const stale = allowed.filter(file => check(file, sources.get(file) ?? '').length === 0);
+  return [
+    ...[...sources].flatMap(([file, text]) => (allowed.includes(file) ? [] : check(file, text))),
+    ...stale.map(file => `${file} no longer ${what} or is gone; update check-git-exec.ts`),
+  ];
+}
+
 export function checkRepository(root = ROOT): string[] {
-  const failures: string[] = [];
-  const files = [...new Bun.Glob('packages/*/src/**/*.ts').scanSync({ cwd: root })]
-    .map(file => file.replaceAll('\\', '/'))
-    .filter(file => !isTestSource(file) && !file.endsWith('.d.ts'));
-  for (const file of files) {
-    const text = readFileSync(resolve(root, file), 'utf8');
-    const starts = checkSource(file, text);
-    if (!ALLOWED.has(file)) failures.push(...starts);
-    else if (starts.length === 0)
-      failures.push(`${file} no longer starts git; remove it from ALLOWED in check-git-exec.ts`);
-    if (file !== WORKTREE_COMMAND_FILE) failures.push(...checkWorktreeCommands(file, text));
-    else if (checkWorktreeCommands(file, text).length === 0)
-      failures.push(`${file} no longer spells a worktree command; update check-git-exec.ts`);
-    const fetches = checkFetches(file, text);
-    if (file !== FETCH_FILE && !FETCH_ALLOWED.has(file)) failures.push(...fetches);
-    else if (fetches.length === 0)
-      failures.push(`${file} no longer spells a git fetch; update check-git-exec.ts`);
-  }
-  if (!files.includes(WORKTREE_COMMAND_FILE))
-    failures.push(`${WORKTREE_COMMAND_FILE} owns the worktree commands but does not exist`);
-  for (const file of ALLOWED.keys())
-    if (!files.includes(file)) failures.push(`${file} is allowed to start git but does not exist`);
-  for (const file of [FETCH_FILE, ...FETCH_ALLOWED.keys()])
-    if (!files.includes(file)) failures.push(`${file} may spell a git fetch but does not exist`);
-  return failures;
+  const sources = new Map(
+    [...new Bun.Glob('packages/*/src/**/*.ts').scanSync({ cwd: root })]
+      .map(file => file.replaceAll('\\', '/'))
+      .filter(file => !isTestSource(file) && !file.endsWith('.d.ts'))
+      .map(file => [file, readFileSync(resolve(root, file), 'utf8')])
+  );
+  return [
+    ...foundOutside(sources, checkSource, [...ALLOWED.keys()], 'starts git'),
+    ...foundOutside(
+      sources,
+      checkWorktreeCommands,
+      [WORKTREE_COMMAND_FILE],
+      'spells a worktree command'
+    ),
+    ...foundOutside(
+      sources,
+      checkFetches,
+      [FETCH_FILE, ...FETCH_ALLOWED.keys()],
+      'spells a git fetch'
+    ),
+  ];
 }
 
 if (import.meta.main) {
