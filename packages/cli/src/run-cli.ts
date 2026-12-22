@@ -502,15 +502,17 @@ function requiresGitRepo(
   { command, subcommand, positionals, values }: CliRouteContext,
   operations: CliOperations
 ): boolean {
-  // `workflow attention` resolves its own scope: `--all`, `--project`, or the working
-  // directory's project, which need not be registered or a git repository. `workflow
-  // notice` acts on the run its environment names, wherever the node runs, and so does
-  // an `--item-of` read or write or a `result --project-of` read, which `archon:script`
-  // makes from any directory.
+  // `--all` reads the whole install, so it needs no directory; the flag check has already
+  // refused it on a command that does not read it. `workflow attention` resolves its own
+  // scope: `--all`, `--project`, or the working directory's project, which need not be
+  // registered or a git repository. `workflow notice` acts on the run its environment
+  // names, wherever the node runs, and so does an `--item-of` read or write or a `result
+  // --project-of` read, which `archon:script` makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
   if (operationOf(operations.declarations, positionals, values) !== undefined) return false;
   if (command !== 'workflow') return true;
+  if (values.all === true) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
   return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));

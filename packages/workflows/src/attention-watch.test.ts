@@ -36,9 +36,6 @@ import {
   workflowEventCursor,
   type IWorkflowStore,
 } from './store';
-import { skipFsyncInThisFile } from './file-store/test-utils';
-
-skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const host: AttentionWatchHost = { branchOf: async () => null };
@@ -899,6 +896,25 @@ describe('watchAttentionQueue', () => {
     });
     expect(JSON.stringify(stream.lines)).not.toContain('missing remote');
     expect(JSON.stringify(stream.lines)).not.toContain('sensitive-marker');
+    await store.resumeWorkflowRun(run.id);
+    const replay = await watch(store, { after: before });
+    expect(await replay.next(ofRun(run.id, 'terminal'))).toEqual(terminal);
+    await replay.close();
+  });
+
+  test('a start refused in preflight carries its own message, including replay after resume', async () => {
+    const store = await makeStore();
+    const run = await store.createWorkflowRun({ workflow_name: 'launch', user_message: '' });
+    const before = await store.getWorkflowEventHead();
+    const stream = await watch(store);
+    await store.failWorkflowRun(run.id, 'not logged in\n\n  log in first', {
+      pendingOnly: true,
+      exitReason: 'launch_failed',
+      preflightRefusal: true,
+    });
+    const terminal = await stream.next(ofRun(run.id, 'terminal'));
+    await stream.close();
+    expect(terminal).toMatchObject({ cause: null, reason: ['not logged in', 'log in first'] });
     await store.resumeWorkflowRun(run.id);
     const replay = await watch(store, { after: before });
     expect(await replay.next(ofRun(run.id, 'terminal'))).toEqual(terminal);

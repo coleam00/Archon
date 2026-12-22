@@ -24,6 +24,7 @@ import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
+import { databaseConformance } from './database-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
@@ -31,6 +32,7 @@ import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
 import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
+import { itemListConformance } from './item-list-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
 import { linkConformance } from './link-operations.conformance';
@@ -134,10 +136,12 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   itemConformance,
   itemRecordConformance,
   itemEndConformance,
+  itemListConformance,
   rulingConformance,
   landingConformance,
   linkConformance,
   homeBackupConformance,
+  databaseConformance,
   holdConformance,
   credentialConformance,
   operatorTokenConformance,

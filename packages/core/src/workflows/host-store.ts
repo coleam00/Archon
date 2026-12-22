@@ -21,7 +21,16 @@ export interface IWorkflowHostStore {
     listCodebases(): Promise<readonly Codebase[]>;
     /** Rows for name, storage and remote-ownership scans; an unreadable row must not fail the scan. */
     listCodebaseClaims(): Promise<readonly Codebase[]>;
-    createCodebase(data: CreateCodebaseInput): Promise<Codebase>;
+    /**
+     * `place` puts the project's checkout at its `default_cwd`. It runs at most once, under the
+     * registration lock, after the registration is found available and before the row is
+     * written; a throw refuses the registration. The store does not undo it when the write then
+     * fails: the caller removes the checkout with `removeUnregisteredCheckout`.
+     */
+    createCodebase(
+      data: CreateCodebaseInput,
+      options?: { place?: () => Promise<void> }
+    ): Promise<Codebase>;
     /**
      * Under the registration lock, check ownership and move an unregistered checkout aside.
      * `remove` receives the moved path and runs after the lock is released, also when the

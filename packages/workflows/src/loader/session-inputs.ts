@@ -1,11 +1,11 @@
 import { readSessionArgument } from '../compiled-command';
 import { INPUTS_REF, parseWholeInputsRef } from '../output-ref';
 import { isIncludeDirective, isLoopGroupNode, isNodeContextResume } from '../schemas';
-import type { DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredNode } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 
 /** The subject of a resume error: the caller's session input when one chose the source. */
-export function resumeSubject(node: DagNode | IncludeDirective): string {
+export function resumeSubject(node: AuthoredNode): string {
   const argument = readSessionArgument(node);
   return argument === undefined
     ? `Node '${node.id}' context.resume`
@@ -32,7 +32,7 @@ export function referencedSessionInput(
 
 /** A node that reads a session input as a value, which no position may do. */
 export function sessionValueError(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   sessionInputs: ReadonlySet<string>
 ): string | null {
   if (sessionInputs.size === 0) return null;
@@ -69,7 +69,7 @@ export function sessionValueError(
  */
 export function unusedSessionInputWarnings(
   workflowName: string,
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   sessionInputs: ReadonlySet<string>
 ): string[] {
   const unused = new Set(sessionInputs);
@@ -77,7 +77,7 @@ export function unusedSessionInputWarnings(
     const name = typeof value === 'string' ? parseWholeInputsRef(value) : undefined;
     if (name !== undefined) unused.delete(name);
   };
-  const visit = (list: readonly (DagNode | IncludeDirective)[]): void => {
+  const visit = (list: readonly AuthoredNode[]): void => {
     for (const node of list) {
       if (isIncludeDirective(node)) {
         for (const value of Object.values(node.with ?? {})) markUsed(value);

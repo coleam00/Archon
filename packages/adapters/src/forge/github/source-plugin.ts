@@ -6,11 +6,13 @@ import {
   isObservedOnlyEvent,
   admittedLabellers,
   eventRepo,
+  eventSubject,
   mapForgeInputs,
   matchForgeEvent,
   predicateValues,
   readForgeEventField,
 } from '@archon/forge';
+import { githubRemoteAliases } from './api';
 import { normalizeGitHubWebhook } from './normalize-event';
 import {
   branchCheckEvents,
@@ -53,12 +55,11 @@ type EvaluatedBinding = NonNullable<
 >[number];
 
 /**
- * The wake a binding hands the engine: the value of its `about` field and the issue or pull
- * request the event names, which the engine matches against the open waits, and the rest as
- * configured. A wake about `branch.name` is about that branch (`{ branch }`), so it meets only
- * a wait about the branch; every other field, `pr.head.branch` and `pr.base.branch` included,
- * stays the text it always compared as, and the subject's repository. The plugin reads the values;
- * whether they meet a wait, and what the waiting run carries, is the engine's to resolve.
+ * The wake a binding hands the engine as configured, with its `about` field's value, the issue or
+ * pull request the event names, if any, and the event's repository with GitHub's declared remote
+ * aliases. A wake about `branch.name` is about that branch (`{ branch }`) and meets only a wait
+ * about it; any other field, `pr.head.branch` included, stays text. The plugin compares nothing:
+ * whether the wake meets a wait, and what the waiting run carries, is the engine's to resolve.
  */
 function wakeOf(
   wake: NonNullable<z.infer<typeof githubSourceBindingSchema>['wake']>,
@@ -66,17 +67,16 @@ function wakeOf(
 ): { wake: BindingWake } | { reason: string } {
   const { workflow, about: aboutField, ...carried } = wake;
   const about = readForgeEventField(event, aboutField.field);
-  const kind = readForgeEventField(event, 'subject.kind');
-  const number = readForgeEventField(event, 'subject.number');
+  const subject = eventSubject(event);
   if (typeof about === 'string' && about !== '')
     return {
       wake: {
         ...carried,
         workflowName: workflow,
         about: aboutField.field === 'branch.name' ? { branch: about } : about,
-        ...((kind === 'pr' || kind === 'issue') && typeof number === 'number'
-          ? { subject: { kind, number }, repo: eventRepo(event) }
-          : {}),
+        repo: eventRepo(event),
+        remoteAliases: Object.fromEntries(githubRemoteAliases),
+        ...(subject && { subject }),
       },
     };
   const state = about === undefined || about === null || about === '' ? 'missing' : 'not text';
@@ -162,6 +162,10 @@ type ObserveTarget =
   | { kind: 'pr-reviews'; remote: string; number: number }
   | { kind: 'pr-checks'; remote: string; number: number; revision: string };
 
+/** Why a wait is not read: this source cannot serve it, or what it needs could not be read. */
+type NotRead = { kind: 'unserved' | 'failed'; reason: string };
+const unservedFor = (reason: string): NotRead => ({ kind: 'unserved', reason });
+
 /** The pull request number an item key names under `binding`'s item mapping, if it names one. */
 function prNumberOf(binding: GitHubSourceBinding, itemKey: string): number | undefined {
   if (binding.item?.field !== 'subject.number') return undefined;
@@ -175,16 +179,16 @@ function prNumberOf(binding: GitHubSourceBinding, itemKey: string): number | und
 function targetOf(
   binding: GitHubSourceBinding,
   wait: ObservedWait & { remote: string }
-): ObserveTarget | { reason: string } {
+): ObserveTarget | NotRead {
   const field = binding.wake?.about.field;
   if (binding.selector.kind === 'branch.checks.settled' && field === 'branch.name')
     return typeof wait.about === 'string'
-      ? { reason: 'the wait is about a commit, not a branch' }
+      ? unservedFor('the wait is about a commit, not a branch')
       : { kind: 'branch-checks', remote: wait.remote, branch: wait.about.branch };
   if (typeof wait.about !== 'string')
-    return {
-      reason: `${binding.selector.kind} wakes about ${String(field)} are not about a branch`,
-    };
+    return unservedFor(
+      `${binding.selector.kind} wakes about ${String(field)} are not about a branch`
+    );
   if (binding.selector.kind === 'check.changed' && field === 'check.revision')
     return { kind: 'commit', remote: wait.remote, revision: wait.about };
   if (binding.selector.kind === 'review.changed' && field === 'review.commit')
@@ -200,7 +204,7 @@ function targetOf(
       revision,
     }));
   }
-  return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
+  return unservedFor(`${binding.selector.kind} wakes about ${String(field)} are not observed`);
 }
 
 /**
@@ -211,13 +215,13 @@ function prTarget(
   binding: GitHubSourceBinding,
   wait: ObservedWait,
   target: (number: number) => ObserveTarget
-): ObserveTarget | { reason: string } {
+): ObserveTarget | NotRead {
   const { subject } = wait;
   const number = subject === null ? prNumberOf(binding, wait.itemKey) : subject.number;
   if (subject?.kind === 'issue' || number === undefined)
-    return {
-      reason: `the wait names no pull request, as its subject or as item '${wait.itemKey}'`,
-    };
+    return unservedFor(
+      `the wait names no pull request, as its subject or as item '${wait.itemKey}'`
+    );
   return target(number);
 }
 
@@ -333,10 +337,9 @@ function acceptancesForWait(
 async function observeWaits(
   sourceInstanceId: string,
   config: GitHubSourceConfig,
-  { waits, forge }: ObserveInput
+  { waits, forge, pinnedRead }: ObserveInput
 ): Promise<Omit<SourceObservation, 'labelAcceptances' | 'labelFailures' | 'openedIssueFailures'>> {
-  const { targets, unserved } = planTargets(config, waits);
-  const failed: SourceObservation['failed'] = [];
+  const { targets, unserved, failed } = await planTargets(config, waits, pinnedRead);
   const acceptances: SourceReceiptAcceptance[] = [];
   const receivedAt = new Date().toISOString();
   for (const { target, served } of targets) {
@@ -358,15 +361,43 @@ async function observeWaits(
   return { acceptances, unserved, failed };
 }
 
-/** Each read the waits need, with the waits and bindings it serves; and the waits it cannot. */
-function planTargets(
+/**
+ * What `binding` reads to observe `wait`, why it cannot, or null when it is another project's.
+ * A selector that pins a repository is read there, where its events come from (a fork clone's
+ * bindings pin the upstream), as far as the engine says the wait's project owns it.
+ */
+async function plannedTarget(
+  binding: GitHubSourceBinding,
+  wait: ObservedWait & { remote: string },
+  pinnedRead: ObserveInput['pinnedRead']
+): Promise<ObserveTarget | NotRead | null> {
+  const repo = binding.selector.repository;
+  if (repo === undefined) return targetOf(binding, wait);
+  const read = await pinnedRead({
+    wait,
+    repo,
+    remoteAliases: Object.fromEntries(githubRemoteAliases),
+    cwd: binding.launch.cwd,
+  });
+  if (read.kind === 'other-project') return null;
+  if (read.kind === 'read') return targetOf(binding, { ...wait, remote: read.remote });
+  return { kind: read.kind, reason: `binding '${binding.bindingId}': ${read.reason}` };
+}
+
+/**
+ * Each read the waits need, with the waits and bindings it serves; the waits it cannot serve;
+ * and those whose project's repositories could not be told.
+ */
+async function planTargets(
   config: GitHubSourceConfig,
-  waits: ObserveInput['waits']
-): {
+  waits: ObserveInput['waits'],
+  pinnedRead: ObserveInput['pinnedRead']
+): Promise<{
   targets: { target: ObserveTarget; served: Served[] }[];
   unserved: SourceObservation['unserved'];
-} {
-  const unserved: SourceObservation['unserved'] = [];
+  failed: SourceObservation['failed'];
+}> {
+  const notRead: Pick<SourceObservation, NotRead['kind']> = { unserved: [], failed: [] };
   const targets = new Map<string, { target: ObserveTarget; served: Served[] }>();
   for (const wait of waits) {
     const ref = {
@@ -387,13 +418,14 @@ function planTargets(
     if (bindings.length === 0) continue;
     const { remote } = wait;
     if (remote === null) {
-      unserved.push({ wait: ref, reason: "the wait's project has no repository URL" });
+      notRead.unserved.push({ wait: ref, reason: "the wait's project has no repository URL" });
       continue;
     }
     for (const binding of bindings) {
-      const target = targetOf(binding, { ...wait, remote });
+      const target = await plannedTarget(binding, { ...wait, remote }, pinnedRead);
+      if (target === null) continue;
       if ('reason' in target) {
-        unserved.push({ wait: ref, reason: target.reason });
+        notRead[target.kind].push({ wait: ref, reason: target.reason });
         continue;
       }
       const key = JSON.stringify(target);
@@ -402,7 +434,7 @@ function planTargets(
       targets.set(key, entry);
     }
   }
-  return { targets: [...targets.values()], unserved };
+  return { targets: [...targets.values()], ...notRead };
 }
 
 /** The acceptances one binding makes for one wait from what its target read, or why none. */

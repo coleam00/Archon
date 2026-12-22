@@ -1,5 +1,5 @@
 import { INPUTS_SCOPE } from '../reference-scopes';
-import type { DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredDagNode, AuthoredNode } from '../schemas';
 import {
   isAgentNode,
   isLoopNode,
@@ -75,7 +75,7 @@ import { isRecord } from '@archon/paths/record';
  * command file is an inline prompt that lives in another file, so excluding it would
  * leave the same hazard reachable by moving the prompt.
  */
-function freeFormAiProducerKind(node: DagNode): 'schema-capable' | 'loop-group' | null {
+function freeFormAiProducerKind(node: AuthoredDagNode): 'schema-capable' | 'loop-group' | null {
   if (isLoopGroupNode(node)) return 'loop-group';
   if (!isLoopNode(node) && !isAgentNode(node)) return null;
   return node.output_format === undefined ? 'schema-capable' : null;
@@ -97,7 +97,7 @@ const ATTENTION_OPTION_JSON_SCHEMA = z.toJSONSchema(attentionOptionSchema);
  */
 function referencedOptionsShapeError(
   options: string,
-  producerOf: (id: string) => DagNode | IncludeDirective | undefined
+  producerOf: (id: string) => AuthoredNode | undefined
 ): string | undefined {
   const ref = parseWholeOutputRef(options);
   if (ref?.field === undefined) return undefined;
@@ -213,12 +213,12 @@ function unsupportedConditionSyntax(nodeId: string, field: string, text: string)
 
 /** What every `validateDagStructure` check reads about the graph, built once per call. */
 export interface DagScope {
-  readonly nodes: readonly (DagNode | IncludeDirective)[];
-  readonly nodesById: ReadonlyMap<string, DagNode | IncludeDirective>;
-  readonly enclosingNodes: ReadonlyMap<string, DagNode | IncludeDirective> | undefined;
+  readonly nodes: readonly AuthoredNode[];
+  readonly nodesById: ReadonlyMap<string, AuthoredNode>;
+  readonly enclosingNodes: ReadonlyMap<string, AuthoredNode> | undefined;
   readonly includeAliases: ReadonlyMap<string, string> | undefined;
   readonly sessionInputs: ReadonlySet<string> | undefined;
-  readonly eligibleResumeSources: ReadonlyMap<string, DagNode | IncludeDirective> | undefined;
+  readonly eligibleResumeSources: ReadonlyMap<string, AuthoredNode> | undefined;
   readonly loopBodyIds: ReadonlySet<string> | undefined;
   readonly commandContents: ReadonlyMap<string, IncludeCommandContent> | undefined;
   transitiveDepsOf(nodeId: string): Set<string>;
@@ -229,7 +229,7 @@ interface TemplateReferenceSource {
   readonly field: string;
   readonly text: string;
   readonly surface: TemplateSurface;
-  readonly bodyNodes?: readonly (DagNode | IncludeDirective)[];
+  readonly bodyNodes?: readonly AuthoredNode[];
 }
 
 /** A `$node.output.path` reference whose path is checked against the producer's declared outputs. */
@@ -244,10 +244,7 @@ interface OutputPathRef {
  * Every runtime-substituted node-output reference of `node` points to a known node in its
  * current or enclosing loop scope, and no `when:` compares a free-form AI output to a literal.
  */
-export function checkNodeReferences(
-  node: DagNode | IncludeDirective,
-  scope: DagScope
-): string | null {
+export function checkNodeReferences(node: AuthoredNode, scope: DagScope): string | null {
   return (
     checkTemplateReferences(node, scope) ??
     checkWaitReferences(node, scope) ??
@@ -261,10 +258,7 @@ export function checkNodeReferences(
  * is one more prompt source (#5706): moving a prompt into a command file must not drop
  * its reference check.
  */
-function templateReferenceSources(
-  node: DagNode | IncludeDirective,
-  scope: DagScope
-): TemplateReferenceSource[] {
+function templateReferenceSources(node: AuthoredNode, scope: DagScope): TemplateReferenceSource[] {
   const sources: TemplateReferenceSource[] = [];
   if (!isIncludeDirective(node)) {
     visitNodeTemplateSlots(
@@ -296,7 +290,10 @@ function templateReferenceSources(
  * readable, non-empty body: an empty command is refused by discovery
  * (`emptyCommandProblems`), a missing or unreadable one by the validator and the run.
  */
-function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSource | undefined {
+function commandBodySource(
+  node: AuthoredDagNode,
+  scope: DagScope
+): TemplateReferenceSource | undefined {
   let field: string;
   let name: string;
   if (isAgentNode(node) && node.source.kind === 'command') {
@@ -321,7 +318,7 @@ function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSou
   };
 }
 
-function checkTemplateReferences(node: DagNode | IncludeDirective, scope: DagScope): string | null {
+function checkTemplateReferences(node: AuthoredNode, scope: DagScope): string | null {
   for (const source of templateReferenceSources(node, scope)) {
     const error = checkTemplateReferenceSource(node.id, source, scope);
     if (error !== null) return error;
@@ -351,7 +348,7 @@ function checkTemplateReferenceSource(
  * yet; the pass over the flattened graph checks those refs.
  */
 export function priorRefIds(
-  body: readonly (DagNode | IncludeDirective)[],
+  body: readonly AuthoredNode[],
   scope: DagScope
 ): ReadonlySet<string> | undefined {
   const enclosing = scope.enclosingNodes === undefined ? new Set<string>() : scope.loopBodyIds;
@@ -359,7 +356,7 @@ export function priorRefIds(
   return collectLoopBodyNodeIds(body, new Set(enclosing));
 }
 
-function holdsInclude(body: readonly (DagNode | IncludeDirective)[]): boolean {
+function holdsInclude(body: readonly AuthoredNode[]): boolean {
   return body.some(
     n => isIncludeDirective(n) || (isLoopGroupNode(n) && holdsInclude(n.loop_group.nodes))
   );
@@ -439,7 +436,7 @@ function outputPathProducer(
   ref: OutputPathRef,
   source: TemplateReferenceSource,
   scope: DagScope
-): DagNode | IncludeDirective | undefined {
+): AuthoredNode | undefined {
   const { nodes, nodesById, enclosingNodes } = scope;
   return ref.prior
     ? (source.bodyNodes ?? (enclosingNodes ? nodes : undefined))?.find(
@@ -520,7 +517,7 @@ function unknownTemplateNodeError(
   return null;
 }
 
-function checkWaitReferences(node: DagNode | IncludeDirective, scope: DagScope): string | null {
+function checkWaitReferences(node: AuthoredNode, scope: DagScope): string | null {
   if (isIncludeDirective(node) || !isWaitNode(node)) return null;
   const { nodesById, enclosingNodes } = scope;
   const waitSources: (readonly [string, string])[] = [];
@@ -570,7 +567,7 @@ function waitProducerError(
   return null;
 }
 
-function checkWhenCondition(node: DagNode | IncludeDirective, scope: DagScope): string | null {
+function checkWhenCondition(node: AuthoredNode, scope: DagScope): string | null {
   if (node.when === undefined) return null;
   const expression = parseWhenExpression(node.when, scope.enclosingNodes !== undefined);
   if (expression === null) {

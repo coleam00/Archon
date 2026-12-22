@@ -729,7 +729,8 @@ function returnedText(value: unknown): string[] {
   });
 }
 
-const boundedReason = (lines: readonly string[]): string[] =>
+/** The first lines with text in them, cut to the number and length a stream line's `reason` holds. */
+export const boundedReason = (lines: readonly string[]): string[] =>
   lines
     .filter(line => line !== '')
     .slice(0, REASON_LINES)
@@ -754,7 +755,7 @@ export function failedOutcomeReason(record: TerminalRecord | null): string[] {
  * reason, or for a failed run the first line of its first failed node's error, or else of
  * the run's own, led by that node's recorded failure kind. Error text is whatever a
  * command or provider printed, so it stays out of the attention stream, which uses
- * structured failure facts instead.
+ * structured failure facts and `launchFailureReason` instead.
  */
 export function terminalReason(record: TerminalRecord | null): string[] {
   if (record?.status !== 'failed') return failedOutcomeReason(record);

@@ -72,7 +72,7 @@ import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
-import { assertRunChecks, assertRunChecksSupported, readConfig } from './pack-run-checks';
+import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
 import { type Generated, nextSteps } from './pack-next-steps';
 import {
   appliedJson,
@@ -432,7 +432,7 @@ async function findPack(
   packKey: string,
   explicitSource: boolean
 ): Promise<DeclaredPack> {
-  const discovered = await loadWorkflows(cwd, readConfig);
+  const discovered = await loadWorkflows(cwd, loadConfig);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
   if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
@@ -623,7 +623,7 @@ async function packBindings(
           dryRun,
           runChecksSkipped,
         },
-        { triggers: getTriggersPath(), out: target.outDir },
+        target.outDir,
         schedules
       )
     : undefined;

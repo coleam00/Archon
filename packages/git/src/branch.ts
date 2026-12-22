@@ -43,8 +43,9 @@ export async function getDefaultBranch(
 }
 
 /**
- * Count commits that would become unreachable if a local branch and its remote
- * counterpart were deleted.
+ * Count commits that would become unreachable if a local branch, its worktree and its
+ * counterpart on `remote` were deleted. The worktree's own `HEAD` counts because a detached
+ * one can hold commits the branch does not. Null means there is no worktree, or no remote.
  *
  * Every other local branch, remote branch, and tag is treated as a surviving
  * ref that can keep the candidate branch's commits reachable.
@@ -52,7 +53,8 @@ export async function getDefaultBranch(
 export async function getUniqueCommitCount(
   repoPath: RepoPath,
   branchName: BranchName,
-  remote = 'origin'
+  remote: string | null,
+  worktreePath: WorktreePath | null
 ): Promise<number> {
   try {
     const { stdout: refsOutput } = await execFileAsync(
@@ -68,10 +70,8 @@ export async function getUniqueCommitCount(
       ],
       { timeout: 10000 }
     );
-    const deletedRefs = new Set([
-      `refs/heads/${branchName}`,
-      `refs/remotes/${remote}/${branchName}`,
-    ]);
+    const deletedRefs = new Set([`refs/heads/${branchName}`]);
+    if (remote !== null) deletedRefs.add(`refs/remotes/${remote}/${branchName}`);
     const survivingRefs = refsOutput
       .split('\n')
       .map(ref => ref.trim())
@@ -79,7 +79,15 @@ export async function getUniqueCommitCount(
 
     const { stdout: commitsOutput } = await execFileAsync(
       'git',
-      ['-C', repoPath, 'rev-list', branchName, '--not', ...survivingRefs],
+      [
+        '-C',
+        worktreePath ?? repoPath,
+        'rev-list',
+        branchName,
+        ...(worktreePath ? ['HEAD'] : []),
+        '--not',
+        ...survivingRefs,
+      ],
       { timeout: 15000 }
     );
 

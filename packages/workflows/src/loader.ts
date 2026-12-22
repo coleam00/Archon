@@ -1,7 +1,7 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
-import type { WorkflowDefinition, WorkflowLoadError, DagNode, IncludeDirective } from './schemas';
+import type { AuthoredNode, WorkflowDefinition, WorkflowLoadError } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
 import { webSearchModeSchema } from './schemas/workflow';
@@ -110,7 +110,7 @@ function parseWorkflowHeader(
 
 /** The first graph-level error in the parsed nodes: structure, output formats, prose completion. */
 function nodeGraphError(
-  dagNodes: readonly (DagNode | IncludeDirective)[],
+  dagNodes: readonly AuthoredNode[],
   filename: string,
   sessionInputs: ReadonlySet<string>
 ): string | null {
@@ -274,7 +274,7 @@ interface WorkflowFields {
 function parseWorkflowFields(
   raw: Record<string, unknown>,
   workflowName: string,
-  dagNodes: readonly (DagNode | IncludeDirective)[],
+  dagNodes: readonly AuthoredNode[],
   filename: string,
   parseWarnings: string[],
   inputs: WorkflowDefinition['inputs']
@@ -346,7 +346,7 @@ function parseWorkflowFields(
 /** Unset optional fields are left out of the definition, except `provider` and `webSearchMode`. */
 function buildWorkflowDefinition(
   header: WorkflowHeader,
-  dagNodes: (DagNode | IncludeDirective)[],
+  dagNodes: AuthoredNode[],
   fields: WorkflowFields,
   pack: WorkflowPack | undefined
 ): WorkflowDefinition {
@@ -441,7 +441,7 @@ function yamlParseFailure(filename: string, content: string, err: Error): ParseR
  * the block and resolved in the block's pack at run time, so it would silently name the
  * wrong pack; refusing it keeps "text resolves in the pack of the file that wrote it".
  */
-function includePassingPackDir(nodes: WorkflowDefinition['nodes']): string | undefined {
+function includePassingPackDir(nodes: readonly AuthoredNode[]): string | undefined {
   for (const node of nodes) {
     if (isIncludeDirective(node)) {
       // Stringified so a reference nested in an array or object value is caught too.

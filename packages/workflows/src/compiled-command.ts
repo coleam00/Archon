@@ -1,8 +1,9 @@
 import type {
+  AuthoredDagNode,
+  AuthoredNode,
   BindingDirective,
   DagNode,
   DagNodeBase,
-  IncludeDirective,
   TriggerRule,
   WorkflowBase,
 } from './schemas';
@@ -359,16 +360,13 @@ export function setSessionArgument(node: object, argument: SessionArgument | und
 
 /** `structuredClone` a node and re-attach every engine-private payload declared above,
  * including on loop_group body nodes. */
-export function cloneNodeWithEngineMetadata<T extends DagNode | IncludeDirective>(node: T): T {
+export function cloneNodeWithEngineMetadata<T extends AuthoredNode>(node: T): T {
   const clone = structuredClone(node);
   preserveEngineMetadata(node, clone);
   return clone;
 }
 
-function preserveEngineMetadata(
-  source: DagNode | IncludeDirective,
-  target: DagNode | IncludeDirective
-): void {
+function preserveEngineMetadata(source: AuthoredNode, target: AuthoredNode): void {
   if (isIncludeDirective(source) || isIncludeDirective(target)) return;
   const homeMcpDirectory = readHomeMcpDirectory(source);
   if (homeMcpDirectory !== undefined) attachHomeMcpDirectory(target, homeMcpDirectory);
@@ -397,7 +395,7 @@ function preserveEngineMetadata(
   }
 }
 
-function preserveCompiledLoopCommand(source: DagNode, target: DagNode): void {
+function preserveCompiledLoopCommand(source: AuthoredDagNode, target: AuthoredDagNode): void {
   if (isLoopNode(source) && isLoopNode(target)) {
     const compiled = (source.loop as typeof source.loop & LoopWithCompiledCommand)[
       COMPILED_LOOP_COMMAND

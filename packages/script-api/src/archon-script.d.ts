@@ -3517,6 +3517,7 @@ declare module 'archon:script' {
         readonly workflow: string | null;
         readonly itemKey: string | null;
         readonly ownerId: string;
+        readonly unread?: string;
       };
     } | {
       readonly kind: 'unreadable_start';
@@ -4865,6 +4866,7 @@ declare module 'archon:script' {
           readonly workflow: string | null;
           readonly itemKey: string | null;
           readonly ownerId: string;
+          readonly unread?: string;
         };
       } | {
         readonly kind: 'unreadable_start';

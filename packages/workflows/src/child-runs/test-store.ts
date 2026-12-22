@@ -14,6 +14,7 @@ import {
   WorkflowRunPauseConflictError,
 } from '../store';
 import type { WorkflowRun, WorkflowWaitContext } from '../schemas/workflow-run';
+import { prepareWorkflowRunFailure } from '../workflow-run-failure';
 
 // ---------------------------------------------------------------------------
 // Stateful in-memory store — implements just enough of IWorkflowStore to drive
@@ -244,17 +245,14 @@ export class InMemoryStore {
     return Promise.resolve({ startReceipts: [] });
   };
 
-  // Like the real store, a pending-only write leaves a run that already left pending alone.
-  failWorkflowRun: IWorkflowStore['failWorkflowRun'] = (id, error, options) => {
-    const r = this.runs.get(id);
-    if (r && options?.pendingOnly && r.status !== 'pending')
-      return Promise.resolve({ failed: false });
-    if (r) {
-      r.status = 'failed';
-      r.completed_at = new Date();
-      r.metadata = { ...r.metadata, error };
-    }
-    return Promise.resolve({ failed: r !== undefined });
+  // The real stores' failure decision, applied to the map. Like the file store, a store
+  // without items refuses start receipts. Async so a refusal the decision throws rejects.
+  failWorkflowRun: IWorkflowStore['failWorkflowRun'] = async (id, error, options) => {
+    if ((options?.startReceipts?.length ?? 0) > 0) throw new Error('InMemoryStore has no items');
+    const failed = prepareWorkflowRunFailure(id, this.runs.get(id), error, options);
+    if (!failed) return { failed: false };
+    this.runs.set(id, { ...failed, completed_at: new Date() });
+    return { failed: true };
   };
 
   pauseWorkflowRunForWait: IWorkflowStore['pauseWorkflowRunForWait'] = (id, waitContext, pause) => {

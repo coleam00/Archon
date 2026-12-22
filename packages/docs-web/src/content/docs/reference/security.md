@@ -192,6 +192,8 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 - `.archon/config.yaml` `env:` section (per-repo, checked into version control)
 - Web UI: open **Environment variables** from the project row in the console project rail (per-codebase, stored in Archon DB)
 
+For a secret, use the database-stored variables, not a [workflow input](/reference/workflow-language/#running-a-workflow-that-declares-inputs): an input is stored in plain text and shown unmasked, whatever its name.
+
 **CORS:**
 - API routes use `WEB_UI_ORIGIN` to restrict CORS. The default is `*` (allow all), which is appropriate for local single-developer use. Set a specific origin when exposing the server publicly.
 
@@ -241,7 +243,10 @@ person's user id and role, never as the operator:
   console ends the access token at once.
 - A client registers without credentials, by metadata document or by DCR. A metadata-document
   fetch follows no redirect, reaches only public addresses (checked after DNS resolution), and
-  is capped at 5 KB and 5 seconds. A DCR client unused for 30 days is removed with its grants.
+  is capped at 5 KB and 5 seconds. A DCR client gets a client secret only when it asks for
+  one (`client_secret_basic` or `client_secret_post`), once, in the registration answer; one
+  that names no method gets none. Archon stores the secret encrypted with `BETTER_AUTH_SECRET`,
+  not as a hash. A DCR client unused for 30 days is removed with its grants.
   Registration is a client id, not access: a person still signs in and consents. The consent
   page shows a DCR client's name only as its unverified claim, beside the host the code goes to.
 - DCR is limited to 5 registrations a minute per client address; a refused one answers 429
@@ -340,6 +345,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `itemChangeRecord` | `archon item change-record` | `POST /api/item/change-record` | Admin only |
 | `itemMergeRecord` | `archon item merge-record` | `POST /api/item/merge-record` | Admin only |
 | `itemEnd` | `archon item end` | `POST /api/item/end` | Admin only |
+| `itemList` | `archon item list` | `POST /api/item/list` | Anyone who reaches the install |
 | `itemPriorityWithdraw` | `archon item priority-withdraw` | `POST /api/item/priority-withdraw` | Admin only |
 | `itemPrioritySet` | `archon item priority-set` | `POST /api/item/priority-set` | Admin only |
 | `itemTitleSet` | `archon item title-set` | `POST /api/item/title-set` | Admin only |
@@ -356,6 +362,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `backupList` | `archon home backups` | `GET /api/backup/list` | Admin only |
 | `backupRestore` | `archon home restore` | `POST /api/backup/restore` | Admin only |
 | `backupCompact` | `archon home compact` | `POST /api/backup/compact` | Admin only |
+| `databaseRecreateTables` | `archon home recreate-tables` | `POST /api/database/recreate-tables` | Admin only |
 | `holdSet` | `archon hold set` | `POST /api/hold/set` | Admin only |
 | `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
 | `holdWithdraw` | `archon hold withdraw` | `POST /api/hold/withdraw` | Admin only |

@@ -469,6 +469,105 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
+  test("a fork clone's wait is observed at the upstream its bindings pin, and woken from there", async () => {
+    const harness = await makeHarness();
+    const root = await mkdtemp(join(tmpdir(), 'archon-observed-fork-'));
+    try {
+      // The project is registered from the fork; its checkout also has the upstream remote.
+      const checkout = join(root, 'checkout');
+      const fork = 'https://github.com/fork/widgets';
+      const upstream = 'https://github.com/acme/widgets';
+      execFileSync('git', ['init', '-q', checkout]);
+      execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', fork]);
+      execFileSync('git', ['-C', checkout, 'remote', 'add', 'upstream', upstream]);
+      await harness.db.query(
+        'UPDATE remote_agent_codebases SET repository_url = $1, default_cwd = $2 WHERE id = $3',
+        [fork, checkout, CONFORMANCE_CODEBASE_ID]
+      );
+      const waiting = await completeWithWaits(harness, [checks(HEAD)]);
+      const project = await projectKey(harness);
+      // A source that, like the GitHub plugin with a selector pinning upstream, reads the
+      // pull request's checks there and wakes the wait with an event of upstream.
+      const modulePath = join(root, 'source.ts');
+      const configPath = join(root, 'sources.json');
+      await writeFile(
+        modulePath,
+        `export default ({ config }) => ({
+  receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  observe: async ({ waits, forge, pinnedRead }) => {
+    for (const wait of waits) {
+      const { remote } = await pinnedRead({ wait, ...config.pinned });
+      await forge.prChecks({ remote, number: 7, revision: wait.about });
+    }
+    const { acceptance } = config;
+    return { acceptances: [{ ...acceptance, receipt: { ...acceptance.receipt, id: crypto.randomUUID() } }], unserved: [], failed: [] };
+  },
+});\n`
+      );
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          version: 1,
+          sources: [
+            {
+              sourceInstanceId: 'github',
+              module: modulePath,
+              config: {
+                pinned: { repo: { host: 'github.com', path: 'acme/widgets' }, cwd: checkout },
+                acceptance: wakeReceipt(HEAD, {
+                  deliveryId: 'observe:checks-settled:acme/widgets:7:next-stage:pr-7',
+                  observedItem: 'pr-7',
+                  repo: { host: 'github.com', path: 'acme/widgets' },
+                  cwd: checkout,
+                }),
+              },
+              observe: { everySeconds: 15 },
+            },
+          ],
+        })
+      );
+      const sources = await loadWebhookSourcePlugins(configPath, {
+        acceptReceipt: input => acceptStartReceiptFor(input, project),
+        isKnownUser: async () => true,
+        hasDeliveryReceipt: (source, delivery) =>
+          harness.store.hasStartReceiptForDelivery(source, delivery),
+        getReceipt: id => harness.store.getStartReceipt(id),
+      });
+      const reads: string[] = [];
+      const unread = async (): Promise<never> => {
+        throw new Error("Only the pull request's checks are read");
+      };
+      const observer = createItemWaitObserver({
+        sources,
+        store: harness.store,
+        forge: {
+          commitChecks: unread,
+          branchChecks: unread,
+          prReviews: unread,
+          prChecks: async request => {
+            reads.push(`${request.remote}#${String(request.number)}@${request.revision}`);
+            return {} as never;
+          },
+          issuesWithLabel: unread,
+          labelAdded: unread,
+          issuesOpened: unread,
+        },
+      });
+
+      const [report] = (await observer?.pass(new Date())) ?? [];
+      expect(report?.error).toBeUndefined();
+      expect(reads).toEqual([`${upstream}#7@${HEAD}`]);
+      expect(await readReceipt(harness, report?.receipts[0] ?? '')).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ status: 'pending', itemKey: 'pr-7', waited: { runId: waiting } }],
+      });
+      expect(await harness.store.listOpenItemWaits()).toEqual([]);
+    } finally {
+      await removeTempTree(root);
+      await harness.close();
+    }
+  });
+
   test("a wake starts the waiting run's stage again with its inputs, the item's answers and its checkout", async () => {
     const harness = await makeHarness();
     const worktree = await mkdtemp(join(tmpdir(), 'archon-waiting-worktree-'));
@@ -730,53 +829,53 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a review of the pull request a wait names wakes it only from a repository the launch checkout has a remote for', async () => {
-    const harness = await makeHarness();
-    // A fork clone, registered from its fork, whose bindings pin the upstream.
-    const checkout = await mkdtemp(join(tmpdir(), 'archon-fork-clone-'));
-    try {
-      const git = (...args: string[]) => execFileSync('git', ['-C', checkout, ...args]);
-      git('init', '-q');
-      git('remote', 'add', 'origin', 'https://github.com/me/repo.git');
-      git('remote', 'add', 'upstream', 'https://github.com/owner/repo.git');
-      await harness.db.query(
-        'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
-        ['https://github.com/me/repo.git', CONFORMANCE_CODEBASE_ID]
-      );
-      const pr34 = { kind: 'pr', number: 34 } as const;
-      await completeWithWaits(
-        harness,
-        [{ event: 'review', about: HEAD, subject: pr34, within_minutes: 60 }],
-        { item: 'issue-12' }
-      );
-      const project = await projectKey(harness);
-      const review = (path: string) =>
-        wakeReceipt(HEAD, {
-          wait: 'review',
-          subject: pr34,
-          repo: { host: 'github.com', path },
-          cwd: checkout,
-        });
-      // The same pull request number at the same commit, in a repository no remote points at.
-      const other = await readReceipt(harness, await accept(review('other/repo'), project));
-      expect(other.outcome).toBe('unmatched');
-      expect(other.reason).toContain(
-        `no remote of launch.cwd '${checkout}' points at github.com/other/repo`
-      );
-      expect(await harness.store.listOpenItemWaits()).toHaveLength(1);
-      // The upstream the bindings pin, spelled as its webhooks may (github.com paths ignore case).
-      expect(await readReceipt(harness, await accept(review('Owner/Repo'), project))).toMatchObject(
-        {
-          outcome: 'matched',
-          bindings: [{ itemKey: 'issue-12' }],
-        }
-      );
-      expect(await harness.store.listOpenItemWaits()).toEqual([]);
-    } finally {
-      await removeTempTree(checkout);
-      await harness.close();
+  // A fork shares its upstream's commits, its `main` and its pull request numbers.
+  const forkShared = [
+    ['a review', { event: 'review', about: HEAD, subject: { kind: 'pr', number: 34 } }],
+    ['a check', { event: 'checks', about: HEAD, subject: null }],
+    ['a branch', { event: 'checks', about: { branch: 'main' }, subject: null }],
+  ] as const;
+  test.each(forkShared)(
+    '%s wakes a wait only from a repository of the launch checkout',
+    async (_, wait) => {
+      const harness = await makeHarness();
+      // A fork clone, registered from its fork, whose bindings pin the upstream.
+      const checkout = await mkdtemp(join(tmpdir(), 'archon-fork-clone-'));
+      try {
+        const git = (...args: string[]) => execFileSync('git', ['-C', checkout, ...args]);
+        git('init', '-q');
+        git('remote', 'add', 'origin', 'https://github.com/me/repo.git');
+        git('remote', 'add', 'upstream', 'https://github.com/owner/repo.git');
+        await harness.db.query(
+          'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
+          ['https://github.com/me/repo.git', CONFORMANCE_CODEBASE_ID]
+        );
+        await completeWithWaits(harness, [{ ...wait, within_minutes: 60 }], { item: 'issue-12' });
+        const project = await projectKey(harness);
+        const wake = (path: string) =>
+          wakeReceipt(wait.about, {
+            wait: wait.event,
+            ...(wait.subject && { subject: wait.subject }),
+            repo: { host: 'github.com', path },
+            cwd: checkout,
+          });
+        // The same value, in a repository no remote points at.
+        const other = await readReceipt(harness, await accept(wake('other/repo'), project));
+        expect(other.outcome).toBe('unmatched');
+        expect(other.reason).toContain(
+          `no remote of launch.cwd '${checkout}' points at github.com/other/repo`
+        );
+        expect(await harness.store.listOpenItemWaits()).toHaveLength(1);
+        // The upstream the bindings pin, spelled as its webhooks may (github.com paths ignore case).
+        const upstream = await readReceipt(harness, await accept(wake('Owner/Repo'), project));
+        expect(upstream).toMatchObject({ outcome: 'matched', bindings: [{ itemKey: 'issue-12' }] });
+        expect(await harness.store.listOpenItemWaits()).toEqual([]);
+      } finally {
+        await removeTempTree(checkout);
+        await harness.close();
+      }
     }
-  });
+  );
 
   test('a wait that names a subject is met by no event about another, and one that names none takes no subject from links', async () => {
     const harness = await makeHarness();

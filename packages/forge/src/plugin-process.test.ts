@@ -36,19 +36,19 @@ describe('forge plugin process', () => {
   });
 
   test('masks the forge token in a reply but not a secret-named env value of the caller', async () => {
-    // A workflow input `key` reaches a script as INPUTS_KEY; its value in a branch name must
-    // survive the reply. Set in process.env too: that is the env the old redaction scanned.
-    const saved = process.env.INPUTS_KEY;
-    process.env.INPUTS_KEY = 'abc';
+    // SORT_KEY is named like a credential; its value in a branch name must survive the reply.
+    // Set in process.env too: that is the env display redaction scans.
+    const saved = process.env.SORT_KEY;
+    process.env.SORT_KEY = 'abc';
     try {
       const result = await runPluginProcess(candidate('echo-head'), ['op', 'resolve'], {
-        env: { ...process.env, INPUTS_KEY: 'abc' },
+        env: { ...process.env, SORT_KEY: 'abc' },
         token: 'forge-token-12345',
       });
       expect(JSON.parse(result.stdout)).toEqual({ head: 'abc-feature', token: '[REDACTED]' });
     } finally {
-      if (saved === undefined) delete process.env.INPUTS_KEY;
-      else process.env.INPUTS_KEY = saved;
+      if (saved === undefined) delete process.env.SORT_KEY;
+      else process.env.SORT_KEY = saved;
     }
   });
 

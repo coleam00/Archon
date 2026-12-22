@@ -7,6 +7,7 @@ import { cleanupMergedWorktrees } from './merged-sweep';
 import type { CleanupOperationResult } from './reports';
 import { NO_MERGE_REMOTE_REASON } from './merge-verdict';
 import {
+  mockChooseRemote,
   NO_PR,
   daysAgo,
   sweptWorktreeEnv,
@@ -18,7 +19,6 @@ import {
   mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
-  mockGetDefaultRemote,
   mockIsBranchMerged,
   mockIsPatchEquivalent,
   mockLocalBranchExists,
@@ -405,10 +405,13 @@ describe('cleanupMergedWorktrees', () => {
 
   test.each(
     (['manual', 'scheduled'] as const).flatMap(sweep =>
-      ([null, 'upstream'] as const).map(detected => ({ sweep, detected }))
+      ([{ kind: 'none' }, { kind: 'remote', name: 'upstream' }] as const).map(detected => ({
+        sweep,
+        detected,
+      }))
     )
   )(
-    '$sweep cleanup keeps a worktree without judging it when no origin or worktree.remote exists (detected: $detected)',
+    '$sweep cleanup keeps a worktree without judging it when no origin or worktree.remote exists (detected: $detected.kind)',
     async ({ sweep, detected }) => {
       mergedSweepFinds(
         worktreeEnv('local-only'),
@@ -417,7 +420,7 @@ describe('cleanupMergedWorktrees', () => {
       scheduledSweepFinds(sweptWorktreeEnv('local-only', { created_at: daysAgo(30) }));
       mockWorktreeExists.mockResolvedValue(true);
       mockIsBranchMerged.mockResolvedValue(true);
-      mockGetDefaultRemote.mockResolvedValue(detected);
+      mockChooseRemote.mockResolvedValue(detected);
       const result =
         sweep === 'manual'
           ? await sweepMerged('codebase-1', '/workspace/repo')
@@ -433,7 +436,7 @@ describe('cleanupMergedWorktrees', () => {
 
   test('a project with only containers sweeps nothing and asks Git nothing', async () => {
     mergedSweepFinds(worktreeEnv('folder', { id: 'env-folder', provider: 'container' }));
-    mockGetDefaultRemote.mockRejectedValue(new Error('not a git repository'));
+    mockChooseRemote.mockRejectedValue(new Error('not a git repository'));
     expect(await sweepMerged('codebase-1', '/workspace/folder')).toEqual({
       errors: [],
       removed: [],

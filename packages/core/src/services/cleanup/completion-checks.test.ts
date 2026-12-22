@@ -12,12 +12,15 @@ const git = await import('@archon/git');
 const { GitFailure } = git;
 const mockExecFileAsync = mock<typeof Git.execFileAsync>();
 const mockReadRemovalWork = mock<typeof Git.readRemovalWork>();
+const mockChooseRemote = mock<typeof Git.chooseRemote>();
 const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 const mockGetUniqueCommitCount = mock<typeof Git.getUniqueCommitCount>();
 const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
 const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 mock.module('@archon/git', () => ({
   ...git,
+  // `./run-lock` is not mocked: these tests read the remote through the owner cleanup uses.
+  chooseRemote: mockChooseRemote,
   execFileAsync: mockExecFileAsync,
   readRemovalWork: mockReadRemovalWork,
   worktreeExists: mockWorktreeExists,
@@ -97,6 +100,7 @@ async function messages(): Promise<string[]> {
 
 beforeEach(() => {
   mockExecFileAsync.mockReset().mockResolvedValue({ stdout: '', stderr: '' });
+  mockChooseRemote.mockReset().mockResolvedValue({ kind: 'remote', name: 'origin' });
   mockReadRemovalWork.mockReset().mockResolvedValue('none');
   mockWorktreeExists.mockReset().mockResolvedValue(true);
   mockGetUniqueCommitCount.mockReset().mockResolvedValue(0);
@@ -172,7 +176,8 @@ describe('readCompletionBlockers', () => {
     expect(mockGetUniqueCommitCount).toHaveBeenCalledWith(
       '/test/repo',
       'feature-branch',
-      'upstream'
+      'upstream',
+      '/test/worktree'
     );
   });
 
@@ -193,10 +198,10 @@ describe('readCompletionBlockers', () => {
 
   it('refuses unpushed commits and commits unique to the branch', async () => {
     mockExecFileAsync.mockResolvedValueOnce({ stdout: 'abc1234 wip\n', stderr: '' });
-    expect(await messages()).toEqual(['1 commit(s) not pushed to remote']);
+    expect(await messages()).toEqual(['1 commit(s) not pushed to origin']);
     mockGetUniqueCommitCount.mockResolvedValueOnce(2);
     expect((await readCompletionBlockers(env)).blockers).toEqual([
-      { reason: 'unique_commits', message: '2 commit(s) unique to this branch' },
+      { reason: 'unique_commits', message: '2 commit(s) unique to this branch or its worktree' },
     ]);
   });
 
@@ -227,11 +232,39 @@ describe('readCompletionBlockers', () => {
     ]);
   });
 
+  it("refuses a branch on the remote base whose worktree's HEAD is not, unless the worktree is gone", async () => {
+    mockGetUniqueCommitCount.mockResolvedValue(1);
+    mockIsPatchEquivalent.mockImplementation(async (_path, rev) => rev !== 'HEAD');
+    remoteBranchGone();
+    expect(await readCompletionBlockers(env)).toEqual({
+      blockers: [
+        {
+          reason: 'remote_branch_missing',
+          message:
+            'no origin/feature-branch on the remote (deleted or never pushed) and content not found on origin/dev',
+        },
+      ],
+      notes: [],
+    });
+    expect(mockIsPatchEquivalent).toHaveBeenCalledWith('/test/worktree', 'HEAD', 'origin/dev', {
+      throwOnExpectedError: true,
+    });
+    mockWorktreeExists.mockResolvedValue(false);
+    expect(await reasons()).toEqual([]);
+  });
+
   it('refuses a branch with no remote branch when the remote base cannot be read', async () => {
     mockGetUniqueCommitCount.mockResolvedValueOnce(1);
     mockIsPatchEquivalent.mockRejectedValueOnce(new Error('unknown revision origin/dev'));
     remoteBranchGone();
-    expect(await reasons()).toEqual(['remote_branch_unverified']);
+    expect((await readCompletionBlockers(env)).blockers).toEqual([
+      {
+        reason: 'remote_branch_unverified',
+        message:
+          "could not verify whether feature-branch's content is already on the base branch of origin " +
+          '(unknown revision origin/dev)',
+      },
+    ]);
   });
 
   it('lets a never-pushed branch with no unique commits through', async () => {
@@ -268,17 +301,81 @@ describe('readCompletionBlockers', () => {
     });
     expect(await reasons()).toEqual(['unique_commits', 'commits_unverified']);
     expect(await messages()).toContain(
-      `could not verify unpushed commits (${logError.message}) — refusing to delete unverified`
+      `could not verify commits not pushed to origin (${logError.message}) — refusing to delete unverified`
     );
     expect(mockIsPatchEquivalent).not.toHaveBeenCalled();
   });
 
-  it('refuses when the unique commits cannot be counted, or the repo config cannot load', async () => {
+  it('refuses when the unique commits cannot be counted', async () => {
     mockGetUniqueCommitCount.mockRejectedValueOnce(new Error('git rev-list failed'));
     expect(await reasons()).toEqual(['commits_unverified']);
+  });
+
+  it('checks the only remote when it is not origin', async () => {
+    mockChooseRemote.mockResolvedValueOnce({ kind: 'remote', name: 'upstream' });
+    mockExecFileAsync.mockImplementation(async (_cmd, args) => {
+      if (args.includes('upstream/feature-branch..feature-branch'))
+        return { stdout: '', stderr: '' };
+      throw new Error('fatal: unknown revision origin/feature-branch');
+    });
+    expect(await readCompletionBlockers(env)).toEqual({ blockers: [], notes: [] });
+    expect(mockReadBranchPrEvidence.mock.calls[0]?.[0].remote).toBe('upstream');
+    expect(mockGetUniqueCommitCount).toHaveBeenCalledWith(
+      '/test/repo',
+      'feature-branch',
+      'upstream',
+      '/test/worktree'
+    );
+  });
+
+  it('judges a repository with no remote by its unique commits, and says there is no remote', async () => {
+    mockChooseRemote.mockResolvedValue({ kind: 'none' });
+    mockGetUniqueCommitCount.mockResolvedValueOnce(2);
+    expect(await readCompletionBlockers(env)).toEqual({
+      blockers: [
+        {
+          reason: 'unique_commits',
+          message:
+            '2 commit(s) unique to this branch or its worktree, and the repository has no remote',
+        },
+      ],
+      notes: [],
+    });
+    expect(await readCompletionBlockers(env)).toEqual({
+      blockers: [],
+      notes: [
+        'the repository has no remote, so no pull request or push check ran; every commit on feature-branch and in its worktree is on another branch or tag.',
+      ],
+    });
+    expect(mockGetUniqueCommitCount).toHaveBeenCalledWith(
+      '/test/repo',
+      'feature-branch',
+      null,
+      '/test/worktree'
+    );
+    expect(mockReadBranchPrEvidence).not.toHaveBeenCalled();
+  });
+
+  it('refuses several remotes with none chosen, listing them and the setting that chooses', async () => {
+    mockChooseRemote.mockResolvedValue({ kind: 'ambiguous', remotes: ['upstream', 'fork'] });
+    expect((await readCompletionBlockers(env)).blockers).toEqual([
+      {
+        reason: 'remote_ambiguous',
+        message:
+          'several remotes (upstream, fork) and none chosen; set worktree.remote in .archon/config.yaml to the remote this branch is pushed to',
+      },
+    ]);
+    mockGetUniqueCommitCount.mockResolvedValueOnce(1);
+    expect(await reasons()).toEqual(['remote_ambiguous', 'unique_commits']);
+    expect(mockReadBranchPrEvidence).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the remotes or the repo config cannot be read', async () => {
+    mockChooseRemote.mockRejectedValueOnce(new Error('git remote failed'));
+    expect(await reasons()).toEqual(['remote_unverified']);
     mockLoadRepoConfig.mockRejectedValueOnce(new Error('invalid config.yaml'));
     expect(await messages()).toEqual([
-      'could not determine unique commits (invalid config.yaml) — refusing to delete unverified',
+      'could not read which remote to check (invalid config.yaml) — refusing to delete unverified',
     ]);
   });
 

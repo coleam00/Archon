@@ -139,6 +139,18 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     expect(onRunStarted.mock.calls[0]?.[0].status).toBe('pending');
   });
 
+  test('a start whose binding does not read is not said to wait: the message names why and its receipt', async () => {
+    const error = 'Unreadable start binding';
+    const { platform, onRunStarted, written } = await dispatchStart({ status: 'damaged', error });
+
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    const text = String(platform.sendMessage.mock.calls[0]?.[1]);
+    expect(text).toContain(`receipt ${String(written[0]?.receipt.id)}, but it does not read`);
+    expect(text).toContain(error);
+    expect(text).not.toContain('starts once one prepares it');
+    expect(onRunStarted).not.toHaveBeenCalled();
+  });
+
   test('a queued start says it is queued behind the blocking run and is handed to the host', async () => {
     const { platform, onRunStarted } = await dispatchStart({
       status: 'queued',

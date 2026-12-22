@@ -17,7 +17,7 @@
  * launch is listed whatever its item's state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
-import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
+import { launchFailureReason } from './schemas/run-terminal-reason';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
@@ -318,8 +318,7 @@ async function runCodebase(
  * Why a failed run failed, as `workflow get` says it: the first failed node's error from the
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
- * A launch failure's error can carry setup output and local paths, and attention reaches
- * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error. A run
+ * A launch failure reads as `launchFailureReason` says; `workflow get` keeps the full error. A run
  * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
  * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
  * record cannot be read, that is the error, whatever failed first: the terminal record may
@@ -331,7 +330,8 @@ function failedStop(
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
 ): NonNullable<StoppedQueueItem['failed']> {
-  if (isLaunchFailure(run)) return { error: LAUNCH_FAILED_REASON };
+  const launch = launchFailureReason(readRunStopReason(run.metadata), run.metadata.error);
+  if (launch !== undefined) return { error: launch };
   let record: TerminalRecord | null = null;
   try {
     record = getTerminalRecord('failed', events);
@@ -523,7 +523,7 @@ export type PreparingItemStore = Pick<
  * `AttentionQueueSource.itemsWithoutRun`. A preparer is gone only when it ran on this host
  * and no process with its pid and instance exists (`isOwnerProvablyGone`); one with no
  * record, or on another host, is unknown and never listed. A binding that left `preparing`
- * or changed owner after the list was read is not listed: its preparer finished.
+ * or changed owner since is not listed: its preparer finished. One that does not read is, with why.
  */
 export async function preparationLostItems(
   store: PreparingItemStore,
@@ -533,12 +533,12 @@ export async function preparationLostItems(
   const items: PreparationLostQueueItem[] = [];
   for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
-    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = start;
-    const binding = (await store.getStartReceipt(receiptId))?.bindings.find(
-      found => found.bindingId === bindingId
-    );
-    if (binding?.status !== 'preparing' || binding.ownerId !== ownerId) continue;
-    const { codebase } = start;
+    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId, codebase } = start;
+    const receipt = await store.getStartReceipt(receiptId);
+    const unread = receipt?.damagedBindings.find(found => found.bindingId === bindingId)?.error;
+    const binding = receipt?.bindings.find(found => found.bindingId === bindingId);
+    if (unread === undefined && (binding?.status !== 'preparing' || binding.ownerId !== ownerId))
+      continue;
     items.push({
       kind: 'preparation_lost',
       ref: preparingItemRef(receiptId, bindingId),
@@ -551,7 +551,7 @@ export async function preparationLostItems(
       revision: 1,
       labels: {},
       pausedAt: start.claimedAt,
-      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId },
+      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId, unread },
     });
   }
   return items;

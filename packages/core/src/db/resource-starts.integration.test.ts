@@ -752,7 +752,10 @@ describe('durable resource starts', () => {
     ).toMatchObject({ status: 'admitted' });
 
     writeStored("'$.hostId', 42");
-    await expect(getStartReceipt(receiptId)).rejects.toThrow();
+    expect(await getStartReceipt(receiptId)).toMatchObject({
+      bindings: [],
+      damagedBindings: [{ bindingId: 'binding', error: expect.stringContaining('hostId') }],
+    });
   });
 
   test('preparation completion and admission share one commit', async () => {

@@ -1,7 +1,6 @@
 import type { ProviderCapabilities } from '@archon/provider-contract';
-import type { DagNode } from './dag-node';
+import type { AuthoredDagNode, AuthoredNode } from './dag-node';
 import { isNodeContextSame } from './dag-node-base';
-import type { IncludeDirective } from './include-node';
 import { isIncludeDirective } from './node-guards';
 
 /**
@@ -11,7 +10,7 @@ import { isIncludeDirective } from './node-guards';
  * per-iteration sessions. Every caller that reasons about persistence eligibility
  * reads this, so the exclusion list lives in one place.
  */
-export function isPersistableNode(node: DagNode): boolean {
+export function isPersistableNode(node: AuthoredDagNode): boolean {
   return node.kind === 'agent';
 }
 
@@ -23,7 +22,10 @@ export function isPersistableNode(node: DagNode): boolean {
  * upsert, the #1846 scope-artifact mirror, and `runMayPersistSessions` all gate on this
  * one predicate.
  */
-export function nodeUsesPersistedScope(node: DagNode, workflowPersistSessions: boolean): boolean {
+export function nodeUsesPersistedScope(
+  node: AuthoredDagNode,
+  workflowPersistSessions: boolean
+): boolean {
   if (!isPersistableNode(node)) return false;
   // `fresh` opts out of cross-run memory; `same` carries its own, scoped to the run's item.
   if (node.context === 'fresh' || node.context === 'same') return false;
@@ -38,7 +40,7 @@ export function nodeUsesPersistedScope(node: DagNode, workflowPersistSessions: b
  * all gate on this.
  */
 export function runMayPersistSessions(workflow: {
-  nodes: readonly (DagNode | IncludeDirective)[];
+  nodes: readonly AuthoredNode[];
   persist_sessions?: boolean;
 }): boolean {
   const workflowPersistSessions = workflow.persist_sessions === true;
@@ -76,7 +78,7 @@ interface SessionCapabilityProblem {
  * reports both; the provider is the resolved one, so a tier or `@alias` counts.
  */
 export function sessionCapabilityProblem(
-  node: DagNode,
+  node: AuthoredDagNode,
   workflowPersistSessions: boolean,
   provider: string,
   caps: Pick<ProviderCapabilities, 'sessionResume' | 'sessionFork'>

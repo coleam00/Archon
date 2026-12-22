@@ -248,10 +248,11 @@ export async function commitOf(repoPath: RepoPath, rev: string): Promise<string 
 export async function fetchPrHead(
   repoPath: RepoPath,
   remote: string,
-  head: PrHeadFetch
+  head: PrHeadFetch,
+  env?: NodeJS.ProcessEnv
 ): Promise<void> {
   if (await commitOf(repoPath, head.commit)) return;
-  await fetchWithRetry(repoPath, [remote, head.ref]);
+  await fetchWithRetry(repoPath, [remote, head.ref], { env });
   if (await commitOf(repoPath, head.commit)) return;
   throw new IsolationFailure(
     'pr_head_missing',

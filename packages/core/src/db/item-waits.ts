@@ -349,9 +349,9 @@ async function carriedFromWaitingRun(
  * The binding a wake makes once resolved against the open waits, or why it starts nothing.
  * A match is an open wait of the binding's workflow and name whose `about` is exactly the
  * event's, in the same form (a branch meets only a branch), on an item of the binding's
- * project, within `waitScope`. A wake that names a subject names its repository too, and a
- * remote of the binding's launch checkout must point there: a pull request's number and
- * commit say nothing of which repository it is in. A wait
+ * project, within `waitScope`. A wake that names its event's repository (`repo`) is met only
+ * when a remote of the binding's launch checkout points there: neither a commit, a branch name
+ * nor a pull request's number says which repository it is in. A wait
  * about any other value (the commit the change has moved past), or on another subject at the
  * same commit, is not one. The match closes its whole set as met, guarded on the set still being open, so of
  * two deliveries for one wait only the first starts. A wake with `inputs` or `checkout` is

@@ -279,6 +279,7 @@ const source: ItemReadSource = {
             outcome: 'matched',
             reason: null,
             bindings: [],
+            damagedBindings: [],
           }
         : null,
   },

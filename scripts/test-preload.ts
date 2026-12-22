@@ -4,13 +4,10 @@
 import { afterAll, afterEach } from 'bun:test';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths/archon-paths';
-import {
-  installNetworkGuard,
-  NETWORK_GUARD_ENV,
-  takeNetworkViolations,
-} from '@archon/paths/network-guard';
+import '@archon/paths/test-process-preload';
+import { NETWORK_GUARD_ENV, takeNetworkViolations } from '@archon/paths/network-guard';
 import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
@@ -18,6 +15,7 @@ import {
   GIT_CREDENTIAL_PORT_ENV,
   GITHUB_APP_CREDENTIAL_KEYS,
 } from '@archon/paths/github-token-env';
+import { nestedSessionMarkerKeys } from '@archon/paths/strip-cwd-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
 import { NO_AUTO_MAINTENANCE } from './bun-test-command';
@@ -112,6 +110,13 @@ for (const key of [
 ]) {
   process.env[key] = '';
 }
+// A suite run from a Claude Code session inherits that session's markers, such as
+// CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1, and a provider subprocess env built from process.env
+// would carry them. The entry points delete them at boot (strip-cwd-env-boot), which tests do
+// not run. '' for the same reason as above.
+for (const key of nestedSessionMarkerKeys()) {
+  process.env[key] = '';
+}
 // isDocker() owns the signal list; fail the process rather than run against a home
 // it would override.
 if (getArchonHome() !== testArchonHome) {
@@ -134,12 +139,12 @@ for (const name of ['spawn', 'spawnSync'] as const) {
 }
 
 // Tests reach only loopback and local sockets unless a file calls allowNetwork(); every Bun
-// child of the run, the Claude Code binary included, loads the same guard (#6995). Recorded
-// refusals are raised here because code under test may swallow its own network errors.
+// child of the run, the Claude Code binary included, loads the same guard (#6995) and the same
+// fsync skip from test-process-preload. Recorded refusals are raised here because code under
+// test may swallow its own network errors.
 process.env[NETWORK_GUARD_ENV] = 'blocked';
 // `--preload=<path>`, not two words: with a space, `bun test` in a child reads `test` as a script.
-process.env.BUN_OPTIONS = `--preload=${join(dirname(require.resolve('@archon/paths/network-guard')), 'network-guard-preload.ts')}`;
-installNetworkGuard();
+process.env.BUN_OPTIONS = `--preload=${require.resolve('@archon/paths/test-process-preload')}`;
 afterEach(() => {
   const refused = takeNetworkViolations();
   if (refused.length === 0) return;

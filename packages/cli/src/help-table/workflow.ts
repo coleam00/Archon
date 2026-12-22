@@ -272,12 +272,16 @@ export const workflowHelp: HelpGroup = {
       'linkWithdraw',
       'Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
+    operationEntry(
+      'itemList',
+      "A project's items, run or not, by where they stand now, most recently active first;\nwithout --state, every item not done or resting, so what is in flight or needs a decision\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     {
       command: 'workflow',
       subcommand: 'items',
       spec: 'workflow items',
       description:
-        "This project's items with a run started in a window (default the last 30 days),\neach with all its runs, questions, answers and merge, ordered by item id",
+        "This project's items with a run started in a window (default the last 30 days),\neach with all its runs, questions, answers and merge, ordered by item id: the history read\n(item list reads where items stand now)",
       scopedFlags: [
         { spec: '--since <40m|7d|24h|2w|ISO>', description: 'Start of the window' },
         { spec: '--until <ISO>', description: 'End of the window, exclusive (default now)' },

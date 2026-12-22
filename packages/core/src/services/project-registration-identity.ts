@@ -209,14 +209,24 @@ async function localRemoteIdentity(path: string): Promise<string> {
 /**
  * Compare transport spellings without conflating servers (a non-default port is
  * another server) or case-sensitive repo paths. A remote the parser cannot read
- * equals only its own spelling, hashed because it may embed a credential.
+ * equals only its own spelling, hashed because it may embed a credential. A server that
+ * is a key of `remoteAliases` (`host[:port]`, as a forge plugin declares them) is the host
+ * it maps to.
  */
-export async function remoteIdentity(url: string, cwd = process.cwd()): Promise<string> {
+export async function remoteIdentity(
+  url: string,
+  cwd = process.cwd(),
+  remoteAliases: Readonly<Record<string, string>> = {}
+): Promise<string> {
   url = resolveRegistrationUrl(url, cwd);
   if (isAbsolute(url)) return localRemoteIdentity(url);
   const parsed = parseGitRemote(url);
   if (parsed.kind === 'unrecognized')
     return `unrecognized:${createHash('sha256').update(url).digest('hex')}`;
-  const { host, endpoint, repository } = parsed.remote;
-  return `${endpoint}/${host === 'github.com' ? repository.toLowerCase() : repository}`;
+  const { endpoint, repository } = parsed.remote;
+  const canonical = Object.entries(remoteAliases)
+    .find(([alias]) => alias.toLowerCase() === endpoint)?.[1]
+    .toLowerCase();
+  const host = canonical ?? parsed.remote.host;
+  return `${canonical ?? endpoint}/${host === 'github.com' ? repository.toLowerCase() : repository}`;
 }

@@ -83,45 +83,6 @@ async function backedUp(to: string): Promise<BackupHomeResult> {
 }
 
 /**
- * Another connection, on its own thread, committing a row at a time until stopped: the install
- * going on writing while a backup runs.
- */
-function startWriter(path: string): {
-  started: Promise<void>;
-  committed(): number;
-  stop(): Promise<void>;
-} {
-  const source = `import { Database } from 'bun:sqlite';
-self.onmessage = ({ data: { path, shared } }) => {
-  const state = new Int32Array(shared);
-  const db = new Database(path);
-  db.run('PRAGMA busy_timeout = 5000');
-  while (Atomics.load(state, 1) === 0) {
-    db.run("INSERT INTO runs VALUES ('during')");
-    Atomics.add(state, 0, 1);
-  }
-  db.close();
-  postMessage('stopped');
-};`;
-  const worker = new Worker(URL.createObjectURL(new Blob([source])));
-  const state = new Int32Array(new SharedArrayBuffer(8));
-  const stopped = new Promise<void>(resolve => worker.addEventListener('message', () => resolve()));
-  worker.postMessage({ path, shared: state.buffer });
-  const committed = (): number => Atomics.load(state, 0);
-  return {
-    committed,
-    started: (async () => {
-      while (committed() === 0) await Bun.sleep(1);
-    })(),
-    stop: async () => {
-      Atomics.store(state, 1, 1);
-      await stopped;
-      worker.terminate();
-    },
-  };
-}
-
-/**
  * Everything the process emits while `run` runs: the bytes written to stdout and to stderr, each
  * stream's chunks joined, string or byte, and the logger's and the console's lines. Resolves to
  * the text a secret must not appear in.
@@ -209,33 +170,9 @@ afterEach(() => {
 });
 
 describe('backup', () => {
-  test('copies a store another connection writes to throughout, with the files byte for byte', async () => {
+  test('copies the files byte for byte, owner-only, and reports what it left out', async () => {
     openStore().close();
-    const to = await scratch('dest');
-    const writer = startWriter(join(home, 'archon.db'));
-    let result: BackupHomeResult;
-    let during: { before: number; after: number };
-    try {
-      await writer.started;
-      const before = writer.committed();
-      result = await backedUp(to);
-      during = { before, after: writer.committed() };
-    } finally {
-      await writer.stop();
-    }
-
-    // The writer committed while the backup ran, and the copy is one consistent point of it.
-    expect(during.after).toBeGreaterThan(during.before);
-    expect(result.database.quickCheck).toBe('ok');
-    const copy = new Database(join(result.path, 'archon.db'), { readonly: true });
-    try {
-      expect(copy.query('PRAGMA quick_check').values()).toEqual([['ok']]);
-      const [[copied]] = copy.query("SELECT count(*) FROM runs WHERE id = 'during'").values();
-      expect(Number(copied)).toBeGreaterThanOrEqual(during.before);
-      expect(Number(copied)).toBeLessThanOrEqual(during.after);
-    } finally {
-      copy.close();
-    }
+    const result = await backedUp(await scratch('dest'));
 
     const files = join(result.path, 'files');
     for (const stored of [
@@ -306,22 +243,42 @@ describe('backup', () => {
     }
   });
 
-  test('holds what a transaction committed, not what one still open wrote', async () => {
-    const db = openStore();
-    db.run('BEGIN IMMEDIATE');
-    db.run("INSERT INTO runs VALUES ('uncommitted')");
-    let result: BackupHomeResult;
+  test('copies a store another connection is writing to: all it committed, nothing of its open transaction', async () => {
+    const writer = openStore();
+    // The backup reads the clock after it starts and before it copies, so these writes land inside it.
+    const base = deps();
+    const during: HomeBackupDeps & PermissionDeps = {
+      ...base,
+      install: {
+        ...base.install,
+        now: () => {
+          writer.run("INSERT INTO runs VALUES ('during')");
+          writer.run('BEGIN IMMEDIATE');
+          writer.run("DELETE FROM runs WHERE id = 'committed'");
+          writer.run("INSERT INTO runs VALUES ('uncommitted')");
+          return base.install.now();
+        },
+      },
+    };
+    const to = await scratch('dest');
+    let outcome: Awaited<ReturnType<typeof run>>;
     try {
-      result = await backedUp(await scratch('dest'));
+      outcome = await invokeOperation(backup, during, { to }, OPERATOR, 'test');
+      writer.run('COMMIT');
     } finally {
-      db.run('COMMIT');
-      db.close();
+      writer.close();
     }
-    const copy = new Database(join(result.path, 'archon.db'), { readonly: true });
+    if (!outcome.ok) throw new Error(`backup refused: ${outcome.refusal.message}`);
+    const { path, database } = outcome.result;
+    expect(database.quickCheck).toBe('ok');
+    // The manifest records `archon.db` as the whole database, so no WAL may sit beside it.
+    expect((await readdir(path)).sort()).toEqual(['archon.db', 'files', 'manifest.json']);
+    const copy = new Database(join(path, 'archon.db'), { readonly: true });
     try {
-      const ids = copy.query('SELECT id FROM runs').values().flat();
-      expect(ids).toContain('committed');
-      expect(ids).not.toContain('uncommitted');
+      expect(copy.query('SELECT id FROM runs ORDER BY id').values()).toEqual([
+        ['committed'],
+        ['during'],
+      ]);
     } finally {
       copy.close();
     }

@@ -1161,6 +1161,25 @@ describe('submodules', () => {
     }
   );
 
+  test("a landing cut initializes submodules with the landing's remote env", async () => {
+    gitmodulesPresent();
+    const remoteEnv = { GH_TOKEN: 'user-token' };
+
+    await provider.create({
+      codebaseId: issueRequest.codebaseId,
+      canonicalRepoPath: issueRequest.canonicalRepoPath,
+      workflowType: 'task',
+      identifier: 'on-an-item',
+      landing: { branch: git.toBranchName('feat/order'), remoteEnv },
+    });
+
+    expect(execSpy).toHaveBeenCalledWith(
+      'git',
+      expect.arrayContaining(['submodule', 'update']),
+      expect.objectContaining({ env: remoteEnv })
+    );
+  });
+
   test('skips submodule init when initSubmodules is false', async () => {
     // Even when .gitmodules exists, explicit opt-out must win.
     gitmodulesPresent();
