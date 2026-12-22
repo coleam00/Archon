@@ -303,13 +303,16 @@ async function deleteUnusedBranch(
     if (outcome !== 'moved') return;
     kept = 'it holds commits made during setup';
   } catch (error) {
-    kept = error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : String(error);
+    kept = `Archon could not check or delete it: ${message}`;
   }
   getLog().warn({ repoPath, branch, kept }, 'worktree.new_branch_kept');
   recordCleanupFailure(
     addError,
-    `The new branch '${branch}' was left behind (${kept}); once nothing needs it, delete it ` +
-      `with \`git branch -d ${branch}\`.`
+    `The new branch '${branch}' was left behind (${kept}). ` +
+      `\`git -C "${repoPath}" log ${commit}..${branch}\` lists the commits added to it since ` +
+      `this start created it. Once nothing needs them, \`git -C "${repoPath}" branch -D ${branch}\` ` +
+      'deletes the branch and discards them.'
   );
 }
 
