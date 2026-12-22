@@ -3279,10 +3279,15 @@ To start the run with changed inputs or another workflow, use
 the same replacement for a start you describe.
 
 Under `--json` a restart prints `{ "ok": true, "runs": [{ "runId", "workflowName", "receiptId",
-"newRunId", "start" }] }`: `runId` is the stopped run, `newRunId` the run that replaces it once
-its start was admitted or queued, or `null` while the start waits for its host to prepare it
-(inspect it with `archon trigger inspect <receiptId>`), and `start` where the restart's receipt
-stands, as an [answer's](#workflow-answer) `starts` entry.
+"status", "newRunId", "start" }] }`. `runId` is the stopped run, and `start` is where the restart's
+receipt stands, as an [answer's](#workflow-answer) `starts` entry. `status` says where the start
+stands:
+
+- `admitted`: `newRunId` is the run that replaces the stopped one.
+- `queued`: `newRunId` is the id that run will have. No run has it until the start is admitted;
+  `archon workflow get <newRunId>` answers for it now.
+- `pending`: the start waits for its host to prepare it, and `newRunId` is `null`. Inspect it with
+  `archon trigger inspect <receiptId>`.
 
 A refusal exits `2` and leaves the stopped run unchanged. Under `--json` it prints
 `{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the

@@ -15404,6 +15404,8 @@ export interface components {
         runId: string;
         workflowName: string;
         receiptId: string;
+        /** @enum {string} */
+        status: 'admitted' | 'queued' | 'pending';
         newRunId: string | null;
         start: {
           receiptId: string;
