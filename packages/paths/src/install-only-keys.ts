@@ -31,7 +31,7 @@ export const INSTALL_ONLY_KEYS: readonly string[] = [
 ];
 
 /** Windows env names ignore case, so `Path` there is PATH. */
-const envKeyName = (key: string): string =>
+export const envKeyName = (key: string): string =>
   process.platform === 'win32' ? key.toUpperCase() : key;
 
 /** The install-only keys among `keys`. */
@@ -85,9 +85,10 @@ export function refuseCheckoutInstallKeys(checkoutRoot: string): void {
  * or in the source CLI's shebang) turns it off. Otherwise it may have: Bun picks its files by
  * NODE_ENV and version. When it did not, an install-only key in process.env cannot have come
  * from those files; when it did, Bun's autoload never overrides an inherited value, so the
- * key is the repo's only when nothing was exported, which this process cannot tell.
+ * key is the repo's only when nothing was exported, which this process cannot tell. The same
+ * holds for the telemetry keys (see `stripCwdEnv`).
  */
-function mayHaveAutoloadedCwdEnv(): boolean {
+export function mayHaveAutoloadedCwdEnv(): boolean {
   return !BUNDLED_IS_BINARY && !process.execArgv.includes('--no-env-file');
 }
 
