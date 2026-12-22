@@ -1,7 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { archonCliInvocation } from '@archon/paths/cli-command';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
+import { compileArchon } from './compile-archon';
 import {
   discoverPackageTestFiles,
   selectTestSetFiles,
@@ -188,20 +190,49 @@ function routeArgument(argument: string): RoutedArgument | undefined {
 /**
  * The environment of a root-owned run. Pack tests run the host CLI through
  * `ARCHON_CLI_COMMAND`, the same contract a workflow run gives pack scripts, because the
- * pack may not reach into `packages/`. It always names this checkout's CLI: an inherited
- * value, as inside an Archon run, names another checkout's.
+ * pack may not reach into `packages/`. It always names `cli`, this checkout's test CLI: an
+ * inherited value, as inside an Archon run, names another checkout's.
  */
-export function rootTestEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return {
-    ...env,
-    ARCHON_CLI_COMMAND: JSON.stringify(archonCliInvocation()),
-  };
+export function rootTestEnv(
+  cli: readonly string[],
+  env: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  return { ...env, ARCHON_CLI_COMMAND: JSON.stringify(cli) };
+}
+
+let testCliDir: string | undefined;
+let testCliArgv: Promise<string[]> | undefined;
+
+/**
+ * The CLI pack tests run: this checkout's CLI compiled once per root test process, in binary
+ * mode, by the recipe the release uses. A pack test pays a binary start per CLI call instead
+ * of loading the engine's TypeScript, which under load cost seconds a call. The working
+ * tree's untracked pack files are embedded, so a new pack file does not fail the run.
+ */
+function testCli(): Promise<string[]> {
+  testCliArgv ??= (async () => {
+    testCliDir = mkdtempSync(join(tmpdir(), 'archon-test-cli-'));
+    const outfile = join(testCliDir, process.platform === 'win32' ? 'archon.exe' : 'archon');
+    const head = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT });
+    console.log(`Compiling the test CLI into ${testCliDir}`);
+    await compileArchon({
+      entry: join(REPO_ROOT, 'packages/cli/src/cli.ts'),
+      outfile,
+      version: 'dev',
+      commit: head.success ? head.stdout.toString().trim() : 'unknown',
+      webDistSha256: '',
+      serverSha256: '',
+      untracked: 'embed',
+    });
+    return [outfile];
+  })();
+  return testCliArgv;
 }
 
 async function run(command: string[], cwd: string): Promise<number> {
   const child = Bun.spawn(command, {
     cwd,
-    env: bunTestEnv(cwd === REPO_ROOT ? rootTestEnv() : process.env),
+    env: bunTestEnv(cwd === REPO_ROOT ? rootTestEnv(await testCli()) : process.env),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
   return await child.exited;
@@ -461,4 +492,17 @@ async function main(requested: string[]): Promise<number> {
   return requested.length > 0 ? await runRequested(requested) : await runPlan();
 }
 
-if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));
+if (import.meta.main) {
+  let code: number;
+  try {
+    code = await main(Bun.argv.slice(2));
+  } catch (error) {
+    // A test CLI that does not compile fails the run before any root test: falling back to the
+    // source CLI would hide a broken release recipe.
+    console.error(error instanceof Error ? error.message : String(error));
+    code = 1;
+  } finally {
+    if (testCliDir !== undefined) await removeTempTree(testCliDir);
+  }
+  process.exit(code);
+}

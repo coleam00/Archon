@@ -90,7 +90,7 @@ export {
 } from './logger';
 export type { Logger } from './logger';
 
-// Build-time constants (rewritten by scripts/build-binaries.sh)
+// Build-time constants (substituted at compile time by scripts/compile-archon.ts)
 export {
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,

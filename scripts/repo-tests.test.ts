@@ -8,7 +8,6 @@ import { join, relative } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { archonCliInvocation } from '@archon/paths/cli-command';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import {
   planRequestedRuns,
@@ -247,11 +246,12 @@ describe('planShard', () => {
 });
 
 describe('rootTestEnv', () => {
-  test("names this checkout's CLI for pack tests, even when a host CLI is inherited", () => {
-    expect(JSON.parse(rootTestEnv({}).ARCHON_CLI_COMMAND ?? '')).toEqual(archonCliInvocation());
+  test('publishes the given CLI for pack tests, even when a host CLI is inherited', () => {
+    const cli = ['/tmp/archon-test-cli-x/archon'];
+    expect(JSON.parse(rootTestEnv(cli, {}).ARCHON_CLI_COMMAND ?? '')).toEqual(cli);
     expect(
-      JSON.parse(rootTestEnv({ ARCHON_CLI_COMMAND: '["archon"]' }).ARCHON_CLI_COMMAND ?? '')
-    ).toEqual(archonCliInvocation());
+      JSON.parse(rootTestEnv(cli, { ARCHON_CLI_COMMAND: '["archon"]' }).ARCHON_CLI_COMMAND ?? '')
+    ).toEqual(cli);
   });
 });
 
