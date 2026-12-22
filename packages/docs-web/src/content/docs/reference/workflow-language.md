@@ -1783,8 +1783,10 @@ Three properties worth knowing:
 - **Credentials are removed on write.** Values the engine put in the subprocess environment
   (keys ending in `TOKEN`/`KEY`/`SECRET`/`PASSWORD`, `DATABASE_URL`, and credentials Archon
   injected), the same secret-named values of Archon's own environment, and every GitHub token
-  Archon minted or selected are replaced with `[REDACTED]` before the row is written. This protects the
-  transcript, not the `node_output` preview above. The "never print secrets" rule still stands.
+  Archon minted or selected are replaced with `[REDACTED]` before the row is written. The key-name
+  rule does not apply to workflow inputs (`INPUTS_*`): they
+  [are not for secrets](#running-a-workflow-that-declares-inputs) and stay readable. This protects
+  the transcript, not the `node_output` preview above. The "never print secrets" rule still stands.
 
 ## Cross-Run State with `$STATE_DIR`
 
@@ -3178,6 +3180,20 @@ map goes through, so a map accepted when composing is accepted here:
 A `--input`, or a trigger binding's input (event-mapped ones included), may also name one of
 the workflow's [pack settings](#pack-settings): it overrides the project's value for this one
 run, and is checked against the setting's type.
+
+:::caution[Inputs are not for secrets]
+Do not pass a secret as an input. An input's value is stored in plain text in the run's
+metadata, substituted into prompts, and shown unmasked in a node's stderr, retained evidence
+and logs, even when the input is named `token` or `key`. Deliver a secret through a channel
+Archon masks instead:
+
+- a project environment variable stored in Archon's database (**Environment variables** on the
+  project row in the web console), masked by value whatever its name;
+- a credential Archon delivers itself, such as a [stored AI credential](/reference/security/#secrets-handling)
+  or the run's GitHub token;
+- a key in `~/.archon/.env` whose name ends in `TOKEN`, `KEY`, `SECRET` or `PASSWORD`, or
+  `DATABASE_URL`. These are masked by that name only, and do not reach a container run.
+:::
 
 One consequence worth knowing in **chat**, which reuses a conversation: invoking a workflow there
 when exactly one resumable run of it exists in that conversation normally *continues that run*

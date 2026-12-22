@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
+  collectCredentialValues,
   redactCredentialText,
   redactCredentialValues,
   redactKnownSecrets,
@@ -26,7 +27,28 @@ afterEach(() => {
   }
 });
 
+describe('collectCredentialValues', () => {
+  it('skips a workflow input named like a credential unless its key is protected', () => {
+    const env = {
+      INPUTS_KEY: 'PROJ-12',
+      INPUTS_API_TOKEN: 'protected-value-1',
+      GH_TOKEN: 'ghp_realtoken123',
+    };
+    expect(collectCredentialValues(env, ['INPUTS_API_TOKEN'])).toEqual([
+      'protected-value-1',
+      'ghp_realtoken123',
+    ]);
+  });
+});
+
 describe('redactCredentialValues', () => {
+  it('leaves the value of a workflow input in the process env readable', () => {
+    process.env.INPUTS_KEY = 'a';
+    expect(redactCredentialValues('Pushed main-123 to a branch')).toBe(
+      'Pushed main-123 to a branch'
+    );
+  });
+
   it('masks a registered value with no per-call values, also JSON-escaped', () => {
     const token = 'registered-token-"quoted"\\path';
     registerSecret(token);
@@ -73,7 +95,7 @@ describe('redactCredentialValues', () => {
 
 describe('redactKnownSecrets', () => {
   it('leaves a secret-named env value of this process as is', () => {
-    process.env.INPUTS_KEY = 'abc';
+    process.env.SHORT_TOKEN = 'abc';
     expect(redactKnownSecrets('{"head":"abc-feature"}')).toBe('{"head":"abc-feature"}');
   });
 
@@ -142,6 +164,13 @@ describe('redactLogLine', () => {
       tab: '\test1234',
     });
     expect(masked.endsWith('\n')).toBe(true);
+  });
+
+  it('keeps a workflow input readable beside a masked credential', () => {
+    process.env.INPUTS_KEY = 'PROJECT-1234';
+    process.env.GH_TOKEN = 'env-github-token-value';
+    const line = `${JSON.stringify({ msg: 'PROJECT-1234 env-github-token-value' })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({ msg: 'PROJECT-1234 [REDACTED]' });
   });
 
   it('masks a secret with a quote inside a JSON payload in the message', () => {
