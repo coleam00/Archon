@@ -11,7 +11,13 @@ import {
 } from './env-loader';
 import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
-import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
+import {
+  createLogger,
+  getLogLevel,
+  resetLogLevelOverride,
+  rootLogger,
+  setLogLevel,
+} from './logger';
 import { INTERNAL_TELEMETRY_KEYS, telemetryOptOut } from './telemetry-env';
 
 /**
@@ -447,13 +453,15 @@ describe('LOG_LEVEL from an Archon env file', () => {
     rootLogger.level = levelBefore;
   });
 
-  it('applies the user-scope value to the root logger', () => {
+  it('applies the user-scope value, also to a logger created before the file loads', () => {
     rootLogger.level = 'info';
+    const log = createLogger('test-before-env');
     writeFileSync(join(archonHomeDir, '.env'), 'LOG_LEVEL=debug\n');
 
     loadArchonEnv(repoDir);
 
     expect(getLogLevel()).toBe('debug');
+    expect(log.isLevelEnabled('debug')).toBe(true);
   });
 
   it('keeps a level the caller already chose with setLogLevel', () => {

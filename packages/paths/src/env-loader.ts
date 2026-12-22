@@ -144,7 +144,7 @@ export function loadArchonEnv(
 
   const ignored = repoPath === undefined ? [] : loadRepoEnv(repoPath, homePath, env);
 
-  // The logger fixed its level before these files loaded; hand it a LOG_LEVEL they set.
+  // The logger read LOG_LEVEL before these files loaded; hand it a LOG_LEVEL they set.
   if (process.env.LOG_LEVEL !== logLevelBefore) applyEnvLogLevel();
 
   if (ignored.length > 0) {

@@ -51,7 +51,6 @@ import { describeEngineResumeCheckoutConformance } from '../workflows/engine-res
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { rootLogger, setLogSink } from '@archon/paths';
-import { getLog } from './workflow-run-shared';
 import { readOpenWorkRuns } from '../operations/open-work';
 
 const trackTempRoot = trackTempRoots();
@@ -129,11 +128,8 @@ describeEngineResumeCheckoutConformance(makeHarness);
 
 test('open work skips a newer invalid start time before the eligible limit', async () => {
   const harness = await makeHarness();
-  const log = getLog();
-  const previousLevel = log.level;
   const previousRootLevel = rootLogger.level;
   const logs: string[] = [];
-  log.level = 'error';
   rootLogger.level = 'error';
   try {
     const healthy = await harness.store.createWorkflowRun({
@@ -163,7 +159,6 @@ test('open work skips a newer invalid start time before the eligible limit', asy
     expect(logs.join('')).not.toContain('9999-invalid-private-time');
   } finally {
     setLogSink(undefined);
-    log.level = previousLevel;
     rootLogger.level = previousRootLevel;
     await harness.close();
   }
