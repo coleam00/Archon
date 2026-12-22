@@ -1,4 +1,5 @@
 import {
+  mockLookupWorkflowRun,
   mockWaitForRunAttention,
   spyOnJsonStdout,
   spyOnStderr,
@@ -6,6 +7,9 @@ import {
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import { queuedStartJson, queuedStartLines } from './queued-start-text';
 import { workflowWaitCommand } from './workflow-query';
 
 describe('workflowWaitCommand', () => {
@@ -17,6 +21,7 @@ describe('workflowWaitCommand', () => {
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
     stdoutSpy = spyOnJsonStdout();
     mockWaitForRunAttention.mockClear();
+    mockLookupWorkflowRun.mockResolvedValue({ id: FULL_ID } as WorkflowRun);
   });
 
   afterEach(() => {
@@ -409,5 +414,81 @@ describe('workflowWaitCommand', () => {
     await expect(
       workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo')
     ).rejects.toThrow('Failed to wait for workflow run: database unreachable');
+  });
+
+  it('exits 1 without waiting for an id that names neither a run nor a start', async () => {
+    mockLookupWorkflowRun.mockResolvedValue(null);
+
+    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo')).toBe(1);
+
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+      ok: false,
+      action: 'wait',
+      runId: FULL_ID,
+      error: 'not_found',
+    });
+    expect(mockWaitForRunAttention).not.toHaveBeenCalled();
+  });
+
+  describe('on a queued start', () => {
+    const { id } = QUEUED_START.request;
+    let stderrSpy: ReturnType<typeof spyOn>;
+
+    beforeEach(() => {
+      stderrSpy = spyOnStderr();
+    });
+    afterEach(() => {
+      stderrSpy.mockRestore();
+    });
+
+    it('waits until it is admitted, then on its run, under one deadline', async () => {
+      const { host, getWorkflowRun } = queueStart(createTestWorkflowHost());
+      getWorkflowRun.mockResolvedValueOnce(null).mockResolvedValue({ id } as WorkflowRun);
+      mockWaitForRunAttention.mockResolvedValueOnce(terminal('completed'));
+
+      expect(await workflowWaitCommand(host, id, undefined, '/repo', 60)).toBe(0);
+
+      expect(String(stderrSpy.mock.calls[0]?.[0])).toContain(
+        queuedStartLines(QUEUED_START).join('\n')
+      );
+      const [, waitedId, options] = mockWaitForRunAttention.mock.calls[0] ?? [];
+      expect(waitedId).toBe(id);
+      const { deadlineMs } = options as { deadlineMs: number };
+      expect(deadlineMs).toBeGreaterThan(0);
+      expect(deadlineMs).toBeLessThan(60_000);
+    });
+
+    it('exits 1 and says how the start ended when it is withdrawn meanwhile', async () => {
+      const { host, getResourceStartRequest } = queueStart(createTestWorkflowHost(), {
+        status: 'withdrawn',
+      });
+      getResourceStartRequest.mockResolvedValueOnce(QUEUED_START.request);
+
+      expect(await workflowWaitCommand(host, id, true, '/repo')).toBe(1);
+
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+        ok: false,
+        action: 'wait',
+        runId: id,
+        error: 'not_found',
+        message: expect.stringContaining('withdrawn'),
+      });
+      expect(mockWaitForRunAttention).not.toHaveBeenCalled();
+    });
+
+    it('exits 3 as still queued when the deadline passes first', async () => {
+      const { host } = queueStart(createTestWorkflowHost());
+
+      expect(await workflowWaitCommand(host, id, true, '/repo', 0.05)).toBe(3);
+
+      const queued = { ok: true, action: 'wait', runId: id, observedStatus: 'queued' };
+      expect(JSON.parse(String(stderrSpy.mock.calls[0]?.[0]))).toEqual({
+        ...queued,
+        result: 'waiting',
+        start: queuedStartJson(QUEUED_START),
+      });
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({ ...queued, result: 'deadline' });
+      expect(mockWaitForRunAttention).not.toHaveBeenCalled();
+    });
   });
 });

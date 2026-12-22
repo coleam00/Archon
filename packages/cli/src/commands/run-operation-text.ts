@@ -159,7 +159,7 @@ function resumedLines(run: RunResumed): string[] {
 
 /**
  * The end of a queued start's text: what it waits for, read again in case a drain took it since,
- * and the command that answers for it now. No run exists yet, so there are no logs to follow.
+ * and the command that answers for it now. No run exists yet, so it has no transcript to print.
  */
 async function queuedLines(id: string, store: OperationTextStore): Promise<string[]> {
   const request = await store.getResourceStartRequest(id);
