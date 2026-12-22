@@ -154,7 +154,7 @@ describe('revalidatingFetch', () => {
     expect(server.seen.at(-1)?.status).toBe(200);
   });
 
-  test('a cache that cannot be written costs a warning, never the read', async () => {
+  test('a cache that cannot be written costs one warning per operation, never a read', async () => {
     const dir = await cacheRoot();
     // A file where the directory should be.
     await writeFile(dir, '');
@@ -162,9 +162,10 @@ describe('revalidatingFetch', () => {
     try {
       const server = etagServer(() => ({ state: 'success' }));
       const fetch = revalidatingFetch(server.fetch, dir);
-      expect(await githubRequest(fetch, 'token', `${STATUSES}?q=query`)).toEqual({
-        state: 'success',
-      });
+      for (let read = 0; read < 2; read++)
+        expect(await githubRequest(fetch, 'token', `${STATUSES}?q=query`)).toEqual({
+          state: 'success',
+        });
       expect(stderr).toHaveBeenCalledTimes(1);
       expect(String(stderr.mock.calls[0]?.[0])).not.toMatch(/Bearer|query|success/);
     } finally {

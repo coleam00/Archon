@@ -427,7 +427,7 @@ A 5xx answer to a write is `outcome_unknown`, not `refused`: the forge may have 
 
 ## Serve the process
 
-Archon runs `<plugin> op <operation>` with one JSON request on stdin. Write one JSON response to stdout. Exit 0 for a success and 1 for a structured failure. Send diagnostics to stderr, without credentials.
+Archon runs `<plugin> op <operation>` with one JSON request on stdin. Write one JSON response to stdout. Exit 0 for a success and 1 for a structured failure. Send diagnostics to stderr, without credentials: the host prints up to 1,000 characters of them on its own stderr for the operator, also when the operation succeeded, so write nothing there when all is well.
 
 ```ts title="src/main.ts"
 #!/usr/bin/env bun

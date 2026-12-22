@@ -29,7 +29,7 @@ import {
   type SourcePlugin,
 } from './discovery';
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
-import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
@@ -707,6 +707,7 @@ async function runOperation(
   const lost = outcome.launched ? 'outcome_unknown' : 'refused';
   const failure = processFailure(outcome);
   if (failure) return errorResponse(request, failure, lost);
+  relayStderr(plugin.metadata.name, outcome.stderr);
   const response = pluginResponse(outcome.stdout);
   if (!response.ok) {
     return errorResponse(

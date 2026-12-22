@@ -76,22 +76,25 @@ async function prune(cacheDir: string): Promise<void> {
   }
 }
 
-/**
- * A failed store, touch or prune never fails the read, which already has GitHub's answer. That
- * is safe because an entry left behind is only released by GitHub's 304 to its own ETag, so
- * the cost is one full read later. The file errors reported here name only hashed paths.
- */
-async function upkeep(work: Promise<void>): Promise<void> {
-  try {
-    await work;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`GitHub read cache not updated: ${reason}\n`);
-  }
-}
-
 /** `fetchImpl` with each GET revalidated against its stored answer; callers never see a 304. */
 export function revalidatingFetch(fetchImpl: Fetch, cacheDir: string): Fetch {
+  let reported = false;
+  /**
+   * A failed store, touch or prune never fails the read, which already has GitHub's answer.
+   * That is safe because an entry left behind is only released by GitHub's 304 to its own
+   * ETag, so the cost is a full read later. The host prints this stderr line to the operator;
+   * one says it for every read of the operation. File errors name only hashed paths.
+   */
+  const upkeep = async (work: Promise<void>): Promise<void> => {
+    try {
+      await work;
+    } catch (error) {
+      if (reported) return;
+      reported = true;
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`GitHub read cache not updated, so reads cost quota: ${reason}\n`);
+    }
+  };
   return async (input, init) => {
     if (typeof input !== 'string' || (init?.method ?? 'GET') !== 'GET')
       return fetchImpl(input, init);

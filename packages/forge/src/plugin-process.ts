@@ -61,6 +61,16 @@ export function pluginProcessEnv(
   return clean;
 }
 
+/**
+ * Print what a plugin that answered wrote to stderr, already masked by `runPluginProcess`. The
+ * answer hides a degraded plugin, such as one whose read cache cannot be written, so this is
+ * where the operator learns of it.
+ */
+export function relayStderr(plugin: string, stderr: string): void {
+  const text = stderr.trim().slice(0, 1000);
+  if (text !== '') process.stderr.write(`Forge plugin ${plugin}: ${text}\n`);
+}
+
 export async function runPluginProcess(
   argv: PluginArgv,
   operationArgs: readonly string[],

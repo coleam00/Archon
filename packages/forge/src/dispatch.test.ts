@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -353,6 +353,24 @@ test.each([
     { config: config('cache-dir'), env: { ARCHON_FORGE_CACHE_DIR: '/ambient' }, readCacheDir }
   );
   expect(result.response).toMatchObject({ error: { message: `${expected} (resolve)` } });
+});
+
+test('prints what a plugin that answered wrote to stderr, and nothing for a quiet one', async () => {
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    for (const mode of ['ok', 'degraded']) {
+      const { response } = await dispatchForge(
+        { operationId: mode, op: 'resolve', remote: 'https://forge.example/team/repo' },
+        { config: config(mode), env: {} }
+      );
+      expect(response.ok).toBe(true);
+    }
+    expect(stderr.mock.calls.map(([line]) => line)).toEqual([
+      'Forge plugin test: cache not updated\n',
+    ]);
+  } finally {
+    stderr.mockRestore();
+  }
 });
 
 const trackTempRoot = trackTempRoots();

@@ -218,6 +218,8 @@ if (mode === 'environment') {
     );
     process.exit(0);
   }
+  // Answers like `ok`, below, and reports a problem that did not stop it.
+  if (mode === 'degraded') process.stderr.write('cache not updated\n');
   if (mode === 'cache-dir') {
     process.stdout.write(
       JSON.stringify({
