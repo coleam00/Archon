@@ -160,6 +160,44 @@ nodes:
     expect(childRun(store)).toBeUndefined();
   });
 
+  // Admission refuses the child before its claim; the reason it records on the child row is
+  // what the parent's node names, so a parent resuming onto the row reads the same.
+  it('names the reason a refused child was cancelled', async () => {
+    await writeDeclaringChild('  prior:\n    result_of: build', 'echo "prior=$INPUTS_PRIOR"');
+    await writeWorkflow(
+      'parent-refused',
+      `
+name: parent-refused
+description: starts a child that reads a result_of input it does not supply
+nodes:
+  - id: sub
+    workflow: child-declares
+`
+    );
+
+    const store = new InMemoryStore();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('parent-refused'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+
+    expect(result.success).toBe(false);
+    const refusal = "Workflow 'child-declares' reads input 'prior' from result_of 'build'";
+    const child = childRun(store);
+    expect(child?.status).toBe('cancelled');
+    expect(String(child?.metadata?.error)).toStartWith(refusal);
+    const failed = store.events.find(e => e.event_type === 'node_failed');
+    expect(String(failed?.data?.error)).toStartWith(
+      `Sub-run 'child-declares' was cancelled: ${refusal}`
+    );
+  });
+
   it('fails the node on a with: key the child does not declare', async () => {
     await writeDeclaringChild('  style:\n    default: strict', 'echo "style=$INPUTS_STYLE"');
     await writeWorkflow(

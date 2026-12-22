@@ -12,7 +12,7 @@ import {
   SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
 import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
-import { type IWorkflowStore, cancelledByNodeMetadata } from '@archon/workflows/store';
+import { type IWorkflowStore, cancellationMetadata } from '@archon/workflows/store';
 import {
   claimedFailureStatuses,
   sourceReleaseMetadata,
@@ -613,19 +613,19 @@ export async function cancelWorkflowRun(
   event?: WorkflowCancellationEventDetails,
   options?: Parameters<IWorkflowStore['cancelWorkflowRun']>[2]
 ): ReturnType<IWorkflowStore['cancelWorkflowRun']> {
-  const halt = cancelledByNodeMetadata(event);
+  const recorded = cancellationMetadata(event);
   let result: Awaited<ReturnType<IWorkflowStore['cancelWorkflowRun']>>;
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
-      // The locked row decides whether this cancel records its node and its completion: as in the
-      // other stores, a run another writer failed first gets neither.
-      const locked = halt && (await lockedRunRow(query, id));
-      const byNode = locked && locked.status !== 'failed' ? halt : undefined;
+      // The locked row decides whether this cancel records its metadata (and a `cancel:` node's
+      // completion): as in the other stores, a run another writer failed first gets neither.
+      const locked = recorded && (await lockedRunRow(query, id));
+      const merged = locked && locked.status !== 'failed' ? recorded : undefined;
       const params: unknown[] = [id];
       const noop = sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES);
-      const merge = byNode
-        ? `, metadata = ${getDialect().jsonMerge('metadata', params.push(JSON.stringify(byNode)))}`
+      const merge = merged
+        ? `, metadata = ${getDialect().jsonMerge('metadata', params.push(JSON.stringify(merged)))}`
         : '';
       const update = await query(
         `UPDATE remote_agent_workflow_runs
@@ -634,7 +634,7 @@ export async function cancelWorkflowRun(
         params
       );
       if ((update.rowCount ?? 0) === 0) return { cancelled: false };
-      const nodeEvent = byNode && options?.nodeEvent;
+      const nodeEvent = merged && options?.nodeEvent;
       if (nodeEvent) await insertWorkflowEvent(query, nodeEvent);
       const { step_name, ...data } = event ?? {};
       await insertTerminalWorkflowEvent(

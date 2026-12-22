@@ -151,18 +151,39 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
       expect(
         await store.cancelWorkflowRun(
           run.id,
-          { cancel_reason: 'precondition_failed' },
+          { cancel_reason: 'precondition_failed', reason: 'refused on purpose' },
           { pendingOnly: true }
         )
       ).toEqual({ cancelled: state === 'pending' });
       if (state === 'pending') {
-        expect((await store.getWorkflowRun(run.id))?.status).toBe('cancelled');
+        // The refusal's reason is the row's error, so a parent reading the row can name it.
+        expect(await store.getWorkflowRun(run.id)).toMatchObject({
+          status: 'cancelled',
+          metadata: { error: 'refused on purpose' },
+        });
       } else {
         expect(await store.getWorkflowRun(run.id)).toEqual(before);
         expect(await store.listWorkflowEvents(run.id)).toEqual(events);
       }
     }
   );
+  test('a refusal cancel of a failed run keeps the failure as its error', async () => {
+    const { store } = getHarness();
+    const run = await store.createWorkflowRun({ workflow_name: 'refused', user_message: '' });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.failWorkflowRun(run.id, 'first failure');
+    expect(
+      await store.cancelWorkflowRun(run.id, {
+        cancel_reason: 'precondition_failed',
+        reason: 'refused later',
+      })
+    ).toMatchObject({ cancelled: true });
+    expect(await store.getWorkflowRun(run.id)).toMatchObject({
+      status: 'cancelled',
+      metadata: { error: 'first failure' },
+    });
+  });
+
   // Its failure stops no item, so attention lists it by this key (`runFailedMetadata`). A
   // child's failure is its parent's to tell.
   test.each(['top-level', 'child'] as const)(

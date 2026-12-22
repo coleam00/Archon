@@ -1974,7 +1974,8 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
   project's pack settings. A top-level start is refused before a run is created, with reason
   `item_missing`, as for [asks](#asks-decisions-a-run-leaves-on-its-item). A `workflow:` child
   carries no item, so its parent passes the value through `with:`; a child that lacks it is
-  cancelled as `precondition_failed` before any node runs.
+  cancelled as `precondition_failed` before any node runs, with the reason as its `error`, and
+  the parent's node fails as `Sub-run '<child>' was cancelled: <reason>`.
 - `result_of` with `default:` or `required: true` is contradictory, and the workflow is refused
   at load, naming the input and both keys. A dry run has no item and previews an unsupplied
   `result_of` input as `null`.

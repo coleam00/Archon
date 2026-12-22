@@ -8,7 +8,7 @@ import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
 import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
   CheckoutHeldError,
-  cancelledByNodeMetadata,
+  cancellationMetadata,
   FAN_OUT_CANCEL_REASONS,
   waitCompletionEvents,
   WorkflowRunPauseConflictError,
@@ -308,11 +308,11 @@ export class InMemoryStore {
       r.status !== 'cancelled' &&
       (!options?.pendingOnly || r.status === 'pending')
     ) {
-      const byNode = r.status !== 'failed' ? cancelledByNodeMetadata(event) : undefined;
-      r.metadata = { ...r.metadata, ...byNode };
+      const recorded = r.status !== 'failed' ? cancellationMetadata(event) : undefined;
+      r.metadata = { ...r.metadata, ...recorded };
       r.status = 'cancelled';
       r.completed_at = new Date();
-      const nodeEvent = byNode ? options?.nodeEvent : undefined;
+      const nodeEvent = recorded ? options?.nodeEvent : undefined;
       if (nodeEvent) this.events.push(nodeEvent);
       const { step_name, ...data } = event ?? {};
       this.events.push({ workflow_run_id: id, event_type: 'workflow_cancelled', step_name, data });

@@ -746,16 +746,15 @@ async function executeChildRun(
     // failWorkflowRun, whose `WHERE status='running'` would miss the 'pending' case)
     // flips any non-terminal child to 'cancelled' and no-ops on a child that reached
     // completed/cancelled on its own.
+    // The reason goes on the row too, so a parent that resumes onto it says what this one does.
+    const reason = `Sub-run '${childWorkflowName}' errored: ${(err as Error).message}`;
     await requireTerminalStatusWrite(
-      deps.store.cancelWorkflowRun(start.runId, { cancel_reason: 'precondition_failed' }),
+      deps.store.cancelWorkflowRun(start.runId, { cancel_reason: 'precondition_failed', reason }),
       {
         workflowRunId: start.runId,
         site: 'executor.child_setup_cancel',
       }
     );
-    return failedOutcome(
-      `Sub-run '${childWorkflowName}' errored: ${(err as Error).message}`,
-      start.runId
-    );
+    return failedOutcome(reason, start.runId);
   }
 }

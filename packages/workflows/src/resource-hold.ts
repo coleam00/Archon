@@ -25,7 +25,7 @@ import { describeRunLimit, type RunLimit } from './schemas/run-limit';
 import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
 import { StartHeldError, RunLimitError } from './store/errors';
 import { describeHolds, type Hold } from './schemas/hold';
-import { requireTerminalStatusWrite } from './terminal-status-write';
+import { requireTerminalStatusWrite, TerminalStatusWriteError } from './terminal-status-write';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -207,8 +207,12 @@ async function resourceHold(
 }
 
 /**
- * Refuse a hand start before its claim: say why (`message`, else the `error`) and cancel its
- * pending row, recording the run that held it.
+ * Refuse a start before its claim: cancel its pending row, recording the reason and the run that
+ * held it, then say why (`message`, else the `error`). Cancel first, then tell: until the cancel
+ * commits the row can still be claimed, so "not started" is sent only once it is true. A row that
+ * left pending first belongs to whoever moved it, so nothing is sent. A cancel that fails leaves
+ * the row unconfirmed; the conversation is told the refusal was not recorded, and the marker
+ * propagates so no caller makes a compensating write on it.
  */
 export async function refuseStart(
   deps: WorkflowDeps,
@@ -219,39 +223,35 @@ export async function refuseStart(
   heldBy?: string,
   message = `❌ **Workflow not started**: ${error}`
 ): Promise<WorkflowExecutionResult> {
-  return cancelUnstarted(
-    deps,
-    platform,
-    conversationId,
-    workflowRun.id,
-    { error, message },
-    heldBy
-  );
-}
-
-/** Send `message`, then cancel run `runId` while it is still pending; its result is `error`. */
-export async function cancelUnstarted(
-  deps: WorkflowDeps,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  runId: string,
-  { error, message }: { error: string; message: string },
-  heldBy?: string
-): Promise<WorkflowExecutionResult> {
+  const runId = workflowRun.id;
+  let cancelled: boolean;
+  try {
+    ({ cancelled } = await requireTerminalStatusWrite(
+      deps.store.cancelWorkflowRun(
+        runId,
+        {
+          cancel_reason: 'precondition_failed',
+          reason: error,
+          ...(heldBy === undefined ? {} : { held_by_run_id: heldBy }),
+        },
+        { pendingOnly: true }
+      ),
+      { workflowRunId: runId, site: 'workflow.start_refused', failure: new Error(error) }
+    ));
+  } catch (writeError) {
+    if (writeError instanceof TerminalStatusWriteError)
+      await sendCriticalMessage(
+        platform,
+        conversationId,
+        `❌ **Workflow refusal not recorded**: ${error}. Cancelling run ${runId} failed (${reasonOf(writeError.cause)}), so it may still be pending and another process could start it. Inspect the run before retrying.`
+      );
+    throw writeError;
+  }
+  if (!cancelled) {
+    getLog().warn({ workflowRunId: runId }, 'workflow.start_refusal_lost');
+    return { success: false, workflowRunId: runId, error: 'Workflow run is no longer pending' };
+  }
   await sendCriticalMessage(platform, conversationId, message);
-  await requireTerminalStatusWrite(
-    // Unclaimed, the row may be claimed by another dispatcher while the message is sent:
-    // cancel it only while it is still pending.
-    deps.store.cancelWorkflowRun(
-      runId,
-      {
-        cancel_reason: 'precondition_failed',
-        ...(heldBy === undefined ? {} : { held_by_run_id: heldBy }),
-      },
-      { pendingOnly: true }
-    ),
-    { workflowRunId: runId, site: 'workflow.start_refused' }
-  );
   return { success: false, workflowRunId: runId, error };
 }
 

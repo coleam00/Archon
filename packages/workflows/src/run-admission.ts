@@ -37,7 +37,7 @@ import {
   type WorkflowRunOrigin,
 } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { refusePendingStart } from './start-refusal';
+import { pendingStartRefusal } from './start-refusal';
 import {
   checkoutHold,
   holdWorkflowResource,
@@ -313,10 +313,7 @@ async function createWorkflowRunRow(
   }
 }
 
-/**
- * Refuse a pending row before the claim, for every reason `refusePendingStart` decides,
- * and tell the conversation why.
- */
+/** Refuse a pending row before the claim, for every reason `pendingStartRefusal` decides. */
 async function refuseRunBeforeClaim(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
@@ -325,10 +322,9 @@ async function refuseRunBeforeClaim(
   workflowRun: WorkflowRun,
   startInputs: RunDispatch['startInputs']
 ): Promise<WorkflowExecutionResult | undefined> {
-  const reason = await refusePendingStart(deps, workflow, workflowRun, startInputs);
+  const reason = pendingStartRefusal(workflow, workflowRun, startInputs);
   if (reason === undefined) return undefined;
-  await sendCriticalMessage(platform, conversationId, `❌ **Workflow not started**: ${reason}`);
-  return { success: false, workflowRunId: workflowRun.id, error: reason };
+  return refuseStart(deps, platform, conversationId, workflowRun, reason);
 }
 
 /**
@@ -452,19 +448,29 @@ async function claimPendingRun(
 
 /**
  * Whether the checkout `held` names is still held against this start: its holder is live and
- * the start still pending. Read without a lock; anything else sends the start back to the claim,
- * which decides under the lock.
+ * the start still pending. Read without a lock; anything else, a failed read included, sends the
+ * start back to the claim, which decides under the lock. A store still unreachable there leaves
+ * the claim unconfirmed, and a start cancelled meanwhile is no longer pending to it, so nothing
+ * here writes a terminal status.
  */
 async function checkoutStillHeld(
   deps: WorkflowDeps,
   runId: string,
   held: { holderRunId: string }
 ): Promise<boolean> {
-  const [own, holder] = await Promise.all([
-    deps.store.getWorkflowRunStatus(runId),
-    deps.store.getWorkflowRunStatus(held.holderRunId),
-  ]);
-  return own === 'pending' && holder !== null && !isTerminalRunStatus(holder);
+  try {
+    const [own, holder] = await Promise.all([
+      deps.store.getWorkflowRunStatus(runId),
+      deps.store.getWorkflowRunStatus(held.holderRunId),
+    ]);
+    return own === 'pending' && holder !== null && !isTerminalRunStatus(holder);
+  } catch (error) {
+    getLog().warn(
+      { err: error, workflowRunId: runId, holderRunId: held.holderRunId },
+      'workflow.checkout_hold_read_failed'
+    );
+    return false;
+  }
 }
 
 /**
@@ -509,8 +515,8 @@ async function heldCheckoutTurn(
   const refuse = (refusal: string, message?: string) =>
     refuseStart(deps, platform, conversationId, workflowRun, refusal, hold.heldBy, message);
   if (error.heldByCaller) return { done: await refuse(waitsForCallerRefusal(error.holderRunId)) };
-  // A `workflow:` sub-run is not a hand start: its node fails naming the holder, because the
-  // holder may be what the sub-run's own run waits on (two read-only parents each starting a
+  // A `workflow:` sub-run is not a hand start: its node fails with this refusal, which names the
+  // holder, because the holder may be what the sub-run's own run waits on (two read-only parents each starting a
   // writing child, or a sibling paused at a wait).
   if (workflowRun.parent_run_id !== null) return { done: await refuse(hold.refusal, hold.message) };
   return { held: hold };
