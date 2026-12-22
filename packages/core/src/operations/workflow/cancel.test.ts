@@ -745,7 +745,9 @@ describe('cancelWorkflow', () => {
 
     expect(error).toMatchObject({ reason: 'not_running', next: undefined });
     expect(error.message).not.toContain('Abandon it to discard it');
-    expect(error.message).toContain('Abandon it once that process has exited');
+    expect(error.message).toContain(
+      `Abandon it once that process no longer executes run ${parent.id} and no longer answers at run ${failed.id}`
+    );
     expect(release).toHaveBeenCalledTimes(1);
     expect(stop).not.toHaveBeenCalled();
     expect(mockRequestRunStop).not.toHaveBeenCalled();

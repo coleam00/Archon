@@ -1049,9 +1049,32 @@ describe('abandon owned worktrees', () => {
         expect(error.message).toContain(
           `may still continue its parent run ${parent.id} from this sub-run's outcome`
         );
+        expect(error.message).toContain(
+          `Abandon it once that process no longer executes run ${parent.id} and no longer answers at run ${parent.id}`
+        );
+        expect(error.message).not.toContain('has exited');
         expect(error.message).not.toContain('still executed');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
         expect(reclaim).not.toHaveBeenCalled();
+      } finally {
+        await live.close();
+      }
+    });
+
+    test('refuses a failed run without a parent while its own process answers', async () => {
+      const run = owned(`abandon-root-${randomUUID()}`, { status: 'failed' });
+      mockGetWorkflowRun.mockResolvedValue(run);
+      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
+      const live = await startRunLiveOwner(run.id);
+      try {
+        const error = await refusal(operations.abandonWorkflow(run.id, operator));
+
+        expect(error.reason).toBe('not_stopped');
+        expect(error.message).toContain(
+          `Abandon it once that process no longer answers at run ${run.id}`
+        );
+        expect(error.message).not.toContain('exited');
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
       } finally {
         await live.close();
       }
