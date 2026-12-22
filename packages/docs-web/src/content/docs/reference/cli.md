@@ -345,7 +345,10 @@ archon home recreate-tables --json
 It creates only what is missing and changes nothing when every table exists. The tables' own indexes
 come back with them; foreign keys other tables had on them do not. Unlike an upgrade, it copies
 nothing into the new tables from older ones: a credential you removed stays removed, and an item
-whose run config was lost has none. New events and queued starts continue the earlier numbering.
+whose run config was lost has none. New events are numbered after the highest position still
+recorded in the event head, the events or their archive. If the table of queued starts was lost,
+new starts are numbered after the highest position a start-limit reset recorded, so positions given
+after that reset are used again. With no reset recorded, they start at 1.
 Two tables come back with bookkeeping only: the record of adopted per-user keys, which marks every
 stored key as adopted, and the event head. It takes the same locks as the
 first start after an upgrade, so running work may wait for it briefly. `--json` prints
@@ -912,7 +915,7 @@ The layer is sparse: omitted settings keep their normal lower-layer values. In `
 #### Base branch precedence
 
 "Base branch" means two things, and by default one flag sets both: the **cut-from**
-(what `git worktree add` branches off) and the **PR target** (`$BASE_BRANCH`, which
+(the commit a new worktree's branch starts at) and the **PR target** (`$BASE_BRANCH`, which
 bash nodes pass to `gh pr create --base`). Five sources can supply it, highest first:
 
 | Precedence | Source | Scope |
@@ -971,7 +974,7 @@ archon workflow run --workflow archon-implement --project my-app \
   --from origin/release/2.0 --base dev --message "Backport the fix"
 ```
 
-`--from` is handed to `git worktree add` verbatim, so a remote ref such as
+`--from` accepts anything git resolves to a commit, so a remote ref such as
 `origin/release/2.0` works. Note the sync-before-create step refreshes the
 `--base` branch, not the `--from` start point, so pass a remote ref when the local
 copy of the start point may be stale.
