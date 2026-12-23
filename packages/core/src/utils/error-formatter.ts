@@ -7,6 +7,7 @@
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import { TierResolutionError } from '@archon/workflows/model-validation';
+import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import { WorkflowAdoptionError } from '../operations/workflow-adoption';
 import type { ProviderFailure } from '@archon/provider-contract';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
@@ -103,9 +104,13 @@ export function classifyAndFormatError(
   }
 
   // The two texts above are authored in full and name no path. Any other error may, so from
-  // here on a public thread gets only what the raiser marked public.
+  // here on a public thread gets only what the raiser marked public. `UserAiPrefsError` says
+  // so in its class doc: `@archon/workflows` cannot extend core's `PublicMessageError`.
   if (surface.capabilities?.publicThreads) {
-    return formatPublicFailure(error, 'Archon could not handle this message.');
+    return formatPublicFailure(
+      error,
+      error instanceof UserAiPrefsError ? message : 'Archon could not handle this message.'
+    );
   }
 
   // Adoption refusals are authored user guidance (fail-loud contract in

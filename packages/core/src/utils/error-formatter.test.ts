@@ -7,6 +7,7 @@ import {
   resolveTierWithFallback,
   TierResolutionError,
 } from '@archon/workflows/model-validation';
+import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import { PublicMessageError } from './public-message';
 
@@ -233,6 +234,17 @@ describe('classifyAndFormatError on public threads', () => {
   test('still delivers tier guidance', () => {
     const error = new TierResolutionError('Set a tier with `archon ai tier set`.');
     expect(classifyAndFormatError(error, PUBLIC)).toBe(`⚠️ ${error.message}`);
+  });
+
+  test.each([
+    ['aliases', 'archon ai alias set'],
+    ['unreadable', 'archon doctor'],
+    [{ uninstalled: '@reviewer' }, "'@reviewer'"],
+  ] as const)('tells a member how to fix stored AI preferences: %p', (kind, fix) => {
+    const error = new UserAiPrefsError(kind, new Error('failed at /srv/x'));
+    const message = classifyAndFormatError(error, PUBLIC);
+    expect(message).toBe(`⚠️ ${error.message} The server log has the details.`);
+    expect(message).toContain(fix);
   });
 
   test('a refused credential keeps its advice and leaves out the reason', () => {
