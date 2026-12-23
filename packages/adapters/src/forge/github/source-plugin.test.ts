@@ -1528,10 +1528,8 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     const { observe } = await observer([branchWake]);
     const fetchImpl: Fetch = async input => {
       const url = String(input);
-      if (url === 'https://api.github.com/graphql')
-        return Response.json({
-          data: { repository: { ref: { name: 'dev', target: { oid: head } } } },
-        });
+      if (url.endsWith('/git/ref/heads/dev'))
+        return Response.json({ ref: 'refs/heads/dev', object: { sha: head } });
       if (url.includes('/rules/branches/dev'))
         return Response.json({ message: 'the response message is not matched' }, { status: 403 });
       if (url.endsWith('/branches/dev')) return Response.json({});
