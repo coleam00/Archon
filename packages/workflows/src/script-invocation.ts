@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
-import { EMBEDDED_BUN_SCRIPT_FLAG, readArchonCliCommand } from '@archon/paths/cli-command';
+import { readArchonCliCommand } from '@archon/paths/cli-command';
+import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/embedded-script-flag';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { scriptApiPreload } from './script-api/preload';
 import type { ScriptRuntime } from './script-discovery';

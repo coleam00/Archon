@@ -9,7 +9,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import * as git from '@archon/git';
 import * as bundledBuild from '@archon/paths/bundled-build';
-import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/cli-command';
+import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/embedded-script-flag';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   createMockDeps,

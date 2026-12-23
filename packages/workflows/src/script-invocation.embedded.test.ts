@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as bundledBuild from '@archon/paths/bundled-build';
-import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/cli-command';
+import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/embedded-script-flag';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 mock.module('@archon/paths/bundled-build', () => ({ ...bundledBuild, BUNDLED_IS_BINARY: true }));
