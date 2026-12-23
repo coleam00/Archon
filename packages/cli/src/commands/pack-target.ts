@@ -8,12 +8,14 @@ import {
   ProjectRegistrationError,
 } from '@archon/core/services/registration-remote';
 import { installRemoteAliases } from '@archon/core/services/remote-aliases';
+import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
 import { getEventsPath } from '@archon/core/workflows/event-files';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
 import { isPathInside } from '@archon/paths';
+import { sameDirectory } from '@archon/paths/canonical-path';
 import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 
 export interface PackBindingsOptions {
@@ -37,14 +39,19 @@ export interface PackBindingsOptions {
   only?: string;
   /**
    * `--labellers <login,...>`: the forge logins that alone may start the written label
-   * bindings by adding their label. The install's own list, written into the files' `settings`,
-   * apart from what the pack generates.
+   * bindings by adding their label. The install's own list, kept in the `settings` of the
+   * registered bindings, apart from what the pack generates, so a later apply needs no flag.
    */
   labellers?: string;
+  /**
+   * `--source`, with `--apply` only: the event source for the pack's event bindings the install
+   * does not have yet. One it has stays with its source.
+   */
+  source?: string;
   force?: boolean;
   /**
-   * `--apply`: after writing, bring the triggers directory, `--out` and the installed timers
-   * in step with the bindings this pack produces for `--repo` (see `pack-apply`).
+   * `--apply`: after writing, bring the triggers directory, the owned event files, `--out` and
+   * the installed timers in step with the bindings this pack produces for `--repo` (see `pack-apply`).
    */
   apply?: boolean;
   /** `--schedule`, with `--apply` only: also install the timers the pack added. */
@@ -55,7 +62,7 @@ export interface PackBindingsOptions {
 }
 
 export const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--schedule] [--dry-run]]';
+  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--source <id>] [--schedule] [--dry-run]]';
 
 export interface Target {
   packKey: string;
@@ -137,6 +144,14 @@ export async function targetFrom(
   if (!options.repo) throw new Error(USAGE);
   const repo = parseRepo(options.repo);
   const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
+  if (options.out !== undefined) {
+    const triggersDir = getTriggersPath();
+    if (await sameDirectory(resolve(options.out), triggersDir)) {
+      throw new Error(
+        `--out cannot be the triggers directory (${triggersDir}): files written there are active at once. Pass another --out (or omit it for the default under ${getHomeBindingsPath()}) and register trigger files with --apply or \`archon trigger add\`.`
+      );
+    }
+  }
   const defaulted: Defaulted = {};
   const absolute = (path: string | undefined): string | undefined =>
     path === undefined ? undefined : resolve(path);
@@ -157,7 +172,7 @@ export async function targetFrom(
     isPathInside(getEventsPath(), resolve(options.out), { includeRoot: true })
   )
     throw new Error(
-      `--out ${options.out} is inside ${getEventsPath()}, where every file is registered at once. Write the files elsewhere, then add each: archon event add <file>.`
+      `--out ${options.out} is inside ${getEventsPath()}, where every file is registered at once. Write the files elsewhere: --apply registers them.`
     );
   const cwd =
     absolute(options.cwd) ??

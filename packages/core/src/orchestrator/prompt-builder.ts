@@ -12,6 +12,7 @@ import { ADMIN_GRANT } from '../operations/run-authorization';
 import type { addProjectInputSchema } from '../operations/project-operations';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
+import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import { sessionInputNames } from '@archon/workflows/workflow-inputs';
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
@@ -46,7 +47,9 @@ export function formatProjectSection(
   if (codebase.repository_url) {
     section += `- Repository: ${maskRemoteCredentials(codebase.repository_url)}\n`;
   }
-  section += `- Directory: ${codebase.default_cwd}\n`;
+  // A relative stored path would read as a directory under wherever the agent runs.
+  const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
+  section += problem ? `- ${problem.message}\n` : `- Directory: ${codebase.default_cwd}\n`;
   if (assistant) section += `- AI Provider: ${assistant}\n`;
   return section;
 }

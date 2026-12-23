@@ -23,7 +23,7 @@ import { replyText } from '../utils/public-message';
 import { toError } from '../utils/error';
 import { parseSlashCommand } from '../utils/command-args';
 import { adminMay } from '../operations/run-authorization';
-import { moveProjectRemedy } from '../utils/codebase-path';
+import { defaultCwdProblem, moveProjectRemedy } from '../utils/codebase-path';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
 import { operatorOperations } from '../operations/operator-operations';
@@ -166,8 +166,8 @@ export async function handleMessage(
     // needed the hoist). Keep it here: moved back down, the guard would have to
     // refuse AFTER the user row is written, which is exactly the orphaned-row bug
     // this ordering exists to prevent.
-    const codebases = await codebaseDb.listCodebases();
-    if (await refuseMissingProjectDirectory(platform, conversationId, conversation, codebases)) {
+    const codebases = await codebaseDb.listCodebaseClaims();
+    if (await refuseUnusableProjectDirectory(platform, conversationId, conversation, codebases)) {
       return 'answered';
     }
 
@@ -555,11 +555,14 @@ async function refuseMissingCwdOverride(
 // bogus libc/architecture mismatch on Claude. Neither names the directory
 // (#2663).
 //
-// Scoped to `conversation.cwd === null` on purpose. A conversation WITH a cwd
-// override is a different situation with different recovery advice, handled by
-// `refuseMissingCwdOverride` (#2551). The two conditions are disjoint on
-// the same field with no mutation between the reads, which is what lets them sit
-// side by side.
+// A stored path that is not absolute names no directory at all, and is refused whatever
+// `conversation.cwd` holds: discovery reads the project's workflows and config from the stored
+// path and swallows the refusal, so the turn would otherwise run without them and say nothing.
+//
+// The missing-directory check is scoped to `conversation.cwd === null` on purpose. A
+// conversation WITH a cwd override is a different situation with different recovery advice,
+// handled by `refuseMissingCwdOverride` (#2551). Those two conditions are disjoint on the same
+// field with no mutation between the reads, which is what lets them sit side by side.
 //
 // `&& conversation.cwd === null` is load-bearing. Dropping it while leaving the
 // target as `default_cwd` refuses a healthy turn: a conversation working in a
@@ -578,35 +581,48 @@ async function refuseMissingCwdOverride(
 // Refuses rather than falling back to the workspaces root the way the
 // `scopedCodebase === undefined` branch in `handleMessage` does: relocating the agent into a
 // directory the user did not scope would widen its write scope without consent.
-async function refuseMissingProjectDirectory(
+async function refuseUnusableProjectDirectory(
   platform: IPlatformAdapter,
   conversationId: string,
   conversation: Conversation,
   codebases: readonly Codebase[]
 ): Promise<boolean> {
-  if (conversation.codebase_id !== null && conversation.cwd === null) {
-    const scoped = codebases.find(c => c.id === conversation.codebase_id);
-    if (scoped !== undefined && !existsSync(scoped.default_cwd)) {
-      getLog().warn(
-        { conversationId, codebaseId: scoped.id, cwd: scoped.default_cwd },
-        'orchestrator.codebase_cwd_missing'
-      );
-      const gone = "This conversation's project directory no longer exists";
-      const remedy =
-        `The project "${scoped.name}" is still registered, but its folder is gone — ` +
-        'deleted, moved, or on a volume that is no longer mounted.\n\n' +
-        // By id: the row is already known, and a name another project shares is refused.
-        `- Move it to the new location: ${moveProjectRemedy(scoped.id, '<new-path>')}\n` +
-        '- `/setproject <name>` to switch this conversation to a different project';
-      await platform.sendMessage(
-        conversationId,
-        replyText(platform, {
-          message: `${gone}:\n\`${scoped.default_cwd}\`\n\n${remedy}`,
-          publicMessage: `${gone}.\n\n${remedy}`,
-        })
-      );
-      return true;
-    }
+  if (conversation.codebase_id === null) return false;
+  const scoped = codebases.find(c => c.id === conversation.codebase_id);
+  if (scoped === undefined) return false;
+  const switchProject = '- `/setproject <name>` to switch this conversation to a different project';
+  const problem = defaultCwdProblem(scoped.default_cwd, scoped.name);
+  if (problem) {
+    getLog().warn(
+      { conversationId, codebaseId: scoped.id, cwd: scoped.default_cwd },
+      'orchestrator.codebase_cwd_not_absolute'
+    );
+    await platform.sendMessage(
+      conversationId,
+      `${replyText(platform, problem)}\n\n${switchProject}`
+    );
+    return true;
+  }
+  if (conversation.cwd === null && !existsSync(scoped.default_cwd)) {
+    getLog().warn(
+      { conversationId, codebaseId: scoped.id, cwd: scoped.default_cwd },
+      'orchestrator.codebase_cwd_missing'
+    );
+    const gone = "This conversation's project directory no longer exists";
+    const remedy =
+      `The project "${scoped.name}" is still registered, but its folder is gone — ` +
+      'deleted, moved, or on a volume that is no longer mounted.\n\n' +
+      // By id: the row is already known, and a name another project shares is refused.
+      `- Move it to the new location: ${moveProjectRemedy(scoped.id, '<new-path>')}\n` +
+      switchProject;
+    await platform.sendMessage(
+      conversationId,
+      replyText(platform, {
+        message: `${gone}:\n\`${scoped.default_cwd}\`\n\n${remedy}`,
+        publicMessage: `${gone}.\n\n${remedy}`,
+      })
+    );
+    return true;
   }
   return false;
 }
@@ -636,7 +652,7 @@ function attachNativeTools(
     requestOptions.nativeTools = [
       buildInvokeWorkflowTool({
         workflows: workflowsWithSource,
-        listCodebases: () => codebaseDb.listCodebases(),
+        listCodebaseClaims: () => codebaseDb.listCodebaseClaims(),
         onLaunch: launch => {
           if (pendingLaunch.launch !== null) return pendingLaunch.launch;
           pendingLaunch.launch = launch;

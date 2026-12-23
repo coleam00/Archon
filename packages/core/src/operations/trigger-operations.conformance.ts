@@ -12,7 +12,11 @@ import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
+import {
+  RESOURCE_START_METADATA_KEY,
+  type PreparedWorkflowLaunch,
+  type ResourceStartRunMetadata,
+} from '@archon/workflows/schemas/resource-start';
 import type { TriggerRetryRefusal } from './trigger-operations';
 import { getDatabase } from '../db/connection';
 
@@ -124,6 +128,7 @@ export function triggerConformance(host: ConformanceHost): void {
             refusal: null,
             // Not yet prepared, so admission has decided nothing.
             disposition: null,
+            withdrawn: false,
           },
         ],
       };
@@ -210,7 +215,9 @@ export function triggerConformance(host: ConformanceHost): void {
     });
 
     /** A launch on the install's project whose captured source is a real directory. */
-    async function launchWithSource(): Promise<{ launch: PreparedWorkflowLaunch; root: string }> {
+    async function launchWithSource(
+      origin?: ResourceStartRunMetadata
+    ): Promise<{ launch: PreparedWorkflowLaunch; root: string }> {
       const id = crypto.randomUUID();
       const root = join(host.home, 'sources', id);
       await mkdir(root, { recursive: true });
@@ -223,6 +230,7 @@ export function triggerConformance(host: ConformanceHost): void {
           codebase_id: host.codebaseId,
           user_message: '',
           metadata: {
+            ...(origin === undefined ? {} : { [RESOURCE_START_METADATA_KEY]: origin }),
             workflow_source: {
               version: 1,
               root,
@@ -400,6 +408,136 @@ export function triggerConformance(host: ConformanceHost): void {
         ok: false,
         refusal: { code: 'not_queued' },
       });
+    });
+
+    /** Refused as `code`, its message holding each of `says`. */
+    async function withdrawRefused(
+      input: { request: string; binding?: string },
+      code: string,
+      fields: object,
+      ...says: string[]
+    ): Promise<void> {
+      const outcome = await call('triggerWithdraw', input);
+      expect(outcome).toEqual({
+        ok: false,
+        refusal: { code, message: expect.any(String), ...fields } as TriggerRetryRefusal,
+      });
+      if (!outcome.ok) for (const said of says) expect(outcome.refusal.message).toContain(said);
+    }
+
+    /** A receipt whose starts of the bindings named wait to be prepared on a host nothing drains. */
+    async function waitingStarts(first: string, ...others: string[]): Promise<string> {
+      const fired = receipt();
+      const start = (bindingId: string) => ({
+        bindingId,
+        bindingRevision: null,
+        hostId: 'withdraw-host',
+        runAsUserId: 'operator',
+        resource: `withdraw-${fired.id}`,
+        capacity: 1,
+        overlap: 'queue' as const,
+        launch: {
+          cwd: host.home,
+          workflowName: 'build',
+          inputs: {},
+          isolation: { kind: 'in-place' as const },
+        },
+      });
+      await host.store.acceptStartReceipt({
+        receipt: fired,
+        outcome: 'matched',
+        bindings: [start(first), ...others.map(start)],
+      });
+      return fired.id;
+    }
+
+    test('withdraw says an id names nothing, and nothing more', async () => {
+      const id = crypto.randomUUID();
+      for (const request of [id, 'nonsense'])
+        await withdrawRefused(
+          { request },
+          'unknown_start',
+          {},
+          `No start receipt and no start request has id ${request}.`
+        );
+    });
+
+    test('withdraw leaves a start another process is preparing to it, naming its owner', async () => {
+      const receiptId = await waitingStarts('build');
+      const identity = { receiptId, bindingId: 'build', ownerId: 'preparing-owner' };
+      expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
+      const claimed = await host.store.getStartReceipt(receiptId);
+      await withdrawRefused(
+        { request: receiptId },
+        'preparing',
+        {},
+        'preparing-owner',
+        'archon trigger recover-preparation'
+      );
+      expect(await host.store.getStartReceipt(receiptId)).toEqual(claimed);
+    });
+
+    test('withdraw of a receipt with several waiting starts takes only the binding named', async () => {
+      const receiptId = await waitingStarts('build', 'review');
+      await withdrawRefused({ request: receiptId }, 'binding_required', {
+        bindings: ['build', 'review'],
+      });
+      await withdrawRefused(
+        { request: receiptId, binding: 'other' },
+        'unknown_start',
+        {},
+        'build, review'
+      );
+      expect(await call('triggerWithdraw', { request: receiptId, binding: 'review' })).toEqual({
+        ok: true,
+        result: { receiptId, bindingId: 'review', source: 'not_captured' },
+      });
+      expect((await host.store.getStartReceipt(receiptId))?.bindings).toMatchObject([
+        { bindingId: 'build', status: 'pending', withdrawn: false },
+        { bindingId: 'review', status: 'complete', withdrawn: true },
+      ]);
+    });
+
+    /** A start of binding `build` that queued behind a run holding its slot. */
+    async function queuedStart() {
+      const receiptId = await waitingStarts('build');
+      const start = { receiptId, bindingId: 'build' };
+      const [holder, queued] = [await launchWithSource(), await launchWithSource(start)];
+      const slot = { resource: `withdraw-${receiptId}`, capacity: 1, hostId: 'withdraw-host' };
+      await host.store.admitResourceStart({ ...slot, overlap: 'queue', launch: holder.launch });
+      const identity = { ...start, ownerId: 'owner' };
+      expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
+      expect(
+        await host.store.completeStartBindingPreparation({ ...identity, launch: queued.launch })
+      ).toMatchObject({ status: 'queued' });
+      return { start, requestId: queued.launch.run.id, root: queued.root };
+    }
+
+    test('withdraw by its receipt takes a start that has queued off its queue', async () => {
+      const { start, requestId, root } = await queuedStart();
+      expect(await call('triggerWithdraw', { request: start.receiptId })).toEqual({
+        ok: true,
+        result: { requestId, source: 'released' },
+      });
+      expect(existsSync(root)).toBe(false);
+      expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
+        { requestStatus: 'withdrawn', withdrawn: true },
+      ]);
+    });
+
+    test('withdraw by its request takes a start a drain sent back to preparation, which still waits', async () => {
+      const { start, requestId } = await queuedStart();
+      expect(
+        await host.store.returnQueuedStartToPreparation({ ...start, requestId })
+      ).not.toBeNull();
+      expect(await call('triggerWithdraw', { request: requestId })).toEqual({
+        ok: true,
+        result: { ...start, source: 'not_captured' },
+      });
+      expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
+        { status: 'complete', withdrawn: true },
+      ]);
+      await withdrawRefused({ request: requestId }, 'not_queued', {}, 'was already withdrawn');
     });
 
     test('recover-preparation resets only with yes and the recorded owner', async () => {

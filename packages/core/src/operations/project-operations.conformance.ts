@@ -159,6 +159,39 @@ export function projectConformance(host: ConformanceHost): void {
       });
     }
 
+    test('a row stored as `.` is listed without a key, and is moved or removed with its repair', async () => {
+      const { getDatabase } = await import('../db/connection');
+      const [moved, removed] = [await registered('repo'), await registered('repo')];
+      for (const { id } of [moved, removed])
+        await getDatabase().query(
+          "UPDATE remote_agent_codebases SET default_cwd = '.', storage_key = NULL WHERE id = $1",
+          [id]
+        );
+      const rowOf = async (id: string) => {
+        const listed = await call('projectList', {});
+        if (!listed.ok) throw new Error('the list was refused');
+        return projectOperationEntries.projectList.result
+          .parse(listed.result)
+          .projects.find(row => row.id === id);
+      };
+      expect(await rowOf(moved.id)).toMatchObject({
+        key: null,
+        path: '.',
+        problem: { kind: 'relative_path' },
+      });
+      expect(
+        await call('projectMove', { project: moved.name, path: moved.default_cwd })
+      ).toMatchObject({ ok: true, result: { previousPath: '.', moved: true } });
+      const repaired = await rowOf(moved.id);
+      expect(repaired).not.toHaveProperty('problem');
+      expect(repaired?.key).toStartWith('_local/');
+      expect(await call('projectRemove', { project: removed.name })).toEqual({
+        ok: true,
+        result: { removed: { id: removed.id, name: removed.name } },
+      });
+      expect(await rowOf(removed.id)).toBeUndefined();
+    });
+
     test('an unknown project is refused with the operation that lists the projects', async () => {
       const outcome = await call('projectRemove', { project: 'nowhere' });
       expect(outcome).toEqual(refused('unknown_project'));

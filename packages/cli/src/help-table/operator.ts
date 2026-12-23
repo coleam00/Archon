@@ -120,7 +120,7 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'bindings',
       spec: 'pack bindings <pack>',
       description:
-        "Write a pack's recommended trigger bindings as files for one repository;\nwith --apply, also bring its triggers, files and timers in step with the pack. Needs --repo; prints each default it uses",
+        "Write a pack's recommended trigger bindings as files for one repository;\nwith --apply, also register them and bring its files and timers in step with the pack. Needs --repo; prints each default it uses",
       scopedFlags: [
         { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
         {
@@ -154,12 +154,18 @@ export const operatorHelp: HelpGroup = {
         { spec: '--only <id,...>', description: 'Write only these bindings' },
         {
           spec: '--labellers <login,...>',
-          description: 'Only these forge logins start the label bindings written',
+          description:
+            'Only these forge logins start the label bindings; later applies keep the choice',
         },
         {
           spec: '--apply',
           description:
-            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended, asks-settled and fire-only files for --repo, remove its dropped files from --out, unschedule its dropped timers and reschedule changed ones, and name dropped event bindings; a hand-written file or timer is never touched",
+            "Register the pack's triggers and event bindings for --repo, with a GitHub event source if the install has none, and remove those it dropped, also from --out; an event binding you removed stays out and is named; unschedule its dropped timers and reschedule changed ones. A hand-written file is never touched, and one you edited is kept and named",
+        },
+        {
+          spec: '--source <id>',
+          description:
+            'With --apply: the event source for event bindings the install does not have yet',
         },
         {
           spec: '--schedule',
@@ -172,7 +178,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--force',
           description:
-            'Replace binding files that already exist; with --apply, also hand-written files at the paths the pack writes',
+            'Replace binding files that already exist; with --apply, only those written by hand, never one you edited',
         },
       ],
     },
@@ -363,7 +369,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'triggerWithdraw',
-      'Withdraw an untouched queued start and release its captured source'
+      'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue'
     ),
     operationEntry(
       'triggerRecoverPreparation',

@@ -167,7 +167,10 @@ export async function latestWorkflowNotices(
 }
 
 type NoticeSource = {
-  store: Pick<IWorkflowStore, 'listWorkflowNoticeRows' | 'getWorkflowRunsByIds' | 'getCodebase'>;
+  store: Pick<
+    IWorkflowStore,
+    'listWorkflowNoticeRows' | 'getWorkflowRunsByIds' | 'getProjectIdentity'
+  >;
 };
 
 /**

@@ -226,7 +226,7 @@ mock.module('@archon/core/db/messages', () => ({
 }));
 
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => []),
+  listCodebaseClaims: mock(async () => []),
   getCodebase: mock(async () => null),
   deleteCodebase: mock(async () => {}),
 }));

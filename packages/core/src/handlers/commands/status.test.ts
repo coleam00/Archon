@@ -21,7 +21,7 @@ import {
   makeWorkflowRun,
   makeIsolationEnvironment,
   mockGetCodebase,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockGetWorktreeStatusBreakdown,
   mockFindCodebaseByDefaultCwd,
   mockGetActiveSession,
@@ -92,7 +92,7 @@ describe('CommandHandler', () => {
         ['git@github.com?token=secret:org/repo', 'repository identity unavailable'],
       ])('shows a credential-free repository identity for %s', async (remote, identity) => {
         mockGetCodebase.mockResolvedValue(makeCodebase({ repository_url: remote }));
-        mockListCodebases.mockResolvedValueOnce([makeCodebase({ repository_url: remote })]);
+        mockListCodebaseClaims.mockResolvedValueOnce([makeCodebase({ repository_url: remote })]);
         const result = await handleCommand(
           { ...baseConversation, codebase_id: 'cb-123' },
           '/status',

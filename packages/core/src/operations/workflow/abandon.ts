@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { releaseEndedRun } from '@archon/workflows/run-scratch';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
   ExecutionOwnerRecord,
@@ -14,7 +14,7 @@ import {
 } from '../../services/cleanup/run-worktree';
 import { joinReplies, PublicMessageError, type ReplyText } from '../../utils/public-message';
 import { resolveRunActorRole, type RunActor } from '../run-authorization';
-import { getLog, releaseRunResources, type OperationContext } from './context';
+import { getLog, type OperationContext } from './context';
 import { executorRefusal, isCancellableRun, probeRunExecutor } from './run-executor-probe';
 import {
   abandonObstacle,
@@ -136,10 +136,7 @@ export async function abandonWorkflow(
   const { owner } = tree;
   const result = await recordAbandonment(ctx, run, tree);
   const { warnings, releasedWorktrees } = await releaseAbandonedWorktrees(ctx, run, result, tree);
-  if (result.cancelled) {
-    await releaseRunScratch(ctx.store, run);
-    warnings.push(...(await releaseRunResources(ctx, run.id)));
-  }
+  if (result.cancelled) warnings.push(...(await releaseEndedRun(ctx, run.id)));
   return {
     run,
     cancelled: result.cancelled,
@@ -393,8 +390,7 @@ export async function abandonResumableRunsForConversation(
       const release = await releaseRunWorktree(ctx, run);
       cleanupWarnings.push(...release.warnings);
       if (release.released) releasedWorktrees.push(release.released);
-      await releaseRunScratch(ctx.store, run);
-      cleanupWarnings.push(...(await releaseRunResources(ctx, run.id)));
+      cleanupWarnings.push(...(await releaseEndedRun(ctx, run.id)));
     }
     const blocked = await findParentBlockedOn(ctx, run);
     if (blockedParentRunId === null) blockedParentRunId = blocked;

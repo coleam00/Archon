@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { pauseAtAttention } from '../test/pause-at-attention';
-import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
+import { drainResourceStartHost } from './resource-start-host';
+import { ResourceStartDrainError } from './resource-start-drain-error';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { afterEach, expect, expectTypeOf, mock, spyOn, test } from 'bun:test';
 import type { z } from 'zod';
@@ -251,7 +252,7 @@ test('two file hosts cannot register owners of the same project storage', async 
     }),
   ]);
   expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-  expect(await first.records.codebases.listCodebases()).toHaveLength(1);
+  expect(await first.records.codebases.listCodebaseClaims()).toHaveLength(1);
 });
 
 test('file adoption metadata refuses a replaced registration, including the same path', async () => {
@@ -441,7 +442,7 @@ test('file checkout removal releases the registration lock before removing', asy
   await removeCheckoutUnlessRegistered(first.records.codebases, checkout, remove);
 
   expect(remove).toHaveBeenCalledTimes(1);
-  expect(await first.records.codebases.listCodebases()).toHaveLength(1);
+  expect(await first.records.codebases.listCodebaseClaims()).toHaveLength(1);
 });
 
 test('file host retires a legacy registration and fences replacements', async () => {

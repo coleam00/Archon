@@ -47,7 +47,9 @@ export const mockGetConversationByPlatformId = mock<
   typeof ConversationDb.getConversationByPlatformId
 >(() => Promise.resolve(null));
 
-export const mockListCodebases = mock<typeof CodebaseDb.listCodebases>(() => Promise.resolve([]));
+export const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
+  Promise.resolve([])
+);
 export const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
   Promise.resolve({
     id: 'new-codebase-id',

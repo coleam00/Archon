@@ -798,8 +798,8 @@ export interface IWorkflowStore
   claimWriteback(id: string): Promise<{ claimed: boolean }>;
 
   /**
-   * Release a claimed write-back apply after the apply FAILED, so a later resume can
-   * re-claim and retry. Best-effort (never throws in the caller's critical path).
+   * Release a claimed write-back apply that provably wrote nothing, so a resume can retry; a
+   * failure that may have written keeps the claim. Best-effort: never throws in the caller's path.
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**

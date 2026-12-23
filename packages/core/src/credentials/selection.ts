@@ -15,7 +15,7 @@
  * that sets a default.
  */
 import type { StoredCredentialKind } from '@archon/provider-contract';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import { PROJECT_KEY_COLUMNS, type ProjectKeyRow } from '../db/codebase-project-key';
 import { getCodebase } from '../db/codebases';
 import {
@@ -139,7 +139,7 @@ export async function readCredentialChoices(
   for (const row of codebases.rows) {
     let key: string | undefined;
     try {
-      key = projectKeyForCodebase(row, row.default_cwd);
+      key = storageKeyToRecord(row) ?? undefined;
     } catch (error) {
       getLog().warn(
         { err: error, codebaseId: String(row.id) },

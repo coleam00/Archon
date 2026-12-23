@@ -34,7 +34,11 @@ export const itemLinkSchema = z.object({
 });
 export type ItemLink = z.infer<typeof itemLinkSchema>;
 
-/** A link as the read of one of its two items shows it: its direction, and the other item. */
+/**
+ * A link as the read of one of its two items shows it: `outgoing` when that item is the link's
+ * `from` (it depends on, is part of, or is a duplicate of `other`), `incoming` when `other`
+ * points at it. An ended link stays, with `ended` set.
+ */
 export const itemReadLinkSchema = z.object({
   id: z.string(),
   kind: itemLinkKindSchema,

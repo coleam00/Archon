@@ -110,7 +110,7 @@ beforeEach(async () => {
     (operatorDeps = serverOperatorDeps({
       platforms,
       webAdapter: {} as never,
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'test-host',
       wakes: false,
       appVersion: 'test',
@@ -301,7 +301,7 @@ test('starter cancel succeeds; another member is forbidden; admins can act', asy
       await action({ runId: started.id, action: 'cancel', sender: { platformUserId: 'starter' } })
     ).toEqual({
       status: 'done',
-      result: { kind: 'stopping', cascadeFailures: 0 },
+      result: { kind: 'stopping', cleanupWarnings: [], cascadeFailures: 0 },
     });
   } finally {
     await owner.close();
@@ -520,7 +520,10 @@ test('a refused cancel carries an abandon hint exactly when the engine names aba
     reply = `${JSON.stringify({ kind: 'unsupported' })}\n`;
     expect(
       await action({ runId: unproven.id, action: 'cancel', sender: { platformUserId: 'starter' } })
-    ).toEqual({ status: 'done', result: { kind: 'stopping', cascadeFailures: 0 } });
+    ).toEqual({
+      status: 'done',
+      result: { kind: 'stopping', cleanupWarnings: [], cascadeFailures: 0 },
+    });
     expect((await getWorkflowRun(unproven.id))?.metadata.stop_requested).toBeDefined();
   } finally {
     await new Promise(resolve => owner.close(resolve));

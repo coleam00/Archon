@@ -3,7 +3,8 @@
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
+import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import {
   type AttentionQueueSource,
@@ -16,7 +17,7 @@ import {
   type AttentionRead,
 } from '@archon/workflows/schemas/attention-degraded';
 import type { OwnerObserver } from '@archon/workflows/owner-observation';
-import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
+import { projectRef, projectRefForIdentity, type ProjectRef } from '@archon/workflows/project-ref';
 // Type-only: answer-continuation imports this file at runtime.
 import type { HostWaking } from './answer-continuation';
 import {
@@ -296,7 +297,7 @@ export function operatorAttentionQueue<
  * take, while the wakers' records prove none can pass (`wakerAbsence`).
  */
 export function installNoWakerItems(
-  store: Pick<IWorkflowStore, 'getCodebase' | 'listDueWorkflowContinuations'>,
+  store: Pick<IWorkflowStore, 'getProjectIdentity' | 'listDueWorkflowContinuations'>,
   hostWaking: HostWaking
 ): Promise<NoWakerQueueItem[]> {
   return noWakerItems(store, {
@@ -345,12 +346,15 @@ export function watchSource(
 /** A project that has a codebase row: what a project spec resolves to. */
 export type RegisteredProjectRef = ProjectRef & { codebaseId: string };
 
-/** The project a codebase row names, keyed the way `archon state` keys it. */
+/**
+ * The project a codebase row names, keyed the way `archon state` keys it. A row with no key of
+ * its own (a stored path such as `.`) has nothing filed under it, so it refuses with its repair.
+ */
 export function projectRefForCodebase(codebase: Codebase): RegisteredProjectRef {
-  return {
-    ...projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
-    codebaseId: codebase.id,
-  };
+  const project = projectRefForIdentity(codebase);
+  if (project === null)
+    throw new InvalidCodebaseDefaultCwdError(codebase.name, codebase.default_cwd);
+  return { ...project, codebaseId: codebase.id };
 }
 
 /** What a project spec names: a project, several codebases it could mean, or nothing. */
@@ -367,14 +371,18 @@ export type ProjectSpecLookup =
  * where it is an unregistered directory's project: a mistyped key would otherwise read as a
  * project with nothing in it. Such a directory's runs are reached without a project, or from
  * the directory itself ({@link attentionProjectForCwd}).
+ *
+ * It reads the rows as stored, so a project whose stored path cannot be used still counts as a
+ * match and never stops another project's lookup. A caller that uses the checkout validates it.
  */
 export async function projectRefOf(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
+  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
-  const registered = await codebases.listCodebases();
-  const reference = resolveProjectReference(registered, spec, codebase =>
-    projectKeyForCodebase(codebase, codebase.default_cwd)
+  const reference = resolveProjectReference(
+    await codebases.listCodebaseClaims(),
+    spec,
+    storageKeyToRecord
   );
   return reference.kind === 'found'
     ? { kind: 'found', project: projectRefForCodebase(reference.project) }

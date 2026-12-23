@@ -338,8 +338,8 @@ function refusedStartDetailLines(start: RefusedStart): string[] {
   ];
 }
 
-/** A refused start shown on its item's stop (`refusedStarts`): its own lines, and where to see it. */
-const refusedStartOnStopLines = (start: RefusedStart): string[] => [
+/** A refused start on its item's stop, or as the drain that refused it reports it: its own lines, and where to see it. */
+export const refusedStartReportLines = (start: RefusedStart): string[] => [
   ...refusedStartDetailLines(start),
   inspectLine(start.receiptId),
 ];
@@ -415,7 +415,7 @@ function stoppedLines(item: StoppedItem): string[] {
   const lines = [
     ...stopCauseLines(item),
     ...refusedStartLines(item.refused ?? []),
-    ...(item.refusedStarts ?? []).flatMap(refusedStartOnStopLines),
+    ...(item.refusedStarts ?? []).flatMap(refusedStartReportLines),
     // A refused restart is answered by restarting the run again; a failed run says so itself.
     ...(item.restartable === true ? [restartAgainLine(runId)] : []),
     ...handOffIncompleteLines(runId, item.handOffIncomplete ?? []),
@@ -535,7 +535,7 @@ function failedLines(
   const failed = [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     ...refusedStartLines(item.refused ?? []),
-    ...(item.refusedStarts ?? []).flatMap(refusedStartOnStopLines),
+    ...(item.refusedStarts ?? []).flatMap(refusedStartReportLines),
   ];
   const show = `show the run: ${command(`get ${runId}`)}`;
   const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;

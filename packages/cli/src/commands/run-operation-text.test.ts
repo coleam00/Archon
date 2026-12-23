@@ -96,16 +96,22 @@ async function queuedTexts({ request, slot, holds, runHolds }: QueuedStart): Pro
           requestId: newRunId,
           blocker: { kind: 'run' as const, id: 'holder' },
         },
+        withdrawn: false,
       },
     ],
   };
-  const common = { workflowName: 'plan', receiptId: 'receipt', start };
+  const common = {
+    workflowName: 'plan',
+    receiptId: 'receipt',
+    status: 'queued' as const,
+    start,
+  };
   return [
     await RUN_OPERATION_TEXT.runRestart.text(
       { runs: [{ ...common, runId: 'stopped', newRunId }] },
       store
     ),
-    await RUN_OPERATION_TEXT.runStart.text({ ...common, status: 'queued', runId: newRunId }, store),
+    await RUN_OPERATION_TEXT.runStart.text({ ...common, runId: newRunId }, store),
   ];
 }
 

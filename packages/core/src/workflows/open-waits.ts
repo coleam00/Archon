@@ -1,7 +1,11 @@
 /** The open waits an observation pass reads for, as a source is handed them. */
+import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
+import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import { observedRepos, type ObservedRepos } from './observed-repos';
+
+const log = createLogger('webhook-sources');
 
 /** The store reads an observation pass makes. */
 export type ItemWaitObserverStore = Pick<
@@ -16,7 +20,11 @@ export interface OpenWait {
   deadlineAt: string;
 }
 
-/** Every open wait, and which repositories the project of each owns. */
+/**
+ * Every open wait, and which repositories the project of each owns. That is read in the
+ * project's checkout, so a wait of a project whose stored path cannot be used is left out, and
+ * logged with its repair, and never stops the other projects' waits.
+ */
 export async function readOpenWaits(
   store: ItemWaitObserverStore
 ): Promise<{ open: OpenWait[]; repos: ObservedRepos }> {
@@ -42,7 +50,14 @@ export async function readOpenWaits(
   for (const wait of await store.listOpenItemWaits()) {
     const item = await store.getItem(wait.itemId);
     if (item === null) continue;
-    const codebase = await codebaseOf(wait.runId);
+    let codebase: Awaited<ReturnType<typeof codebaseOf>>;
+    try {
+      codebase = await codebaseOf(wait.runId);
+    } catch (error) {
+      if (!(error instanceof InvalidCodebaseDefaultCwdError)) throw error;
+      log.warn({ err: error, runId: wait.runId }, 'source_observe_wait_checkout_unusable');
+      continue;
+    }
     if (codebase !== null) checkouts.set(wait.runId, codebase.cwd);
     const observed = {
       workflowName: wait.workflowName,

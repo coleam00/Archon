@@ -205,7 +205,9 @@ export const mockUpdateCodebaseCommands = mock<typeof CodebaseDb.updateCodebaseC
   Promise.resolve()
 );
 export const mockDeleteCodebase = mock<typeof CodebaseDb.deleteCodebase>(() => Promise.resolve());
-export const mockListCodebases = mock<typeof CodebaseDb.listCodebases>(() => Promise.resolve([]));
+export const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
+  Promise.resolve([])
+);
 export const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() =>
   Promise.resolve(null)
 );
@@ -292,7 +294,7 @@ mock.module('../../db/codebases', () => ({
   getCodebaseCommands: mockGetCodebaseCommands,
   updateCodebaseCommands: mockUpdateCodebaseCommands,
   deleteCodebase: mockDeleteCodebase,
-  listCodebases: mockListCodebases,
+  listCodebaseClaims: mockListCodebaseClaims,
 }));
 
 mock.module('../../db/sessions', () => ({
@@ -543,7 +545,7 @@ export function clearAllMocks(): void {
   mockGetCodebaseCommands.mockClear();
   mockUpdateCodebaseCommands.mockClear();
   mockDeleteCodebase.mockClear();
-  mockListCodebases.mockClear();
+  mockListCodebaseClaims.mockClear();
   mockGetActiveSession.mockClear();
   mockDeactivateSession.mockClear();
   // Workflow db mocks

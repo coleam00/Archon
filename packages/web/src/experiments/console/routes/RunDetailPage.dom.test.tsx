@@ -48,6 +48,7 @@ async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElemen
     itemIds: new Set(),
     refs: new Set(),
     degraded: [],
+    askedAt: 0,
   };
   set(K.railAttention, attention);
   const mounted = await mount(

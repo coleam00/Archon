@@ -493,8 +493,7 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
 
 /**
  * A start `--no-queue` refuses because it queued: its request withdrawn and its captured source
- * released, as `refused`. A start admitted before the withdrawal reached it is no longer
- * queued, so it stands as admitted.
+ * released, as `refused`. One admitted before the withdrawal reached it stands as admitted.
  */
 async function refuseQueuedStart(
   host: WorkflowHost,
@@ -502,7 +501,8 @@ async function refuseQueuedStart(
 ): Promise<{ ok: true; result: RunStarted } | { ok: false; refusal: RunStartRefusal }> {
   const requestId = start.runId ?? '';
   const withdrawn = await withdrawQueuedStart(host.deps.store, requestId);
-  if (withdrawn === null) return { ok: true, result: { ...start, status: 'admitted' } };
+  if (withdrawn === null || 'status' in withdrawn)
+    return { ok: true, result: { ...start, status: 'admitted' } };
   const reason = 'its slot is full, and --no-queue refuses to queue it';
   const left =
     withdrawn.source === 'left' ? `, but its source was not removed: ${withdrawn.problem}` : '.';

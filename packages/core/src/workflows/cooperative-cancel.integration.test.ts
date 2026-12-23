@@ -4,12 +4,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  getRunArtifactsDirForRoot,
+  getRunScratchDir,
+  resolveRunStorageRoot,
+} from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { noExecutorCanWrite } from '@archon/workflows/run-scratch';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { startRunLiveOwner } from '../services/run-live-owner';
 import { createFileWorkflowHost } from './file-host';
 
@@ -143,12 +149,33 @@ for (const kind of ['bash', 'script'] as const) {
 // A gate pauses a sub-run's row. `beside it` still runs a node in that process, so only its
 // executor may record the end; `idle` has left the process while its fan-out sibling keeps the
 // parent running, so the parent's executor records it, also when only the sub-run was cancelled.
+// Whoever records the end releases the sub-run's scratch and images, unless a run hold names it.
 const SUBRUNS = [
   'running',
   'paused, a node beside its gate running',
   'paused and idle',
   'paused and idle, cancelled by itself',
+  'paused and idle, held',
+  'paused and idle, its image release failing',
 ] as const;
+
+/** Records each run whose images the engine releases, then fails the release when `fails`. */
+function recordImageReleases(fails: boolean) {
+  const ids: string[] = [];
+  const release = async (id: string): Promise<void> => {
+    ids.push(id);
+    if (fails) throw new Error('image removal denied');
+  };
+  return { ids, release };
+}
+
+/** Whether the file the sub-run's `setup` node left in its scratch is still there. */
+function keepsScratch(run: WorkflowRun): boolean {
+  const root = resolveRunStorageRoot(run, null);
+  if (!root) throw new Error('No storage root');
+  return existsSync(join(getRunScratchDir(getRunArtifactsDirForRoot(root, run.id)), 'left'));
+}
+
 for (const subrun of SUBRUNS)
   posix(`a cancel ends a sub-run (${subrun}), which starts no further node`, async () => {
     registerBuiltinProviders();
@@ -157,7 +184,7 @@ for (const subrun of SUBRUNS)
     const release = join(dir, 'release');
     const next = join(dir, 'next-started');
     const alone = subrun === 'paused and idle, cancelled by itself';
-    const idle = alone || subrun === 'paused and idle';
+    const idle = subrun.startsWith('paused and idle');
     const paused = subrun !== 'running';
     const work = `touch '${started}'; while [ ! -f '${release}' ]; do sleep 0.02; done`;
     const gate = ['  - id: gate', '    wait: { attention: "go on?", form: approval }'];
@@ -172,6 +199,7 @@ for (const subrun of SUBRUNS)
         ...(idle ? ['    depends_on: [setup]'] : []),
         '  - id: setup',
         '    bash: |',
+        '      mkdir -p "$ARTIFACTS_DIR/.archon/scratch"; touch "$ARTIFACTS_DIR/.archon/scratch/left"',
         idle ? `      [ "$ARGUMENTS" = pause ] || { ${work}; }` : `      ${work}`,
         '  - id: next',
         `    depends_on: [${idle ? 'gate' : 'setup'}]`,
@@ -180,8 +208,10 @@ for (const subrun of SUBRUNS)
       ].join('\n')
     );
     const host = await createFileWorkflowHost(join(dir, 'store'));
+    const images = recordImageReleases(subrun === 'paused and idle, its image release failing');
     const engine = new InProcessWorkflowEngine({
       ...host.deps,
+      releaseRunResources: images.release,
       loadConfig: async () => ({
         assistant: 'claude',
         baseBranch: 'main',
@@ -233,6 +263,8 @@ for (const subrun of SUBRUNS)
           const row = await host.deps.store.getWorkflowRun(child.id);
           return row !== null && noExecutorCanWrite(row);
         });
+      const heldIds = subrun === 'paused and idle, held' ? [child.id] : [];
+      for (const id of heldIds) await host.deps.store.setRunHold(id, 'commands may still run');
 
       const result = await host.operations.cancelWorkflow(alone ? child.id : parent.id, {
         kind: 'operator',
@@ -248,6 +280,13 @@ for (const subrun of SUBRUNS)
       for (const run of await list())
         expect(run.status).toBe(alone && run.id !== child.id ? 'paused' : 'cancelled');
       expect(existsSync(next)).toBe(false);
+      const subruns = (await list()).filter(run => run.workflow_name === 'child');
+      const ended = subruns.filter(run => run.status === 'cancelled').map(run => run.id);
+      expect(ended).toContain(child.id);
+      expect(subruns.filter(run => !keepsScratch(run)).map(run => run.id)).toEqual(
+        ended.filter(id => !heldIds.includes(id))
+      );
+      expect(subruns.map(run => run.id).filter(id => images.ids.includes(id))).toEqual(ended);
     } finally {
       await writeFile(release, '');
       await execution;

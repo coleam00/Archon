@@ -4,7 +4,7 @@
  */
 import type { capacityOperationEntries } from '@archon/core/operations/capacity-operations';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import { drainFailureAdvice } from '../utils/install-hosts';
+import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
 
 const SOURCE_TEXT: Record<ResourceSlotInspection['source'], string> = {
@@ -30,7 +30,8 @@ export const CAPACITY_OPERATION_TEXT: {
         : resources.map(slotLine).join('\n'),
   },
   capacitySet: {
-    text: async ({ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }) => {
+    text: async result => {
+      const { resource, limit, previous, drainedHosts, slot, undrainedHosts } = result;
       const lines = [
         `Set ${resource} to ${String(limit)} runs at once in the install config (${previous === null ? 'it had no number there' : `was ${String(previous)}`}).`,
       ];
@@ -43,8 +44,7 @@ export const CAPACITY_OPERATION_TEXT: {
             `Starts queued for host(s) ${undrainedHosts.join(', ')} wait for that host's drain.`
           );
       }
-      for (const failure of failures)
-        lines.push(drainFailureAdvice(failure, `${resource} is set to ${String(limit)}`));
+      lines.push(...queuedStartDrainLines(result, `${resource} is set to ${String(limit)}`));
       return lines.join('\n');
     },
   },

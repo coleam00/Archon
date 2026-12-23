@@ -34,7 +34,12 @@ import {
   runTargetRefusalSchemas,
   type RunTargetDeps,
 } from './run-target';
-import { readStartBack, startUnreadableRefusalSchema } from './start-read-back';
+import {
+  readStartBack,
+  startStandingOf,
+  startStandingSchema,
+  startUnreadableRefusalSchema,
+} from './start-read-back';
 
 /** What `runRestart` reads and writes, beside the run target. */
 export interface RunRestartDeps extends RunTargetDeps {
@@ -81,15 +86,16 @@ export const runRestartInputSchema = z.union(
 );
 
 /**
- * A run started again: `runId` is the stopped run, `newRunId` the run that replaces it once
- * its start was admitted or queued (null while it waits to be prepared), and `start` where the
- * restart's receipt stands.
+ * A run started again: `runId` is the stopped run, `status` where the restart's start stands,
+ * `newRunId` the id of the run that replaces it, and `start` the restart's receipt. A queued
+ * start has the id, but no run has it until the start is admitted; a pending one has none.
  */
 export const runRestartedSchema = z.object({
   runId: z.string(),
   workflowName: z.string(),
   receiptId: z.string(),
-  newRunId: z.string().nullable(),
+  status: startStandingSchema.shape.status,
+  newRunId: startStandingSchema.shape.runId,
   start: attentionStartSchema,
 });
 export type RunRestarted = z.infer<typeof runRestartedSchema>;
@@ -257,17 +263,13 @@ const runRestart = operation(operatorDeclarations.runRestart, {
         receiptId,
         ...refused,
       });
-    const disposition = inspected?.bindings[0]?.disposition ?? null;
-    const newRunId =
-      disposition?.status === 'admitted'
-        ? disposition.runId
-        : disposition?.status === 'queued'
-          ? disposition.requestId
-          : null;
+    const { status, runId: newRunId } = startStandingOf(inspected);
     return {
       ok: true,
       result: {
-        runs: [{ runId: run.id, workflowName: run.workflow_name, receiptId, newRunId, start }],
+        runs: [
+          { runId: run.id, workflowName: run.workflow_name, receiptId, status, newRunId, start },
+        ],
       },
     };
   },

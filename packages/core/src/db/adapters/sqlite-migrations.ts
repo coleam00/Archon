@@ -612,28 +612,25 @@ function widenResourceSlotHolders(
 // values keep their meaning.
 function addReceiptBindingColumns(db: Database): void {
   const columns = columnNames(db, 'remote_agent_start_receipt_bindings');
-  if (!columns.has('event_input_names')) {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN event_input_names TEXT');
-  }
-  if (!columns.has('checkout_from')) {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN checkout_from TEXT');
-  }
-  if (!columns.has('item_key')) {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN item_key TEXT');
-  }
-  if (!columns.has('forge_refusal')) {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN forge_refusal TEXT');
-  }
-  if (!columns.has('preparation_process')) {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN preparation_process TEXT');
-  }
-  if (!columns.has('refusal')) {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN refusal TEXT');
-  }
+  for (const column of [
+    'event_input_names',
+    'checkout_from',
+    'item_key',
+    'forge_refusal',
+    'preparation_process',
+    'refusal',
+    'withdrawn_at',
+  ])
+    if (!columns.has(column))
+      db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
   // Set once the refusal's write copied the runs it saw; see migrations/000_combined.sql.
   if (!columns.has('runs_seen_recorded')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
   }
+  // The starts withdrawn before they were prepared; see migrations/000_combined.sql.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL'
+  );
   // The start ledger's three reads — the bindings being prepared, the held starts and the
   // refusals — belong to the hold commands and the item readers, and each asks for one preparation
   // status (or `pending` and `failed`) and names no host, so `idx_start_binding_preparation`, which

@@ -56,6 +56,7 @@ export {
   attentionQueueContextSchema,
   attentionQueueItemVariants,
   attentionQueueItemSchema,
+  refusedStartSchema,
   usageLimitName,
   type FanOutPosition,
   type AttentionQueueItem,
@@ -143,7 +144,7 @@ export interface AttentionQueueSource {
     | 'listAttentionQueueRows'
     | 'getWorkflowRun'
     | 'getWorkflowRunForAttention'
-    | 'getCodebase'
+    | 'getProjectIdentity'
     | 'getItem'
     | 'getItemPriority'
     | 'listEventsForRuns'
@@ -230,20 +231,21 @@ export async function withPriority(
 
 export type CodebaseCache = Map<string, Promise<AttentionQueueItemSources['codebase']>>;
 
-function codebaseFor(
-  source: { store: Pick<IWorkflowStore, 'getCodebase'> },
+/** The codebase `run` is in, read once per `codebases`; null when it is in none. */
+export function codebaseFor(
+  source: { store: Pick<IWorkflowStore, 'getProjectIdentity'> },
   run: WorkflowRun,
   codebases: CodebaseCache
 ): Promise<AttentionQueueItemSources['codebase']> {
   if (run.codebase_id === null) return Promise.resolve(null);
-  const cached = codebases.get(run.codebase_id) ?? source.store.getCodebase(run.codebase_id);
+  const cached = codebases.get(run.codebase_id) ?? source.store.getProjectIdentity(run.codebase_id);
   codebases.set(run.codebase_id, cached);
   return cached;
 }
 
 /** The project `run` belongs to, by the rule its queue item reports. */
 export async function runProject(
-  source: { store: Pick<IWorkflowStore, 'getCodebase'> },
+  source: { store: Pick<IWorkflowStore, 'getProjectIdentity'> },
   run: WorkflowRun,
   codebases: CodebaseCache = new Map()
 ): Promise<ProjectRef | null> {
@@ -429,7 +431,7 @@ async function runAttentionQueueItems(
     store: {
       listAttentionQueueRows: () => source.store.listAttentionQueueRows(),
       getWorkflowRunForAttention: id => source.store.getWorkflowRunForAttention(id),
-      getCodebase: id => source.store.getCodebase(id),
+      getProjectIdentity: id => source.store.getProjectIdentity(id),
       getItem: id => source.store.getItem(id),
       getItemPriority: id => source.store.getItemPriority(id),
       listEventsForRuns: (...args) => source.store.listEventsForRuns(...args),

@@ -250,6 +250,8 @@ export async function createFileWorkflowStore(
   const store: IWorkflowStore = {
     ...createFileEventFeed(root),
     getCodebase,
+    // The host's codebase document is validated whole, so this read has no laxer form.
+    getProjectIdentity: getCodebase,
     getProjectByKey: options.getProjectByKey ?? (async () => null),
     getCodebaseEnvVars,
     listCheckoutPaths: () =>

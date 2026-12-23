@@ -3,7 +3,7 @@
  * waiting on another process's preparation, and printing the receipt.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-host';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type {
   HeldStart,

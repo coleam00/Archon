@@ -50,6 +50,8 @@ import {
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { claimCheckout } from './checkout-claim';
 import { readHoldCover } from './holds';
+import { recordedText } from './item-step';
+import { mergeMetadata } from './metadata-merge';
 import { getDatabase, getDialect, pool } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
 import {
@@ -239,13 +241,15 @@ async function resourceBusy(
 ): Promise<WorkflowResourceBusyError> {
   const busy = new WorkflowResourceBusyError(run.id, blocker, resumeRefusal(run, cursor));
   if (busy.refusal === 'waiting' && readCapacityWait(run.metadata) === undefined)
-    await query(
+    await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id: run.id },
       `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)}
         WHERE id = $1`,
       [
         run.id,
         JSON.stringify({ [CAPACITY_WAIT_METADATA_KEY]: { since: new Date().toISOString() } }),
-      ]
+      ],
+      { query }
     );
   return busy;
 }
@@ -344,7 +348,7 @@ async function casResumeRun(
   if (cursor?.kind !== 'ownerless') {
     resumable = `status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})`;
   } else {
-    const claim = dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY);
+    const claim = recordedText('metadata', EXECUTION_CLAIM_METADATA_KEY);
     resumable =
       cursor.executionClaim === null
         ? `status = ${running} AND ${claim} IS NULL`
@@ -364,7 +368,8 @@ async function casResumeRun(
          )
        )`;
   }
-  const result = await query(
+  const result = await mergeMetadata(
+    { table: 'remote_agent_workflow_runs', id },
     `UPDATE remote_agent_workflow_runs
      SET status = ${running},
          completed_at = NULL,
@@ -374,7 +379,8 @@ async function casResumeRun(
          metadata = ${dialect.jsonMerge('metadata', 2)}
      WHERE id = $1
        AND ${resumable}`,
-    params
+    params,
+    { query, prior: [{ id, metadata: prior.metadata }] }
   );
 
   if (result.rowCount === 0) return undefined;
@@ -511,7 +517,7 @@ export async function recoverCancelledFanOutRun(
   use?: CheckoutUse
 ): Promise<CheckoutClaimedRun> {
   const dialect = getDialect();
-  const cancelledReason = dialect.jsonText('metadata', CANCELLED_REASON_METADATA_KEY);
+  const cancelledReason = recordedText('metadata', CANCELLED_REASON_METADATA_KEY);
   const metadataWithoutCancelledReason = dialect.jsonRemove(
     'metadata',
     CANCELLED_REASON_METADATA_KEY
@@ -544,7 +550,8 @@ export async function recoverCancelledFanOutRun(
           [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
         }),
       ];
-      const result = await query(
+      const result = await mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
         `UPDATE remote_agent_workflow_runs
          SET status = 'running',
              completed_at = NULL,
@@ -555,7 +562,8 @@ export async function recoverCancelledFanOutRun(
            AND status = 'cancelled'
            AND files_retired_at IS NULL
            AND ${cancelledReason} IN (${sqlInList(recoverParams, FAN_OUT_CANCEL_REASONS)})`,
-        recoverParams
+        recoverParams,
+        { query }
       );
       if ((result.rowCount ?? 0) === 0) {
         const current = await query<WorkflowRunRow>(
@@ -633,10 +641,12 @@ export async function releasePausedRunSlot(
     await lockResourceSlot(query, row.resource_key);
     const released = await removeResourceSlotHolder(query, row.resource_key, { kind: 'run', id });
     if (released)
-      await query(
+      await mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
         `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)}
           WHERE id = $1`,
-        [id, JSON.stringify({ [CAPACITY_WAIT_METADATA_KEY]: null })]
+        [id, JSON.stringify({ [CAPACITY_WAIT_METADATA_KEY]: null })],
+        { query }
       );
     return { released };
   });

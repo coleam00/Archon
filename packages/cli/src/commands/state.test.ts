@@ -444,7 +444,7 @@ test('--project addresses a renamed project by its new name, ID or key, and refu
     codebases.createCodebase({ name, default_cwd: join(root, name.replace('/', '-')) });
   await add('acme/old');
   await add('acme/api');
-  const [first, second] = await codebases.listCodebases();
+  const [first, second] = await codebases.listCodebaseClaims();
   if (!first || !second) throw new Error('The projects are missing');
   const key = { kind: 'project', key: 'acme/old' } as const;
   first.name = 'acme/new';

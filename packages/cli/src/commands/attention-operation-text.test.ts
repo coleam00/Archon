@@ -47,6 +47,7 @@ describe('the starts a settling close reports', () => {
           retryable: false,
           refusal: null,
           disposition: null,
+          withdrawn: false,
         },
       ],
     });
@@ -63,6 +64,7 @@ describe('the starts a settling close reports', () => {
       error: 'Checkout: x',
       refusal: null,
       disposition: null,
+      withdrawn: false,
     };
     const refused = start({
       outcome: 'unmatched',
@@ -92,6 +94,7 @@ describe('the starts a settling close reports', () => {
       error: 'no provider',
       refusal: null,
       disposition: null,
+      withdrawn: false,
     };
     const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);

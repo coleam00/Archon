@@ -62,7 +62,7 @@ registerBuiltinProviders();
 registerCommunityProviders();
 const { handleMessage, registerRepository } = await import('@archon/core');
 const { closeDatabase, getDatabase } = await import('@archon/core/db/connection');
-const { getCodebase, listCodebases } = await import('@archon/core/db/codebases');
+const { getCodebase, listCodebaseClaims } = await import('@archon/core/db/codebases');
 const { getConversationByPlatformId } = await import('@archon/core/db/conversations');
 const { GitHubAdapter } = await import('./adapter');
 const { getOrCreateCodebaseForRepo } = await import('./registration');
@@ -199,7 +199,7 @@ test("a mention reaches the project registered from the forge's alternate SSH ad
   setRemoteAliasSource(async () => githubPluginMetadata.remoteAliases ?? {});
   try {
     const registered = await registerRepository(checkout);
-    const before = await listCodebases();
+    const before = await listCodebaseClaims();
 
     const mentioned = await getOrCreateCodebaseForRepo('https://github.com', 'acme', 'widgets');
 
@@ -208,14 +208,14 @@ test("a mention reaches the project registered from the forge's alternate SSH ad
       repoPath: checkout,
       isNew: false,
     });
-    expect(await listCodebases()).toEqual(before);
+    expect(await listCodebaseClaims()).toEqual(before);
   } finally {
     clearRemoteAliasSource();
   }
 });
 
 test('a mention whose project cannot be told is answered on the thread and creates no project', async () => {
-  const before = await listCodebases();
+  const before = await listCodebaseClaims();
   setRemoteAliasSource(async () => {
     throw new Error('discovery:github: /srv/plugins/forge-github: metadata handshake failed');
   });
@@ -234,7 +234,7 @@ test('a mention whose project cannot be told is answered on the thread and creat
   expect(errors.filter(line => line.includes('github.project_lookup_failed'))).toEqual([
     expect.stringContaining('/srv/plugins/forge-github'),
   ]);
-  expect(await listCodebases()).toEqual(before);
+  expect(await listCodebaseClaims()).toEqual(before);
 });
 
 // With a token the clone's command line holds the credential helper, whose text once erased the cause.

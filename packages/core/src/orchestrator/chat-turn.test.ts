@@ -22,7 +22,7 @@ import {
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
   mockHandleCommand,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
   mockDeleteCodebase,
@@ -57,8 +57,8 @@ function resetPlainTurnMocks(): void {
   );
   mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
   mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-  mockListCodebases.mockReset();
-  mockListCodebases.mockImplementation(() => Promise.resolve([]));
+  mockListCodebaseClaims.mockReset();
+  mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
 }
 
 describe('stale session ID clearing on error_during_execution', () => {
@@ -513,8 +513,8 @@ describe('assistant command examples are ordinary text', () => {
     mockGetOrCreateConversation.mockReset();
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockReset();
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
@@ -538,7 +538,7 @@ describe('assistant command examples are ordinary text', () => {
         const baseline = caps();
         caps.mockReturnValue({ ...baseline, nativeTools });
         const codebase = makeNamedCodebase('my-project');
-        mockListCodebases.mockResolvedValue([codebase]);
+        mockListCodebaseClaims.mockResolvedValue([codebase]);
         mockDiscoverWorkflowsWithConfig.mockResolvedValue({
           workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
           errors: [],
@@ -623,8 +623,8 @@ describe('chat turn telemetry', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockGetCodebase.mockReset();
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
@@ -1100,8 +1100,8 @@ describe('a turn the operator stops', () => {
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockReset();
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })

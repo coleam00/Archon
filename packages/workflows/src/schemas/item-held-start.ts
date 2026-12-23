@@ -39,6 +39,13 @@ export const itemHeldStartSchema = z.object({
 export type ItemHeldStart = z.infer<typeof itemHeldStartSchema>;
 
 /**
+ * A start on the item withdrawn before it ran (`archon trigger withdraw`): before it was
+ * prepared, or from its queue. `workflow` is null when its stored launch does not read.
+ */
+export const itemWithdrawnStartSchema = itemHeldStartSchema.omit({ hostId: true });
+export type WithdrawnItemStart = z.infer<typeof itemWithdrawnStartSchema>;
+
+/**
  * A held start naming the item's key whose checkout matches more than one registered project,
  * so it could not be placed in any (`ItemNamingHeldStart`). It is not in `held` and does not
  * count toward `standing`; every item with its key reports it, since its project is unknown.

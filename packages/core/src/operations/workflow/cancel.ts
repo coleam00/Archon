@@ -1,5 +1,5 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
-import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { releaseEndedRun } from '@archon/workflows/run-scratch';
 import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
 import { readStartWait } from '@archon/workflows/schemas/start-wait';
@@ -10,7 +10,7 @@ import {
   startRunLiveOwner,
   type RunLiveOwner,
 } from '../../services/run-live-owner';
-import { releaseRunResources, type OperationContext } from './context';
+import type { OperationContext } from './context';
 import { probeRunExecutor } from './run-executor-probe';
 import {
   abandonObstacle,
@@ -76,6 +76,8 @@ export type CancelWorkflowResult =
       run: WorkflowRun;
       /** Unfinished sub-runs the cascade could not stop or cancel; they may keep running. */
       cascadeFailures: number;
+      /** What the sub-runs this call recorded cancelled could not release. */
+      cleanupWarnings: string[];
     }
   | { kind: 'pending'; run: WorkflowRun; cleanupWarnings?: string[] }
   | ({ kind: 'stopped'; pid: number } & Omit<AbandonWorkflowResult, 'cancelled'>);
@@ -156,7 +158,12 @@ export async function cancelWorkflow(
       );
     }
     case 'asked':
-      return { kind: 'stopping', run, cascadeFailures: tree.failures };
+      return {
+        kind: 'stopping',
+        run,
+        cascadeFailures: tree.failures,
+        cleanupWarnings: tree.warnings,
+      };
     case 'tree_stopped':
       break;
   }
@@ -189,10 +196,9 @@ export async function cancelWorkflow(
         `The run status is ${latest?.status ?? 'unknown'}; it was not reported as cancelled.`
     );
   }
-  await releaseRunScratch(ctx.store, run);
   const cleanupWarnings = [
     ...(recorded.cleanupWarnings ?? []),
-    ...(await releaseRunResources(ctx, run.id)),
+    ...(await releaseEndedRun(ctx, run.id)),
   ];
   return {
     kind: 'stopped',
@@ -283,8 +289,7 @@ async function cancelPendingRun(
       `Run ${run.id} is now ${latest?.status ?? 'gone'}; nothing to cancel.`
     );
   }
-  await releaseRunScratch(ctx.store, run);
-  const cleanupWarnings = await releaseRunResources(ctx, run.id);
+  const cleanupWarnings = await releaseEndedRun(ctx, run.id);
   return { kind: 'pending', run, ...(cleanupWarnings.length ? { cleanupWarnings } : {}) };
 }
 

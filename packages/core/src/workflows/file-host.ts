@@ -143,10 +143,10 @@ export async function createFileWorkflowHost(
   const records: IWorkflowHostStore = {
     codebases: {
       getCodebase: async id => (await readPublicCodebases()).find(row => row.id === id) ?? null,
-      listCodebases: async () =>
+      // Unlike the database, this fails on a relative stored path: the store refuses one on
+      // every write and validates the whole document on every read, so it lists none.
+      listCodebaseClaims: async () =>
         (await readPublicCodebases()).sort((a, b) => a.name.localeCompare(b.name)),
-      // The document is validated whole on every read, so it never holds an unreadable row.
-      listCodebaseClaims: async () => readPublicCodebases(),
       findCodebaseByDefaultCwd: async cwd =>
         (await readPublicCodebases())
           .filter(row => isSameDefaultCwd(row.default_cwd, cwd))
@@ -249,7 +249,6 @@ export async function createFileWorkflowHost(
     },
     conversations: {
       getConversationById: unsupported('conversations'),
-      updateConversation: unsupported('conversations'),
       bindConversationCheckout: unsupported('conversations'),
     },
     messages: { addMessage: unsupported('messages') },
@@ -372,7 +371,7 @@ export async function createFileWorkflowHost(
       root,
       getCodebase: id => records.codebases.getCodebase(id),
       getProjectByKey: async key =>
-        projectsByKey(await records.codebases.listCodebases()).get(key) ?? null,
+        projectsByKey(await records.codebases.listCodebaseClaims()).get(key) ?? null,
       resourceCapacity: async resource => (await loadResourceCapacities()).get(resource),
       listReusableCheckouts: async () =>
         reusableCheckouts((await environments()).filter(row => row.status === 'active')),

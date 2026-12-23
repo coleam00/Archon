@@ -36,6 +36,7 @@ import {
 import { operatorDeclarations } from './operator-declarations';
 import {
   queuedStartDrainFailureSchema,
+  queuedStartRefusedSchema,
   undrainedHosts,
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
@@ -57,7 +58,7 @@ export type HoldDeps = QueuedStartDrainDeps & {
       IWorkflowStore,
       'setHold' | 'allowHold' | 'withdrawHold' | 'listHolds' | 'listHeldStarts'
     >;
-    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
+    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
 };
 
@@ -217,7 +218,8 @@ export function openedBy(
 
 /**
  * What a withdrawal or allow left and started: `stillHeld` and `waitingHosts` as `openedBy` reads
- * them at the write, then the hosts the drain after it drained, the drains that failed, and
+ * them at the write, then the hosts the drain after it drained, the starts it refused, which only
+ * starting them again answers, the drains that failed, which a later drain can clear, and
  * `undrainedHosts`: the `waitingHosts` that drain did not cover, which wait for their own
  * host's drain.
  */
@@ -225,6 +227,7 @@ const opened = {
   stillHeld: z.array(heldStartSchema),
   waitingHosts: z.array(z.string()),
   drainedHosts: z.array(z.string()),
+  refusedStarts: z.array(queuedStartRefusedSchema),
   failures: z.array(queuedStartDrainFailureSchema),
   undrainedHosts: z.array(z.string()),
 };
@@ -236,6 +239,7 @@ async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
   return {
     ...left,
     drainedHosts: drained.hostIds,
+    refusedStarts: drained.refusedStarts,
     failures: drained.failures,
     undrainedHosts: undrainedHosts(left.waitingHosts, drained),
   };

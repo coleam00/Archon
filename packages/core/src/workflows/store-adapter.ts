@@ -27,13 +27,14 @@ import {
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
 import { existsSync } from 'node:fs';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import type {
   HeldItemStart,
   PreparingStart,
   RefusedStart,
 } from '@archon/workflows/resource-start-store';
 import * as refusedStartsDb from '../db/refused-starts';
+import { createStartWithdrawals } from '../db/withdrawn-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
 import * as holdsDb from '../db/holds';
@@ -82,7 +83,7 @@ import {
   listWorkflowRunNodeSessions,
   upsertWorkflowRunNodeSession,
 } from '../db/workflow-run-node-sessions';
-import { getProjectByKey } from '../db/codebase-project-key';
+import { getProjectByKey, getProjectIdentity } from '../db/codebase-project-key';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import * as isolationEnvironmentsDb from '../db/isolation-environments';
@@ -145,9 +146,8 @@ const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(c
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
 /**
- * The project a waiting binding's holds are read in. A checkout that matches more than one
- * registered project is logged and read in none, so one such checkout cannot fail every read
- * of the waiting starts; its preparation refuses it, and only then can it start.
+ * The project a waiting or withdrawn binding is read in. A checkout that matches more than one is
+ * logged and read in none, so it cannot fail every read; its preparation refuses such a start.
  */
 async function heldStartProjectKey(cwd: string): Promise<string | null> {
   try {
@@ -387,14 +387,12 @@ async function placeRefusedStart(
 ): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
   const codebase =
     (await bindingProject(start.cwd)) ??
-    (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
+    (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId));
+  const projectKey = codebase && storageKeyToRecord(codebase);
   const item =
-    codebase === null || start.itemKey === null
+    projectKey === null || start.itemKey === null
       ? null
-      : await itemsDb.findItem(
-          projectKeyForCodebase(codebase, codebase.default_cwd),
-          start.itemKey
-        );
+      : await itemsDb.findItem(projectKey, start.itemKey);
   return { codebase, item };
 }
 
@@ -483,7 +481,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listResourceSlots: resourceStarts.listResourceSlots,
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
-    withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
+    ...createStartWithdrawals(heldStartProjectKey),
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
     recordHostDrain: resourceStarts.recordHostDrain,
@@ -630,6 +628,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
     getProjectByKey,
+    getProjectIdentity,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
     listWorkflowNodeSessions: workflowNodeSessionDb.listWorkflowNodeSessions,
     upsertWorkflowNodeSession: workflowNodeSessionDb.upsertWorkflowNodeSession,
