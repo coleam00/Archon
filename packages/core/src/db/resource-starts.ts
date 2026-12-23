@@ -89,6 +89,7 @@ import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
   getStartReceipt,
+  openRestarts,
   listPendingStartBindings,
   listStartReceipts,
 } from './start-receipt-reads';

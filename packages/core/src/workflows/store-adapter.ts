@@ -7,7 +7,6 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
  * IWorkflowStore trait defined in @archon/workflows.
  */
 import { createSqlStateDocumentStore } from '../db/state-documents';
-import { getDatabase } from '../db/connection';
 // Through the namespace, so a test's mock of the module need not list every export.
 import * as connection from '../db/connection';
 import type { IDatabase } from '../db/adapters/types';
@@ -190,7 +189,7 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
   const item = await itemsDb.getItem(itemId);
   if (!item) return [];
   const unprepared = await installHold.listUnpreparedStarts(item.key);
-  const db = getDatabase();
+  const db = connection.getDatabase();
   const starts: ItemStart[] = await queuedItemStarts(db.query.bind(db), itemId);
   for (const { cwd, ...start } of unprepared) {
     if (cwd === null || (await launchProjectKeyOf(cwd)) !== item.projectKey) continue;
@@ -279,7 +278,7 @@ async function outstandingStop(
 ): Promise<{ run: WorkflowRun | null; refused: boolean }> {
   const stop = readItemStopped(run.metadata);
   if (stop === undefined) return { run, refused: false };
-  const db = getDatabase();
+  const db = connection.getDatabase();
   const query = db.query.bind(db);
   let refused = false;
   const answered = async (refusal: { receiptId: string; bindingId: string; workflow: string }) => {
@@ -441,7 +440,7 @@ export function createWorkflowStore(): IWorkflowStore {
     getItemAsk: itemAsksDb.getItemAsk,
   });
   return {
-    ...createSqlStateDocumentStore(getDatabase),
+    ...createSqlStateDocumentStore(() => connection.getDatabase()),
     subscribeAttention,
     setToolCallAttention: workflowDb.setToolCallAttention,
     listHolds: holdsDb.listHolds,
@@ -473,6 +472,7 @@ export function createWorkflowStore(): IWorkflowStore {
     refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
+    openRestarts: runIds => resourceStarts.openRestarts(runIds),
     listStartReceipts: resourceStarts.listStartReceipts,
     listPendingStartBindings: resourceStarts.listPendingStartBindings,
     getResourceStartRequest: resourceStarts.getResourceStartRequest,

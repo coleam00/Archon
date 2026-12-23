@@ -537,6 +537,8 @@ export interface RunFailedEntry extends EntryFacts {
   failedIn: RunFailedItem['failedIn'];
   resumable: RunFailedItem['resumable'];
   restart: RunFailedItem['restart'];
+  /** The run's restart that waits or runs now: while it is set, neither step is offered. */
+  openRestart: RunFailedItem['openRestart'];
 }
 
 /**
@@ -600,8 +602,8 @@ export function toAttentionEntries(
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, resumable, restart } = item;
-      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart };
+      const { failedIn, resumable, restart, openRestart } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart, openRestart };
     }
     if (item.kind === 'refused_start') {
       const { restartOf, workflow } = item.start;

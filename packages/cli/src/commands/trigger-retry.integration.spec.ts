@@ -202,7 +202,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     // One retry prepares at most one start: retrying the same receipt replays it.
     const replayed = await retry(fixture, second.id);
     expect(replayed.exitCode, replayed.stderr).toBe(0);
-    expect(replayed.stdout).toContain(`already retried as ${third?.id ?? ''}`);
+    expect(replayed.stdout).toContain(`already started again as ${third?.id ?? ''}`);
     expect((await settledRuns(fixture, 3)).length).toBe(3);
     expect(receipts(fixture).length).toBe(3);
     // The refused receipts keep what they recorded.
