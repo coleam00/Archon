@@ -1,6 +1,6 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { spellRunCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { type RefusalOf, invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
 import { publicFailureLine, replyText } from '../../utils/public-message';
@@ -57,7 +57,7 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
     deferredInputError && options.inputs && Object.keys(options.inputs).length > 0
       ? `\n\nAlso note: ${deferredInputError.message}`
       : '';
-  const publicRefusal = formatPublicResumeRefusal(resumableRun.id, workflow.name, outcome.refusal);
+  const publicRefusal = formatPublicResumeRefusal(resumableRun, workflow.name, outcome.refusal);
   await platform.sendMessage(
     conversationId,
     replyText(platform, {
@@ -67,15 +67,35 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
   );
 }
 
+function formatPublicCheckoutRestartAdvice(run: WorkflowRun, restartCommand: string): string {
+  if (run.parent_run_id !== null) {
+    const abandonParent = spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.parent_run_id);
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with \`${abandonParent}\`, then start it again with \`${restartCommand}\` (if the parent is a sub-run too, do this with the top run).`;
+  }
+  if (run.status === 'failed') {
+    return `If the checkout is gone, start the run again with \`${restartCommand}\`.`;
+  }
+  const abandonRun = spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id);
+  return `If the checkout is gone, end it with \`${abandonRun}\`, then start it again with \`${restartCommand}\`.`;
+}
+
 function formatPublicResumeRefusal(
-  runId: string,
+  run: WorkflowRun,
   workflowName: string,
   refusal: RefusalOf<typeof operatorOperations.runResume>
 ): string {
+  const runId = run.id;
   switch (refusal.code) {
+    case 'checkout_released':
+      return publicFailureLine(
+        (refusal.gone
+          ? `Run \`${runId}\` cannot resume: the worktree it runs in was removed.`
+          : `Run \`${runId}\` cannot resume: the worktree it runs in is being removed. Resuming again can work if the removal fails and leaves its checkout in place.`) +
+          ` ${formatPublicCheckoutRestartAdvice(run, refusal.restartCommand)}`
+      );
     case 'checkout_missing':
       return publicFailureLine(
-        `Run \`${runId}\` cannot resume: its working path no longer exists. To start it again, run \`${refusal.restartCommand}\`.`
+        `Run \`${runId}\` cannot resume: its working path no longer exists. ${formatPublicCheckoutRestartAdvice(run, refusal.restartCommand)}`
       );
     case 'awaiting_answer':
       return `Run \`${runId}\` of **${workflowName}** is paused and waiting for an answer before it can continue.`;
@@ -106,6 +126,10 @@ function formatPublicResumeRefusal(
       return publicFailureLine(
         `Run \`${runId}\` of **${workflowName}** stopped with an unknown outcome; resume it manually to continue.`
       );
+    case 'held':
+      return `Run \`${runId}\` of **${workflowName}** is held and stays failed; resume it once no hold keeps it: withdraw the hold (\`holdWithdraw\`) or allow the project (\`holdAllow\`).`;
+    case 'not_continuable_here':
+      return `Run \`${runId}\` of **${workflowName}** cannot resume from this server. Resume it on the host that runs it (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`;
     case 'run_files_retired':
       return `Run \`${runId}\` of **${workflowName}** cannot resume: its stored run files were retired.`;
     default:
