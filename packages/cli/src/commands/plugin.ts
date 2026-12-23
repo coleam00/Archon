@@ -62,7 +62,7 @@ export async function pluginCommand(
         break;
       case 'add':
       case 'update': {
-        const kind = await withPluginMutationLock(env.pluginsDir, () =>
+        const { kind } = await withPluginMutationLock(env.pluginsDir, () =>
           installPlugin(ref, subcommand === 'update' ? 'update' : 'install', env)
         );
         reportInstalled({ pluginId: ref.id, kind, action: subcommand }, env);

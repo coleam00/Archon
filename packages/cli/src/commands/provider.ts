@@ -26,8 +26,9 @@ export async function providerCommand(
       throw new Error('Source checkouts run maintained providers from source.');
     for (const id of maintainedIds) {
       const pluginId = maintainedProviderPluginId(id);
-      await replacePlugin(`${pluginId}@v${env.archonVersion}`, env);
-      reportInstalled({ pluginId, kind: 'provider', action: 'add' }, env);
+      const { kind, added } = await replacePlugin(`${pluginId}@v${env.archonVersion}`, env);
+      // `archon update` moves installed providers with this command, and that is not an add.
+      if (added) reportInstalled({ pluginId, kind, action: 'add' }, env);
     }
     return 0;
   } catch (error) {

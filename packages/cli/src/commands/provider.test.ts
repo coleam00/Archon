@@ -4,7 +4,10 @@ import * as paths from '@archon/paths';
 import * as telemetry from '@archon/paths/telemetry';
 import type { PluginInstalledProperties } from '@archon/paths/telemetry-events';
 import type { PluginEnvironment } from './plugin-common';
-const replacePlugin = mock(async (_ref: string, _env: PluginEnvironment) => undefined);
+const replacePlugin = mock(async (_ref: string, _env: PluginEnvironment) => ({
+  kind: 'provider',
+  added: true,
+}));
 mock.module('./plugin-install', () => ({
   replacePlugin,
   installPlugin: mock(),
@@ -30,7 +33,7 @@ test('installs each requested first-party provider pinned to this CLI version', 
   ]);
 });
 test('reports each provider that was installed, and not the one that failed', async () => {
-  replacePlugin.mockImplementationOnce(async () => undefined);
+  replacePlugin.mockImplementationOnce(async () => ({ kind: 'provider', added: true }));
   replacePlugin.mockImplementationOnce(async () => {
     throw new Error('no release');
   });
@@ -38,6 +41,12 @@ test('reports each provider that was installed, and not the one that failed', as
   expect(capturePluginInstalled.mock.calls).toEqual([
     [{ pluginId: 'coleam00/Archon/plugins/provider-codex', kind: 'provider', action: 'add' }],
   ]);
+});
+
+test('reports nothing for a provider that was already installed, as archon update moves it', async () => {
+  replacePlugin.mockImplementationOnce(async () => ({ kind: 'provider', added: false }));
+  expect(await providerCommand('add', ['codex'], env)).toBe(0);
+  expect(capturePluginInstalled).not.toHaveBeenCalled();
 });
 
 test('reports nothing for a provider from a replaced GitHub address', async () => {
