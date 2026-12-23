@@ -61,12 +61,15 @@ function clearFailureLines({
       ];
 }
 
-/** The restart failed run `failedRunId` already has: how to inspect it and how to drop it. */
+/**
+ * The restart failed run `failedRunId` already has: how to inspect it and how to drop it.
+ * Abandoning the failed run only clears the entry, so its line says the restart still runs.
+ */
 function openRestartLines(
   { status, runId, receiptId }: OpenRestart,
   failedRunId: string
 ): string[] {
-  const abandon = `or abandon the failed run: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', failedRunId)}`;
+  const abandon = `or abandon the failed run, which clears this and leaves that restart to run: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', failedRunId)}`;
   if (status === 'admitted')
     return [
       `a restart of it is running as ${String(runId)}: ${command(`get ${String(runId)}`)}`,
