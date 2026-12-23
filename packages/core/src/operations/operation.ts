@@ -14,6 +14,7 @@ import { modelMayCall, readsIntoModel } from './model-surfaces';
 import {
   ADMIN_GRANT,
   adminMay,
+  requireStartActor,
   type NotPermittedRefusal,
   type UserOf,
   type RunActor,
@@ -379,8 +380,11 @@ type Admitter<P extends OperationPermission> = (
 ) => Promise<NotPermittedRefusal | undefined>;
 const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   anyone: async () => undefined,
-  // The engine refuses who did not start the run (`assertMayAct`).
-  runStarter: async () => undefined,
+  // The engine decides whether a known caller is permitted; a failed lookup is not a refusal.
+  runStarter: async (_deps, actor) => {
+    requireStartActor(actor);
+    return undefined;
+  },
   // `run` refuses an unidentified caller, and the engine another user's run it continues.
   identified: async () => undefined,
   // `run` refuses who may not reach the conversation its input names.
@@ -639,7 +643,7 @@ export function surfaceUnsupportedRefusal(
  * then refuses an entry that answers with a secret on a surface a model reads (the catalogs
  * do not offer it, so this holds for a surface that forgets to filter); then parses `raw` as
  * the input, lets the surface `prepare` it (fill a default only the surface knows), and runs
- * it. A caller who cannot be looked up on an `admin` entry throws
+ * it. A caller who cannot be looked up on an `admin` or `runStarter` entry throws
  * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
  */
 export async function invokeOperation<Op extends AnyOperation>(

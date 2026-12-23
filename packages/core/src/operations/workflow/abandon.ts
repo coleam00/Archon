@@ -13,7 +13,7 @@ import {
   type RunWorktreeRelease,
 } from '../../services/cleanup/run-worktree';
 import { joinReplies, PublicMessageError, type ReplyText } from '../../utils/public-message';
-import type { RunActor } from '../run-authorization';
+import { resolveRunActorRole, type RunActor } from '../run-authorization';
 import { getLog, type OperationContext } from './context';
 import { executorRefusal, isCancellableRun, probeRunExecutor } from './run-executor-probe';
 import {
@@ -369,7 +369,7 @@ export async function abandonResumableRunsForConversation(
   conversationId: string,
   actor: RunActor
 ): Promise<AbandonConversationRunsResult> {
-  const role = actor.kind === 'user' ? await ctx.getUserRole(actor.userId) : undefined;
+  const role = await resolveRunActorRole(actor, ctx.getUserRole);
   const probed = await ctx.store.listResumableRunsForConversation(conversationId);
   for (const run of probed) ctx.assertAuthorized(run, actor, 'abandon', role);
   await assertNoLiveDescendant(ctx, probed);

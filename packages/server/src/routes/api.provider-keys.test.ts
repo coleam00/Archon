@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
@@ -56,10 +56,15 @@ const mockFindOrCreateUser = mock(async (_platform: string, platformUserId: stri
   created_at: new Date(),
   updated_at: new Date(),
 }));
+let roleLookupError: Error | null = null;
+const mockGetUserById = mock(async (id: string) => {
+  if (roleLookupError) throw roleLookupError;
+  return ROLES[id] ? { id, role: ROLES[id] } : null;
+});
 mock.module('@archon/core/db/users', () => ({
   findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
-  getUserById: mock(async (id: string) => (ROLES[id] ? { id, role: ROLES[id] } : null)),
+  getUserById: mockGetUserById,
 }));
 
 // --- Credential store/connect surface (the unit under test, via mocked core) ---
@@ -270,6 +275,7 @@ mock.module('@archon/core/utils/commands', () => ({
 import { registerApiRoutes } from './api';
 // Import the REAL exemption check (../auth barrel is mocked above; ../auth/config is not).
 import { isArchonOwnedAuthPath } from '../auth/config';
+import { getLog } from './api-route-kit';
 
 function makeApp(): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
@@ -295,7 +301,9 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' };
 function resetState(): void {
   authInstance = null;
   distinctUsers = false;
+  roleLookupError = null;
   savedCreds = [];
+  mockGetUserById.mockClear();
   mockFindOrCreateUser.mockClear();
   mockPersist.mockClear();
   mockRemove.mockClear();
@@ -333,6 +341,24 @@ describe('GET /api/auth/providers', () => {
     const res = await makeApp().request('/api/auth/providers');
     expect(res.status).toBe(200);
     expect(((await res.json()) as ListBody).manage).toBe(false);
+  });
+
+  test('a role lookup failure returns 503 and logs the cause', async () => {
+    const cause = new Error('synthetic role lookup interruption');
+    roleLookupError = cause;
+    const logError = spyOn(getLog(), 'error').mockImplementation(() => {});
+    try {
+      const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
+      expect(res.status).toBe(503);
+      const raw = await res.text();
+      expect(raw).not.toContain(cause.message);
+      expect(logError).toHaveBeenCalledWith(
+        { err: cause },
+        'auth.provider_key_list_admin_check_failed'
+      );
+    } finally {
+      logError.mockRestore();
+    }
   });
 
   test("the agent matrix reflects the install's selected credentials", async () => {
@@ -426,6 +452,26 @@ describe('PUT /api/auth/providers/:provider/:name', () => {
     const raw = await res.text();
     expect(raw).not.toContain('PG connection refused');
     expect(raw).not.toContain('10.0.0.5');
+  });
+
+  test('a role lookup failure returns 503, logs the cause, and stores nothing', async () => {
+    const cause = new Error('synthetic role lookup interruption');
+    roleLookupError = cause;
+    const logError = spyOn(getLog(), 'error').mockImplementation(() => {});
+    try {
+      const res = await makeApp().request('/api/auth/providers/openrouter/work', {
+        method: 'PUT',
+        headers: { ...ALICE, ...JSON_HEADERS },
+        body: JSON.stringify({ apiKey: 'sk-x' }),
+      });
+      expect(res.status).toBe(503);
+      const raw = await res.text();
+      expect(raw).not.toContain(cause.message);
+      expect(mockPersist).not.toHaveBeenCalled();
+      expect(logError).toHaveBeenCalledWith({ err: cause }, 'auth.provider_key_admin_check_failed');
+    } finally {
+      logError.mockRestore();
+    }
   });
 });
 

@@ -24,7 +24,11 @@ import {
   type TableDeps,
 } from '../operations/operation';
 import { modelMayCall } from '../operations/model-surfaces';
-import type { RunActor } from '../operations/run-authorization';
+import {
+  UserLookupFailedError,
+  type RunActor,
+  type UserLookupBatchOutcome,
+} from '../operations/run-authorization';
 import { toError } from '../utils/error';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -44,7 +48,7 @@ const MAY_USE: { readonly [P in OperationPermission]: string } = {
 
 /** The reply every operation tool gives: the envelope `--json` prints. */
 const REPLY =
-  'The reply is JSON: {"ok":true,...result} when it did what was asked, or {"ok":false,"refusal":{"code","message",...}} when it refused, with the same codes as the CLI and HTTP API.';
+  'The reply is JSON: {"ok":true,...result} when it did what was asked, {"ok":false,"refusal":{"code","message",...}} when it refused, or {"ok":false,"error","outcomes":[...]} when a caller lookup failed partway through an item-wide batch, with the same codes as the CLI and HTTP API.';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -120,15 +124,24 @@ export function modelOperationNames<T extends OperationTable>(table: T): (keyof 
   return operationNames(table).filter(name => modelMayCall(table[name]));
 }
 
-/** The reply every operation tool gives, on every tool surface: the envelope `--json` prints. */
+/**
+ * The reply every operation tool gives, on every tool surface: the envelope `--json` prints,
+ * a refusal, or a batch stopped partway by a caller lookup failure with its per-run outcomes.
+ */
 export type OperationToolReply =
   | { readonly ok: true; readonly [key: string]: unknown }
-  | { readonly ok: false; readonly refusal: Refusal };
+  | { readonly ok: false; readonly refusal: Refusal }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly outcomes: readonly UserLookupBatchOutcome[];
+    };
 
 /**
  * Run entry `name` of `table` as a tool call for `actor`, recorded as coming through `via`,
- * and answer with the reply envelope. A refusal is the reply; an unexpected failure is logged and thrown, which the tool surface
- * reports to the model as a failed call.
+ * and answer with the reply envelope. A refusal is the reply; a batch interrupted by a caller
+ * lookup failure replies with the error and one outcome per run; any other failure is logged
+ * and thrown, which the tool surface reports to the model as a failed call.
  */
 export async function invokeOperationTool<T extends OperationTable, N extends keyof T & string>(
   table: T,
@@ -145,6 +158,9 @@ export async function invokeOperationTool<T extends OperationTable, N extends ke
     const err = toError(e);
     // The operation's name and surface only: the input may carry the user's own words.
     getLog().error({ err, operation: name, via }, 'operation_tool.failed');
+    if (err instanceof UserLookupFailedError && err.outcomes !== undefined) {
+      return { ok: false, error: err.message, outcomes: err.outcomes };
+    }
     throw err;
   }
 }

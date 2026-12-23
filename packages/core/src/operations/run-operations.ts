@@ -15,6 +15,7 @@ import {
 } from '@archon/workflows/schemas/run-status';
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
+import { toError } from '../utils/error';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { runEndTurnEntries } from './end-turn';
 import { runReleaseContainerEntries } from './run-release-container-operation';
@@ -25,7 +26,9 @@ import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
   RunActionForbiddenError,
+  UserLookupFailedError,
   type RunActor,
+  type UserLookupBatchOutcome,
 } from './run-authorization';
 import {
   resumeStateRefusal,
@@ -83,19 +86,49 @@ interface Acted<Done, Refused> {
   refused: { runId: string; refusal: Refused }[];
 }
 
-/**
- * Act on each run of a resolved target, one at a time, in start order. One run's refusal
- * does not stop the rest, so with `all` every run is attempted.
- */
-async function actOnEach<Done, Refused>(
+type InterruptedBatchRefusal = Extract<UserLookupBatchOutcome, { outcome: 'refused' }>['refusal'];
+
+function interruptedBatchMessage(outcomes: readonly UserLookupBatchOutcome[]): string {
+  const message = ['Archon could not verify the caller for every run.'];
+  const applied = outcomes.flatMap(o => (o.outcome === 'applied' ? [o.runId] : []));
+  if (applied.length > 0) message.push(`The operation already applied to: ${applied.join(', ')}.`);
+  for (const o of outcomes)
+    if (o.outcome === 'refused')
+      message.push(`Run ${o.runId} was refused (${o.refusal.code}): ${o.refusal.message}`);
+  message.push('Check the database with `archon doctor` and review outcomes before retrying.');
+  return message.join(' ');
+}
+
+/** Act on each run in start order; a failed lookup stops the batch with one outcome per run. */
+async function actOnEach<Done extends { runId: string }, Refused extends InterruptedBatchRefusal>(
   runs: readonly WorkflowRun[],
   act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
 ): Promise<Acted<Done, Refused>> {
   const acted: Acted<Done, Refused> = { done: [], refused: [] };
-  for (const run of runs) {
-    const outcome = await act(run);
+  const outcomes: UserLookupBatchOutcome[] = [];
+  for (const [index, run] of runs.entries()) {
+    let outcome: RunOutcome<Done, Refused>;
+    try {
+      outcome = await act(run);
+    } catch (error) {
+      if (!(error instanceof UserLookupFailedError) || outcomes.length === 0) throw error;
+      const interrupted: UserLookupBatchOutcome[] = [
+        ...outcomes,
+        ...runs.slice(index).map(({ id }) => ({ runId: id, outcome: 'not_attempted' as const })),
+      ];
+      throw new UserLookupFailedError(
+        toError(error.cause),
+        interruptedBatchMessage(interrupted),
+        interrupted
+      );
+    }
     if (outcome.ok) acted.done.push(outcome.run);
     else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+    outcomes.push(
+      outcome.ok
+        ? { runId: run.id, outcome: 'applied', result: outcome.run }
+        : { runId: run.id, outcome: 'refused', refusal: outcome.refusal }
+    );
   }
   return acted;
 }

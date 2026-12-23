@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** The operator operations over HTTP, read back from the status and body as a client would. */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
@@ -15,10 +15,14 @@ import {
   type OperatorDeps,
   type OperatorOperationName,
 } from '@archon/core/operations/operator-operations';
+import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
+import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { DEFAULT_WEB_AUTH_HEADER, webAuthHeaderName } from '../auth/config';
 import { httpSurface, operatorApp } from '../test-support/operation-surface';
+import { getLog } from './api-route-kit';
+import { errorSchema } from './schemas/common.schemas';
 
 /** The status of each refusal, as the API reference publishes it. */
 const REFUSAL_STATUS = {
@@ -276,7 +280,11 @@ function callerOnTheRequest(host: ConformanceHost): void {
     });
     return run.id;
   }
-  async function postAs(verb: 'cancel' | 'abandon' | 'pause', caller: string, body: object) {
+  async function postAs(
+    verb: 'cancel' | 'abandon' | 'pause' | 'end-turn',
+    caller: string,
+    body: object
+  ) {
     return operatorApp(host.deps).request(`/api/run/${verb}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
@@ -297,6 +305,53 @@ function callerOnTheRequest(host: ConformanceHost): void {
     const cancelled = await cancelAs('starter', { run: runId });
     expect(cancelled.status).toBe(200);
     expect(await statusOf(runId)).toBe('cancelled');
+  });
+
+  for (const verb of ['cancel', 'end-turn'] as const) {
+    test(`${verb} reports a caller lookup failure as 503 without changing the run`, async () => {
+      const runId = await runOf('starter');
+      const users = await import('@archon/core/db/users');
+      const lookup = spyOn(users, 'findOrCreateUserByPlatformIdentity');
+      lookup.mockRejectedValueOnce(new Error('synthetic lookup unavailable'));
+      try {
+        const result = await postAs(verb, 'caller-unavailable', { run: runId });
+        expect(result.status).toBe(503);
+        const body = await result.json();
+        expect(body).not.toHaveProperty('refusal');
+        expect(await statusOf(runId)).toBe('pending');
+      } finally {
+        lookup.mockRestore();
+      }
+    });
+  }
+
+  test('cancel reports a role lookup failure as 503 but still refuses an absent role', async () => {
+    const runId = await runOf('starter');
+    const users = await import('@archon/core/db/users');
+    const caller = await users.findOrCreateUserByPlatformIdentity('web', 'caller-role-test');
+    const lookup = spyOn(users, 'getUserById');
+    const cause = new Error('synthetic role lookup unavailable');
+    const logError = spyOn(getLog(), 'error').mockImplementation(() => {});
+    try {
+      lookup.mockResolvedValueOnce(caller); // The request identifies the caller first.
+      lookup.mockRejectedValueOnce(cause);
+      const failed = await cancelAs('caller-role-test', { run: runId });
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(logError).toHaveBeenCalledWith(
+        { err: cause, operation: 'runCancel' },
+        'api.operator_operation_failed'
+      );
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).not.toHaveProperty('refusal');
+      lookup.mockResolvedValueOnce(caller).mockResolvedValueOnce(null);
+      const refused = await cancelAs('caller-role-test', { run: runId });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+      expect(await statusOf(runId)).toBe('pending');
+    } finally {
+      logError.mockRestore();
+      lookup.mockRestore();
+    }
   });
 
   test("a cancel by item acts for the request's caller: a non-owner is refused, the starter is not", async () => {
@@ -342,6 +397,96 @@ function callerOnTheRequest(host: ConformanceHost): void {
     });
     expect(await statusOf(mine)).toBe('cancelled');
     expect(await statusOf(theirs)).toBe('pending');
+  });
+
+  test('an item-wide cancel reports progress when a later caller role lookup fails', async () => {
+    const item = 'caller-role-batch';
+    const owner = 'batch-starter';
+    const runIds = [await runOf(owner, item), await runOf(owner, item), await runOf(owner, item)];
+    const users = await import('@archon/core/db/users');
+    const user = await users.findOrCreateUserByPlatformIdentity('web', owner);
+    const cause = new Error('synthetic role lookup interruption');
+    const lookup = spyOn(users, 'getUserById')
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user)
+      .mockRejectedValueOnce(cause);
+    try {
+      const result = await cancelAs(owner, { project: 'conformance', item, all: true });
+      expect(result.status).toBe(503);
+      expect(lookup).toHaveBeenCalledTimes(3);
+      const statuses = await Promise.all(runIds.map(statusOf));
+      expect(statuses.filter(status => status === 'cancelled')).toHaveLength(1);
+      expect(statuses.filter(status => status === 'pending')).toHaveLength(2);
+      const body = (await result.json()) as {
+        outcomes?: { runId: string; outcome: string; result?: unknown }[];
+      };
+      expect(body).not.toHaveProperty('refusal');
+      const { error } = errorSchema.parse(body);
+      expect(error).toContain('already applied');
+      expect(error).toContain(runIds[statuses.indexOf('cancelled')]);
+      for (const [index, id] of runIds.entries()) {
+        if (statuses[index] === 'pending') expect(error).not.toContain(id);
+      }
+      expect(error).not.toContain(cause.message);
+      const outcomes = body.outcomes as { runId: string; outcome: string; result?: unknown }[];
+      expect(outcomes.map(outcome => outcome.runId)).toEqual(runIds);
+      for (const [index, runId] of runIds.entries()) {
+        if (statuses[index] === 'cancelled') {
+          expect(outcomes[index]).toEqual({
+            runId,
+            outcome: 'applied',
+            result: expect.objectContaining({ runId, stop: 'pending' }),
+          });
+        } else {
+          expect(outcomes[index]).toEqual({ runId, outcome: 'not_attempted' });
+        }
+      }
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  test('an item-wide cancel retains an earlier refusal message when a later lookup fails', async () => {
+    const item = 'caller-role-batch-refusal';
+    const owner = 'batch-refusal-starter';
+    const runIds = [await runOf(owner, item), await runOf(owner, item), await runOf(owner, item)];
+    const detail = 'synthetic container diagnostic';
+    const cancel = spyOn(host.deps.operations, 'cancelWorkflow')
+      .mockRejectedValueOnce(new CancelRefusedError('not_stopped', detail, 'abandon'))
+      .mockRejectedValueOnce(
+        new UserLookupFailedError(new Error('synthetic role lookup interruption'))
+      );
+    try {
+      const result = await cancelAs(owner, { project: 'conformance', item, all: true });
+      expect(result.status).toBe(503);
+      expect(cancel).toHaveBeenCalledTimes(2);
+      const body = (await result.json()) as { outcomes?: unknown[] };
+      const { error } = errorSchema.parse(body);
+      expect(error).toContain(
+        `Run ${cancel.mock.calls[0][0]} was refused (not_stopped): ${detail}`
+      );
+      expect(error).not.toContain('nothing was started');
+      const refusedRun = cancel.mock.calls[0][0];
+      expect(body.outcomes as unknown[]).toEqual(
+        runIds.map(runId =>
+          runId === refusedRun
+            ? {
+                runId,
+                outcome: 'refused',
+                refusal: {
+                  code: 'not_stopped',
+                  message: detail,
+                  runId,
+                  next: 'abandon',
+                },
+              }
+            : { runId, outcome: 'not_attempted' }
+        )
+      );
+      expect(await Promise.all(runIds.map(statusOf))).toEqual(['pending', 'pending', 'pending']);
+    } finally {
+      cancel.mockRestore();
+    }
   });
 
   test('a pause names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {

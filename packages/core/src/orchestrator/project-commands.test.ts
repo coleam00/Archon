@@ -599,6 +599,27 @@ describe('handleMessage — project removal', () => {
     await expect(handleRemoveProject('/remove-project my-app', operator)).rejects.toBe(unexpected);
   });
 
+  test('remove-project keeps role lookup diagnostics without exposing details or deleting', async () => {
+    const cause = new Error('synthetic role lookup failed');
+    const lookup = spyOn(userDb, 'getUserById').mockRejectedValueOnce(cause);
+    mockDeleteCodebase.mockClear();
+    try {
+      const reply = await handleRemoveProject('/remove-project my-app', {
+        kind: 'user',
+        userId: 'user-1',
+      });
+      expect(reply.message).toContain('could not identify the user');
+      expect(reply.message).not.toContain(cause.message);
+      expect(mockDeleteCodebase).not.toHaveBeenCalled();
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        { err: cause },
+        'project.remove_caller_lookup_failed'
+      );
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   test('remove-project is refused to a member and to an unidentified sender, and an admin removes', async () => {
     mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
     const asUser = (role: UserRole) =>
