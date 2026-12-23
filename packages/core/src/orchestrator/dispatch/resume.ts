@@ -70,7 +70,7 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
 function formatPublicResumeRefusal(
   runId: string,
   workflowName: string,
-  refusal: { code: string; restartCommand?: string; holderRunId?: string }
+  refusal: { code: string; restartCommand?: string; holderRunId?: string; state?: string }
 ): string {
   switch (refusal.code) {
     case 'checkout_missing':
@@ -87,10 +87,16 @@ function formatPublicResumeRefusal(
       return `Run \`${runId}\` of **${workflowName}** cannot resume right now: its host could not be reached.`;
     case 'run_limit_full':
       return `Run \`${runId}\` of **${workflowName}** cannot resume right now: the run limit is full.`;
-    case 'resource_busy':
-      return refusal.holderRunId
-        ? `Run \`${runId}\` of **${workflowName}** is waiting: run \`${refusal.holderRunId}\` currently holds its resource.`
-        : `Run \`${runId}\` of **${workflowName}** is waiting: its resource is busy.`;
+    case 'resource_busy': {
+      const holder = refusal.holderRunId
+        ? `run \`${refusal.holderRunId}\` currently holds its resource`
+        : 'its resource is busy';
+      if (refusal.state === 'waiting') {
+        return `Run \`${runId}\` of **${workflowName}** is waiting (${holder}) and will continue automatically once capacity frees.`;
+      }
+      const statusLabel = refusal.state ?? 'stopped';
+      return `Run \`${runId}\` of **${workflowName}** stays ${statusLabel} (${holder}); retry the resume once the blocker clears.`;
+    }
     case 'item_held':
     case 'checkout_held':
       return refusal.holderRunId

@@ -139,6 +139,37 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(publicText).toContain('restart');
   });
 
+  test('a resource-busy refusal on a public thread distinguishes waiting from paused/failed', async () => {
+    const { WorkflowResourceBusyError } = await import('../../db/workflows');
+
+    const waitingPlatform = makePlatform();
+    Object.assign(waitingPlatform, {
+      capabilities: { messagePersistence: 'core', publicThreads: true },
+    });
+    await fixture.dispatchRefusedResume(
+      waitingPlatform,
+      undefined,
+      new WorkflowResourceBusyError('raced-run-1', { kind: 'run', id: 'holder-1' }, 'waiting')
+    );
+    const waitingText = String(waitingPlatform.sendMessage.mock.calls.at(-1)?.[1]);
+    expect(waitingText).toContain('holder-1');
+    expect(waitingText).toContain('continue automatically');
+
+    const failedPlatform = makePlatform();
+    Object.assign(failedPlatform, {
+      capabilities: { messagePersistence: 'core', publicThreads: true },
+    });
+    await fixture.dispatchRefusedResume(
+      failedPlatform,
+      undefined,
+      new WorkflowResourceBusyError('raced-run-1', { kind: 'run', id: 'holder-1' }, 'failed')
+    );
+    const failedText = String(failedPlatform.sendMessage.mock.calls.at(-1)?.[1]);
+    expect(failedText).toContain('holder-1');
+    expect(failedText).toContain('stays failed');
+    expect(failedText).not.toContain('continue automatically');
+  });
+
   test('chat resume: a start on a chat platform resumes its paused run through runResume instead of launching', async () => {
     // Regression for #1741: chat platforms (slack/telegram/discord/github) used to skip the
     // resume lookup entirely and always start a fresh run, losing the prior worktree. The

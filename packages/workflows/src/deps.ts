@@ -146,6 +146,15 @@ export function publicFailureLine(sentence: string): string {
   return `⚠️ ${redactCredentialValues(sentence)} The server log has the details.`;
 }
 
+/** Format a failure message for `platform`, using `publicSentence` on public-thread surfaces. */
+export function formatFailureMessage(
+  platform: Pick<IWorkflowPlatform, 'capabilities'>,
+  fullMsg: string,
+  publicSentence: string
+): string {
+  return isPublicThreadSurface(platform) ? publicFailureLine(publicSentence) : `❌ ${fullMsg}`;
+}
+
 /** The part of a surface that decides how an operator types a workflow command there. */
 export type WorkflowCommandSurface = Pick<
   IWorkflowPlatform,
