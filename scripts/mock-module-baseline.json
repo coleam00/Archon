@@ -314,8 +314,7 @@
       "@archon/core/config/store-selection",
       "@archon/core/workflows/sql-host",
       "@archon/core/workflows/store-adapter",
-      "@archon/paths",
-      "@archon/paths/cli-command"
+      "@archon/paths"
     ],
     "packages/server/src/resolve-user-id.test.ts": ["@archon/core/db/users", "@archon/paths"],
     "packages/server/src/routes/api.auth.test.ts": [
@@ -1212,7 +1211,6 @@
       "resolveRepoLocalOverride",
       "worktreeRegistrationMetadata"
     ],
-    "packages/paths/src/cli-command.ts": ["archonCliInvocation"],
     "packages/paths/src/index.ts": [
       "BUNDLED_GIT_COMMIT",
       "BUNDLED_IS_BINARY",

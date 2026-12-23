@@ -60,7 +60,7 @@ archon doctor
 
 The Forge config check fails when the `forge:` block of `~/.archon/config.yaml` is not valid, with the error every use of the forge gives. The Chat config check fails when the server would refuse a [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command) entry before starting it. Both name the plugins the config runs from a command. They start no plugin and contact no forge or chat platform.
 
-The Script runtimes check warns when a discovered workflow has a `bun` or `uv` script node, including in a loop group or a composed fan-out body, and that runtime is not found on the PATH a run from the current directory gets on this host: the project's `env:` over Archon's own environment, looked up as the run looks it up before it spawns. A run's checkout can be a worktree, so a relative PATH entry is resolved against the current directory. It warns once per missing runtime, names how many workflows need it and how to install it, and does not change the exit code. Workflows from installed plugins count.
+The Script runtimes check warns when a discovered workflow has a `bun` or `uv` script node, including in a loop group or a composed fan-out body, and that runtime is not found on the PATH a run from the current directory gets on this host: the project's `env:` over Archon's own environment, looked up as the run looks it up before it spawns. A run's checkout can be a worktree, so a relative PATH entry is resolved against the current directory. It warns once per missing runtime, names how many workflows need it and how to install it, and does not change the exit code. A compiled Archon runs `bun` steps on its own Bun, so it never warns that `bun` is missing. Workflows from installed plugins count.
 
 The Project repositories check asks each project's forge, through its plugin and with the project's credential, where the recorded remote leads now. It warns when the forge answers with another repository, and prints the [`project rename`](#project-rename) command that makes the project follow it, or names the project that blocks it. It changes nothing itself, and a difference in letter case alone is no move. What it could not ask is one skipped row with the reason for each project: no plugin or no [`repo.identity`](/reference/forge/) for the forge, a missing or refused credential, a repository that is deleted or not visible to the credential, or no answer in time. Folder projects and projects with no recorded remote are left out. See [A repository was renamed or transferred](/reference/troubleshooting/#a-repository-was-renamed-or-transferred).
 
@@ -4040,7 +4040,7 @@ archon validate commands my-command       # Validate a single command
 
 Checks: file exists, non-empty, valid name.
 
-Without a name, it also validates the scripts in `.archon/scripts/` and warns when a script's `bun` or `uv` runtime is not found on the PATH a run gets (the project's `env:` over Archon's environment), as `validate workflows` and `doctor` check it.
+Without a name, it also validates the scripts in `.archon/scripts/` and warns when a script's `bun` or `uv` runtime is not found on the PATH a run gets (the project's `env:` over Archon's environment), as `validate workflows` and `doctor` check it. A compiled Archon runs `bun` scripts on its own Bun, so it does not warn about `bun`.
 
 As with `validate workflows`, a `config.yaml` that cannot be parsed or validated fails it with the error a run would give.
 
