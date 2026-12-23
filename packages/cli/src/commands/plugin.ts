@@ -1,5 +1,5 @@
 /**
- * `archon plugin add | update | remove | list | copy`.
+ * `archon plugin search | add | update | remove | list | copy`.
  *
  * GitHub is the registry: a plugin is `owner/repo[/path]` (where its
  * `archon-plugin.json` lives) and a version is a tag. Resolution uses
@@ -21,6 +21,7 @@ import { parsePluginRef, type PluginRef } from './plugin-source';
 import type { PluginCommandEnvironment, PluginEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
 import { copyPlugin, listPlugins, removePlugin, type ListOptions } from './plugin-installed';
+import { searchPlugins, type SearchOptions } from './plugin-search';
 import { withPluginMutationLock } from './plugin-mutation-lock';
 
 const USAGE = attachmentUsage('plugin');
@@ -45,7 +46,7 @@ export async function pluginCommand(
   subcommand: string | undefined,
   args: readonly string[],
   env: PluginCommandEnvironment,
-  listOptions: ListOptions = {}
+  options: ListOptions & SearchOptions = {}
 ): Promise<number> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {
@@ -55,7 +56,11 @@ export async function pluginCommand(
     // Exact arity: an ignored extra argument would install something the
     // operator did not ask for, or silently drop a second plugin.
     if (subcommand === 'list' && args.length === 0) {
-      await listPlugins(env, listOptions);
+      await listPlugins(env, options);
+      return 0;
+    }
+    if (subcommand === 'search') {
+      await searchPlugins(args, env, options);
       return 0;
     }
     const [target] = args;

@@ -240,7 +240,8 @@
     ],
     [
       "src/commands/plugin.test.ts",
-      "src/commands/plugin-pack.test.ts"
+      "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-search.test.ts"
     ],
     [
       "src/commands/pack.test.ts"

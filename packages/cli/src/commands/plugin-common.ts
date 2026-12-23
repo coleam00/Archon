@@ -15,6 +15,8 @@ export interface PluginEnvironment {
   /** Replaced only by tests, which serve a GitHub fixture from local HTTP and a file URL. */
   githubUrl?: string;
   rawUrl?: string;
+  /** Replaced only by tests, like the two above. */
+  catalogUrl?: string;
   /** Replaced only by tests; the running install's own kind otherwise. */
   installKind?: InstallKind;
 }
@@ -66,13 +68,18 @@ export function assertSameKind(
   );
 }
 
+/** Whether a manifest's `compatibility.archon` range, if it has one, holds this Archon. */
+export function acceptsArchon(range: string | null | undefined, archonVersion: string): boolean {
+  return !range || Bun.semver.satisfies(archonVersion, range);
+}
+
 export function assertCompatible(
   label: string,
   manifest: PluginManifest,
   archonVersion: string
 ): void {
   const range = manifest.compatibility?.archon;
-  if (range && !Bun.semver.satisfies(archonVersion, range)) {
+  if (!acceptsArchon(range, archonVersion)) {
     throw new Error(`${label} requires Archon ${range}; this is Archon ${archonVersion}`);
   }
 }

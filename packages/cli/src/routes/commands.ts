@@ -103,6 +103,7 @@ export async function runPlugin({
   return await pluginCommand(subcommand, positionals.slice(2), env, {
     json,
     updates: values.updates === true,
+    ...(typeof values.kind === 'string' ? { kind: values.kind } : {}),
   });
 }
 
