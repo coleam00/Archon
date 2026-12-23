@@ -667,6 +667,7 @@ test("the Stopped card's Restart starts the run again from its record and links 
           runId: 'run-1',
           workflowName: 'stage-build',
           receiptId: 'receipt-1',
+          status: 'admitted',
           newRunId: 'run-new-1',
           start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
         },
@@ -684,6 +685,58 @@ test("the Stopped card's Restart starts the run again from its record and links 
       [...(card?.querySelectorAll('a') ?? [])].map(link => link.getAttribute('href'))
     ).toContain('/console/r/run-new-1');
     // One restart per card: a second click would start a second run.
+    expect(restartButton(root)).toBeUndefined();
+  } finally {
+    server.restore();
+  }
+});
+
+test("the Stopped card's Restart says a queued start is queued, and links no run", async () => {
+  const server = serveRestart(
+    Response.json({
+      runs: [
+        {
+          runId: 'run-1',
+          workflowName: 'stage-build',
+          receiptId: 'receipt-1',
+          status: 'queued',
+          newRunId: 'queued-1',
+          start: {
+            receiptId: 'receipt-1',
+            outcome: 'matched',
+            bindings: [
+              {
+                bindingId: 'restart',
+                hostId: 'host',
+                workflow: 'stage-build',
+                status: 'complete',
+                error: null,
+                retryable: false,
+                refusal: null,
+                disposition: {
+                  status: 'queued',
+                  requestId: 'queued-1',
+                  blocker: { kind: 'run', id: 'holder' },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [failed]);
+    await press(restartButton(root));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    const card = root.querySelector(`[data-attention-entry="${failed.ref}"]`);
+    expect(card?.textContent).toContain('Restart queued');
+    expect(card?.textContent).toContain('archon workflow get queued-1');
+    expect(card?.textContent).not.toContain('Restarted as');
+    // No run has the id yet, so its page would not load.
+    expect(card?.querySelector('a[href*="queued-1"]')).toBeNull();
+    // One restart per card: a second click would queue a second run.
     expect(restartButton(root)).toBeUndefined();
   } finally {
     server.restore();

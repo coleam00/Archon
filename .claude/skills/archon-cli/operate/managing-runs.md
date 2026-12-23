@@ -252,9 +252,11 @@ replacing it, so the item moves on to it.
 The new run always starts in a background process, in a fresh worktree of the
 project's registered checkout (never the directory you typed the command in), and is
 admitted like any start: capacity, holds and checkout. `--json` prints `{ ok: true,
-runs: [{ runId, workflowName, receiptId, newRunId, start }] }`; follow `newRunId` with
-`workflow wait` or `workflow logs --follow`. `newRunId` is null while the start waits
-to be prepared: check it with `archon trigger inspect <receiptId>`. A refusal exits `2`:
+runs: [{ runId, workflowName, receiptId, status, newRunId, start }] }`. When `status` is
+`admitted`, follow `newRunId` with `workflow wait` or `workflow logs --follow`. When it is
+`queued`, no run has `newRunId` until the start is admitted: check it with
+`archon workflow get <newRunId>`. When it is `pending`, the start waits to be prepared and
+`newRunId` is null: check it with `archon trigger inspect <receiptId>`. A refusal exits `2`:
 `not_terminal` (resume or abandon it first), `sub_run` (restart its parent), `pr_head`
 (only a new event its binding matches starts it again), `source_missing`,
 `project_missing`, `no_start_user`, or `refused` when admission or preparation refused

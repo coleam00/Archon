@@ -179,7 +179,7 @@ async function restartedLines(run: RunRestarted, store: OperationTextStore): Pro
       `Workflow: ${run.workflowName}`,
       `Inspect it: archon trigger inspect ${run.receiptId}`,
     ];
-  if (run.start.bindings[0]?.disposition?.status === 'queued')
+  if (run.status === 'queued')
     return [
       `Restart of workflow run ${run.runId} recorded as ${run.newRunId}`,
       ...(await queuedLines(run.newRunId, store)),
