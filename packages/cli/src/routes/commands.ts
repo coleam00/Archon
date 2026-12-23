@@ -593,14 +593,14 @@ export async function runServe({ values }: CliRouteContext): Promise<number> {
   return await serveCommand({ port: servePort, downloadOnly, noWake });
 }
 
-export async function runDoctor({ cwd, json, inheritedEnv }: CliRouteContext): Promise<number> {
+export async function runDoctor(ctx: CliRouteContext): Promise<number> {
+  const { cwd, values, json, inheritedEnv } = ctx;
   if (!(await isPathDirectory(cwd))) {
     return await fail(json, `Error: Not an existing directory: ${cwd}`);
   }
-  if (cwd !== process.cwd()) {
-    const { enterDirectory } = await import('../load-cli-env');
-    await enterDirectory(cwd, inheritedEnv);
-    console.log(`Checking ${cwd}. Run any command suggested below from there.\n`);
+  if (values.cwd !== undefined && cwd !== process.cwd()) {
+    const { doctorInDirectory } = await import('../commands/doctor-in-directory');
+    return await doctorInDirectory(cwd, values, inheritedEnv);
   }
   const { doctorCommand } = await loadRoute(() => import('../commands/doctor'), {
     database: true,

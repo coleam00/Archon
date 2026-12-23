@@ -5,7 +5,6 @@
  * return value so a doctor failure does not abort setup (the env file was
  * already written successfully).
  */
-import { readCwdEnvKeys } from '@archon/paths/strip-cwd-env';
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
 import { doctorLog, type CheckResult } from './doctor-check';
@@ -41,14 +40,11 @@ type CheckOutcome = Promise<CheckResult | CheckResult[]>;
 
 async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]> {
   const workflows = await checkWorkflows();
-  // `--cwd` moves the process after the boot strip read the shell's directory.
-  const cwd = process.cwd();
-  const envKeys = cwd === cwdEnvStrip.cwd ? cwdEnvStrip : { cwd, ...readCwdEnvKeys(cwd) };
   return [
     checkConfigFiles(),
     checkForgeConfig(env),
     checkChatConfig(env),
-    Promise.resolve(checkCwdEnvIsolation(envKeys)),
+    Promise.resolve(checkCwdEnvIsolation(cwdEnvStrip)),
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
     Promise.resolve(workflows.scriptRuntimes),

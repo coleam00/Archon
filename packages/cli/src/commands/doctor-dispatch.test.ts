@@ -1,24 +1,19 @@
 import { expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
 
-const loadConfig = mock(async (_cwd?: string) => ({
-  assistant: 'fixture',
-  assistants: { fixture: {} },
-  // No bundled workflows: these tests are about dispatch, not workflow selection.
-  defaults: { loadDefaultWorkflows: false, loadDefaultCommands: false },
-}));
-const inspectConfig = mock(async (_cwd?: string) => ({
-  config: { assistant: 'fixture' },
-  files: [],
-  errors: [],
-}));
 mock.module('@archon/core', () => ({
-  loadConfig,
+  // No bundled workflows: this test is about dispatch, not workflow selection.
+  loadConfig: async () => ({
+    assistant: 'fixture',
+    assistants: { fixture: {} },
+    defaults: { loadDefaultWorkflows: false, loadDefaultCommands: false },
+  }),
   pool: { query: async () => [] },
   getDatabaseType: () => 'sqlite',
   getSchemaVersion: async () => null,
@@ -29,27 +24,22 @@ mock.module('@archon/core', () => ({
   selectCredential: async (vendor: string) => ({ state: 'native', vendor }),
 }));
 mock.module('@archon/core/config/config-inspect', () => ({
-  inspectConfig,
+  inspectConfig: async () => ({ config: { assistant: 'fixture' }, files: [], errors: [] }),
 }));
 mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByDefaultCwd: async () => null,
   findCodebaseByPathPrefix: async () => null,
-  listCodebaseClaims: async () => [],
   // Credential selection reads a run's codebase through this module.
   getCodebase: async () => null,
 }));
+const { doctorCommand } = await import('./doctor');
 const { runDoctor } = await import('../routes/commands');
 const nativeEnv = process.env;
 
-const doctorIn = (cwd: string, inheritedEnv: NodeJS.ProcessEnv = { ...process.env }) =>
-  runDoctor({ cwd, json: undefined, inheritedEnv } as Parameters<typeof runDoctor>[0]);
-
-test('doctor --cwd runs every directory check on the named directory and fails on a failed diagnostic', async () => {
-  // The process reports its directory by real path once doctor has moved there.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-doctor-dispatch-')));
-  const savedCwd = process.cwd();
-  const project = join(root, 'project');
+test('normal doctor dispatch renders registered diagnostics and fails on their failure', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-doctor-dispatch-'));
   const savedEnv = { ...process.env };
+  const savedCwd = process.cwd();
   const output = spyOn(console, 'log').mockImplementation(() => {});
   const diagnose = mock(async () => ({
     checks: [
@@ -62,12 +52,6 @@ test('doctor --cwd runs every directory check on the named directory and fails o
       },
     ],
   }));
-  const checkCredential = mock(async () => ({
-    // Whatever a provider reads from the process directory is the project's.
-    cwd: process.cwd(),
-    state: 'not_checked' as const,
-    source: 'native' as const,
-  }));
   clearRegistry();
   registerProvider({
     id: 'fixture',
@@ -78,7 +62,7 @@ test('doctor --cwd runs every directory check on the named directory and fails o
     parseConfig: raw => raw,
     factory: () => ({
       diagnose,
-      checkCredential,
+      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
       listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture',
       getCapabilities: () => descriptor.capabilities,
@@ -88,15 +72,7 @@ test('doctor --cwd runs every directory check on the named directory and fails o
     }),
   });
   try {
-    Bun.spawnSync(['git', 'init', '-q', project]);
-    mkdirSync(join(project, '.archon/workflows'), { recursive: true });
-    writeFileSync(
-      join(project, '.archon/workflows/probe.yaml'),
-      'name: probe\ndescription: Doctor fixture\nnodes:\n  - id: ok\n    bash: "true"\n'
-    );
-    writeFileSync(join(project, '.env'), 'DOCTOR_FIXTURE_KEY=x\n');
-    writeFileSync(join(project, '.archon/.env'), 'ARCHON_PUBLIC_URL=not-a-url\n');
-    mkdirSync(join(project, '.claude/skills'), { recursive: true });
+    process.chdir(root);
     // git stays reachable: the folder-project check runs it, and Windows has no default
     // search path when PATH is gone. Read through the live env, which matches `Path` too.
     const gitEnv = Object.fromEntries(
@@ -113,34 +89,12 @@ test('doctor --cwd runs every directory check on the named directory and fails o
       ARCHON_HOME: root,
       ARCHON_TELEMETRY_DISABLED: '1',
     });
-    const inheritedEnv = {
-      ...process.env,
-      DOCTOR_FIXTURE_KEY: 'exported',
-      ARCHON_HOME: relative(savedCwd, root),
-    };
-    // Loaded at startup from the shell directory's `.archon/.env`.
-    process.env.SHELL_PROJECT_KEY = 'x';
-    expect(await doctorIn(project, inheritedEnv)).toBe(1);
+    expect(await doctorCommand()).toBe(1);
     expect(diagnose).toHaveBeenCalledTimes(1);
-    expect(await checkCredential.mock.results[0]?.value).toMatchObject({ cwd: project });
-    const printed = output.mock.calls.flat().join('\n');
-    expect(printed).toContain(
+    expect(output.mock.calls.flat().join('\n')).toContain(
       '✗ fixture: Distinctive probe: fixture needs repair Remedy: repair fixture'
     );
-    expect(printed).toContain('✓ Workflow files: 1 workflow(s) load');
-    expect(printed).toMatch(
-      /✓ Folder project: a run here will use .*project \(not registered yet\)/
-    );
-    expect(printed).toContain(`1 key from ${join(project, '.env')} is kept out of runs`);
-    expect(printed).toContain(`archon-cli is missing from ${join(project, '.claude/skills')}`);
-    expect(new Set(loadConfig.mock.calls.map(([cwd]) => cwd))).toEqual(new Set([project]));
-    expect(inspectConfig.mock.calls).toEqual([[project]]);
-    expect(printed).toContain('✗ Public URL: ');
-    // A relative home stays the one the shell named.
-    expect(process.env.ARCHON_HOME).toBe(root);
-    expect(process.env.SHELL_PROJECT_KEY).toBeUndefined();
-    expect(process.env.DOCTOR_FIXTURE_KEY).toBeUndefined();
-    expect(printed).toContain('3 check(s) failed');
+    expect(output.mock.calls.flat().join('\n')).toContain('1 check(s) failed');
   } finally {
     clearRegistry();
     output.mockRestore();
@@ -151,12 +105,68 @@ test('doctor --cwd runs every directory check on the named directory and fails o
   }
 });
 
+test('archon doctor --cwd reports what doctor run inside the directory reports', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-doctor-cwd-')));
+  const [shell, home, project] = [
+    join(root, 'work/shell'),
+    join(root, 'work/home'),
+    join(root, 'project'),
+  ];
+  const doctor = (cwd: string, archonHome: string, ...args: string[]) => {
+    const { exitCode, stdout } = Bun.spawnSync([...archonCliInvocation(), 'doctor', ...args], {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        SYSTEMROOT: process.env.SYSTEMROOT,
+        HOME: root,
+        USERPROFILE: root,
+        ARCHON_HOME: archonHome,
+        ARCHON_TELEMETRY_DISABLED: '1',
+        // The project's `.env` names it, so doctor must use SQLite instead of this address.
+        DATABASE_URL: 'postgres://127.0.0.1:1/exported',
+      },
+    });
+    return { exitCode, report: stdout.toString() };
+  };
+  try {
+    mkdirSync(join(shell, '.archon'), { recursive: true });
+    // Startup loads it before doctor starts again in the project, which must not inherit it.
+    writeFileSync(join(shell, '.archon/.env'), 'ARCHON_PUBLIC_URL=not-a-url\n');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'config.yaml'), 'forge: not-a-map\n');
+    mkdirSync(join(project, '.archon/workflows'), { recursive: true });
+    writeFileSync(join(project, '.env'), 'DATABASE_URL=postgres://127.0.0.1:1/project\n');
+    writeFileSync(
+      join(project, '.archon/config.yaml'),
+      'defaults:\n  loadDefaultWorkflows: false\n'
+    );
+    writeFileSync(
+      join(project, '.archon/workflows/probe.yaml'),
+      'name: probe\ndescription: Doctor fixture\nnodes:\n  - id: ok\n    bash: "true"\n'
+    );
+    const inside = doctor(project, home);
+    expect(inside.exitCode).toBe(1);
+    expect(inside.report).toContain(`1 key from ${join(project, '.env')} is kept out of runs`);
+    expect(inside.report).toContain('✓ Database: reachable (sqlite)');
+    expect(inside.report).toContain('✓ Workflow files: 1 workflow(s) load');
+    expect(inside.report).toContain('✗ Forge config: ');
+    // A relative home stays the one the shell named.
+    expect(doctor(shell, '../home', '--cwd', project)).toEqual({
+      exitCode: inside.exitCode,
+      report: `Checking ${project}. Run any command suggested below from there.\n\n${inside.report}`,
+    });
+  } finally {
+    await removeTempTree(root);
+  }
+}, 60_000);
+
 test('doctor --cwd refuses a directory that does not exist before any check', async () => {
   const missing = join(tmpdir(), 'archon-doctor-missing', 'nowhere');
   const output = spyOn(console, 'log').mockImplementation(() => {});
   const errors = spyOn(console, 'error').mockImplementation(() => {});
   try {
-    expect(await doctorIn(missing)).toBe(1);
+    const ctx = { cwd: missing, values: {}, inheritedEnv: {} } as Parameters<typeof runDoctor>[0];
+    expect(await runDoctor(ctx)).toBe(1);
     expect(errors.mock.calls).toEqual([[`Error: Not an existing directory: ${missing}`]]);
     expect(output).not.toHaveBeenCalled();
   } finally {

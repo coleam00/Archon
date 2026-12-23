@@ -205,7 +205,7 @@ interface WireEvent {
   properties: Record<string, unknown>;
 }
 
-async function captureTelemetry(capture: () => void, urls: string[] = []): Promise<WireEvent[]> {
+async function captureTelemetry(capture: () => void): Promise<WireEvent[]> {
   delete process.env.ARCHON_TELEMETRY_DISABLED;
   delete process.env.DO_NOT_TRACK;
   delete process.env.CI;
@@ -217,7 +217,6 @@ async function captureTelemetry(capture: () => void, urls: string[] = []): Promi
       const body = options?.body;
       if (String(url).endsWith('/batch/') && (typeof body === 'string' || body instanceof Blob)) {
         bodies.push(body);
-        urls.push(String(url));
       }
       return Promise.resolve(new Response('{"status":"ok"}', { status: 200 }));
     },
@@ -358,18 +357,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
     expect(started.map(event => event.properties.surface)).toEqual(['cli', 'server']);
     expect(claimDailyStart('cli')).toBe(false);
     expect(claimDailyStart('cli', new Date(Date.now() + 24 * 60 * 60 * 1000))).toBe(true);
-  });
-
-  test('the first event goes to the POSTHOG_HOST set at capture, even when it changes right after', async () => {
-    const urls: string[] = [];
-    const events = await captureTelemetry(() => {
-      process.env.POSTHOG_HOST = 'https://operator.example';
-      captureArchonStarted({ surface: 'cli' });
-      // `doctor --cwd` drops it here when the named directory's `.env` holds the same value.
-      delete process.env.POSTHOG_HOST;
-    }, urls);
-    expect(events.map(({ event }) => event)).toEqual(['archon_started']);
-    expect(urls).toEqual(['https://operator.example/batch/']);
   });
 
   test('captureArchonActive does not throw (enabled)', async () => {

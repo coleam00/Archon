@@ -103,7 +103,7 @@ export function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
 }
 
 /**
- * Name the target repo env keys this process stripped, and the install-only and
+ * Name the target repo env keys this process stripped at boot, and the install-only and
  * telemetry keys those files name, which Archon leaves to the operator. This is where an operator reads
  * what the env-leak guard does; commands stay silent about it.
  */
