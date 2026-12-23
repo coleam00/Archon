@@ -59,6 +59,9 @@
       "src/forge/github/repository-readiness.test.ts"
     ],
     [
+      "src/forge/github/repository-readiness.integration.test.ts"
+    ],
+    [
       "src/forge/github/source-plugin.test.ts"
     ],
     [

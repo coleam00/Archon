@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { serializeLoggedError } from './log-error-serializer';
 
 describe('serializeLoggedError', () => {
-  test('drops the failed request a vendor SDK error carries, and pg detail', () => {
+  test('drops the failed request a vendor SDK error carries, and pg detail and client', () => {
     // grammy GrammyError: payload holds the chat id (the user's id in a private
     // chat) and the message text.
     const grammy = Object.assign(new Error('Call to sendMessage failed! (400: Bad Request)'), {
@@ -29,17 +29,28 @@ describe('serializeLoggedError', () => {
       code: '23505',
       detail: 'Key (platform, platform_user_id)=(telegram, 123456789) already exists.',
     });
+    // pg-pool idle-connection error: client is the whole pg client.
+    const pgPool = Object.assign(new Error('terminating connection'), {
+      code: '57P01',
+      client: { user: 'archon_user', host: 'db.internal', secretKey: 987654321 },
+    });
 
-    const logged = JSON.stringify([grammy, discord, octokit, pg].map(serializeLoggedError));
+    const logged = JSON.stringify([grammy, discord, octokit, pg, pgPool].map(serializeLoggedError));
 
     expect(logged).not.toContain('alice');
     expect(logged).not.toContain('123456789');
+    expect(logged).not.toContain('secretKey');
+    expect(logged).not.toContain('archon_user');
     expect(serializeLoggedError(grammy)).toMatchObject({ name: 'GrammyError', error_code: 400 });
     expect(serializeLoggedError(discord)).toMatchObject({ code: 50035 });
     expect(serializeLoggedError(octokit)).toMatchObject({ status: 422 });
     expect(serializeLoggedError(pg)).toMatchObject({
       message: 'duplicate key value violates unique constraint',
       code: '23505',
+    });
+    expect(serializeLoggedError(pgPool)).toMatchObject({
+      message: 'terminating connection',
+      code: '57P01',
     });
   });
 

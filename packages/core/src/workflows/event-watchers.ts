@@ -19,7 +19,7 @@ import {
   triggerFileReportSchema,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
-import type { EventFiles } from './event-files';
+import { type EventFiles, restedOnFileSchema } from './event-files';
 import type { EventSetSnapshot } from './event-set';
 import type { ObservedSourceReport } from './source-plugins';
 import { readListedFile } from './trigger-files';
@@ -57,6 +57,8 @@ export const eventWatcherSchema = z.object({
       /** An `EventFileState`, or one a newer binary writes. */
       state: z.string(),
       fault: triggerFileReportSchema.optional(),
+      /** As `EventFileFault` says; also absent from a record an older binary wrote. */
+      faultRestsOn: z.array(restedOnFileSchema).optional(),
     })
   ),
   /** What it says of an install that still names the old sources file. */

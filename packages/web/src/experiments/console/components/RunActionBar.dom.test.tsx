@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { runStatusLabel } from '../lib/run-status';
-import { toRun } from '../primitives/run';
+import { toRun, type Run } from '../primitives/run';
 import { RunActionBar } from './RunActionBar';
 
 const { mount, settle } = await installDom();
@@ -112,26 +112,29 @@ const runningRun = toRun({
   started_at: '2026-12-07T10:00:00.000Z',
 });
 
-/** Click Cancel on a running run, confirming it, and return what the bar then shows. */
-async function clickCancel(): Promise<HTMLElement> {
+/** Click the button labelled `label` in a mounted tree, answering its confirmation with yes. */
+async function press(container: HTMLElement, label: string): Promise<void> {
+  const button = [...container.querySelectorAll('button')].find(b => b.textContent === label);
+  if (!button) throw new Error(`no ${label} button`);
   const confirm = globalThis.confirm;
   globalThis.confirm = () => true;
-  const mounted = await mount(
-    <MemoryRouter>
-      <RunActionBar run={runningRun} />
-    </MemoryRouter>
-  );
-  unmount = mounted.unmount;
-  const cancel = [...mounted.container.querySelectorAll('button')].find(
-    b => b.textContent === 'Cancel'
-  );
-  if (!cancel) throw new Error('no Cancel button');
   try {
-    await act(async () => cancel.click());
+    await act(async () => button.click());
     await settle();
   } finally {
     globalThis.confirm = confirm;
   }
+}
+
+/** Click Cancel on a run, confirming it, and return what the bar then shows. */
+async function clickCancel(target: Run = runningRun): Promise<HTMLElement> {
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={target} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  await press(mounted.container, 'Cancel');
   return mounted.container;
 }
 
@@ -389,5 +392,168 @@ test('a paused run asked to stop offers only Abandon, and only once its owner is
     );
     expect(buttonsOf(mounted.container)).toEqual([...buttons]);
     await mounted.unmount();
+  }
+});
+
+type RawRun = Parameters<typeof toRun>[0];
+
+const pausedRun = (raw: Partial<RawRun>): Run =>
+  toRun({
+    id: 'paused-run',
+    workflow_name: 'deliver',
+    codebase_id: null,
+    status: 'paused',
+    started_at: '2026-12-07T10:00:00.000Z',
+    ...raw,
+  });
+
+const waitFacts = {
+  owner: 'node',
+  nodeId: 'hold',
+  pauseId: 'p1',
+  waitingSince: '2026-12-07T10:01:00.000Z',
+} as const;
+const resumeAt = '2026-12-07T12:00:00.000Z';
+
+const subRunsWait = pausedRun({
+  attention: {
+    kind: 'blocked_on_children',
+    runId: 'paused-run',
+    nodeId: 'hold',
+    childRunIds: ['child'],
+  },
+  metadata: { wait: { ...waitFacts, kind: 'children', childRunIds: ['child'] } },
+});
+const timerWait = pausedRun({ metadata: { wait: { ...waitFacts, kind: 'time', resumeAt } } });
+
+test.each([
+  [
+    'at a question',
+    pausedRun({
+      attention: {
+        kind: 'attention',
+        runId: 'paused-run',
+        nodeId: 'hold',
+        message: 'Ship it?',
+        occurrence: 'p1',
+        ref: 'paused-run:p1',
+        form: 'approval',
+        options: [{ id: 'approve' }, { id: 'reject' }],
+      },
+    }),
+    ['Cancel', 'Abandon'],
+  ],
+  ['on sub-runs', subRunsWait, ['Cancel']],
+  [
+    'on an event',
+    pausedRun({ metadata: { wait: { ...waitFacts, kind: 'event', event: 'merged', resumeAt } } }),
+    ['Cancel'],
+  ],
+  ['on a timer', timerWait, ['Cancel']],
+  [
+    'at a provider limit',
+    pausedRun({
+      attention: { kind: 'usage_limit', runId: 'paused-run', nodeId: 'hold', resumeAt },
+    }),
+    ['Cancel', 'Resume', 'Abandon'],
+  ],
+  [
+    'by an operator',
+    pausedRun({
+      operator_pause: {
+        state: 'paused',
+        requested: {
+          at: '2026-12-07T10:04:00.000Z',
+          by: null,
+          byProof: null,
+          via: 'web',
+          fromRun: null,
+        },
+        pausedAt: '2026-12-07T10:05:00.000Z',
+      },
+    }),
+    ['Cancel'],
+  ],
+] as const)('a run paused %s offers an action that ends it', async (_, run, buttons) => {
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  expect(buttonsOf(mounted.container)).toEqual([...buttons]);
+});
+
+test('cancelling a paused run a process executes says so, and still does once it reads stopping', async () => {
+  const requests: { url: string; body: unknown }[] = [];
+  const send = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      return Response.json({
+        runs: [
+          { runId: 'paused-run', workflowName: 'deliver', stop: 'stopping', cleanupWarnings: [] },
+        ],
+      });
+    },
+    { preconnect: send.preconnect }
+  );
+  let refetched: (run: Run) => void = () => undefined;
+  function Page(): ReactElement {
+    const [run, setRun] = useState(subRunsWait);
+    refetched = setRun;
+    return <RunActionBar run={run} />;
+  }
+  try {
+    const { container, unmount: end } = await mount(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>
+    );
+    unmount = end;
+    const said = (): string | null | undefined =>
+      container.querySelector('[role="status"]')?.textContent;
+    await press(container, 'Cancel');
+    expect(requests).toEqual([{ url: '/api/run/cancel', body: { run: 'paused-run' } }]);
+    expect(said()).toContain('Cancel requested');
+
+    await act(async () =>
+      refetched(pausedRun({ stop_request: { at: '2026-12-07T10:06:00.000Z', by: null } }))
+    );
+    expect(buttonsOf(container)).toEqual([]);
+    expect(said()).toContain('Cancel requested');
+  } finally {
+    globalThis.fetch = send;
+  }
+});
+
+test('a paused run no process executes is ended from the same bar, by the abandon the refusal names', async () => {
+  const message = 'No live owner answered for run paused-run.';
+  answer = () =>
+    Response.json(
+      {
+        error: message,
+        refusal: { code: 'no_owner_answered', message, runId: 'paused-run', next: 'abandon' },
+      },
+      { status: 409 }
+    );
+  const container = await clickCancel(timerWait);
+  expect(container.textContent).toContain(message);
+  expect(buttonsOf(container)).toEqual(['Cancel', 'Abandon']);
+
+  const send = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL): Promise<Response> => {
+      requests.push(String(input));
+      return Response.json({ runs: [] });
+    },
+    { preconnect: send.preconnect }
+  );
+  try {
+    await press(container, 'Abandon');
+    expect(requests).toEqual(['/api/run/abandon']);
+  } finally {
+    globalThis.fetch = send;
   }
 });

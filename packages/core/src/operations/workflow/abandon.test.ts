@@ -55,6 +55,7 @@ import {
   abandonWorkflow,
   abandonResumableRunsForConversation,
 } from './test-harness';
+import { describeReleasedWorktrees } from './abandon';
 
 const trackTempRoot = trackTempRoots();
 const scratchRoot = () =>
@@ -804,6 +805,8 @@ describe('abandonResumableRunsForConversation', () => {
     beforeEach(() => {
       mockListResumableRunsForConversation.mockReset();
       mockListResumableRunsForConversation.mockResolvedValue([]);
+      mockRequestDetachedRunStop.mockReset();
+      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
     });
     const refused = async () => {
       const error = await abandonResumableRunsForConversation('conv-1', operator).then(
@@ -817,7 +820,7 @@ describe('abandonResumableRunsForConversation', () => {
       const refusal = error as InstanceType<typeof AbandonRefusedError>;
       expect(refusal.reason).toBe('not_stopped');
       expect(refusal.message).toStartWith('Reset refused; no run was changed');
-      return refusal.message;
+      return refusal;
     };
 
     test.each(['running', 'pending'] as const)(
@@ -833,10 +836,38 @@ describe('abandonResumableRunsForConversation', () => {
           id === 'run-a' ? [live] : id === 'run-b' ? [makePausedRun({ id: 'run-c' })] : []
         );
 
-        const message = await refused();
+        const { message } = await refused();
 
         expect(message).toContain(`Run run-a (paused) has sub-run run-b still ${status}`);
         expect(message).toContain('archon workflow abandon --run run-a');
+      }
+    );
+
+    test.each(['server', 'detached'] as const)(
+      'names what works for a running sub-run on a %s process, stopping nothing',
+      async host => {
+        const parent = makePausedRun({ id: 'run-a' });
+        const live = makePausedRun({ id: 'run-b', parent_run_id: 'run-a', status: 'running' });
+        mockListResumableRunsForConversation.mockResolvedValue([parent]);
+        mockGetWorkflowRun.mockImplementation(async id => (id === 'run-a' ? parent : live));
+        mockFindChildRuns.mockImplementation(async id => (id === 'run-a' ? [live] : []));
+        const stop = mock(async () => ({ warnings: [] }));
+        const release = mock(() => undefined);
+        mockRequestDetachedRunStop.mockImplementation(async id => {
+          if (id !== live.id) return noOwnerAnswers();
+          if (host === 'server')
+            throw new DetachedRunOwnerUnavailableError(id, 'a server', 'not_detached');
+          return { pid: 5151, stop, release };
+        });
+
+        const { message } = await refused();
+
+        const commands = ['cancel --run run-b', 'abandon --run run-a'];
+        const [works, refusedNow] = host === 'server' ? commands : commands.reverse();
+        expect(message).toContain(works);
+        expect(message).not.toContain(refusedNow);
+        expect(release).toHaveBeenCalledTimes(host === 'server' ? 0 : 1);
+        expect(stop).not.toHaveBeenCalled();
       }
     );
 
@@ -844,7 +875,11 @@ describe('abandonResumableRunsForConversation', () => {
       mockListResumableRunsForConversation.mockResolvedValue([makePausedRun({ id: 'run-a' })]);
       mockFindChildRuns.mockRejectedValue(new Error('db down'));
 
-      expect(await refused()).toContain('The sub-runs of run run-a could not all be read');
+      const { message, publicMessage } = await refused();
+      expect(message).toContain('the sub-runs of run run-a could not be read (db down)');
+      expect(message).not.toContain('bandon');
+      expect(publicMessage).toContain('The sub-runs of run run-a could not be read');
+      expect(publicMessage).not.toContain('db down');
     });
 
     test('a running run outside every reset tree neither blocks nor is touched', async () => {
@@ -1017,9 +1052,32 @@ describe('abandon owned worktrees', () => {
         expect(error.message).toContain(
           `may still continue its parent run ${parent.id} from this sub-run's outcome`
         );
+        expect(error.message).toContain(
+          `Abandon it once that process no longer executes run ${parent.id} and no longer answers at run ${parent.id}`
+        );
+        expect(error.message).not.toContain('has exited');
         expect(error.message).not.toContain('still executed');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
         expect(reclaim).not.toHaveBeenCalled();
+      } finally {
+        await live.close();
+      }
+    });
+
+    test('refuses a failed run without a parent while its own process answers', async () => {
+      const run = owned(`abandon-root-${randomUUID()}`, { status: 'failed' });
+      mockGetWorkflowRun.mockResolvedValue(run);
+      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
+      const live = await startRunLiveOwner(run.id);
+      try {
+        const error = await refusal(operations.abandonWorkflow(run.id, operator));
+
+        expect(error.reason).toBe('not_stopped');
+        expect(error.message).toContain(
+          `Abandon it once that process no longer answers at run ${run.id}`
+        );
+        expect(error.message).not.toContain('exited');
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
       } finally {
         await live.close();
       }
@@ -2476,4 +2534,15 @@ describe('abandon owned worktrees', () => {
     await operations.cancelWorkflow('run-1', operator);
     expect(reclaim).not.toHaveBeenCalled();
   });
+});
+
+test('a removed worktree is named by path only in private', () => {
+  expect(
+    describeReleasedWorktrees([{ path: '/srv/wt', branch: 'task-1', branchDeleted: false }])
+  ).toEqual([
+    {
+      message: 'Removed worktree /srv/wt with any uncommitted changes; branch task-1 is kept.',
+      publicMessage: 'Removed a worktree with any uncommitted changes; branch task-1 is kept.',
+    },
+  ]);
 });

@@ -61,6 +61,7 @@ import * as setupModule from './commands/setup';
 import * as routeLoader from './routes/route-loader';
 import * as hostProviders from '@archon/core/providers/register-host-providers';
 import * as spawnAdmittedModule from './utils/spawn-admitted';
+import { operationTextStore } from './test-support/operation-text-store';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
 // The enclosing git worktree — a valid repo for the git gate, with a real
@@ -1120,11 +1121,7 @@ describe('isolation list and cleanup as operator operations', () => {
     expect(run.stdout.trim()).toBe(
       await ISOLATION_OPERATION_TEXT.isolationCleanupMerged.text(
         { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
-        {
-          getWorkflowRun: async () => null,
-          listQueuedStartsOffHosts: async () => [],
-          getProjectByKey: async () => null,
-        }
+        operationTextStore()
       )
     );
     // A timer installed now carries the same argv.

@@ -562,10 +562,10 @@ export interface IWorkflowStore
    */
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
-   * Return at most `limit` due continuations, defaulting to 25: time waits past their
-   * deadline, signaled event waits with a pause id, due quota resumes, answered attention
-   * waits (`answeredPauseContinuation`), and runs released for an unreadable source
-   * (`readSourceRelease`). Timed ones come earliest first, answered pauses after.
+   * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
+   * their deadline, usage limits a credential switch released, signaled event waits with a pause
+   * id, due quota resumes, answered attention waits (`answeredPauseContinuation`), and runs with
+   * an unreadable source (`readSourceRelease`). Timed ones earliest first, answered pauses after.
    */
   listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
   /** Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes nothing. */

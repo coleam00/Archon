@@ -434,11 +434,11 @@ describe('GitHub credentials', () => {
     await startWorkflow({
       deps: {
         ...withProviderEnv(providerEnv({ ANTHROPIC_API_KEY: 'provider-token' }), makeDeps(store)),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
         isPerUserGitHubEnabled: () => true,
         getUserGithubToken: mock(async () => 'user-token'),
         getUserGithubAuthor,
@@ -478,6 +478,28 @@ describe('GitHub credentials', () => {
     expect(getUserGithubAuthor).toHaveBeenCalledWith('u-1');
   });
 
+  it("a connected user's run starts on their token while the App's token lookup fails", async () => {
+    const resolveInstallationToken = mock(async (): Promise<string> => {
+      throw new Error('installation token unavailable');
+    });
+    await startWorkflow({
+      deps: {
+        ...makeDeps(makeStore({ getCodebase: demoCodebase('https://github.com/acme/demo') })),
+        githubApp: () => ({
+          resolveInstallationToken,
+          installCliShim: () => '/archon/bin/gh-shim',
+          ...repositoryOnlyApp,
+        }),
+        isPerUserGitHubEnabled: () => true,
+        getUserGithubToken: mock(async () => 'user-token'),
+      },
+      origin: asUser,
+      options: { codebaseId: 'codebase-1' },
+    });
+    expect(dagCall()?.config.envVars?.GH_TOKEN).toBe('user-token');
+    expect(resolveInstallationToken).not.toHaveBeenCalled();
+  });
+
   it('each execution of a run gets its own git credential, of which only the hash is stored', async () => {
     const recordHash = mock(async (_id: string, _metadata: Record<string, unknown>) => true);
     const store = makeStore({
@@ -486,11 +508,11 @@ describe('GitHub credentials', () => {
     });
     const deps: WorkflowDeps = {
       ...makeDeps(store),
-      githubApp: {
+      githubApp: () => ({
         resolveInstallationToken: mock(async () => 'bot-token'),
         installCliShim: () => '/archon/bin/gh-shim',
         ...repositoryOnlyApp,
-      },
+      }),
     };
     const credentials: string[] = [];
     for (let execution = 0; execution < 2; execution++) {
@@ -530,11 +552,11 @@ describe('GitHub credentials', () => {
       await startWorkflow({
         deps: {
           ...makeDeps(makeStore({ getCodebase: folderCodebase })),
-          githubApp: {
+          githubApp: () => ({
             resolveInstallationToken,
             installCliShim: () => '/archon/bin/gh-shim',
             installCredentialHelper: () => '/archon/bin/git-credential-archon',
-          },
+          }),
           ...deps,
         },
         origin: asUser,
@@ -573,11 +595,11 @@ describe('GitHub credentials', () => {
     const result = await startWorkflow({
       deps: {
         ...makeDeps(store),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
       },
       options: { codebaseId: 'codebase-1' },
     });
@@ -648,11 +670,11 @@ describe('GitHub credentials', () => {
     const forgeEnvs = await forgeEnvsAtRunEnd(
       store => ({
         ...makeDeps(store),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken,
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
       }),
       { codebaseId: 'codebase-1' }
     );
@@ -688,11 +710,11 @@ describe('GitHub credentials', () => {
       const result = await startWorkflow({
         deps: {
           ...makeDeps(makeStore({ getCodebase: demoCodebase(repositoryUrl) })),
-          githubApp: {
+          githubApp: () => ({
             resolveInstallationToken,
             installCliShim: () => '/archon/bin/gh-shim',
             ...repositoryOnlyApp,
-          },
+          }),
         },
         origin: { conversationId: 'db-c1' },
         options: { codebaseId: 'codebase-1' },

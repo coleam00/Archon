@@ -2,12 +2,9 @@ import { expect, test } from 'bun:test';
 import type { RemoveOrphanFilesResult } from '@archon/core/operations/run-cleanup-operations';
 import type { RetentionReport } from '@archon/core/services/cleanup/reports';
 import { RUN_CLEANUP_OPERATION_TEXT, formatBytes } from './run-cleanup-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
-  getProjectByKey: async () => null,
-};
+const store = operationTextStore();
 const NOTHING_REMOVED = 'Nothing was removed. Run again with --yes to remove them.';
 const files = { removedBytes: 4096, removedSourceEntries: 1, failed: [], unlocated: ['r2'] };
 const { runDeleteOld, runRemoveOrphanFiles, runRetireFiles } = RUN_CLEANUP_OPERATION_TEXT;

@@ -9,6 +9,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   changeMergeState,
   forgePluginsOnce,
+  pluginRemoteAliases,
   prRefFromAudits,
   resolveSubjectUrl,
   viewWorkItem,
@@ -384,6 +385,29 @@ describe('forge plugins for the merge lookups', () => {
     await lookup();
     expect(discovered).toBe(3);
   });
+});
+
+test('a plugin that did not answer refuses only a remote no working plugin serves', async () => {
+  const working = { metadata: { name: 'forge' } } as unknown as PluginDiscovery['plugins'][number];
+  const read = pluginRemoteAliases(async () => ({
+    ...none,
+    unavailable: [
+      new PluginDiscoveryError('process_failed', 'discovery:other: metadata handshake failed'),
+    ],
+    byHost: new Map([['forge.test', working]]),
+    remoteAliases: new Map([['ssh.forge.test:443', 'forge.test']]),
+  }));
+  const aliases = { 'ssh.forge.test:443': 'forge.test' };
+  for (const served of [
+    'https://forge.test/a/b',
+    'https://forge.test:443/a/b',
+    'ssh://git@ssh.forge.test:443/a/b',
+    '/srv/a.git',
+    null,
+  ])
+    expect(await read(served)).toEqual(aliases);
+  for (const unserved of ['git@other.test:a/b.git', 'ssh://git@ssh.forge.test:2222/a/b'])
+    await expect(read(unserved)).rejects.toThrow('discovery:other: metadata handshake failed');
 });
 
 describe('an issue as the forge shows it', () => {

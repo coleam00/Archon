@@ -445,6 +445,19 @@ describe('git utilities', () => {
         "fatal: unable to access 'https://example.test/no space/not found/': Could not resolve host: example.test\n",
         'git clone failed',
       ],
+      // Captured from git 2.54.0: a refused SSH connection, a missing file:// repository, a refused SSH key.
+      [
+        "Cloning into '/tmp/target'...\nssh: connect to host 127.0.0.1 port 1: Connection refused\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
+      [
+        "Cloning into '/tmp/target'...\nfatal: '/nonexistent/repo.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
+      [
+        "Cloning into '/tmp/target'...\ngit@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
     ])('keeps other clone failures unclassified: %s', async (stderr, message) => {
       execSpy.mockRejectedValue(Object.assign(new Error(message), { code: 128, stderr }));
 
@@ -453,10 +466,62 @@ describe('git utilities', () => {
         repo('/tmp/target')
       );
 
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         ok: false,
         error: { code: 'unknown', message: `${message}\n${stderr}` },
       });
+    });
+
+    const unableToAccess = (reason: string): string =>
+      `Cloning into '/srv/target'...\nfatal: unable to access 'https://example.test/a/b.git/': ${reason}`;
+    test.each([
+      [
+        unableToAccess('Could not resolve host: example.test\n'),
+        'Could not resolve host: example.test',
+      ],
+      [
+        unableToAccess(
+          "Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server\r\n"
+        ),
+        "Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server",
+      ],
+      [
+        unableToAccess('The requested URL returned error: 500'),
+        'The requested URL returned error: 500',
+      ],
+      [
+        unableToAccess('SSL certificate problem: self-signed certificate\n'),
+        'SSL certificate problem: self-signed certificate',
+      ],
+      // Git's text in any other form may name a server path.
+      [
+        unableToAccess(
+          'error setting certificate verify locations:  CAfile: /srv/secret/ca.pem CApath: none\n'
+        ),
+        undefined,
+      ],
+      [unableToAccess('SSL certificate problem: see /srv/secret/ca.pem\n'), undefined],
+      ["fatal: could not create work tree dir '/srv/x': Permission denied\n", undefined],
+      [
+        'ssh: connect to host 127.0.0.1 port 1: Connection refused\r\nfatal: Could not read from remote repository.\n',
+        undefined,
+      ],
+    ])('gives a public reason only in a known form: %j', async (stderr, publicReason) => {
+      execSpy.mockRejectedValue(
+        Object.assign(new Error('git clone failed'), { code: 128, stderr })
+      );
+      const result = await git.cloneRepository('https://example.test/a/b.git', repo('/srv/target'));
+      expect(result).toMatchObject({ ok: false, error: { code: 'unknown' } });
+      expect(!result.ok && result.error.code === 'unknown' && result.error.publicReason).toBe(
+        publicReason
+      );
+    });
+
+    test('gives a timeout as the public reason', async () => {
+      execSpy.mockRejectedValue(new git.GitFailure('timeout', 'git clone /srv/target timed out'));
+      expect(
+        await git.cloneRepository('https://example.test/a/b.git', repo('/srv/target'))
+      ).toMatchObject({ error: { code: 'unknown', publicReason: 'git timed out' } });
     });
 
     test.each([

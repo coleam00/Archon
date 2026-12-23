@@ -422,11 +422,11 @@ for (const scenario of [
             kind: 'repo' as const,
           }),
         },
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: async () => 'bot-setup-credential',
           installCliShim: () => '/archon/bin/gh-shim',
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
-        },
+        }),
         isPerUserGitHubEnabled: () => scenario.perUser,
         getUserGithubToken: async () => scenario.token,
       };
@@ -605,11 +605,11 @@ async function appModeSetup({
         kind: 'repo' as const,
       }),
     },
-    githubApp: {
+    githubApp: () => ({
       resolveInstallationToken: async () => 'ghs_setup-start',
       installCliShim: installGitHubCliShim,
       installCredentialHelper: installCredentialHelperScript,
-    },
+    }),
   };
   return {
     appDeps,

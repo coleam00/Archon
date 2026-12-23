@@ -11,11 +11,8 @@ export {
   type ReusableCheckout,
 } from './checkout-keys';
 import { createLogger, type ProjectStorageIdentity } from '@archon/paths';
-import {
-  AdmissionMetadataError,
-  DEFAULT_RESOURCE_CAPACITY,
-  readAdmissionCheckoutGuard,
-} from './schemas/resource-start';
+import { AdmissionMetadataError, readAdmissionCheckoutGuard } from './schemas/resource-start';
+import { DEFAULT_RESOURCE_CAPACITY } from './schemas/resource-name';
 import { readStartProviders } from './schemas/prepared-launch';
 import { usageLimitHolder, type UsageLimits, type UsageLimit } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
@@ -80,7 +77,7 @@ export interface PreparedBindingInput {
 /**
  * The start a prepared binding asks admission for. The run holds its workflow's declared
  * resource in place of the binding's, so a binding start and a hand start of that workflow
- * count against one slot. Its capacity is the binding's, else the workflow's, else 1; the
+ * count against one slot. Its capacity is the binding's, else the workflow's, else none; the
  * install config's number still wins at admission.
  */
 export function preparedBindingStart(
@@ -89,7 +86,7 @@ export function preparedBindingStart(
 ): ResourceStartIntent {
   return {
     resource: resource?.name ?? binding.resource,
-    capacity: binding.capacity ?? resource?.capacity ?? DEFAULT_RESOURCE_CAPACITY,
+    capacity: binding.capacity ?? resource?.capacity,
     hostId: binding.hostId,
     overlap: binding.overlap,
     launch,
@@ -100,7 +97,8 @@ export function preparedBindingStart(
 /**
  * What a slot records as its capacity after a start: the capacity the start declares, or
  * what the slot already recorded, or the default for a new slot. A declared capacity
- * replaces the recorded one, so changing it takes effect at the next admission.
+ * replaces the recorded one, so changing it takes effect at the next admission. A hand start
+ * is checked against this number too, but records nothing (`admitPendingRun`).
  */
 export function recordedResourceCapacity(
   recorded: number | undefined,
@@ -643,15 +641,16 @@ export interface IResourceStartStore
   admitResourceStart(intent: ResourceStartIntent): Promise<ResourceStartDisposition>;
   /**
    * Admit an existing pending run that no binding started onto `resource` now, or return
-   * what blocks it. `capacity` is the number this start declares: the install config's
-   * number wins over it, and it is not recorded on the slot. A refusal records nothing,
+   * what blocks it. `capacity` is the number this start declares, if any: the start is checked
+   * against it, or without one against the slot's recorded number; it is never recorded, and
+   * the install config's number wins over both. A refusal records nothing,
    * so the caller waits by trying again and never holds a queue position a dead process
    * could strand. A run that already has an admitted request holds its slot: the result
    * is `null` and nothing changes.
    */
   admitPendingRun(input: {
     resource: string;
-    capacity: number;
+    capacity?: number;
     launch: PreparedWorkflowLaunch;
   }): Promise<StartBlocker | null>;
   /**
@@ -662,7 +661,7 @@ export interface IResourceStartStore
    */
   pendingRunSlotFull(input: {
     resource: string;
-    capacity: number;
+    capacity?: number;
     runId: string;
   }): Promise<boolean>;
   drainResourceStarts(options: {

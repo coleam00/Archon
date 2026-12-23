@@ -187,7 +187,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: false, defaultAssistant: undefined },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
       expect(content).not.toContain('DEFAULT_AI_ASSISTANT=');
     });
@@ -212,7 +211,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
             defaultAssistant: 'claude',
           },
           platforms: { github: false, slack: false },
-          botDisplayName: 'Archon',
         })
       );
 
@@ -233,7 +231,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           github: false,
           slack: false,
         },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('# Using SQLite (default)');
@@ -258,7 +255,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain(
@@ -276,7 +272,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).not.toContain('CLAUDE_BIN_PATH=');
@@ -302,7 +297,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           allowedUsers: 'user1,user2',
           botMention: 'mybot',
         },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('GH_TOKEN=ghp_testtoken');
@@ -330,7 +324,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           github: false,
           slack: false,
         },
-        botDisplayName: 'Archon',
       });
 
       // Codex reads CODEX_* itself, so Archon's copies must not use its names (#3562).
@@ -343,44 +336,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       });
       expect(Object.keys(env).filter(key => key.startsWith('CODEX_'))).toEqual([]);
       expect(content).toContain('DEFAULT_AI_ASSISTANT=codex');
-    });
-
-    it('should include custom bot display name', () => {
-      const content = generateEnvContent({
-        ai: {
-          claude: true,
-          claudeAuthType: 'global',
-          codex: false,
-          pi: false,
-          defaultAssistant: 'claude',
-        },
-        platforms: {
-          github: false,
-          slack: false,
-        },
-        botDisplayName: 'MyCustomBot',
-      });
-
-      expect(content).toContain('BOT_DISPLAY_NAME=MyCustomBot');
-    });
-
-    it('should not include bot display name when default', () => {
-      const content = generateEnvContent({
-        ai: {
-          claude: true,
-          claudeAuthType: 'global',
-          codex: false,
-          pi: false,
-          defaultAssistant: 'claude',
-        },
-        platforms: {
-          github: false,
-          slack: false,
-        },
-        botDisplayName: 'Archon',
-      });
-
-      expect(content).not.toContain('BOT_DISPLAY_NAME=');
     });
 
     it('should include Slack configuration', () => {
@@ -401,7 +356,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           appToken: 'xapp-test',
           allowedUserIds: 'U123',
         },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('SLACK_BOT_TOKEN=xoxb-test');
@@ -421,7 +375,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'pi',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('ANTHROPIC_API_KEY=sk-ant-test');
@@ -433,7 +386,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: true, defaultAssistant: 'pi' },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('# Pi configured');
@@ -453,7 +405,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('# Pi not configured');
@@ -472,7 +423,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           defaultAssistant: 'claude',
         },
         platforms: { github: false, slack: false },
-        botDisplayName: 'Archon',
       });
 
       expect(content).toContain('OPENROUTER_API_KEY=or-key');
@@ -756,7 +706,7 @@ describe('writeScopedEnv (#1303)', () => {
       scope: 'home',
       repoPath: REPO_DIR,
       force: false,
-      replaceKeys: ['XAI_API_KEY'],
+      decision: { replaceKeys: ['XAI_API_KEY'], omitKeys: [] },
     });
     expect(parseDotenv(readFileSync(target, 'utf-8'))).toEqual({
       XAI_API_KEY: 'new-key',
@@ -770,7 +720,7 @@ describe('writeScopedEnv (#1303)', () => {
       scope: 'home',
       repoPath: REPO_DIR,
       force: false,
-      replaceKeys: ['XAI_API_KEY'],
+      decision: { replaceKeys: ['XAI_API_KEY'], omitKeys: [] },
     });
     expect(parseDotenv(readFileSync(target, 'utf-8'))).toEqual({
       OPENAI_API_KEY: 'keep-me',

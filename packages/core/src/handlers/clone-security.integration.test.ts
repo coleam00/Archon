@@ -70,8 +70,7 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(async (input, 
 
 mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
-  removeUnregisteredCheckout: async (path: string, remove: (detached: string) => Promise<void>) =>
-    remove(path),
+  withRegistrationLock: async (work: (registered: readonly []) => Promise<unknown>) => work([]),
   getCodebaseCommands: mock(async () => ({})),
   updateCodebaseCommands: mock(async () => undefined),
   findCodebaseByRepoUrl: mock(async () => null),

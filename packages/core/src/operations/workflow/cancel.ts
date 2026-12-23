@@ -13,6 +13,7 @@ import {
 import { releaseRunResources, type OperationContext } from './context';
 import { probeRunExecutor } from './run-executor-probe';
 import {
+  abandonObstacle,
   abandonOwnerFacts,
   cancelRunAndCleanup,
   describeAbandonOwner,
@@ -28,11 +29,13 @@ import {
  * `not_running`: the run has ended.
  * `starting`: the run has not started, but a live process is starting it, or it started
  *   while cancel was recording. Cancel does not guess which process owns it.
- * `no_owner_answered`: nothing answered for the run's executor on this host.
+ * `no_owner_answered`: nothing answered for the run's executor on this host, and no process
+ *   under the run has to stay.
  *   Cancel never records `cancelled` for a run it cannot prove stopped; abandon is the
  *   operator's explicit call that the run is dead, so surfaces point there.
  * `not_stopped`: an owner answered but could not be stopped, its executor's endpoint could
- *   not be asked, or its container could not be confirmed.
+ *   not be asked, its container could not be confirmed, or no process executes the run while one
+ *   that executes a sub-run has to stay.
  *
  * Whether abandon is the operator's next step is decided where the refusal is thrown, as
  * {@link CancelRefusedError.next}; no surface derives it from the reason.
@@ -130,7 +133,7 @@ export async function cancelWorkflow(
     throw new CancelRefusedError(
       'not_running',
       `Cannot cancel run ${run.id}: it is ${run.status}.` +
-        (run.status === 'failed' ? ' Abandon it to discard it.' : '')
+        (run.status === 'failed' ? ` ${await discardAdvice(ctx, run)}` : '')
     );
   }
   if (run.status === 'pending') return cancelPendingRun(ctx, run);
@@ -197,6 +200,14 @@ export async function cancelWorkflow(
     ...recorded,
     ...(cleanupWarnings.length ? { cleanupWarnings } : {}),
   };
+}
+
+/** How to discard a failed run: only abandon takes one, and not while a process must stay. */
+async function discardAdvice(ctx: OperationContext, run: WorkflowRun): Promise<string> {
+  const obstacle = await abandonObstacle(ctx, run);
+  return obstacle === undefined
+    ? 'Abandon it to discard it.'
+    : `Abandon cannot discard it yet. ${obstacle}`;
 }
 
 /** The pending run's live-owner lock, or `refused()` when a live process holds it. */
@@ -277,15 +288,18 @@ async function cancelPendingRun(
   return { kind: 'pending', run, ...(cleanupWarnings.length ? { cleanupWarnings } : {}) };
 }
 
-/** Nothing executes the run: cancel has no process to ask, and records no end on a guess. */
+/**
+ * Nothing executes the run, and nothing under it has to stay: cancel has no process to ask for
+ * the run's end, and records none on a guess. Abandon takes the run in this state.
+ */
 function ownerlessRefusal(run: WorkflowRun, owner: OwnerlessRun): CancelRefusedError {
   return new CancelRefusedError(
     'no_owner_answered',
     [
       ...describeAbandonOwner(abandonOwnerFacts(owner)),
       'No live owner answered at any run of its tree that records the same process either.',
-      `Cancel has nothing to stop, so run ${run.id} was not changed. ` +
-        'If its process is gone, abandon the run to release it.',
+      `Cancel found no process that executes it, so run ${run.id} was not changed. ` +
+        'If its process is gone, abandon the run to release it and end its unfinished sub-runs.',
     ].join('\n'),
     'abandon'
   );

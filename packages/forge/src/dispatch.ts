@@ -22,6 +22,8 @@ import {
   PluginDiscoveryError,
   repoClaim,
   remoteDispatchHosts,
+  remoteHost,
+  unansweredClaim,
   unboundClaim,
   type DispatchHosts,
   type DiscoveredPlugin,
@@ -35,7 +37,6 @@ export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
-import { parseRemoteUrl } from './remote-url';
 import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
@@ -100,19 +101,6 @@ function requestTarget(
     return response.result.value.repo;
   }
   return null;
-}
-
-function remoteHost(remote: string | null): string | undefined {
-  if (!remote || /^[./~]|^[A-Za-z]:[\\/]/.test(remote)) return undefined;
-  try {
-    const scp = /^(?:[^@\s]+@)?([^:/\s]+):.+$/.exec(remote);
-    if (scp && !remote.includes('://')) return normalizeHost(scp[1]);
-    const { url, host } = parseRemoteUrl(remote.trim());
-    if (!['http:', 'https:', 'ssh:', 'git:'].includes(url.protocol)) return undefined;
-    return normalizeHost(host);
-  } catch {
-    return undefined;
-  }
 }
 
 /** The hosts one dispatch reads: the identity the plugin answers with, and the claim that selected it. */
@@ -299,12 +287,8 @@ function unclaimedHost(
   selectedHost: string,
   host: string | undefined
 ): ForgeResponse {
-  if (discovery.unavailable.length > 0) {
-    return errorResponse(request, {
-      kind: 'process_failed',
-      message: `forge discovery could not resolve ${selectedHost}: ${discovery.unavailable.map(error => error.message).join('; ')}`,
-    });
-  }
+  const unanswered = unansweredClaim(discovery, selectedHost);
+  if (unanswered) return errorResponse(request, unanswered);
   if (request.op === 'resolve') return noForge(request);
   return errorResponse(request, {
     kind: 'no_plugin_for_host',
@@ -466,15 +450,9 @@ export async function checkForgeAccess(
   const host = accessClaim(discovery, request, own);
   const plugin = discovery.byHost.get(host);
   if (!plugin) {
-    const unavailable = discovery.unavailable.map(error => error.message).join('; ');
-    return unavailable
-      ? {
-          ok: false,
-          error: {
-            kind: 'process_failed',
-            message: `forge discovery could not resolve ${host}: ${unavailable}`,
-          },
-        }
+    const unanswered = unansweredClaim(discovery, host);
+    return unanswered
+      ? { ok: false, error: unanswered }
       : refused({ kind: 'no_plugin_for_host', message: `no forge plugin claims ${host}` });
   }
   const { name, version, capabilities } = plugin.metadata;

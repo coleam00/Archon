@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
+const store = operationTextStore({
   getProjectByKey: async () => ({ id: 'cb-1', name: 'acme/renamed' }),
-};
+});
 const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
 const ruling = {
   kind: 'ruling' as const,

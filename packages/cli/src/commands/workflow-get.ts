@@ -15,7 +15,20 @@ import { readWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
 import { requestedBy, type RequestedBy } from '../utils/requested-by';
-import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunTranscriptPath } from './workflow-shared';
+import {
+  type MissingTarget,
+  missingRunLines,
+  missingStartMessage,
+  readRunTarget,
+  type RunTarget,
+} from './run-target';
+import {
+  type QueuedStart,
+  queuedStartJson,
+  queuedStartLines,
+  readQueuedStart,
+} from './queued-start-text';
 import {
   buildLeaveBehind,
   type LeaveBehind,
@@ -23,8 +36,29 @@ import {
   readParseWarningEvents,
 } from './workflow-inspect';
 
+/** Print an id that names no run; exits 0 for a queued start, which exists and waits. */
+async function printRunless(
+  target: QueuedStart | MissingTarget,
+  runId: string,
+  json: boolean | undefined
+): Promise<number> {
+  if ('request' in target) {
+    if (json) await writeJsonLine(queuedStartJson(target));
+    else console.log(queuedStartLines(target).join('\n'));
+    return 0;
+  }
+  // Not-found exits non-zero so `get <id> && ...` and CI checks see the
+  // failure (the JSON envelope already carries ok:false for parsers).
+  const message = missingStartMessage(target);
+  if (json)
+    await writeJsonLine({ ok: false, runId, error: 'not_found', ...(message ? { message } : {}) });
+  else console.log(missingRunLines(runId, target).join('\n'));
+  return 1;
+}
+
 /**
- * Show detail for a single workflow run by ID (any status).
+ * Show detail for a single workflow run by ID (any status), or for a start still queued under
+ * that id (`queued-start-text`).
  *
  * Unlike `status` (active runs only), this resolves one run regardless of
  * status — so an agent can answer "did the review pass?" for a completed/failed
@@ -32,7 +66,7 @@ import {
  * raw run plus its `notices` when it has any, and `nodes` and, for a run that looped,
  * `loop_rounds` when verbose (`--events` selects raw event rows instead).
  *
- * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
+ * `runId` may be the short id printed by `workflow runs` (see readRunTarget).
  */
 export async function workflowGetCommand(
   host: CliReaders,
@@ -43,10 +77,10 @@ export async function workflowGetCommand(
   rawEvents?: boolean,
   throughput?: boolean
 ): Promise<number> {
-  let run: WorkflowRun | null;
+  let target: Exclude<RunTarget, { kind: 'queued' }> | QueuedStart;
   try {
-    const resolvedId = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
-    run = await host.deps.store.getWorkflowRun(resolvedId);
+    const read = await readRunTarget(host, runId, cwd);
+    target = read.kind === 'queued' ? await readQueuedStart(host.deps.store, read.request) : read;
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, runId }, 'cli.workflow_get_failed');
@@ -59,16 +93,8 @@ export async function workflowGetCommand(
     throw new Error(`Failed to get workflow run: ${err.message}`);
   }
 
-  if (!run) {
-    // Not-found exits non-zero so `get <id> && ...` and CI checks see the
-    // failure (the JSON envelope already carries ok:false for parsers).
-    if (json) {
-      await writeJsonLine({ ok: false, runId, error: 'not_found' });
-    } else {
-      console.log(`Workflow run not found: ${runId}`);
-    }
-    return 1;
-  }
+  if ('request' in target || target.kind === 'missing') return printRunless(target, runId, json);
+  const { run } = target;
 
   const history = await readGetHistory(host, run, json, rawEvents, throughput);
   if (!history) return 1;

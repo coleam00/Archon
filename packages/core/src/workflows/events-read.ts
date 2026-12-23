@@ -42,7 +42,7 @@ import {
   readEventWatchers,
   type RecordedEventWatcher,
 } from './event-watchers';
-import type { BundledSourcePlugins } from './load-source-plugin';
+import { type BundledSourcePlugins, pluginSourceDigest } from './load-source-plugin';
 import { oldSourcesNotices, oldSourcesUses, type OldSourcesUse } from './old-event-sources';
 import { getTriggersPath, readFireOnlyBindings } from './trigger-files';
 import { readWakeLastPass, wakerPassPath } from './wake-last-pass';
@@ -151,9 +151,9 @@ const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] =>
 
 /**
  * The faults watchers recorded that still hold: from a watcher that runs, or from the last
- * one-shot wake, which has no other, of a file whose content is the one the watcher read. A
- * binding's fault can lie in how it fits its source, so it holds only while its source's file
- * is the one that was read as well.
+ * one-shot wake, which has no other. A fault holds while its own file is the one the watcher
+ * read and so is every other file it rests on. Where the record does not name those, a
+ * binding's fault can lie in how it fits its source, so it rests on its source's whole file.
  */
 function recordedFaults(
   watchers: readonly RecordedEventWatcher[],
@@ -161,6 +161,9 @@ function recordedFaults(
 ): TriggerFileReport[] {
   const now = new Map(
     [...files.sources, ...files.bindings].map(({ file, digest }) => [file, digest])
+  );
+  const madeFrom = new Map(
+    files.sources.flatMap(({ file, entry }) => (entry ? [[file, pluginSourceDigest(entry)]] : []))
   );
   const sourcesNaming = (id: string | undefined): string[] =>
     files.sources.flatMap(({ file, value }) =>
@@ -177,16 +180,18 @@ function recordedFaults(
     if (eventWatcherStanding(watcher) !== 'running' && watcher.kind !== 'once') return [];
     const read = new Map(watcher.files.map(({ file, seen }) => [file, seen]));
     const unchanged = (file: string): boolean => read.get(file) === now.get(file);
-    return watcher.files.flatMap(({ file, fault }) => {
+    return watcher.files.flatMap(({ file, fault, faultRestsOn }) => {
+      if (fault === undefined || !unchanged(file)) return [];
+      if (faultRestsOn !== undefined)
+        return faultRestsOn.every(
+          ({ file: other, seen }) => now.get(other) === seen || madeFrom.get(other) === seen
+        )
+          ? [fault]
+          : [];
       // A source file's own fault needs no other file. A binding left with no source has a
       // fault of its own now (`eventFileFaults`).
       const sources = sourcesOf.get(file) ?? [file];
-      return fault !== undefined &&
-        unchanged(file) &&
-        sources.length > 0 &&
-        sources.every(unchanged)
-        ? [fault]
-        : [];
+      return sources.length > 0 && sources.every(unchanged) ? [fault] : [];
     });
   });
 }

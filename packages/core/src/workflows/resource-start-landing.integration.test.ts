@@ -2,27 +2,35 @@
 /**
  * The landing branch a bound start takes when it runs: the one its preparation recorded
  * while the item still records it, else the item's branch read again as the run's own
- * user; and the worktree then cut from it. Real SQLite and real git, with a remote that
+ * user; and the worktree then cut, as that user too. Real SQLite and real git, with a remote that
  * answers only a GitHub token.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
 import { projectKeyForCodebase } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
+import {
+  disposeWorkflowSource,
+  preparedWorkflowSourceRecord,
+  prepareWorkflowSource,
+} from '@archon/workflows/run-source';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { createCodebase } from '../db/codebases';
 import { closeDatabase, resetDatabase } from '../db/connection';
 import { saveUserGithubToken } from '../db/user-github-token-store';
 import { findOrCreateUserByPlatformIdentity } from '../db/users';
+import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import type { Codebase } from '../schemas/codebase';
+import { definitionsStartCommit } from './binding-definitions';
 import { LandingBranchRefusedError } from './item-landing';
 import { landingLane } from './resource-start-landing';
 import { executionLane } from './resource-start-lanes';
 import { createSqlWorkflowHost } from './sql-host';
+import { registerGitHubAppAuthProvider } from './store-adapter';
 
 // Per-user GitHub mode. The host's own token can read the remote, so a read made with it
 // instead of the run user's credential succeeds where it must be refused.
@@ -192,15 +200,21 @@ test("an operator's explicit base outranks the landing branch; a binding's stati
   // One path carries the base to isolation: the lane's own, or `landing`, never both.
   expect(
     await landingLane(createSqlWorkflowHost(), codebase, run(OPERATOR_START_BINDING_ID), lane)
-  ).toEqual({ lane, baseOverride: 'feat/other' });
+  ).toEqual({
+    lane,
+    baseOverride: 'feat/other',
+    landing: undefined,
+    remoteEnv: expect.any(Function),
+  });
   expect(await landingLane(createSqlWorkflowHost(), codebase, run('binding-1'), lane)).toEqual({
     lane: { kind: 'worktree', landing: 'feat/order' },
     baseOverride: 'feat/order',
-    landing: { branch: toBranchName('feat/order'), remoteEnv: expect.any(Function) },
+    landing: toBranchName('feat/order'),
+    remoteEnv: expect.any(Function),
   });
 });
 
-describe("the worktree cut from an item's landing branch", () => {
+describe('the worktree cut for a start', () => {
   let remote: string;
   let clone: string;
   let managed: Codebase;
@@ -237,26 +251,45 @@ describe("the worktree cut from an item's landing branch", () => {
 
   /** The start as the host lays it out: the base is decided, then the lane is cut. */
   async function start(fields: { metadata?: Record<string, unknown>; fromBranch?: string } = {}) {
-    const host = createSqlWorkflowHost();
     const item = await itemLandingOn('feat/order', managed);
+    return layOut(
+      item.id,
+      {
+        kind: 'worktree',
+        landing: 'feat/order',
+        baseOverride: 'main',
+        ...(fields.fromBranch ? { fromBranch: fields.fromBranch } : {}),
+      },
+      fields.metadata
+    );
+  }
+
+  async function layOut(
+    itemId: string | null,
+    prepared: Parameters<typeof landingLane>[3],
+    metadata: Record<string, unknown> = {}
+  ) {
+    const host = createSqlWorkflowHost();
     const run = {
       id: crypto.randomUUID(),
       workflow_name: 'build',
-      item_id: item.id,
+      item_id: itemId,
       user_id: await user('connected', 'user-token'),
       files_retired_at: null,
-      metadata: fields.metadata ?? {},
+      metadata,
     };
-    const { lane, landing } = await landingLane(host, managed, run, {
-      kind: 'worktree',
-      landing: 'feat/order',
-      baseOverride: 'main',
-      ...(fields.fromBranch ? { fromBranch: fields.fromBranch } : {}),
-    });
+    const { lane, landing, baseOverride, remoteEnv } = await landingLane(
+      host,
+      managed,
+      run,
+      prepared
+    );
     return executionLane(host, {
       run,
       lane,
       landing,
+      remoteEnv,
+      startCommit: await definitionsStartCommit(run, managed, baseOverride, remoteEnv),
       codebase: managed,
       cwd: clone,
       platformType: 'cli',
@@ -278,6 +311,57 @@ describe("the worktree cut from an item's landing branch", () => {
     answerOnlyTheRunUser();
 
     expect((await start()).cutFromCommit).toBe(landingCommit);
+  }, 30_000);
+
+  test('a start on no landing branch, for a connected user, needs neither the host token nor the App', async () => {
+    // No default branch, so the base is also read from the remote, before the cut.
+    managed = {
+      ...managed,
+      default_branch: null,
+      repository_url: 'https://github.com/acme/widgets',
+    };
+    const commit = git(clone, ['rev-parse', 'HEAD']);
+    const captured = join(root, 'captured');
+    await mkdir(join(captured, '.archon', 'workflows'), { recursive: true });
+    await writeFile(join(captured, '.archon', 'workflows', 'build.yaml'), 'name: build\n');
+    const loadConfig = async () => ({
+      assistant: 'claude' as const,
+      assistants: { claude: {}, codex: {} },
+      commands: {},
+    });
+    const source = await prepareWorkflowSource(
+      { loadConfig },
+      {
+        sourceRoot: captured,
+        definitions: {
+          from: 'base',
+          remote: 'origin',
+          branch: 'main',
+          commit,
+          merge_base: commit,
+          checkout: clone,
+          local_files: [],
+        },
+      }
+    );
+    answerOnlyTheRunUser();
+    const getInstallationToken = mock(async (): Promise<string> => {
+      throw new Error('the App is not installed on acme/widgets');
+    });
+    registerGitHubAppAuthProvider({ getInstallationToken } as unknown as IGitHubAppAuthProvider);
+    try {
+      const lane = await layOut(
+        null,
+        { kind: 'worktree' },
+        { workflow_source: preparedWorkflowSourceRecord(source) }
+      );
+
+      expect(lane).toMatchObject({ cutFromCommit: commit, resolvedBaseBranch: 'main' });
+      expect(getInstallationToken).not.toHaveBeenCalled();
+    } finally {
+      registerGitHubAppAuthProvider(null);
+      await disposeWorkflowSource({ captureRoot: source.anchor.root });
+    }
   }, 30_000);
 
   test("fetches a pull request's head with the run user's credential", async () => {
