@@ -3,6 +3,7 @@
  * with the source's plugin, keeps what it does not name, and leaves the file alone when refused.
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,10 +15,13 @@ const trackTempRoot = trackTempRoots();
 const savedHome = process.env.ARCHON_HOME;
 let root: string;
 let home: string;
+/** What `ARCHON_WEBHOOK_SOURCES` names. */
+let oldSources: string;
 
 beforeEach(async () => {
   root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-event-cli-'))));
   home = join(root, 'home');
+  oldSources = '';
 });
 afterAll(() => {
   if (savedHome === undefined) delete process.env.ARCHON_HOME;
@@ -26,7 +30,7 @@ afterAll(() => {
 
 /** `archon event …` on the scratch install. */
 const event = (...args: string[]) =>
-  captureCli(['event', ...args], { ARCHON_HOME: home, ARCHON_WEBHOOK_SOURCES: '' });
+  captureCli(['event', ...args], { ARCHON_HOME: home, ARCHON_WEBHOOK_SOURCES: oldSources });
 async function did(...args: string[]): Promise<Record<string, unknown>> {
   const { status, stdout, output } = await event(...args, '--json');
   if (status !== 0) throw new Error(output);
@@ -161,6 +165,32 @@ describe('archon event', () => {
     expect((await event('remove', 'intake')).output).toContain('both match');
     await did('remove', 'intake', '--source', 'second');
     expect(await readdir(join(home, 'events', 'bindings'))).toEqual(['intake.json']);
+  });
+
+  test('beside an old sources file not yet moved, add refuses and changes nothing; after the move it works', async () => {
+    const { binding } = generated();
+    oldSources = await write('old.json', {
+      version: 1,
+      sources: [
+        {
+          ...{ sourceInstanceId: 'production', module: 'archon:github' },
+          observe: { everySeconds: 300 },
+          config: { version: 1, host: 'github.com', bindings: [binding] },
+        },
+      ],
+    });
+    const file = await write('intake.json', generated());
+    const refused = await event('add', file, '--source', 'github');
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain(oldSources);
+    expect(refused.output).toContain('archon event move');
+    expect(existsSync(join(home, 'events'))).toBe(false);
+
+    // The variable is still set after the move, and no longer holds anything back.
+    await did('move');
+    expect(await did('add', file)).toMatchObject({ replaced: true, source: 'production' });
+    expect(await readdir(join(home, 'events', 'bindings'))).toEqual(['intake.json']);
+    expect((await event('add', file, '--source', 'github')).status).toBe(0);
   });
 
   test('ids that differ only in case each get a file of their own', async () => {
