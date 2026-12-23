@@ -4,8 +4,9 @@
  * cannot show or count different things. While the list is first read it shows skeleton rows and
  * never says nothing needs you (#222).
  *
- * It also holds what the cards' run actions did. An action that works usually closes its card,
- * so its result is shown above the list from then on, until it is dismissed or the page is left.
+ * It also holds the results of the cards' run actions (`useRunActions`). When an action with a
+ * result to show closes its card, the result is shown above the list, until it is dismissed or
+ * the page is left. A successful abandon has none.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -48,6 +49,8 @@ function LoadingRows(): ReactElement {
   );
 }
 
+const NONE_LISTED: ReadonlySet<string> = new Set();
+
 export function NeedsYouBody({
   attention,
   error,
@@ -61,18 +64,18 @@ export function NeedsYouBody({
   /** The items `attention` was narrowed to (`waitingOn`), none for all of them. */
   itemFilter?: readonly string[];
 } & Omit<PendingInputListProps, 'waiting' | 'keep'>): ReactElement | null {
-  const { kept, keep, dismiss } = useKeptResults();
+  const listed = attention === undefined ? NONE_LISTED : listedCardKeys(attention);
+  const { closed, keep, dismiss } = useKeptResults(listed, attention?.askedAt);
   const incomplete = error !== undefined || (attention?.degraded.length ?? 0) > 0;
   if (attention === undefined && !incomplete) return <LoadingRows />;
   const empty =
     attention === undefined ||
     (waitingCount(attention) === 0 && list.itemAsks.answered.length === 0);
-  const listed = attention === undefined ? new Set<string>() : listedCardKeys(attention);
   // A card the filter hides is not listed either, but it has not closed.
-  const closed = kept.filter(({ card }) => !listed.has(card.key) && inItemFilter(card, itemFilter));
+  const results = closed.filter(({ card }) => inItemFilter(card, itemFilter));
   return (
     <>
-      <ClosedCardResults results={closed} showProject={list.showProject} onDismiss={dismiss} />
+      <ClosedCardResults results={results} showProject={list.showProject} onDismiss={dismiss} />
       {/* An empty list is the answer only when everything was read. */}
       {empty && !incomplete ? <EmptyState title={emptyTitle} /> : null}
       {incomplete ? <IncompleteRead error={error} unread={attention?.degraded ?? []} /> : null}

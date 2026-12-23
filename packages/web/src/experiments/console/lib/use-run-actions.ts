@@ -127,30 +127,32 @@ export function useRunActions(run: ActionRun): RunActions {
   const report = useReportResult();
 
   // Called from `call`, never an effect: the list can drop the card before the server answers.
-  const show = (next: ActionResult): void => {
-    setResult(next);
+  // The card goes on showing a restart it made, since its start stands whatever is done to this
+  // run next; the keeper hears only what this action did.
+  const show = (did: Partial<ActionResult>): void => {
+    const next = { ...NO_RESULT, ...did };
+    setResult({ ...next, restarted: next.restarted ?? result.restarted });
     report?.(run, next);
   };
 
   const call = async (action: RunAction): Promise<void> => {
     if (!confirmed(action, run)) return;
-    // A restart stays shown: its start stands whatever is done to this run next.
-    const cleared = { ...NO_RESULT, restarted: result.restarted };
     setBusy(action);
-    show(cleared);
+    show({});
     try {
-      show({ ...cleared, ...(await perform(action, run.id)) });
-      invalidate('runs');
-      invalidate(K.railAttention);
-      invalidate(K.run(run.id));
+      show(await perform(action, run.id));
     } catch (e: unknown) {
       const cancelRefusal = action === 'cancel' ? cancelRefusalOf(e) : undefined;
       if (cancelRefusal !== undefined && cancelRefusalNextIsAbandon(cancelRefusal))
         setCancelOffersAbandon(true);
-      show({ ...cleared, error: errorDetail(e), resumeRefused: refusalOfAction(action, e) });
+      show({ error: errorDetail(e), resumeRefused: refusalOfAction(action, e) });
     } finally {
       setBusy(null);
     }
+    // After a refusal too: it can mean that what the page shows of the run is out of date.
+    invalidate('runs');
+    invalidate(K.railAttention);
+    invalidate(K.run(run.id));
   };
 
   return { busy, ...result, cancelOffersAbandon, call };

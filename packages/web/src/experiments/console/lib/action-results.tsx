@@ -1,16 +1,17 @@
 /**
  * Where a run action's result goes when its card may close: a page that lists cards gives each
- * one a keeper here, `useRunActions` reports to it, and the page shows the result once the card
- * is off the list. A surface without a keeper shows its results in place only.
+ * one a keeper here, `useRunActions` reports to it, and the page shows the result if the action
+ * closed the card. A surface without a keeper shows its results in place only.
  */
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
+import type { RunsAttention } from '../primitives/run';
 import type { ActionResult, ActionRun } from './use-run-actions';
 
 type ReportResult = (run: ActionRun, result: ActionResult) => void;
 
 /** What a result's row says of the card it came from. */
 export interface ActedCard {
-  /** The card's key in its list: a result shows once no listed card has it. */
+  /** The card's key in its list: a result shows while no listed card has it. */
   key: string;
   item?: { key: string };
   projectName: string | null;
@@ -22,7 +23,10 @@ export interface KeptResult {
   result: ActionResult;
 }
 
-export type KeepResult = (kept: KeptResult) => void;
+export type KeepResult = (next: KeptResult) => void;
+
+/** A result with when its answer came, on the clock of `RunsAttention.askedAt`. */
+type AnsweredResult = KeptResult & { answeredAt: number };
 
 const context = createContext<ReportResult | null>(null);
 
@@ -52,21 +56,33 @@ export function useReportResult(): ReportResult | null {
   return useContext(context);
 }
 
-/** The last result of each card, newest first, for as long as the page that holds them is open. */
-export function useKeptResults(): {
-  kept: readonly KeptResult[];
+/**
+ * The results of the cards an action closed, newest first, for as long as the page that holds
+ * them is open. The first read sent after the answer decides: a card it still lists shows its
+ * result itself, so that result is let go, and does not come back when something else closes the
+ * card later.
+ */
+export function useKeptResults(
+  listed: ReadonlySet<string>,
+  askedAt: RunsAttention['askedAt'] | undefined
+): {
+  closed: readonly KeptResult[];
   keep: KeepResult;
   dismiss: (cardKey: string) => void;
 } {
-  const [kept, setKept] = useState<readonly KeptResult[]>([]);
-  const others = (all: readonly KeptResult[], cardKey: string): KeptResult[] =>
+  const [kept, setKept] = useState<readonly AnsweredResult[]>([]);
+  const others = (all: readonly AnsweredResult[], cardKey: string): AnsweredResult[] =>
     all.filter(({ card }) => card.key !== cardKey);
+  const shownByCard = ({ card, answeredAt }: AnsweredResult): boolean =>
+    listed.has(card.key) && askedAt !== undefined && askedAt >= answeredAt;
+  if (kept.some(shownByCard)) setKept(kept.filter(result => !shownByCard(result)));
   return {
-    kept,
+    closed: kept.filter(({ card }) => !listed.has(card.key)),
     keep: next => {
       const { notice, error, restarted } = next.result;
       const says = notice !== null || error !== null || restarted !== null;
-      setKept(prev => [...(says ? [next] : []), ...others(prev, next.card.key)]);
+      const answered = { ...next, answeredAt: performance.now() };
+      setKept(prev => [...(says ? [answered] : []), ...others(prev, next.card.key)]);
     },
     dismiss: cardKey => {
       setKept(prev => others(prev, cardKey));

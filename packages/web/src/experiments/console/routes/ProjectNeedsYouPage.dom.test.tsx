@@ -65,6 +65,7 @@ async function mount(
     itemIds: new Set(asks.flatMap(listed => (listed.item === undefined ? [] : [listed.item.id]))),
     refs: new Set<string>(),
     degraded: [],
+    askedAt: 0,
   };
   set(K.projectAttention('web'), listed);
   // The install's page, here with one project's items.
@@ -680,13 +681,20 @@ const queuedRestart = {
   ],
 };
 
-/** Serve the restart route with `answer` and the attention read with `listed`. */
+/** Serve the restart route with `answer` and each attention read with what `listed` then is. */
 function serveRestart(
   answer: Response | Promise<Response>,
   listed: object = listedStop
-): { posted: unknown[]; restore: () => void } {
+): { posted: unknown[]; listed: object | Promise<object>; restore: () => void } {
   const originalFetch = globalThis.fetch;
   const posted: unknown[] = [];
+  const server = {
+    posted,
+    listed: listed as object | Promise<object>,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
@@ -694,12 +702,12 @@ function serveRestart(
         posted.push(JSON.parse(String(init?.body)));
         return answer;
       }
-      if (path.startsWith('/api/runs/attention')) return Response.json(listed);
+      if (path.startsWith('/api/runs/attention')) return Response.json(await server.listed);
       return Response.json({});
     },
     { preconnect: originalFetch.preconnect }
   );
-  return { posted, restore: () => (globalThis.fetch = originalFetch) };
+  return server;
 }
 
 const restartButton = (root: HTMLElement) =>
@@ -809,6 +817,70 @@ test('a restart answered after its card closed still shows its result', async ()
     expect(root.querySelector('[data-attention-entry]')).toBeNull();
     answer.resolve(Response.json(admittedRestart));
     await settle();
+    expect(root.querySelector('[data-action-result]')?.textContent).toContain('Restarted as');
+  } finally {
+    server.restore();
+  }
+});
+
+/** The attention read that still holds the failed run `observed` draws. */
+const listedFailure = {
+  runs: [],
+  items: [
+    {
+      kind: 'run_failed',
+      ref: observed.ref,
+      project: observed.project,
+      item: observed.item,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      failedIn: observed.failedIn,
+      failed: { error: 'connection lost' },
+      resumable: true,
+      restart: 'record',
+    },
+  ],
+  answerRefusals: {},
+  lines: { [observed.ref]: observed.lines },
+};
+
+test.each([
+  ['queued', () => Response.json(queuedRestart), 'Restart queued'],
+  ['refused', () => Response.json({ error: 'over budget' }, { status: 409 }), 'over budget'],
+])(
+  'a %s restart shown on a card that stays listed does not come back when the card closes later',
+  async (_case, answer, says) => {
+    const server = serveRestart(answer(), listedFailure);
+    try {
+      const root = await mount('/console/needs-you', [], [observed]);
+      await restartOnlyCard(root);
+      expect(root.querySelector('[data-attention-entry]')?.textContent).toContain(says);
+
+      server.listed = nothingListed;
+      invalidate(K.runsAttention);
+      await listRead();
+      expect(root.querySelector('[data-attention-entry]')).toBeNull();
+      expect(root.querySelector('[data-action-result]')).toBeNull();
+    } finally {
+      server.restore();
+    }
+  }
+);
+
+test('a list read sent before the restart was answered does not lose its result', async () => {
+  const early = Promise.withResolvers<object>();
+  const server = serveRestart(Response.json(admittedRestart), nothingListed);
+  server.listed = early.promise;
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    invalidate(K.runsAttention);
+    server.listed = nothingListed;
+    await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Restart');
+    early.resolve(listedFailure);
+    await listRead();
+    expect(root.querySelector('[data-attention-entry]')).toBeNull();
     expect(root.querySelector('[data-action-result]')?.textContent).toContain('Restarted as');
   } finally {
     server.restore();
