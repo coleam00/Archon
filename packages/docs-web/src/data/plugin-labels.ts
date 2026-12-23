@@ -18,8 +18,10 @@ export function kindsIn(plugins: readonly ListedPlugin[]): Kind[] {
   return (Object.keys(KIND_LABELS) as Kind[]).filter(kind => present.has(kind));
 }
 
-export const UNVETTED_NOTICE =
-  'Community plugins are not reviewed by the Archon team. A plugin runs code as your user. Read its source before you install it.';
+/** `1 install`, `1,204 installs`. */
+export const installsLabel = (installs: number): string =>
+  `${installs.toLocaleString('en-US')} ${installs === 1 ? 'install' : 'installs'}`;
+
 export const OFFICIAL_NOTICE = 'Published or maintained by the Archon team.';
 
 /** The next step after `archon plugin add`, by kind, with the guide that explains it. */

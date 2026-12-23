@@ -125,14 +125,16 @@ function indexNodeIds(
 ): Map<string, AuthoredNode> | string {
   const nodesById = new Map<string, AuthoredNode>();
   for (const node of nodes) {
-    if (nodesById.has(node.id)) {
-      return `Duplicate node id: '${node.id}'`;
+    const duplicate = nodesById.get(node.id);
+    if (duplicate !== undefined) {
+      return `Duplicate node id: '${node.id}' (${describeNode(duplicate)} and ${describeNode(node)})`;
     }
     // A loop_group body node must not reuse an enclosing DAG's node id: the executor
     // seeds each iteration's scoped output map with the outer outputs, so a colliding
     // body node would silently shadow the outer node for $id.output refs.
-    if (enclosingNodes?.has(node.id)) {
-      return `Node id '${node.id}' shadows a node id in the enclosing DAG`;
+    const enclosing = enclosingNodes?.get(node.id);
+    if (enclosing !== undefined) {
+      return `Node id '${node.id}' shadows a node id in the enclosing DAG (${describeNode(enclosing)} and ${describeNode(node)})`;
     }
     for (const marker of [COMPOSE_FAN_OUT_STEP_MARKER, RESUME_EXPORT_MARKER]) {
       if (node.id.includes(marker)) {
@@ -142,6 +144,36 @@ function indexNodeIds(
     nodesById.set(node.id, node);
   }
   return nodesById;
+}
+
+/** A node as its author wrote it: an inlined node by its own id and workflow. */
+function describeNode(node: AuthoredNode): string {
+  if (isIncludeDirective(node)) return `include '${node.id}' of workflow '${node.include}'`;
+  const composed = readComposedMeta(node);
+  return composed === undefined
+    ? `node '${node.id}'`
+    : `node '${composed.nodeId}' inside included workflow '${composed.origin}'`;
+}
+
+/**
+ * The id rule alone, over a node list and every loop_group body in it. The include
+ * expander applies it while the include directives are still in the list: binding then
+ * renames references by id alone, and `validateDagStructure` on the flattened graph no
+ * longer sees the include ids.
+ */
+export function checkNodeIds(
+  nodes: readonly AuthoredNode[],
+  enclosingNodes?: ReadonlyMap<string, AuthoredNode>
+): string | null {
+  const nodesById = indexNodeIds(nodes, enclosingNodes);
+  if (typeof nodesById === 'string') return nodesById;
+  const scopeNodes = new Map([...(enclosingNodes ?? []), ...nodesById]);
+  for (const node of nodes) {
+    if (isIncludeDirective(node) || !isLoopGroupNode(node)) continue;
+    const error = checkNodeIds(node.loop_group.nodes, scopeNodes);
+    if (error !== null) return `loop_group '${node.id}' body: ${error}`;
+  }
+  return null;
 }
 
 function checkDependsOn(

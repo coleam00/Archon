@@ -23,7 +23,10 @@ export const TRIGGER_OPERATION_TEXT: {
     text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
   },
   triggerWithdraw: {
-    text: async result => `Withdrew queued request ${result.requestId}; ${withdrawnSource(result)}`,
+    text: async result =>
+      'receiptId' in result
+        ? `Withdrew the start of receipt ${result.receiptId} (binding ${result.bindingId}) before it was prepared; it had captured no source.`
+        : `Withdrew queued request ${result.requestId}; ${withdrawnSource(result)}`,
     // A source left on disk needs the operator, so the command does not read as clean.
     exitCode: result => (result.source === 'left' ? 1 : 0),
   },
@@ -33,7 +36,7 @@ export const TRIGGER_OPERATION_TEXT: {
   },
 };
 
-function withdrawnSource(result: TriggerWithdrawResult): string {
+function withdrawnSource(result: Extract<TriggerWithdrawResult, { requestId: string }>): string {
   switch (result.source) {
     case 'released':
       return 'its captured source was released.';
@@ -48,7 +51,7 @@ function withdrawnSource(result: TriggerWithdrawResult): string {
 function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>): string[] {
   return [
     result.replay
-      ? `Receipt ${result.retries} was already retried as ${result.receiptId}; nothing was started again.`
+      ? `Receipt ${result.retries} was already started again as ${result.receiptId}; nothing was started again.`
       : `Retried receipt ${result.retries} as ${result.receiptId}${result.granted ? ', granted one more start past its start limit' : ''}.`,
     ...startLines(result.start),
     ...(result.snapshot ? [snapshotNote(result.bindingRevision)] : []),
@@ -105,7 +108,9 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
   const subject = `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId})`;
   switch (binding.status) {
     case 'complete':
-      return admissionLine(subject, receiptId, binding.disposition);
+      return binding.withdrawn
+        ? `${subject} was withdrawn before it ran.`
+        : admissionLine(subject, receiptId, binding.disposition);
     case 'pending':
       return binding.hostId === null
         ? `${subject} waits to be prepared, but its binding names no host.`
@@ -131,7 +136,7 @@ function admissionLine(
   disposition: AttentionStart['bindings'][number]['disposition']
 ): string {
   if (disposition === null)
-    return `${subject} was prepared, but its start request was withdrawn or does not read; archon trigger inspect ${receiptId} shows it.`;
+    return `${subject} was prepared, but its start request does not read; archon trigger inspect ${receiptId} shows it.`;
   switch (disposition.status) {
     case 'admitted':
       return `${subject} was admitted as run ${disposition.runId}, which has not necessarily started yet; archon workflow get ${disposition.runId} shows it.`;

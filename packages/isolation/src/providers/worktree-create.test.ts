@@ -1114,7 +1114,7 @@ describe('submodules', () => {
     }
   );
 
-  test("a landing cut initializes submodules with the landing's remote env", async () => {
+  test('a cut initializes submodules with its remote env', async () => {
     gitmodulesPresent();
     const remoteEnv = { GH_TOKEN: 'user-token' };
 
@@ -1123,8 +1123,8 @@ describe('submodules', () => {
       project: issueRequest.project,
       canonicalRepoPath: issueRequest.canonicalRepoPath,
       workflowType: 'task',
-      identifier: 'on-an-item',
-      landing: { branch: git.toBranchName('feat/order'), remoteEnv },
+      identifier: 'as-the-run-user',
+      remoteEnv,
     });
 
     expect(execSpy).toHaveBeenCalledWith(
@@ -1448,7 +1448,6 @@ describe('reusing a checkout for a task with a start point', () => {
   const worktree = git.toWorktreePath('/worktrees/factory-x');
   const answer = (args: string[]): { stdout: string; stderr: string } => {
     if (args.includes('rev-parse')) return { stdout: `${'f'.repeat(40)}\n`, stderr: '' };
-    if (args.includes('merge-base')) return { stdout: `${'b'.repeat(40)}\n`, stderr: '' };
     return { stdout: '', stderr: '' };
   };
 
@@ -1465,6 +1464,7 @@ describe('reusing a checkout for a task with a start point', () => {
 
   test('refuses a start point outside the checkout history and names the shared base', async () => {
     const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    const base = spyOn(git, 'mergeBase').mockResolvedValue('b'.repeat(40));
     execSpy.mockImplementation(async (_cmd, args) => answer(args));
     try {
       const failure = await rejection(
@@ -1482,22 +1482,17 @@ describe('reusing a checkout for a task with a start point', () => {
         '--end-of-options',
         'main^{commit}',
       ]);
+      expect(base).toHaveBeenCalledWith(worktree, 'HEAD', 'f'.repeat(40));
     } finally {
+      base.mockRestore();
       ancestor.mockRestore();
     }
   });
 
   test('refuses a start point that shares no history with the checkout', async () => {
     const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
-    execSpy.mockImplementation(async (_cmd, args) => {
-      if (args.includes('merge-base'))
-        throw new git.GitFailure(
-          'unclassified',
-          'no merge base',
-          Object.assign(new Error('no merge base'), { code: 1 })
-        );
-      return answer(args);
-    });
+    const base = spyOn(git, 'mergeBase').mockResolvedValue(null);
+    execSpy.mockImplementation(async (_cmd, args) => answer(args));
     try {
       const failure = await rejection(
         refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'unrelated')
@@ -1505,6 +1500,7 @@ describe('reusing a checkout for a task with a start point', () => {
       expect(failure).toMatchObject({ kind: 'branch_exists' });
       expect(failure.message).toContain('shares no history with --from');
     } finally {
+      base.mockRestore();
       ancestor.mockRestore();
     }
   });

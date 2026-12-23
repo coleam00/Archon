@@ -11,6 +11,7 @@ import {
   removeSafeDirectory,
   toRepoPath,
   type CloneCredentials,
+  type GitError,
 } from '@archon/git';
 import {
   createLogger,
@@ -24,8 +25,16 @@ import {
   ProjectRegistrationError,
   savedCheckoutState,
 } from '../services/registration-remote';
+import { installRemoteAliases } from '../services/remote-aliases';
 import type { Codebase } from '../schemas/codebase';
 import type { IWorkflowHostStore } from '../workflows/host-store';
+import { missingCheckoutMessage } from '../utils/codebase-path';
+import {
+  type AppCloneAuth,
+  appRepository,
+  repositoryCredentials,
+  setupAppRepository,
+} from './forge-auth';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -34,13 +43,26 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+const OCCUPIED_SOURCE_PUBLIC =
+  "Something else is in the folder for this project's checkout, so Archon left it in place and did not clone.";
+
 export function refuseOccupiedSource(error: unknown): never {
   if (!(error instanceof ProjectSourceOccupiedError)) throw error;
   throw new ProjectRegistrationError(
     `${error.message}. Inspect ${error.sourcePath} and repair the registration. ` +
       'Preserve the workspace state, artifacts and logs.',
-    { cause: error }
+    { cause: error, publicMessage: OCCUPIED_SOURCE_PUBLIC }
   );
+}
+
+/** Git refused or failed the clone; `gitError` is its typed reason. */
+export class RepositoryCloneError extends ProjectRegistrationError {
+  constructor(
+    detail: string,
+    readonly gitError: GitError
+  ) {
+    super(`Failed to clone repository: ${detail}`);
+  }
 }
 
 async function cloneCheckout(
@@ -72,7 +94,7 @@ async function cloneCheckout(
         detail = 'Git clone failed.';
         break;
     }
-    throw new ProjectRegistrationError(`Failed to clone repository: ${detail}`);
+    throw new RepositoryCloneError(detail, cloneResult.error);
   }
 }
 
@@ -131,7 +153,7 @@ export async function placeCheckout(
     throw new ProjectRegistrationError(
       `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
         'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
-      { cause: error }
+      { cause: error, publicMessage: OCCUPIED_SOURCE_PUBLIC }
     );
   }
   await rename(clonePath, targetPath);
@@ -146,11 +168,44 @@ export function managedCheckoutPath(project: Codebase): string | null {
 }
 
 /**
+ * Clone `url` into the missing managed checkout of a registered project and return its current
+ * row. A missing checkout Archon does not manage is refused: it may be on an unmounted volume.
+ */
+export async function cloneMissingCheckout(
+  codebases: IWorkflowHostStore['codebases'],
+  project: Codebase,
+  url: string,
+  options: AppCloneAuth
+): Promise<Codebase> {
+  const managedPath = managedCheckoutPath(project);
+  if (!managedPath)
+    throw new ProjectRegistrationError(missingCheckoutMessage(project.name, project.default_cwd), {
+      publicMessage:
+        "This project's checkout is missing, and Archon does not manage it, so it was not cloned again.",
+    });
+  const remoteUrl = project.repository_url ?? url;
+  await assertSavedCheckoutRemote(
+    managedPath,
+    remoteUrl,
+    managedPath,
+    await installRemoteAliases(remoteUrl)
+  );
+  const appSource = appRepository(url, options);
+  return restoreManagedCheckout(codebases, project, managedPath, {
+    url,
+    credentials: await repositoryCredentials(url, options),
+    prepare: async path => {
+      if (appSource) await setupAppRepository(path);
+    },
+  });
+}
+
+/**
  * Clone a registered project again into its missing or empty managed checkout at `targetPath`,
  * and return its current row once a complete checkout is there: this caller's, or the one
  * another caller placed first.
  */
-export async function restoreManagedCheckout(
+async function restoreManagedCheckout(
   codebases: IWorkflowHostStore['codebases'],
   existing: Codebase,
   targetPath: string,
@@ -177,7 +232,11 @@ export async function restoreManagedCheckout(
       ) {
         throw new ProjectRegistrationError(
           `Project "${existing.name}" was removed, moved or pointed at another repository while ` +
-            'its checkout was cloned, so the clone was not used. Add the project again.'
+            'its checkout was cloned, so the clone was not used. Add the project again.',
+          {
+            publicMessage:
+              'The project was removed, moved or pointed at another repository while it was cloned.',
+          }
         );
       }
       // PostgreSQL can run this again; the checkout this placed is then present.
@@ -198,7 +257,13 @@ export async function restoreManagedCheckout(
     // The project is ready; only this caller's spare clone is left.
     getLog().warn({ err, path: clonePath }, 'registration.spare_clone_left');
   });
-  await assertSavedCheckoutRemote(targetPath, current.repository_url ?? source.url, targetPath);
+  const remoteUrl = current.repository_url ?? source.url;
+  await assertSavedCheckoutRemote(
+    targetPath,
+    remoteUrl,
+    targetPath,
+    await installRemoteAliases(remoteUrl)
+  );
   return current;
 }
 

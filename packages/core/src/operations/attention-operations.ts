@@ -320,10 +320,12 @@ export const attentionStartSchema = z.object({
       /**
        * What admission decided for a `complete` binding, as its start request reads now:
        * `admitted` with the run, `queued` or `skipped` with what it waits behind. Preparing a
-       * start is not running it. Null before admission, and when the request was withdrawn
-       * or does not read.
+       * start is not running it. Null before admission, once the start is `withdrawn`, and
+       * when its request does not read.
        */
       disposition: resourceStartDispositionSchema.nullable(),
+      /** The start was withdrawn before it ran (`archon trigger withdraw`). */
+      withdrawn: z.boolean(),
     })
   ),
   unread: z.string().optional(),

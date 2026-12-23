@@ -120,7 +120,7 @@ mock.module('@archon/core/db/messages', () => ({
   addMessage: mockAddMessage,
 }));
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => [{ default_cwd: '/tmp/project' }]),
+  listCodebaseClaims: mock(async () => [{ default_cwd: '/tmp/project' }]),
   getCodebase: mock(async () => null),
 }));
 

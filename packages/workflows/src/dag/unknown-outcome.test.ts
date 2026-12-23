@@ -347,6 +347,10 @@ describe('a failure whose outcome is unknown', () => {
       suspend: mock(async () => undefined),
       prepareSuspend: mock(async () => mock(async () => undefined)),
       finalize: mock(async () => ({ requiresApproval: false })),
+      finalizeForApproval: mock(async () => ({
+        requiresApproval: false,
+        reviewDigest: 'summary-digest',
+      })),
       applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
       discardChanges: mock(async () => undefined),
       destroy: mock(async () => undefined),
@@ -862,7 +866,7 @@ describe('a failure whose outcome is unknown', () => {
       const [item] = await stoppedItems({
         ...store,
         getItem: async () => null,
-        getCodebase: async () => null,
+        getProjectIdentity: async () => null,
       });
       expect(item).toMatchObject({ kind: 'stopped', stoppedIn: { runId } });
       const outcomeUnknown =

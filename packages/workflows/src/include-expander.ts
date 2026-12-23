@@ -51,7 +51,7 @@ import type {
 import { validateTypedOutputOrder } from './loader/typed-output-order';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isIncludeDirective, isLoopGroupNode, isComposeFanOutNode } from './schemas';
-import { validateDagStructure } from './loader/dag-structure';
+import { checkNodeIds, validateDagStructure } from './loader/dag-structure';
 import { sessionInputNames } from './workflow-inputs';
 import { validateSessionArguments } from './include/inputs-macro';
 import { validateRunBudgetShape, validateWorkflowResultContract } from './loader/contracts';
@@ -366,6 +366,12 @@ function expandNodeList(
       list.expandedNodes.push(node);
     }
   }
+  // Binding replaces each include id with its returned node's id in every reference that
+  // names it, so this is the last point where a clash with another node's id is visible.
+  // Refuse it: a caller's `with:` text is already inside the block, so a reference there
+  // cannot be told apart from the block's own.
+  const idError = checkNodeIds([...nodes.filter(isIncludeDirective), ...list.expandedNodes]);
+  if (idError !== null) throw new IncludeExpansionError(idError);
   return bindIncludeRefs(list);
 }
 

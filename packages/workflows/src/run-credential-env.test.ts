@@ -33,9 +33,12 @@ describe('gh shim activation', () => {
   function githubDeps(
     perUser?: { token: string | undefined },
     repositoryUrl = 'https://github.com/acme/demo'
-  ): Parameters<typeof resolveWorkflowGithubEnvironment>[0] & {
-    githubApp: { installCliShim: ReturnType<typeof mock> };
-  } {
+  ) {
+    const app = {
+      resolveInstallationToken: mock(async () => 'ghs_dispatch'),
+      installCliShim: mock(() => '/archon/bin/gh-shim'),
+      installCredentialHelper: () => '/archon/bin/git-credential-archon',
+    };
     return {
       store: {
         getCodebase: mock(async () => ({
@@ -47,14 +50,10 @@ describe('gh shim activation', () => {
           kind: 'repo' as const,
         })),
       },
-      githubApp: {
-        resolveInstallationToken: mock(async () => 'ghs_dispatch'),
-        installCliShim: mock(() => '/archon/bin/gh-shim'),
-        installCredentialHelper: () => '/archon/bin/git-credential-archon',
-      },
+      githubApp: () => app,
       isPerUserGitHubEnabled: () => perUser !== undefined,
       getUserGithubToken: mock(async () => perUser?.token),
-    };
+    } satisfies Parameters<typeof resolveWorkflowGithubEnvironment>[0];
   }
 
   it.skipIf(process.platform === 'win32')(
@@ -108,7 +107,7 @@ describe('gh shim activation', () => {
         GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
         GITHUB_ENTERPRISE_TOKEN: 'ghs_dispatch',
       });
-      expect(enterprise.githubApp.resolveInstallationToken).toHaveBeenCalledWith('acme', 'demo');
+      expect(enterprise.githubApp().resolveInstallationToken).toHaveBeenCalledWith('acme', 'demo');
 
       // A github.com repository is not the App's host here, so it gets no App token.
       const dotcom = githubDeps();
@@ -120,7 +119,7 @@ describe('gh shim activation', () => {
         { unselectedGitHubGit: 'inherit' }
       );
       expect(inherited.envVars).toEqual({});
-      expect(dotcom.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+      expect(dotcom.githubApp().resolveInstallationToken).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) delete process.env.GITHUB_URL;
       else process.env.GITHUB_URL = previous;
@@ -141,7 +140,7 @@ describe('gh shim activation', () => {
           { unselectedGitHubGit: 'inherit' }
         )
       ).rejects.toThrow('serves no git credential source (ARCHON_GIT_CREDENTIAL_PORT is unset)');
-      expect(deps.githubApp.installCliShim).not.toHaveBeenCalled();
+      expect(deps.githubApp().installCliShim).not.toHaveBeenCalled();
     }
   );
 
@@ -162,9 +161,66 @@ describe('gh shim activation', () => {
       expect(environment.envVars?.GH_TOKEN).toBe(expected);
       expect(environment.envVars).not.toHaveProperty('PATH');
       expect(environment.envVars).not.toHaveProperty('ARCHON_GITHUB_APP_REPO');
-      expect(deps.githubApp.installCliShim).not.toHaveBeenCalled();
+      expect(deps.githubApp().installCliShim).not.toHaveBeenCalled();
     });
   }
+
+  describe('with an App whose token lookup fails', () => {
+    const appDown = new Error('the App is not installed on acme/demo');
+    const resolveWithAppDown = async (
+      deps: Partial<ReturnType<typeof githubDeps>>,
+      userId: string | undefined
+    ) => {
+      const base = githubDeps({ token: undefined });
+      const resolveInstallationToken = mock(async (): Promise<string> => {
+        throw appDown;
+      });
+      const env = resolveWorkflowGithubEnvironment(
+        { ...base, ...deps, githubApp: () => ({ ...base.githubApp(), resolveInstallationToken }) },
+        'codebase-1',
+        userId,
+        {},
+        { unselectedGitHubGit: 'inherit' }
+      ).then(({ envVars }) => envVars);
+      return { env, resolveInstallationToken };
+    };
+
+    it.each([
+      ['a connected user gets their token', async () => 'gho_user', 'gho_user'],
+      ['an unconnected user gets the scrub', async () => undefined, ''],
+      [
+        'a user whose token lookup fails gets the scrub',
+        async () => {
+          throw new Error('token store unavailable');
+        },
+        '',
+      ],
+    ])('%s, and the App is not asked', async (_name, getUserGithubToken, expected) => {
+      const { env, resolveInstallationToken } = await resolveWithAppDown(
+        { getUserGithubToken: mock(getUserGithubToken) },
+        'u-1'
+      );
+      expect((await env)?.GH_TOKEN).toBe(expected);
+      expect(resolveInstallationToken).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['per-user GitHub is off', { isPerUserGitHubEnabled: () => false }, 'u-1', undefined],
+      ['the run has no user', {}, undefined, undefined],
+      ['the org fallback keeps the shared token', {}, 'u-1', 'true'],
+    ])('fails a run that needs the App token: %s', async (_name, deps, userId, fallback) => {
+      const key = 'ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK';
+      const previous = process.env[key];
+      if (fallback) process.env[key] = fallback;
+      try {
+        const { env } = await resolveWithAppDown(deps, userId);
+        await expect(env).rejects.toBe(appDown);
+      } finally {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      }
+    });
+  });
 
   it('hides stored logins from the per-user scrub without redacting its config values', async () => {
     const environment = await resolveWorkflowGithubEnvironment(
@@ -211,7 +267,7 @@ describe('gh shim activation', () => {
       const refused = (await resolve(deps, 'refuse')).envVars?.GIT_CONFIG_PARAMETERS;
       expect(refused).toStartWith("'user.name=Project' ");
       expect(refused).toEqual(archonHelper);
-      expect(deps.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+      expect(deps.githubApp().resolveInstallationToken).not.toHaveBeenCalled();
     });
 
     it('a folder project is always selected: even when inheriting it gets Archon’s helper', async () => {
@@ -230,7 +286,7 @@ describe('gh shim activation', () => {
       };
       for (const mode of modes)
         expect((await resolve(deps, mode)).envVars?.GIT_CONFIG_PARAMETERS).toEqual(archonHelper);
-      expect(deps.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+      expect(deps.githubApp().resolveInstallationToken).not.toHaveBeenCalled();
     });
 
     it("a connected user's chain is the same in both modes", async () => {

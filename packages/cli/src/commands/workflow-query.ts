@@ -25,7 +25,6 @@ import { describeHolds, holdScopeFlags } from '@archon/workflows/schemas/hold';
 import { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { heldStartLine } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
-import type { RunWaitResult } from '@archon/core/services/run-attention-watch';
 import { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
 import {
   displayedRunOutcome,
@@ -39,7 +38,9 @@ import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
-import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunTranscriptPath } from './workflow-shared';
+import { queuedStartLines, readQueuedStart } from './queued-start-text';
+import { awaitAdmission, missingRunLines, readRunTarget } from './run-target';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,
@@ -49,7 +50,12 @@ import {
   finishTranscriptDecode,
   transcriptUnavailableMessage,
 } from './workflow-transcript';
-import { announceWaitAttached, writeWaitOutcome } from './workflow-inspect';
+import {
+  announceWaitAttached,
+  announceWaitQueued,
+  type WaitOutcome,
+  writeWaitOutcome,
+} from './workflow-inspect';
 import {
   lostOnly,
   printStatusText,
@@ -128,7 +134,10 @@ export async function workflowStatusCommand(
  * stdout; mapping run state onto the process exit code would make a legitimately
  * cancelled run look like a broken command.
  *
- * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
+ * A start still queued is waited for too: first until a drain admits it, then on its run, the
+ * two under one deadline.
+ *
+ * `runId` may be the short id printed by `workflow runs` (see readRunTarget).
  */
 export async function workflowWaitCommand(
   host: CliReaders,
@@ -137,17 +146,9 @@ export async function workflowWaitCommand(
   cwd?: string,
   timeoutSeconds?: number
 ): Promise<number> {
-  let result: RunWaitResult;
-  let resolvedId: string;
+  let waited: { resolvedId: string; result: WaitOutcome };
   try {
-    resolvedId = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
-    result = await waitForRunAttention(host.deps.store, resolvedId, {
-      // No timeout by default: a wait that ends on its own clock would answer a
-      // question only the run can answer.
-      ...(timeoutSeconds === undefined ? {} : { deadlineMs: timeoutSeconds * 1000 }),
-      onAttached: (observedStatus, ownerLiveness) =>
-        announceWaitAttached(resolvedId, observedStatus, json, ownerLiveness),
-    });
+    waited = await waitForTarget(host, runId, json, cwd, timeoutSeconds);
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, runId }, 'cli.workflow_wait_failed');
@@ -160,12 +161,46 @@ export async function workflowWaitCommand(
     throw new Error(`Failed to wait for workflow run: ${err.message}`);
   }
 
+  const { resolvedId, result } = waited;
   await writeWaitOutcome(runId, resolvedId, result, json);
   if (result.kind === 'not_found') return 1;
 
   // 3 keeps "the run is still live" distinguishable from both a real answer (0) and a
   // broken wait (1).
   return result.kind === 'deadline' ? WAIT_DEADLINE_EXIT : 0;
+}
+
+/** Wait through the queue when `runId` names a queued start, then on the run. */
+async function waitForTarget(
+  host: CliReaders,
+  runId: string,
+  json: boolean | undefined,
+  cwd: string | undefined,
+  timeoutSeconds: number | undefined
+): Promise<{ resolvedId: string; result: WaitOutcome }> {
+  // No timeout by default: a wait that ends on its own clock would answer a
+  // question only the run can answer.
+  let deadlineMs = timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000;
+  let target = await readRunTarget(host, runId, cwd);
+  if (target.kind === 'queued') {
+    const deadlineAt = deadlineMs === undefined ? undefined : Date.now() + deadlineMs;
+    await announceWaitQueued(await readQueuedStart(host.deps.store, target.request), json);
+    target = await awaitAdmission(host, target.request, deadlineAt);
+    if (deadlineAt !== undefined) deadlineMs = Math.max(0, deadlineAt - Date.now());
+  }
+  if (target.kind === 'missing')
+    return { resolvedId: runId, result: { kind: 'not_found', runId, start: target.start } };
+  if (target.kind === 'queued') {
+    const { id } = target.request;
+    return { resolvedId: id, result: { kind: 'deadline', runId: id, observedStatus: 'queued' } };
+  }
+  const { id } = target.run;
+  const result = await waitForRunAttention(host.deps.store, id, {
+    ...(deadlineMs === undefined ? {} : { deadlineMs }),
+    onAttached: (observedStatus, ownerLiveness) =>
+      announceWaitAttached(id, observedStatus, json, ownerLiveness),
+  });
+  return { resolvedId: id, result };
 }
 
 /**
@@ -201,6 +236,34 @@ export async function followRunTranscript(
   }
 }
 
+/**
+ * The run whose transcript `workflow logs` prints. A queued start has none yet: a follower
+ * waits until it is admitted, any other reader is told so. Undefined, with the reason on
+ * stderr, when there is no run to read.
+ */
+async function readTranscriptRun(
+  host: CliReaders,
+  runId: string,
+  follow: boolean,
+  cwd: string | undefined
+): Promise<WorkflowRun | undefined> {
+  let target = await readRunTarget(host, runId, cwd);
+  if (target.kind === 'queued') {
+    const { request } = target;
+    const lines = queuedStartLines(await readQueuedStart(host.deps.store, request));
+    if (!follow)
+      lines.push(
+        `It has no transcript until it starts. Wait for it with: archon workflow logs ${request.id} --follow`
+      );
+    await writeStderr(`${lines.join('\n')}\n`);
+    if (!follow) return undefined;
+    target = await awaitAdmission(host, request);
+  }
+  if (target.kind === 'run') return target.run;
+  await writeStderr(`${missingRunLines(runId, target).join('\n')}\n`);
+  return undefined;
+}
+
 /** Print or follow one run's append-only JSONL transcript, verbatim or as text, without mutating the run. */
 export async function workflowLogsCommand(
   host: CliReaders,
@@ -211,12 +274,9 @@ export async function workflowLogsCommand(
 ): Promise<number> {
   let resolvedId = runId;
   try {
-    resolvedId = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
-    let run = await host.deps.store.getWorkflowRun(resolvedId);
-    if (!run) {
-      await writeStderr(`Workflow run not found: ${runId}\n`);
-      return 1;
-    }
+    let run = await readTranscriptRun(host, runId, follow, cwd);
+    if (!run) return 1;
+    resolvedId = run.id;
 
     const transcriptPath = await resolveRunTranscriptPath(host, run);
     if (!transcriptPath) {
@@ -357,7 +417,7 @@ async function readItemCommand(
     item
   );
   if (read === null) {
-    // No start has made the item yet; a refused one may have been for it.
+    // Nothing has written the item; a start refused before it was accepted may have been for it.
     const refused = (await refusedStartItems(host.deps.store)).filter(
       start => start.project?.codebaseId === codebase.id && start.start.itemKey === item
     );
@@ -368,7 +428,7 @@ async function readItemCommand(
     await writeStderr(
       refused.length === 0
         ? `No item '${item}' in project ${project.name}.\n`
-        : `No item '${item}' in project ${project.name}: no start has made it yet. Refused starts for it:\n${refused
+        : `No item '${item}' in project ${project.name}: no accepted start has named it. Refused starts for it:\n${refused
             .map(start => attentionItemLines(start, 'brief').join('\n'))
             .join('\n')}\n`
     );

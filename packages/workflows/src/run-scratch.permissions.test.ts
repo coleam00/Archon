@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import {
   getArchonWorkspacesPath,
@@ -12,7 +13,9 @@ import {
   getRunScratchDir,
 } from '@archon/paths/archon-paths';
 import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
-import { removeRunScratch } from './run-scratch';
+import { makeRun } from './engine-contract-fixtures';
+import { releaseEndedRun, removeRunScratch } from './run-scratch';
+import { NO_RUN_HOLDS } from './test-utils';
 
 const trackTempRoot = trackTempRoots();
 
@@ -46,6 +49,38 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     }
   }
 );
+
+// The operator reads these lines in the cancel answer, so each names what is still on disk.
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each([
+  { what: 'scratch', blocked: '.archon/scratch/locked', kept: '.archon/scratch' },
+  { what: 'scratch whose parent cannot be read', blocked: '.', kept: '.archon/scratch' },
+  { what: 'tagged cache', blocked: 'cache', kept: 'cache' },
+])('an ended run reports the $what it could not remove', async ({ blocked, kept }) => {
+  const { id, root, artifactsDir } = runStorage();
+  await mkdir(join(getRunScratchDir(artifactsDir), 'locked', 'checkout'), { recursive: true });
+  await tagged(join(artifactsDir, 'cache'));
+  const locked = join(artifactsDir, blocked);
+  await chmod(locked, blocked === '.' ? 0o400 : 0o500);
+  const run = makeRun({
+    id,
+    status: 'cancelled',
+    output_root: root,
+    working_path: null,
+    metadata: { execution_owner: { host: hostname(), pid: process.pid } },
+  });
+  try {
+    const lines = await releaseEndedRun(
+      { store: { ...NO_RUN_HOLDS, getWorkflowRun: async () => run } },
+      id
+    );
+    expect(lines).toEqual([
+      expect.stringContaining(`Run ${id} kept ${join(artifactsDir, kept)}: `),
+    ]);
+  } finally {
+    await chmod(locked, 0o700);
+  }
+  expect(existsSync(join(artifactsDir, kept))).toBe(true);
+});
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each([0o500, 0o300])(
   'failed cache deletion (%i permissions) is logged, independent siblings and scratch still clean',

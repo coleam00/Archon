@@ -22,7 +22,7 @@ import {
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
   mockHandleCommand,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
   mockDeleteCodebase,
@@ -57,8 +57,8 @@ function resetPlainTurnMocks(): void {
   );
   mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
   mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-  mockListCodebases.mockReset();
-  mockListCodebases.mockImplementation(() => Promise.resolve([]));
+  mockListCodebaseClaims.mockReset();
+  mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
 }
 
 describe('stale session ID clearing on error_during_execution', () => {
@@ -301,6 +301,34 @@ describe('stale session ID clearing on error_during_execution', () => {
     }
   );
 
+  test('a failed result on public threads leaves the evidence to the log', async () => {
+    mockSendQuery.mockImplementationOnce(async function* () {
+      yield {
+        type: 'result',
+        isError: true,
+        failure: { class: 'misconfigured', evidence: 'cannot run /srv/bin/claude' },
+      };
+    });
+    mockTransitionSession.mockResolvedValueOnce(
+      makeSession({ id: 'session-1', assistant_session_id: null })
+    );
+    const platform = {
+      ...makePlatform(),
+      capabilities: { messagePersistence: 'adapter', publicThreads: true } as const,
+    };
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual([
+      expect.stringContaining('The AI provider is not set up correctly. Fix its configuration'),
+    ]);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ evidence: 'cannot run /srv/bin/claude' }),
+      'ai_result_error'
+    );
+  });
+
   // A provider names its session before its result, so a turn stopped before any result
   // still leaves the conversation resumable.
   async function announcedTurn(
@@ -485,8 +513,8 @@ describe('assistant command examples are ordinary text', () => {
     mockGetOrCreateConversation.mockReset();
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockReset();
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
@@ -510,7 +538,7 @@ describe('assistant command examples are ordinary text', () => {
         const baseline = caps();
         caps.mockReturnValue({ ...baseline, nativeTools });
         const codebase = makeNamedCodebase('my-project');
-        mockListCodebases.mockResolvedValue([codebase]);
+        mockListCodebaseClaims.mockResolvedValue([codebase]);
         mockDiscoverWorkflowsWithConfig.mockResolvedValue({
           workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
           errors: [],
@@ -595,8 +623,8 @@ describe('chat turn telemetry', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockGetCodebase.mockReset();
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
@@ -1072,8 +1100,8 @@ describe('a turn the operator stops', () => {
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockReset();
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })

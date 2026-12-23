@@ -25,6 +25,7 @@ import {
   postgresTables,
 } from '../postgres-tables';
 import { APP_VERSION } from '../schema-version';
+import { onDroppedConnection } from '../postgres-pool';
 import { sqlState } from '../sql-state';
 import { PENDING_ADOPTION_SQL } from '../credential-adoption';
 
@@ -256,14 +257,8 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
       ...(readOnly ? { options: '-c default_transaction_read_only=on' } : {}),
     });
 
-    this.pool.on('error', err => {
-      getLog().fatal(
-        { err, code: (err as NodeJS.ErrnoException).code },
-        'db.postgres_pool_connection_failed'
-      );
-      // Pool-level errors indicate infrastructure problems (DB unreachable, auth failed, etc.)
-      // We don't throw here as this is an event handler, but the error is now properly logged
-      // with enough context to diagnose. Individual queries will fail with their own errors.
+    onDroppedConnection(this.pool, err => {
+      getLog().error({ err }, 'db.postgres_pool_connection_failed');
     });
 
     this.schemaInitPromise = readOnly ? this.checkSchema() : this.initSchema();
@@ -597,20 +592,20 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
       if (released) return;
       released = true;
       client.removeAllListeners('notification');
-      client.removeAllListeners('error');
+      // Only this one: the pool's own listener must outlive the subscription.
+      client.removeListener('error', onClientError);
       // Destroy rather than return to the pool — a LISTEN client must not be reused.
       client.release(destroy);
+    };
+    const onClientError = (err: Error): void => {
+      release(err);
+      onError(err);
     };
     try {
       client.on('notification', msg => {
         if (msg.channel === channel) onNotify(msg.payload ?? '');
       });
-      client.on('error', err => {
-        const e = err instanceof Error ? err : new Error(String(err));
-        getLog().warn({ err: e, channel }, 'db.postgres_listen_client_error');
-        release(e);
-        onError(e);
-      });
+      client.on('error', onClientError);
       // If LISTEN setup throws, release the checked-out client so a flaky reconnect
       // loop can't exhaust the pool (max 10) and stall all DB work.
       await client.query(`LISTEN ${channel}`);
@@ -643,11 +638,15 @@ export const postgresDialect: SqlDialect = {
   },
 
   jsonMerge(column: string, paramIndex: number): string {
+    // Non-object values (JSON null, array, scalar, or SQL NULL) read as {} everywhere,
+    // so merge into {} instead: `||` on a non-object concatenates into an array and hides
+    // the patch from readers, and `||` on SQL NULL yields SQL NULL.
     // `||` alone stores a patch's null values. Subtracting the null-valued top-level
     // keys makes `{ key: null }` remove the key, as the SQLite merge does, so both
     // databases hold the same shape after a clear.
+    const base = `CASE WHEN jsonb_typeof(${column}) = 'object' THEN ${column} ELSE '{}'::jsonb END`;
     const patch = `$${String(paramIndex)}::jsonb`;
-    return `(${column} || ${patch}) - ARRAY(SELECT key FROM jsonb_each(${patch}) WHERE jsonb_typeof(value) = 'null')`;
+    return `(${base} || ${patch}) - ARRAY(SELECT key FROM jsonb_each(${patch}) WHERE jsonb_typeof(value) = 'null')`;
   },
 
   nowMinusDays(paramIndex: number): string {

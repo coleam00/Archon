@@ -19,10 +19,13 @@
  * - The executor releases scratch when it exits and the run is terminal; its nodes have
  *   stopped by then. A host may defer deletion until it reports the settled outcome,
  *   then drain cleanup before sleeping or shutting down.
- * - Cancel, abandon and a conversation reset release the
- *   scratch of the runs they cancelled. Where the owner proof fails, scratch is kept: an
- *   owner on another host, a recorded owner process still alive, or commands a run hold is
- *   set for.
+ * - An operator's cancel, abandon and conversation reset release what the runs they ended used
+ *   through `releaseEndedRun`, and so does a parent's executor when it carries out a requested
+ *   cancel of a sub-run no process executes. Where the owner proof fails, scratch is kept: an
+ *   owner on another host, a recorded owner process still alive, or commands a run hold is set
+ *   for.
+ * - A fan-out that ends a paused child whose item is gone (`endOrphan`) releases nothing, so that
+ *   child's scratch stays.
  * - A container run is skipped by all of these: its container mounts the artifacts
  *   directory and lives past the terminal write. The container backend calls
  *   `removeRunScratch` once the container is removed.
@@ -54,6 +57,8 @@ import type { ExecutionContext } from '@archon/provider-contract';
 import { isRunHeld } from './run-hold';
 import { isContainerRun, readExecutionOwner, type WorkflowRun } from './schemas/workflow-run';
 import { probeContainerMarker } from './checkout-observation';
+import type { WorkflowDeps } from './deps';
+import type { IWorkflowStore } from './store';
 import { buildSubprocessDockerArgs } from './subprocess';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -110,31 +115,35 @@ export async function nothingCanWrite(
 /**
  * Remove a terminal run's scratch once nothing of it can still write there
  * (`nothingCanWrite`). The caller guarantees the run is terminal. Never throws: the status
- * write is authoritative, and a failed removal is only logged.
+ * write is authoritative. Each scratch or cache that stayed because it could not be judged or
+ * removed is logged and returned as one line; scratch kept for a writer or a hold is not. A
+ * worktree registration left behind is only logged (`deregisterScratchWorktrees`).
  */
 export async function releaseRunScratch(
   store: Parameters<typeof nothingCanWrite>[0],
   run: ScratchRun
-): Promise<void> {
+): Promise<string[]> {
   if (isContainerRun(run)) {
     getLog().debug({ workflowRunId: run.id }, 'run_scratch.left_to_container_teardown');
-    return;
+    return [];
   }
   try {
     if (!(await nothingCanWrite(store, run))) {
       getLog().debug({ workflowRunId: run.id }, 'run_scratch.kept_for_writer');
-      return;
+      return [];
     }
   } catch (err) {
     getLog().warn({ workflowRunId: run.id, err }, 'run_scratch.writer_check_failed');
-    return;
+    return [
+      `Run ${run.id} kept its scratch, because it is unknown whether it is held: ${String(err)}`,
+    ];
   }
   // A row with no trusted output_root (created before the column existed, or on the
   // identity_unresolved path) has no locatable artifacts directory, so nothing is removed.
   const root = resolveRunStorageRoot(run, null);
   if (!root) {
     getLog().debug({ workflowRunId: run.id }, 'run_scratch.no_storage_root');
-    return;
+    return [];
   }
   const artifactsDir = getRunArtifactsDirForRoot(root, run.id);
   const logContext = { workflowRunId: run.id };
@@ -147,7 +156,46 @@ export async function releaseRunScratch(
   ) {
     await deregisterScratchWorktrees(run.working_path, getRunScratchDir(artifactsDir), logContext);
   }
-  await removeScratchAndCaches(artifactsDir, logContext, caches);
+  const failures = await removeScratchAndCaches(artifactsDir, logContext, caches);
+  return failures.map(({ path, error }) => `Run ${run.id} kept ${path}: ${String(error)}`);
+}
+
+/**
+ * Release what a run an operator ended used: its scratch, then its recorded verification images.
+ * For the call that recorded the end, and only when its write won.
+ *
+ * The row is read here, after the end: the caller's was read before it, and another process may
+ * have resumed the run in between. Nobody can claim the ended run, so this row names its last
+ * executor, which `nothingCanWrite` judges. Never throws: the recorded end stands, and what the
+ * two releases could not remove or judge is logged and returned, one line each, for the operator.
+ */
+export async function releaseEndedRun(
+  {
+    store,
+    releaseRunResources,
+  }: Pick<WorkflowDeps, 'releaseRunResources'> & {
+    store: Pick<IWorkflowStore, 'getWorkflowRun' | 'listHolds' | 'getRunAncestry'>;
+  },
+  runId: string
+): Promise<string[]> {
+  const warnings: string[] = [];
+  try {
+    const run = await store.getWorkflowRun(runId);
+    if (!run) return [];
+    warnings.push(...(await releaseRunScratch(store, run)));
+  } catch (err) {
+    getLog().warn({ workflowRunId: runId, err }, 'run_scratch.ended_run_lookup_failed');
+    warnings.push(
+      `Run ${runId} kept its scratch, because its row could not be read: ${String(err)}`
+    );
+  }
+  try {
+    warnings.push(...((await releaseRunResources?.(runId)) ?? []));
+  } catch (err) {
+    getLog().warn({ workflowRunId: runId, err }, 'run_resources.release_failed');
+    warnings.push(`Run ${runId} retained verification images: ${String(err)}`);
+  }
+  return warnings;
 }
 
 /**
@@ -312,32 +360,52 @@ export async function removeRunScratch(
 }
 
 type TaggedCache = { path: string; estimatedFreedBytes: number | null };
+type FailedRemoval = { path: string; error: unknown };
 
 async function removeScratchAndCaches(
   artifactsDir: string,
   logContext: Record<string, unknown>,
   caches: TaggedCache[]
-): Promise<void> {
-  for (const cache of caches) await removeCache(cache, artifactsDir, logContext);
-  if (!(await scratchParentIsDirectory(artifactsDir, logContext))) return;
+): Promise<FailedRemoval[]> {
+  const failures: FailedRemoval[] = [];
+  for (const cache of caches)
+    failures.push(...(await removeCache(cache, artifactsDir, logContext)));
   const scratchDir = getRunScratchDir(artifactsDir);
   try {
+    for (const parent of [artifactsDir, dirname(scratchDir)])
+      if (!(await readsAsDirectory(parent))) return failures;
     await rm(scratchDir, { recursive: true, force: true });
   } catch (error) {
     getLog().warn({ ...logContext, err: error, path: scratchDir }, 'run_scratch.remove_failed');
+    failures.push({ path: scratchDir, error });
   }
+  return failures;
 }
 
 const cacheSignature = Buffer.from('Signature: 8a477f597d28d172789f06886806bc55');
 
+function isMissing(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
 function warnFilesystem(error: unknown, path: string, logContext: Record<string, unknown>): void {
-  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+  if (isMissing(error)) return;
   getLog().warn({ ...logContext, err: error, path }, 'run_scratch.inspect_failed');
+}
+
+/** Whether `path` is a real directory, links rejected. Throws when that cannot be read. */
+async function readsAsDirectory(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
 }
 
 async function isDirectory(path: string, logContext: Record<string, unknown>): Promise<boolean> {
   try {
-    return (await lstat(path)).isDirectory();
+    return await readsAsDirectory(path);
   } catch (error) {
     warnFilesystem(error, path, logContext);
     return false;
@@ -434,14 +502,16 @@ async function removeCache(
   { path, estimatedFreedBytes }: TaggedCache,
   artifactsDir: string,
   logContext: Record<string, unknown>
-): Promise<void> {
+): Promise<FailedRemoval[]> {
   try {
     await rm(path, { recursive: true, force: true });
     getLog().info(
       { ...logContext, artifactsDir, path: relative(artifactsDir, path), estimatedFreedBytes },
       'run_scratch.cache_removed'
     );
+    return [];
   } catch (error) {
     getLog().warn({ ...logContext, err: error, path }, 'run_scratch.cache_remove_failed');
+    return [{ path, error }];
   }
 }

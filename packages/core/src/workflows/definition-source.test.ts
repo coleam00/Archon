@@ -370,6 +370,31 @@ describe("a run's definitions", () => {
     expect(error.message).toContain('shares no history with origin/dev');
   });
 
+  test("refuse with git's own error when git cannot read the merge base", async () => {
+    const { checkout } = project();
+    write(checkout, 'one.txt', '1');
+    commitAll(checkout, 'one');
+    const lost = git(checkout, 'rev-parse', 'HEAD');
+    write(checkout, 'two.txt', '2');
+    commitAll(checkout, 'two');
+    rmSync(join(checkout, '.git', 'objects', lost.slice(0, 2), lost.slice(2)), { force: true });
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('could not be read');
+    expect(error.message).toContain(lost);
+    expect(error.message).not.toContain('shares no history');
+  });
+
+  test('refuse a checkout with no commit', async () => {
+    const { checkout } = project();
+    git(checkout, 'switch', '-q', '--orphan', 'unborn');
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('has no commit');
+  });
+
   test('read the local branch as the base of a repository with no remote', async () => {
     const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
     git(root, 'init', '-q', '--initial-branch=main');
@@ -805,9 +830,16 @@ describe("a queued start's worktree base", () => {
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 
-    await expect(definitionsStartCommit(run, codebase, undefined)).rejects.toThrow(
+    const env = async () => process.env;
+    await expect(definitionsStartCommit(run, codebase, undefined, env)).rejects.toThrow(
       "from origin/release, but now starts on base 'dev'"
     );
-    expect((await definitionsStartCommit(run, codebase, 'release'))?.commit).toBe('c'.repeat(40));
+    // A named base reads no remote, so an identity that cannot be resolved does not stop it.
+    const unresolvable = async (): Promise<NodeJS.ProcessEnv> => {
+      throw new Error('the App is not installed');
+    };
+    expect((await definitionsStartCommit(run, codebase, 'release', unresolvable))?.commit).toBe(
+      'c'.repeat(40)
+    );
   }, 30_000);
 });

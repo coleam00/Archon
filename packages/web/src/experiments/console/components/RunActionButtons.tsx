@@ -115,9 +115,18 @@ export function ActionFeedback({
   }
   if (restarted !== null)
     return (
-      <span role="status" className="ml-2 font-mono text-console-11 text-text-secondary">
+      <span
+        role="status"
+        className="ml-2 min-w-0 font-mono text-console-11 text-text-secondary [overflow-wrap:anywhere]"
+      >
         {restarted.newRunId === null ? (
           'Restart recorded; it starts once its host prepares it.'
+        ) : restarted.status === 'queued' ? (
+          // No run has this id until the start is admitted, so its run page would not load.
+          <>
+            Restart queued; it starts once what it waits for clears. Check it with{' '}
+            <span className="select-text break-all">archon workflow get {restarted.newRunId}</span>
+          </>
         ) : (
           <>
             Restarted as{' '}

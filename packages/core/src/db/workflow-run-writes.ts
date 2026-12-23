@@ -34,6 +34,7 @@ import { stepRun } from './item-step';
 import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow } from './workflow-run-shared';
+import { mergeMetadata } from './metadata-merge';
 import { sqlInList } from './sql-in-list';
 import { lockConversationOwnership } from './conversation-ownership';
 import { assertPublicConversation } from './workflow-origin-anchor';
@@ -80,12 +81,14 @@ export async function setToolCallAttention(
       snapshot
     );
     if (!combined) return false;
-    await query(
+    await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id: runId },
       `UPDATE remote_agent_workflow_runs SET metadata = ${dialect.jsonMerge('metadata', 2)} WHERE id = $1`,
       [
         runId,
         JSON.stringify({ [TOOL_CALL_ATTENTION_METADATA_KEY]: combined.length ? combined : null }),
-      ]
+      ],
+      { query }
     );
     await insertWorkflowEvent(query, {
       workflow_run_id: runId,
@@ -160,10 +163,11 @@ export async function updateWorkflowRun(
   const idParam = `$${values.length}`;
 
   try {
-    const result = await pool.query(
-      `UPDATE remote_agent_workflow_runs SET ${setClauses.join(', ')} WHERE id = ${idParam}`,
-      values
-    );
+    const sql = `UPDATE remote_agent_workflow_runs SET ${setClauses.join(', ')} WHERE id = ${idParam}`;
+    const result =
+      updates.metadata === undefined
+        ? await pool.query(sql, values)
+        : await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, sql, values);
     if (result.rowCount === 0) {
       getLog().warn({ workflowRunId: id }, 'db.workflow_run_update_no_match');
       throw new Error(`Workflow run not found (id: ${id})`);
@@ -233,7 +237,8 @@ async function mergeRunMetadataIfStatus(
   metadata: WorkflowRun['metadata']
 ): Promise<boolean> {
   validateWorkflowWaitMetadata(metadata);
-  const result = await pool.query(
+  const result = await mergeMetadata(
+    { table: 'remote_agent_workflow_runs', id },
     `UPDATE remote_agent_workflow_runs
      SET metadata = ${getDialect().jsonMerge('metadata', 2)}
      WHERE id = $1 AND status = $3`,
@@ -247,16 +252,18 @@ async function mergeRunMetadataIfStatus(
  * (R2-F4). A conditional UPDATE that sets `metadata.writeback_apply_claimed = true`
  * only while it is unset — so exactly one resume wins the claim. Returns whether
  * THIS caller won. The caller must apply the overlay only on `claimed === true`, and
- * on apply FAILURE release the claim (`releaseWritebackClaim`) so a `workflow resume`
- * can retry. A claim that stays set without a recorded resolution (a crash, or a lost
- * resolution write) makes the next resume refuse to apply and fail the run for
- * operator reconciliation, so no path applies twice.
+ * release the claim (`releaseWritebackClaim`) only when an apply failure provably wrote
+ * nothing, so a `workflow resume` can retry that one. A claim that stays set without a
+ * recorded resolution (a crash, a lost resolution write, or a failure that may have
+ * written) makes the next resume refuse to apply and fail the run for operator
+ * reconciliation, so no path applies twice.
  */
 export async function claimWriteback(id: string): Promise<{ claimed: boolean }> {
   const dialect = getDialect();
   const extract = getDialect().jsonText('metadata', 'writeback_apply_claimed');
   try {
-    const result = await pool.query(
+    const result = await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id },
       `UPDATE remote_agent_workflow_runs
        SET metadata = ${dialect.jsonMerge('metadata', 2)}
        WHERE id = $1 AND (${extract} IS NULL)`,
@@ -271,15 +278,18 @@ export async function claimWriteback(id: string): Promise<{ claimed: boolean }> 
 }
 
 /**
- * Release a previously-claimed write-back apply (R2-F4) after the apply FAILED, so a
- * subsequent `workflow resume` can re-claim and retry. The explicit null removes the
- * key on both dialects (see jsonMerge), so `claimWriteback`'s `IS NULL` check sees an
- * unclaimed run. Best-effort — a failure here leaves the
- * claim set (the volume is preserved regardless; the operator reconciles manually).
+ * Release a previously-claimed write-back apply (R2-F4) after an apply failed in a way
+ * that provably wrote nothing, so a subsequent `workflow resume` can re-claim and retry.
+ * A failure that may have written keeps the claim, and the run refuses for
+ * reconciliation. The explicit null removes the key on both dialects (see jsonMerge),
+ * so `claimWriteback`'s `IS NULL` check sees an unclaimed run. Best-effort — a failure
+ * here leaves the claim set (the volume is preserved regardless; the operator
+ * reconciles manually).
  */
 export async function releaseWritebackClaim(id: string): Promise<void> {
   const dialect = getDialect();
-  await pool.query(
+  await mergeMetadata(
+    { table: 'remote_agent_workflow_runs', id },
     `UPDATE remote_agent_workflow_runs
      SET metadata = ${dialect.jsonMerge('metadata', 2)}
      WHERE id = $1`,

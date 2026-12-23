@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { join } from 'node:path';
 import { loadConfig, type CloneOptions, type ConversationLockManager } from '@archon/core';
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
+import { assertAbsoluteDefaultCwd } from '@archon/core/db/codebase-path';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { changeMergeState, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
@@ -194,17 +195,17 @@ export function registerApiRoutes(
   registerHealthRoutes(app, { lockManager, activePlatforms, attention, commit });
   return {
     warmPackDiscovery: async () => {
-      let codebases: Awaited<ReturnType<typeof codebaseDb.listCodebases>>;
+      let codebases: Awaited<ReturnType<typeof codebaseDb.listCodebaseClaims>>;
       try {
-        codebases = await codebaseDb.listCodebases();
+        codebases = await codebaseDb.listCodebaseClaims();
       } catch (error) {
         // Nothing is warmed; each graph route discovers on its first read as it would anyway.
         getLog().warn({ err: error }, 'api.pack_discovery_warm_failed');
         return;
       }
       for (const codebase of codebases) {
-        if (!codebase.default_cwd) continue;
         try {
+          assertAbsoluteDefaultCwd(codebase.default_cwd, codebase.name);
           await packDiscovery(codebase.default_cwd);
         } catch (error) {
           // The graph route discovers again on its first read and reports the error there.

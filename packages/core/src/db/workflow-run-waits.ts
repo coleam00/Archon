@@ -48,6 +48,7 @@ import {
   parseJsonObject,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
+import { mergeMetadata } from './metadata-merge';
 import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
@@ -368,7 +369,8 @@ export async function deferWorkflowContinuation(
   const releasedAt = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releasedAt`);
   const releaseId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releaseId`);
   try {
-    await pool.query(
+    await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id },
       `UPDATE remote_agent_workflow_runs
        SET metadata = ${dialect.jsonMerge('metadata', 2)}
        WHERE id = $1 AND ((status = 'paused' AND ${releaseNodeId} IS NULL AND ${waitResumeAt} = $3 AND ${waitNodeId} = $4

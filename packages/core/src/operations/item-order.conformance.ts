@@ -114,7 +114,7 @@ export function itemOrderConformance(host: ConformanceHost): void {
     const { call } = host;
     const { triggers, operatorId, project, register, order } = orderInstall(host);
 
-    let opened: Promise<{ west: { id: string; file: string } }> | undefined;
+    let opened: Promise<{ east: { id: string }; west: { id: string; file: string } }> | undefined;
     /** Two projects, `east` and `west`, each with its own registered order file. */
     function projects() {
       opened ??= (async () => {
@@ -123,6 +123,7 @@ export function itemOrderConformance(host: ConformanceHost): void {
         const west = await project('west');
         await register('order-east', 'east', east.cwd, runAs);
         return {
+          east: { id: east.id },
           west: { id: west.id, file: await register('order-west', 'west', west.cwd, runAs) },
         };
       })();
@@ -138,6 +139,15 @@ export function itemOrderConformance(host: ConformanceHost): void {
     function resultOf(outcome: SurfaceOutcome): { receiptId: string; runId: string } {
       if (!outcome.ok) throw new Error(`The order was refused: ${outcome.refusal.message}`);
       return outcome.result as { receiptId: string; runId: string };
+    }
+
+    /**
+     * A pending run on `item_key`, written to the store. It stands in for an order whose
+     * acceptance the test does not prove: a real start costs dozens of git processes.
+     */
+    async function seedRun(codebase_id: string, item_key: string): Promise<string> {
+      const run = { workflow_name: WORKFLOW, user_message: '', codebase_id, item_key };
+      return (await host.store.createWorkflowRun(run)).id;
     }
 
     /** A stored receipt without what differs between any two: ids, times and where it stands. */
@@ -252,7 +262,9 @@ export function itemOrderConformance(host: ConformanceHost): void {
     });
 
     test('an item in work is refused, naming its run; the same key in another project is free', async () => {
-      await projects();
+      const { east } = await projects();
+      await seedRun(east.id, 'ticket-7');
+      // Accepted with the same key in work in the other project.
       const { runId } = resultOf(await order('west', 7));
       expect(await order('west', 7)).toEqual(
         refused('item_open', {
@@ -262,13 +274,11 @@ export function itemOrderConformance(host: ConformanceHost): void {
           standing: expect.objectContaining({ state: 'queued', runId }),
         })
       );
-      expect((await order('east', 7)).ok).toBe(true);
     });
 
     test('an item whose work stopped is refused until it is ended, then ordered again', async () => {
-      await projects();
-      const { runId } = resultOf(await order('west', 10));
-      await host.store.cancelWorkflowRun(runId);
+      const { west } = await projects();
+      await host.store.cancelWorkflowRun(await seedRun(west.id, 'ticket-10'));
       expect(await order('west', 10)).toEqual(
         refused('item_open', {
           item: expect.anything(),
@@ -281,20 +291,14 @@ export function itemOrderConformance(host: ConformanceHost): void {
     });
 
     test('a work order is refused until its open part is ended, and the refusal names that part', async () => {
-      await projects();
+      const { west } = await projects();
       const whole = { project: 'order-west', item: 'ticket-30' };
       const part = { project: 'order-west', item: 'ticket-31' };
-      for (const [number, target] of [
-        [30, whole],
-        [31, part],
-      ] as const) {
-        const { runId } = resultOf(await order('west', number));
-        if (target === part)
-          expect(
-            await call('linkRecord', { ...part, kind: 'part_of', to: whole.item })
-          ).toMatchObject({ ok: true });
-        await host.store.cancelWorkflowRun(runId);
-      }
+      for (const { item } of [whole, part])
+        await host.store.cancelWorkflowRun(await seedRun(west.id, item));
+      expect(await call('linkRecord', { ...part, kind: 'part_of', to: whole.item })).toMatchObject({
+        ok: true,
+      });
       const namesPart = refused('item_open', {
         message: expect.stringMatching(/open parts, which alone close it: 'ticket-31'\./),
         item: expect.anything(),
@@ -315,9 +319,9 @@ export function itemOrderConformance(host: ConformanceHost): void {
       const waiting = await fire(west.file, { ref: 'ticket-8', link: issue('west', 8) });
       expect(await order('west', 8)).toEqual(
         refused('item_open', {
-          message: expect.stringContaining(waiting),
+          message: expect.stringContaining(`archon trigger withdraw --request ${waiting}`),
           item: { projectKey: expect.any(String), key: 'ticket-8' },
-          standing: null,
+          standing: { runId: null, state: 'queued', pack: null },
           receiptId: waiting,
         })
       );

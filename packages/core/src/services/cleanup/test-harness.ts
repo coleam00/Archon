@@ -192,6 +192,7 @@ export const mockInspectRemoteBranch = mock<typeof Git.inspectRemoteBranch>();
 mock.module('@archon/git', () => ({
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   fetchWithRetry: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   GitFailure,

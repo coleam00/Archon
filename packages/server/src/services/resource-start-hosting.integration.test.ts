@@ -35,6 +35,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { registerFolder, registerRepository } from '@archon/core';
 import {
@@ -45,9 +46,9 @@ import {
 import { getStartReceipt, hasStartReceiptForDelivery } from '@archon/core/db/resource-starts';
 import { getItem, getItemRuns } from '@archon/core/db/items';
 import { claimPendingWorkflowRun } from '@archon/core/db/workflows';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import {
   drainResourceStartHost,
-  ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
@@ -305,7 +306,7 @@ beforeEach(async () => {
   await mkdir(process.env.ARCHON_HOME);
   await writeFile(join(process.env.ARCHON_HOME, 'config.yaml'), 'defaultAssistant: claude\n');
   delete process.env.DATABASE_URL;
-  setPlatformPolicies([]);
+  setPlatformPolicies(defaultPlatformPolicies);
   resetDatabase();
   await getDatabase().query(
     `INSERT INTO remote_agent_users (id, display_name) VALUES ($1, 'Trigger actor')`,
@@ -328,6 +329,7 @@ describe('server resource-start host', () => {
     const sqlHost = createSqlWorkflowHost();
     expect(await createServerResourceStartHost([HOST_ID], sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
+      refusedStarts: [],
       failures: [],
     });
     const broken = createServerResourceStartHost(
@@ -351,9 +353,28 @@ describe('server resource-start host', () => {
     );
     expect(await broken.drain()).toEqual({
       hostIds: ['adopted-host'],
+      refusedStarts: [],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
+  test('a start refused in one pass is still reported when a second request makes the drain pass again', async () => {
+    const { deliver, host } = await fixture(false);
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'gone',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    expect((await deliver('refused', 'queue', { launch })).status).toBe(200);
+
+    const [first] = await Promise.all([host.drain(), host.requestDrain()]);
+    expect(first).toMatchObject({
+      hostIds: [HOST_ID],
+      refusedStarts: [{ receiptId: await receiptIdOf('refused'), bindingId: 'hosted' }],
+      failures: [],
+    });
+  });
+
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);
@@ -1526,6 +1547,13 @@ describe('where a drained start streams', () => {
       codebase_id: other.id,
       cwd: null,
     });
+    // Hosted non-web threads receive their terminal workflow_result card, matching CLI delivery.
+    const card = await until(() =>
+      slack.sent.find(
+        message => message.to === 'C1:111.0' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
   });
 
   test('a start naming a conversation on a platform this server does not host fails visibly, creating nothing', async () => {

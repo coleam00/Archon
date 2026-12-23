@@ -4,8 +4,8 @@ import { OperatorPauseHint } from './OperatorPauseHint';
 import { OwnerObservationHint } from './OwnerObservationHint';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { Run } from '../primitives/run';
-import { useRunActions, type RunActions } from '../lib/use-run-actions';
-import { ActionFeedback } from './RunActionButtons';
+import { offeredEndings, useRunActions } from '../lib/use-run-actions';
+import { AbandonButton, ActionFeedback, CancelButton } from './RunActionButtons';
 import { StuckRunActions, StuckRunReason } from './StuckRunActions';
 import { SubRunsBlock } from './SubRunsBlock';
 import { useStuckRun } from '../lib/use-stuck-run';
@@ -13,44 +13,13 @@ import { useStuckRun } from '../lib/use-stuck-run';
 type RunWait = NonNullable<Run['wait']>;
 type AttentionWait = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
 
-function AttentionActionButtons({ actions }: { actions: RunActions }): ReactElement {
-  const { busy, error, notice, resumeRefused, call } = actions;
-  return (
-    <span className="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        onClick={event => {
-          event.stopPropagation();
-          void call('abandon');
-        }}
-        disabled={busy !== null}
-        className="rounded px-2 py-1 text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
-      >
-        {busy === 'abandon' ? 'Abandoning…' : 'Abandon'}
-      </button>
-      <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
-    </span>
-  );
-}
-
-function AttentionRows({
-  run,
-  attention,
-  actions,
-}: {
-  run: Run;
-  attention: AttentionWait;
-  actions: RunActions;
-}): ReactElement {
+function AttentionRows({ run, attention }: { run: Run; attention: AttentionWait }): ReactElement {
   return (
     <>
       <span className="font-mono text-text-tertiary">needs</span>
       <span className="text-text-secondary">{attention.message}</span>
       <span className="font-mono text-text-tertiary">answer</span>
-      <span className="flex flex-col gap-1">
-        <AttentionAnswerPanel run={run} attention={attention} />
-        <AttentionActionButtons actions={actions} />
-      </span>
+      <AttentionAnswerPanel run={run} attention={attention} />
     </>
   );
 }
@@ -72,15 +41,7 @@ function WaitResumeRow({
   );
 }
 
-function WaitPanel({
-  run,
-  wait,
-  actions,
-}: {
-  run: Run;
-  wait: RunWait;
-  actions: RunActions;
-}): ReactElement {
+function WaitPanel({ run, wait }: { run: Run; wait: RunWait }): ReactElement {
   return (
     <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded border border-warning/25 bg-warning/[0.05] px-3 py-2 text-console-12">
       <span className="font-mono text-text-tertiary">node</span>
@@ -92,7 +53,7 @@ function WaitPanel({
         </>
       ) : null}
       {run.attention?.kind === 'attention' ? (
-        <AttentionRows run={run} attention={run.attention} actions={actions} />
+        <AttentionRows run={run} attention={run.attention} />
       ) : wait.kind === 'children' ? (
         <>
           <span className="font-mono text-text-tertiary">waits on</span>
@@ -106,25 +67,35 @@ function WaitPanel({
 }
 
 /** Paused-run surface: the wait the run sits at. */
-function PausedRunSection({
-  run,
-  actions,
-}: {
-  run: Run;
-  actions: RunActions;
-}): ReactElement | null {
+function PausedRunSection({ run }: { run: Run }): ReactElement | null {
   return run.status === 'paused' && run.wait != null ? (
-    <WaitPanel run={run} wait={run.wait} actions={actions} />
+    <WaitPanel run={run} wait={run.wait} />
   ) : null;
+}
+
+/**
+ * How a paused run can be ended. It sits outside the wait panel, which goes away once the run
+ * is asked to stop, so what the server answered stays on the card.
+ */
+function PausedRunEndings({ run }: { run: Run }): ReactElement | null {
+  const { busy, error, notice, cancelOffersAbandon, resumeRefused, call } = useRunActions(run);
+  const { cancel, abandon } = offeredEndings(run, cancelOffersAbandon);
+  if (!cancel && !abandon && notice === null && error === null) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      {cancel ? <CancelButton busy={busy} onClick={() => void call('cancel')} /> : null}
+      {abandon ? <AbandonButton busy={busy} onClick={() => void call('abandon')} /> : null}
+      <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
+    </div>
+  );
 }
 
 /**
  * What an active run needs from its operator, in either run view and whatever "Show
  * details" says: why it is not live, an operator pause, an overdue tool call, and a paused
- * run's wait. Each part renders nothing when it does not apply.
+ * run's wait and the actions that end it. Each part renders nothing when it does not apply.
  */
 export function RunAttention({ run }: { run: Run }): ReactElement {
-  const attentionActions = useRunActions(run);
   // A run nothing moves says why and offers what does, as on Needs you; its stored wait would
   // promise a resume that will not come.
   const stuck = useStuckRun(run);
@@ -140,7 +111,8 @@ export function RunAttention({ run }: { run: Run }): ReactElement {
       <OwnerObservationHint run={run} className="mt-1" />
       <OperatorPauseHint run={run} className="mt-1" />
       <ToolCallAttentionSection run={run} />
-      <PausedRunSection run={run} actions={attentionActions} />
+      <PausedRunSection run={run} />
+      {run.status === 'paused' ? <PausedRunEndings run={run} /> : null}
     </>
   );
 }

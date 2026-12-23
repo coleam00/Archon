@@ -136,7 +136,7 @@ for (const stop of [1, 2, 3, 4, 5, 'commit'] as const)
     }
     const recorded = (await project(id)).repository_url;
     expect(recorded).toBe(`https://github.com/${stop === 5 ? NEW : OLD}`);
-    await assertCheckoutRemote(cwd, recorded ?? '');
+    await assertCheckoutRemote(cwd, recorded ?? '', {});
     expect(await chooseRemote(toRepoPath(cwd))).toEqual({ kind: 'remote', name: SOLE });
 
     await codebases.renameCodebase(id, NEW, NEW);

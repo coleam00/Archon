@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { EventEmitter } from 'node:events';
 
 // ---- pg mock setup --------------------------------------------------------
 // Must be declared before importing the module under test so that the mock
@@ -21,17 +22,13 @@ let mockClient: MockClient = {
   query: async () => ({ rows: [], rowCount: 1 }),
   release: () => {},
 };
-let poolErrorHandler: ((err: Error) => void) | undefined;
+let poolEvents = new EventEmitter();
 
 const MockPool = mock(function MockPool(_config: unknown) {
   return {
     query: (sql: string, params?: unknown[]) => mockPoolQuery(sql, params),
     connect: async () => mockClient,
-    on: (event: string, handler: (err: Error) => void) => {
-      if (event === 'error') {
-        poolErrorHandler = handler;
-      }
-    },
+    on: (event: string, handler: (...args: unknown[]) => void) => poolEvents.on(event, handler),
     end: async () => {},
   };
 });
@@ -82,7 +79,7 @@ describe('PostgresAdapter', () => {
       release: () => {},
     };
     mockSchemaSQL = '-- noop schema';
-    poolErrorHandler = undefined;
+    poolEvents = new EventEmitter();
 
     adapter = new PostgresAdapter('postgresql://localhost:5432/testdb');
   });
@@ -304,16 +301,19 @@ describe('PostgresAdapter', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Pool error handler
+  // Dropped connections
   // -------------------------------------------------------------------------
 
-  describe('pool error event', () => {
-    // An idle client's error with no listener would crash the process.
-    test('a pool error is handled without throwing', () => {
-      const handler = poolErrorHandler;
-      if (!handler) throw new Error('no pool error handler registered');
-      expect(() => handler(new Error('pool went away'))).not.toThrow();
-    });
+  // pg-pool has no listener on a checked-out client, and an EventEmitter throws an `error`
+  // nobody listens for, as pg's client does.
+  test('a connection PostgreSQL drops while checked out does not throw', () => {
+    const client = new EventEmitter();
+    poolEvents.emit('connect', client);
+
+    expect(() => {
+      client.emit('error', new Error('terminating connection'));
+      client.emit('error', new Error('Connection terminated unexpectedly'));
+    }).not.toThrow();
   });
 
   // -------------------------------------------------------------------------
@@ -740,12 +740,23 @@ describe('postgresDialect', () => {
   });
 
   describe('jsonMerge()', () => {
-    // Behavior (null removes the key) is proven against a real server in
-    // workflows.postgres.integration.test.ts.
-    test('merges the bound patch into the given column', () => {
+    // End-to-end behavior (null removes the key, non-object stored metadata merges as {})
+    // is proven against a real server in workflows.postgres.integration.test.ts and
+    // isolation-environments.live-run.postgres.integration.test.ts.
+    test('guards non-object stored values to {} before merging and stripping null patch keys', () => {
       const sql = postgresDialect.jsonMerge('extra_fields', 3);
-      expect(sql).toStartWith('(extra_fields || $3::jsonb)');
+      expect(sql).toBe(
+        "(CASE WHEN jsonb_typeof(extra_fields) = 'object' THEN extra_fields ELSE '{}'::jsonb END || $3::jsonb) - ARRAY(SELECT key FROM jsonb_each($3::jsonb) WHERE jsonb_typeof(value) = 'null')"
+      );
       expect(sql).not.toContain('$1');
+    });
+
+    test('wraps a compound column expression without precedence ambiguity', () => {
+      const removed = postgresDialect.jsonRemove('metadata', 'approval');
+      const sql = postgresDialect.jsonMerge(removed, 2);
+      expect(sql).toContain(
+        `(CASE WHEN jsonb_typeof(${removed}) = 'object' THEN ${removed} ELSE '{}'::jsonb END || $2::jsonb)`
+      );
     });
   });
 

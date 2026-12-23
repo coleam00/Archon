@@ -158,7 +158,7 @@ export async function descendantRunIds(query: TransactionQuery, itemId: string):
   return found.rows.map(run => run.id);
 }
 
-/** The item `key` names in project `projectKey`, or null when no start has made it yet. */
+/** The item `key` names in project `projectKey`, or null when nothing has written it yet. */
 export async function findItem(projectKey: string, key: string): Promise<WorkflowItem | null> {
   const result = await pool.query<{ id: string; project_key: string; key: string }>(
     'SELECT id, project_key, key FROM remote_agent_items WHERE project_key = $1 AND key = $2',

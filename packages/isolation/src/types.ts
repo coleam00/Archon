@@ -86,23 +86,20 @@ interface IsolationRequestBase {
   baseOverride?: BranchName;
 
   /**
-   * A fresh cut from the landing branch of the item the run is on. Its branch outranks
-   * `baseOverride`; see `WorktreeLanding`.
+   * The landing branch of the item a fresh run is on, which outranks `baseOverride` as the
+   * base of the cut. An Archon-managed clone's own checkout is only fetched for it, never
+   * reset onto it: the branch belongs to one item, not to the clone.
    */
-  landing?: WorktreeLanding;
+  landing?: BranchName;
+
+  /**
+   * The env every remote read of a task's cut uses (fetches, branch lookups, submodules):
+   * the credential of the user the run works for, or its scrub. Unset reads with this
+   * process's env. It can hold a token, so it is never stored or logged.
+   */
+  remoteEnv?: NodeJS.ProcessEnv;
 
   description?: string;
-}
-
-/**
- * The landing branch of the item a fresh run is on, with the env the landing check read
- * the remote with (the launching user's credential, or its scrub). Every remote read and
- * fetch of the cut uses that env. An Archon-managed clone's own checkout is only fetched
- * for it, never reset onto it: the branch belongs to one item, not to the clone.
- */
-export interface WorktreeLanding {
-  branch: BranchName;
-  remoteEnv: NodeJS.ProcessEnv;
 }
 
 export interface IssueIsolationRequest extends IsolationRequestBase {
@@ -646,10 +643,18 @@ export interface IIsolationBackend {
   finalize?(envId: string): Promise<WriteBackFinalizeResult>;
 
   /**
-   * Apply the overlay diff to the live project root (the ONE moment the live root
-   * is written): adds/modifies copy in, whiteouts delete. Container-only.
+   * As `finalize`, also digesting the state a write-back approval is bound to, so an
+   * approved apply can refuse when the live folder changed while the wait was open.
    */
-  applyChanges?(envId: string): Promise<WriteBackApplySummary>;
+  finalizeForApproval?(envId: string): Promise<WriteBackFinalizeResult & { reviewDigest: string }>;
+
+  /**
+   * Apply the overlay diff to the live project root (the ONE moment the live root
+   * is written): adds/modifies copy in, whiteouts delete. With `expectedReviewDigest` it
+   * refuses with `WriteBackDriftError` before writing when the live paths no longer match
+   * the reviewed state. Container-only.
+   */
+  applyChanges?(envId: string, expectedReviewDigest?: string): Promise<WriteBackApplySummary>;
 
   /**
    * Discard the overlay diff without touching the live root (write-back rejected).

@@ -16,10 +16,7 @@ import {
   addSafeDirectory,
   toRepoPath,
   validateCloneUrl,
-  type CloneCredentials,
-  githubTokenCredentials,
   findRepoRoot,
-  resolveGitHubHost,
   trustRegisteredPath,
   inspectRemoteBranch,
   inspectRemoteDefaultBranch,
@@ -33,7 +30,6 @@ import {
   ProjectRegistrationError,
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
-  findRemoteOwner,
   effectiveRegistrationUrl,
   isCheckoutMissing,
   registrationRemotes,
@@ -45,8 +41,8 @@ import {
   findCodebaseForCheckoutPath,
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
-import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
 import { allocateProjectName, type NewProject } from '../services/project-registration-identity';
+import { installRemoteAliases } from '../services/remote-aliases';
 import {
   expandTilde,
   getCommandFolderSearchPaths,
@@ -64,17 +60,20 @@ import { operatorDeclarations } from '../operations/operator-declarations';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
-import type { IGitHubAppAuthProvider } from '../github-auth/types';
-import { installCredentialHelper } from '../github-auth/credential-helper-install';
 import {
   clonePrivately,
+  cloneMissingCheckout,
   managedCheckoutPath,
   placeCheckout,
   refuseOccupiedSource,
   removeFailedCheckout,
-  restoreManagedCheckout,
 } from './managed-checkout';
-import { resolveForgeAuth } from './forge-auth';
+import {
+  type AppCloneAuth,
+  appRepository,
+  repositoryCredentials,
+  setupAppRepository,
+} from './forge-auth';
 export { resolveForgeAuth } from './forge-auth';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -99,54 +98,7 @@ export interface RegistrationOptions {
   baseBranch?: string;
 }
 
-export interface CloneOptions extends RegistrationOptions {
-  githubAppAuth?: Pick<IGitHubAppAuthProvider, 'getInstallationToken'>;
-}
-
-type AppCloneAuth = Pick<CloneOptions, 'githubAppAuth'>;
-
-function appRepository(url: string, options: AppCloneAuth): { owner: string; repo: string } | null {
-  if (!options.githubAppAuth) return null;
-  const parsed = parseGitRemote(url);
-  const github = new URL(resolveGitHubHost().webUrl);
-  if (parsed.kind !== 'git' || parsed.remote.endpoint !== github.host) return null;
-  const { form, repository } = parsed.remote;
-  if (form === 'http' && github.protocol === 'https:')
-    throw new ProjectRegistrationError('GitHub App URLs require HTTPS.');
-  if (`${form}:` !== github.protocol) return null;
-  const identity = parseOwnerRepo(repository);
-  if (!identity)
-    throw new ProjectRegistrationError('GitHub App URLs must identify an owner/repository.');
-  return identity;
-}
-
-/**
- * The credentials a clone of `url` gets: an App installation token when `url` is on the
- * configured GitHub host over its scheme, otherwise the env token `resolveForgeAuth` binds to
- * the URL's host. `/clone` and GitHub webhook readiness both decide through here.
- */
-export async function repositoryCredentials(
-  url: string,
-  options: AppCloneAuth
-): Promise<CloneCredentials | undefined> {
-  const repository = appRepository(url, options);
-  return repository && options.githubAppAuth
-    ? githubTokenCredentials(
-        await options.githubAppAuth.getInstallationToken(repository.owner, repository.repo)
-      )
-    : resolveForgeAuth(url);
-}
-
-/** Install the refreshable credential helper an App-mode checkout needs once its clone token expires. */
-export async function setupAppRepository(path: string): Promise<void> {
-  const result = await installCredentialHelper(path);
-  if (result.kind === 'failed') {
-    throw new Error(
-      `GitHub App repository setup requires the credential helper: ${result.error.message}`,
-      { cause: result.error }
-    );
-  }
-}
+export interface CloneOptions extends RegistrationOptions, AppCloneAuth {}
 
 /** A clone source that names a local directory, which registers in place instead of cloning. */
 function localCloneSource(url: string): string | null {
@@ -173,15 +125,6 @@ async function claimProjectName(
   project: NewProject
 ): Promise<string> {
   return allocateProjectName(project, await codebases.listCodebaseClaims());
-}
-
-async function findRegisteredRemote(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
-  remoteUrl: string
-): Promise<Codebase | null> {
-  const owner = await findRemoteOwner(await codebases.listCodebaseClaims(), remoteUrl);
-  if (owner) assertAbsoluteDefaultCwd(owner.default_cwd, owner.name);
-  return owner;
 }
 
 /** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
@@ -387,23 +330,18 @@ async function reuseRegisteredCheckout(
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     missing = true;
   }
-  if (missing && !managedPath)
-    throw new ProjectRegistrationError(missingCheckoutMessage(existing.name, existing.default_cwd));
-  const remoteUrl = existing.repository_url ?? (missing ? workingUrl : null);
-  if (remoteUrl) await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedPath);
-
-  const prepare = async (path: string): Promise<void> => {
-    if (appSource) await setupAppRepository(path);
-  };
   let project = existing;
   if (missing) {
-    project = await restoreManagedCheckout(codebases, existing, checkoutPath, {
-      url: workingUrl,
-      credentials: await repositoryCredentials(workingUrl, options),
-      prepare,
-    });
+    project = await cloneMissingCheckout(codebases, existing, workingUrl, options);
   } else {
-    await prepare(checkoutPath);
+    if (existing.repository_url)
+      await assertSavedCheckoutRemote(
+        existing.default_cwd,
+        existing.repository_url,
+        managedPath,
+        await installRemoteAliases(existing.repository_url)
+      );
+    if (appSource) await setupAppRepository(checkoutPath);
   }
   if (checkoutPath !== project.default_cwd) {
     await codebases.updateCodebase(project, { default_cwd: checkoutPath });
@@ -444,7 +382,7 @@ export async function cloneRepository(
   const derived = deriveRepoCloneTarget(repoUrl);
   const { workingUrl } = derived;
   const findRegistered = (): Promise<Codebase | null> =>
-    findRegisteredRemote(codebases, workingUrl);
+    codebases.findCodebaseByRepoUrl(workingUrl);
   const existing = await findRegistered();
   if (existing) return reuseRegisteredCheckout(codebases, existing, workingUrl, options, appSource);
 
@@ -578,7 +516,7 @@ export async function registerRepository(
  * same path or remote can commit between it and any later step. Every refusal that follows
  * is then really "already registered", which the lookup decides, never the error.
  */
-async function registeredAfterFailure(
+export async function registeredAfterFailure(
   error: unknown,
   findRegistered: () => Promise<Codebase | null>,
   path: string
@@ -657,7 +595,11 @@ export async function existingRepository(
 ): Promise<RegisterResult> {
   rejectExistingChoice(existing, options);
   if (existing.repository_url)
-    await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
+    await assertCheckoutRemote(
+      existing.default_cwd,
+      existing.repository_url,
+      await installRemoteAliases(existing.repository_url)
+    );
   return existingRegistration(existing);
 }
 
@@ -692,7 +634,7 @@ async function unclaimedRegistrationRemote(
   for (const remote of selected ? [selected, ...names.filter(n => n !== selected)] : names) {
     const url = await effectiveRegistrationUrl(registeredPath, remote);
     if (remote === selected) selectedUrl = url;
-    const owner = url && (await findRegisteredRemote(codebases, url));
+    const owner = url && (await codebases.findCodebaseByRepoUrl(url));
     if (!owner) continue;
     const missing = await isCheckoutMissing(owner.default_cwd);
     if (remote === selected || !selected || missing) {

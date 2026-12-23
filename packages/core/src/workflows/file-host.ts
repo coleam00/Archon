@@ -43,6 +43,7 @@ import {
   findRemoteOwner,
   assertProjectRegistrationAvailable,
 } from '../services/registration-remote';
+import { installRemoteAliases } from '../services/remote-aliases';
 import { projectsByKey } from '../db/codebase-project-key';
 import { assertAbsoluteDefaultCwd, defaultCwdKey, isSameDefaultCwd } from '../db/codebase-path';
 import type { IWorkflowHostStore, WorkflowHost } from './host-store';
@@ -142,10 +143,10 @@ export async function createFileWorkflowHost(
   const records: IWorkflowHostStore = {
     codebases: {
       getCodebase: async id => (await readPublicCodebases()).find(row => row.id === id) ?? null,
-      listCodebases: async () =>
+      // Unlike the database, this fails on a relative stored path: the store refuses one on
+      // every write and validates the whole document on every read, so it lists none.
+      listCodebaseClaims: async () =>
         (await readPublicCodebases()).sort((a, b) => a.name.localeCompare(b.name)),
-      // The document is validated whole on every read, so it never holds an unreadable row.
-      listCodebaseClaims: async () => readPublicCodebases(),
       findCodebaseByDefaultCwd: async cwd =>
         (await readPublicCodebases())
           .filter(row => isSameDefaultCwd(row.default_cwd, cwd))
@@ -160,8 +161,8 @@ export async function createFileWorkflowHost(
           )
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
       findCodebaseByRepoUrl: async url => {
-        const rows = await readPublicCodebases();
-        return rows.find(row => row.repository_url === url) ?? findRemoteOwner(rows, url);
+        const remoteAliases = await installRemoteAliases(url);
+        return findRemoteOwner(await readPublicCodebases(), url, remoteAliases);
       },
       withRegistrationLock: work =>
         commit(root, [], async () => {
@@ -184,9 +185,12 @@ export async function createFileWorkflowHost(
           created_at: new Date(),
           updated_at: new Date(),
         };
+        // Read before the store lock: it can start plugin processes. A folder owns no remote.
+        const remoteAliases =
+          row.kind === 'folder' ? {} : await installRemoteAliases(row.repository_url);
         await commit(root, [], async () => {
           const registered = await codebases();
-          await assertProjectRegistrationAvailable(row, registered);
+          await assertProjectRegistrationAvailable(row, registered, remoteAliases);
           await options?.place?.();
           return {
             result: undefined,
@@ -245,7 +249,6 @@ export async function createFileWorkflowHost(
     },
     conversations: {
       getConversationById: unsupported('conversations'),
-      updateConversation: unsupported('conversations'),
       bindConversationCheckout: unsupported('conversations'),
     },
     messages: { addMessage: unsupported('messages') },
@@ -368,7 +371,7 @@ export async function createFileWorkflowHost(
       root,
       getCodebase: id => records.codebases.getCodebase(id),
       getProjectByKey: async key =>
-        projectsByKey(await records.codebases.listCodebases()).get(key) ?? null,
+        projectsByKey(await records.codebases.listCodebaseClaims()).get(key) ?? null,
       resourceCapacity: async resource => (await loadResourceCapacities()).get(resource),
       listReusableCheckouts: async () =>
         reusableCheckouts((await environments()).filter(row => row.status === 'active')),

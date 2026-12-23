@@ -7,10 +7,15 @@
  * `trigger retry`: the CLI prepares it before the operation reads it back, and a server's drain
  * prepares it on its host. The restarted run is never touched: the new run is recorded as
  * replacing it, and lifecycle stays the engine's.
+ *
+ * One restart of a run is open at a time. The store decides that as it accepts the receipt
+ * (`acceptStartReceipt`): while an earlier restart waits or its run is live, a second one writes
+ * nothing and is answered with the first (`alreadyRequested`).
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
@@ -33,8 +38,9 @@ import {
   runTargetRefusalKinds,
   runTargetRefusalSchemas,
   type RunTargetDeps,
+  type RunTargetRefusal,
 } from './run-target';
-import { readStartBack, startUnreadableRefusalSchema } from './start-read-back';
+import { readStartBack, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
 
 /** What `runRestart` reads and writes, beside the run target. */
 export interface RunRestartDeps extends RunTargetDeps {
@@ -44,7 +50,11 @@ export interface RunRestartDeps extends RunTargetDeps {
     store: RestartStartDeps['store'] &
       Pick<
         IWorkflowStore,
-        'acceptStartReceipt' | 'getStartReceipt' | 'listStoppedItemRuns' | 'listRunFailures'
+        | 'acceptStartReceipt'
+        | 'getStartReceipt'
+        | 'listStoppedItemRuns'
+        | 'listRunFailures'
+        | 'openRestarts'
       >;
     codebases: RestartStartDeps['codebases'];
     /**
@@ -81,16 +91,20 @@ export const runRestartInputSchema = z.union(
 );
 
 /**
- * A run started again: `runId` is the stopped run, `newRunId` the run that replaces it once
- * its start was admitted or queued (null while it waits to be prepared), and `start` where the
- * restart's receipt stands.
+ * A run started again: `runId` is the stopped run, `status` where the restart's start stands,
+ * `newRunId` the id of the run that replaces it, and `start` the restart's receipt. A queued
+ * start has the id, but no run has it until the start is admitted; a pending one has none.
+ * With `alreadyRequested`, an earlier restart of the run was waiting or its run was live, so
+ * nothing was written, and the other fields describe that one.
  */
 export const runRestartedSchema = z.object({
   runId: z.string(),
   workflowName: z.string(),
   receiptId: z.string(),
-  newRunId: z.string().nullable(),
+  status: startStandingSchema.shape.status,
+  newRunId: startStandingSchema.shape.runId,
   start: attentionStartSchema,
+  alreadyRequested: z.boolean(),
 });
 export type RunRestarted = z.infer<typeof runRestartedSchema>;
 
@@ -193,6 +207,65 @@ async function forbiddenFor(
   }
 }
 
+type RunRestartInput = z.infer<typeof runRestartInputSchema>;
+
+/**
+ * The run `input` names. Attention holds an item's stop back while its restart waits, and the
+ * restart's run closes it, so an item with no run listed is looked at once more for the one run
+ * whose restart is open: `open` is that restart's receipt, and the answer. The target is never
+ * resolved again for a write, which could start a run the caller did not name.
+ */
+async function restartTarget(
+  deps: RunRestartDeps,
+  input: RunRestartInput
+): Promise<{ run: WorkflowRun; open?: string } | { refusal: RunTargetRefusal }> {
+  const { store } = deps.runRestart;
+  const target = await resolveRunTarget(deps, input, {
+    applies: run => isListedStop(store, run),
+    statePhrase: 'listed in attention as stopped',
+    takesAll: false,
+  });
+  if (target.ok) return { run: target.runs[0] };
+  const { refusal } = target;
+  if (refusal.code !== 'no_run') return { refusal };
+  const [restart, ...others] = await store.openRestarts(refusal.runs.map(({ id }) => id));
+  if (restart === undefined || others.length > 0) return { refusal };
+  const run = await deps.runTargets.store.getWorkflowRun(restart[0]);
+  return run === null ? { refusal } : { run, open: restart[1].receiptId };
+}
+
+/** The restart of `run` recorded as receipt `receiptId`, as it stands now. */
+async function restartedAs(
+  store: RunRestartDeps['runRestart']['store'],
+  run: WorkflowRun,
+  receiptId: string,
+  alreadyRequested: boolean
+) {
+  // Every restart is written matched; a refusal is its binding's.
+  const read = await readStartBack(store.getStartReceipt, receiptId, { outcome: 'matched' });
+  if ('unreadable' in read) return refuse(read.unreadable);
+  const { start, inspected, refused } = read;
+  if (refused !== undefined)
+    return refuse({
+      code: 'refused',
+      // The cause comes last, so nothing is appended to text that may end in its own period.
+      message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with runRestart (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}\`). The cause: ${refused.reason}`,
+      receiptId,
+      ...refused,
+    });
+  const { status, runId: newRunId } = startStandingOf(inspected);
+  const restarted: RunRestarted = {
+    runId: run.id,
+    workflowName: run.workflow_name,
+    receiptId,
+    status,
+    newRunId,
+    start,
+    alreadyRequested,
+  };
+  return { ok: true as const, result: { runs: [restarted] } };
+}
+
 const operation = operationOver<RunRestartDeps>();
 
 /**
@@ -226,15 +299,12 @@ const runRestart = operation(operatorDeclarations.runRestart, {
   },
   run: async (deps, input, actor) => {
     const { runRestart } = deps;
-    const target = await resolveRunTarget(deps, input, {
-      applies: run => isListedStop(runRestart.store, run),
-      statePhrase: 'listed in attention as stopped',
-      takesAll: false,
-    });
-    if (!target.ok) return refuse(target.refusal);
-    const [run] = target.runs;
+    const target = await restartTarget(deps, input);
+    if ('refusal' in target) return refuse(target.refusal);
+    const { run, open } = target;
     const forbidden = await forbiddenFor(deps, run, actor);
     if (forbidden !== undefined) return refuse(notPermittedRefusal(forbidden));
+    if (open !== undefined) return restartedAs(runRestart.store, run, open, true);
     const described = restartOfRun(run);
     if (!described.ok) return refuse(described.refusal);
     const written = await restartStart(runRestart, described.restart, {
@@ -243,33 +313,10 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     });
     if (!written.ok) return refuse(written.refusal);
     const { acceptance } = written;
-    const receiptId = acceptance.receipt.id;
-    await runRestart.store.acceptStartReceipt(acceptance);
-    await runRestart.started([acceptance]);
-    const read = await readStartBack(runRestart.store.getStartReceipt, receiptId, acceptance);
-    if ('unreadable' in read) return refuse(read.unreadable);
-    const { start, inspected, refused } = read;
-    if (refused !== undefined)
-      return refuse({
-        code: 'refused',
-        // The cause comes last, so nothing is appended to text that may end in its own period.
-        message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with runRestart (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}\`). The cause: ${refused.reason}`,
-        receiptId,
-        ...refused,
-      });
-    const disposition = inspected?.bindings[0]?.disposition ?? null;
-    const newRunId =
-      disposition?.status === 'admitted'
-        ? disposition.runId
-        : disposition?.status === 'queued'
-          ? disposition.requestId
-          : null;
-    return {
-      ok: true,
-      result: {
-        runs: [{ runId: run.id, workflowName: run.workflow_name, receiptId, newRunId, start }],
-      },
-    };
+    const { receiptId, replay } = await runRestart.store.acceptStartReceipt(acceptance);
+    // A replay wrote nothing, so there is nothing of this call's to start.
+    if (!replay) await runRestart.started([acceptance]);
+    return restartedAs(runRestart.store, run, receiptId, replay);
   },
 });
 

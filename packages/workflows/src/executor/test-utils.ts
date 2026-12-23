@@ -108,6 +108,7 @@ mock.module('@archon/git', () => ({
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   getDefaultBranch: mockGetDefaultBranch,
   chooseRemote: mockChooseRemote,
   toRepoPath: mock((p: string) => p),
@@ -185,6 +186,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
   return workflowStoreDouble<IWorkflowStore>(
     {
       listSkippedItemStarts: mock(async () => []),
+      listWithdrawnItemStarts: mock(async () => []),
       listUnfinishedRuns: mock(async () => []),
       releasePausedRunSlot: mock(async () => ({ released: false })),
       findWorkflowRunsByIdPrefix: mock(async () => []),
@@ -372,6 +374,10 @@ export function containerBackend(): NonNullable<ExecuteWorkflowOptions['containe
     suspend: mock(async () => undefined),
     prepareSuspend: mock(async () => mock(async () => undefined)),
     finalize: mock(async () => ({ requiresApproval: false })),
+    finalizeForApproval: mock(async () => ({
+      requiresApproval: false,
+      reviewDigest: 'summary-digest',
+    })),
     applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
     discardChanges: mock(async () => undefined),
     destroy: mock(async () => undefined),

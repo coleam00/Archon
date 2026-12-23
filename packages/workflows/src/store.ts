@@ -562,10 +562,10 @@ export interface IWorkflowStore
    */
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
-   * Return at most `limit` due continuations, defaulting to 25: time waits past their
-   * deadline, signaled event waits with a pause id, due quota resumes, answered attention
-   * waits (`answeredPauseContinuation`), and runs released for an unreadable source
-   * (`readSourceRelease`). Timed ones come earliest first, answered pauses after.
+   * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
+   * their deadline, usage limits a credential switch released, signaled event waits with a pause
+   * id, due quota resumes, answered attention waits (`answeredPauseContinuation`), and runs with
+   * an unreadable source (`readSourceRelease`). Timed ones earliest first, answered pauses after.
    */
   listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
   /** Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes nothing. */
@@ -798,8 +798,8 @@ export interface IWorkflowStore
   claimWriteback(id: string): Promise<{ claimed: boolean }>;
 
   /**
-   * Release a claimed write-back apply after the apply FAILED, so a later resume can
-   * re-claim and retry. Best-effort (never throws in the caller's critical path).
+   * Release a claimed write-back apply that provably wrote nothing, so a resume can retry; a
+   * failure that may have written keeps the claim. Best-effort: never throws in the caller's path.
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**

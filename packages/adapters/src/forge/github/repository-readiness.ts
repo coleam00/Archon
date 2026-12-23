@@ -1,12 +1,12 @@
-import { readdir, rm } from 'fs/promises';
 import { resolve } from 'path';
-import type { IGitHubAppAuthProvider } from '@archon/core';
-import { repositoryCredentials, setupAppRepository } from '@archon/core/handlers/clone';
+import type { Codebase, IGitHubAppAuthProvider } from '@archon/core';
+import * as codebaseDb from '@archon/core/db/codebases';
+import { setupAppRepository } from '@archon/core/handlers/forge-auth';
+import { cloneMissingCheckout, RepositoryCloneError } from '@archon/core/handlers/managed-checkout';
 import { findGitHubPatKey, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
-import { ensureProjectStorage, type ProjectStorageIdentity } from '@archon/paths';
+import { PublicMessageError } from '@archon/core/utils/public-message';
 import {
   addSafeDirectory,
-  cloneRepository,
   syncRepository,
   toBranchName,
   toRepoPath,
@@ -35,7 +35,7 @@ export function ensureRepoReady(
   owner: string,
   repo: string,
   defaultBranch: string,
-  codebase: ProjectStorageIdentity,
+  codebase: Codebase,
   shouldSync: boolean
 ): Promise<void> {
   const key = resolve(codebase.default_cwd);
@@ -55,37 +55,29 @@ async function prepareRepository(
   owner: string,
   repo: string,
   defaultBranch: string,
-  project: ProjectStorageIdentity,
+  project: Codebase,
   shouldSync: boolean
 ): Promise<void> {
   const repoPath = project.default_cwd;
   if (await isExistingCheckout(repoPath, owner, repo, project)) {
     await addSafeDirectory(toRepoPath(repoPath));
     await ensureRepositorySetup(auth, repoPath);
-    if (shouldSync) await syncCheckout(repoPath, defaultBranch);
+    if (shouldSync) await syncCheckout(auth, owner, repo, repoPath, defaultBranch);
     return;
   }
   await cloneIntoProject(webUrl, auth, owner, repo, project);
-  await ensureRepositorySetup(auth, repoPath);
 }
 
-async function syncCheckout(repoPath: string, defaultBranch: string): Promise<void> {
+async function syncCheckout(
+  auth: ReadinessAuth,
+  owner: string,
+  repo: string,
+  repoPath: string,
+  defaultBranch: string
+): Promise<void> {
   getLog().info({ repoPath, defaultBranch }, 'github.repo_syncing');
   const syncResult = await syncRepository(toRepoPath(repoPath), toBranchName(defaultBranch));
-  if (syncResult.ok) return;
-  getLog().error({ error: syncResult.error, repoPath, defaultBranch }, 'github.repo_sync_failed');
-  const detail =
-    syncResult.error.code === 'branch_not_found'
-      ? `Branch '${defaultBranch}' not found`
-      : gitErrorDetail(syncResult.error);
-  throw new Error(
-    `Failed to sync repository to ${defaultBranch}. ` +
-      `Try /reset or check if the branch exists. Details: ${detail}`
-  );
-}
-
-function gitErrorDetail(error: GitError): string {
-  return 'message' in error ? error.message : error.code;
+  if (!syncResult.ok) throw gitFailure('sync', auth, owner, repo, syncResult.error);
 }
 
 async function cloneIntoProject(
@@ -93,59 +85,64 @@ async function cloneIntoProject(
   auth: ReadinessAuth,
   owner: string,
   repo: string,
-  project: ProjectStorageIdentity
+  project: Codebase
 ): Promise<void> {
   const repoPath = project.default_cwd;
   getLog().info({ owner, repo, repoPath }, 'github.repo_cloning');
 
-  // Create project structure (source/, worktrees/, artifacts/, logs/) before
-  // cloning so worktree paths resolve correctly on first webhook clone.
-  await ensureProjectStorage(project);
-
-  // `/clone` decides credentials through the same function, from the URL being cloned.
-  const repoUrl = `${webUrl}/${owner}/${repo}.git`;
-  const credentials = await repositoryCredentials(
-    repoUrl,
-    auth.kind === 'app' ? { githubAppAuth: auth.provider } : {}
-  );
-
-  // Readiness is serialized through cleanup, so an empty target cannot be
-  // populated by a sibling webhook while this attempt owns it.
-  let cloneOwnsTarget = true;
   try {
-    cloneOwnsTarget = (await readdir(repoPath)).length === 0;
+    await cloneMissingCheckout(
+      codebaseDb,
+      project,
+      `${webUrl}/${owner}/${repo}.git`,
+      auth.kind === 'app' ? { githubAppAuth: auth.provider } : {}
+    );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (!(error instanceof RepositoryCloneError)) throw error;
+    throw gitFailure('clone', auth, owner, repo, error.gitError, error);
   }
-
-  await addSafeDirectory(toRepoPath(repoPath));
-  const cloneResult = await cloneRepository(
-    repoUrl,
-    toRepoPath(repoPath),
-    credentials ? { credentials } : undefined
-  );
-  if (cloneResult.ok) return;
-
-  getLog().error({ error: cloneResult.error, owner, repo, repoPath }, 'github.repo_clone_failed');
-  if (cloneOwnsTarget) await rm(repoPath, { recursive: true, force: true });
-  throw cloneFailure(auth, owner, repo, cloneResult.error);
 }
 
-function cloneFailure(auth: ReadinessAuth, owner: string, repo: string, error: GitError): Error {
-  if (error.code === 'not_a_repo') {
-    return new Error(
-      `Repository ${owner}/${repo} not found or is private. Check repository access.`
-    );
+/** The one wording of a failed clone or sync, with the part of it the thread may show. */
+function gitFailure(
+  action: 'clone' | 'sync',
+  auth: ReadinessAuth,
+  owner: string,
+  repo: string,
+  error: GitError,
+  cause?: Error
+): PublicMessageError {
+  const name = `${owner}/${repo}`;
+  const failed = `Failed to ${action} ${name}`;
+  const allPublic = (text: string): PublicMessageError =>
+    new PublicMessageError(text, { cause, publicMessage: text });
+  switch (error.code) {
+    case 'permission_denied':
+      return allPublic(`Authentication failed for ${name}. ${authenticationHint(auth)}`);
+    case 'not_a_repo':
+      // A sync reports it of the checkout, a clone of the remote.
+      return allPublic(
+        action === 'clone'
+          ? `Repository ${name} not found or is private. Check repository access.`
+          : `${failed}: its checkout is not a Git repository.`
+      );
+    case 'branch_not_found':
+      return allPublic(`${failed}: branch '${error.branch}' was not found on the remote.`);
+    case 'no_space':
+      return allPublic(`${failed}: no space left on the server.`);
+    case 'unknown':
+      return new PublicMessageError(`${failed}: ${error.message}`, {
+        cause,
+        publicMessage: error.publicReason ? `${failed}: ${error.publicReason}.` : `${failed}.`,
+      });
   }
-  if (error.code === 'permission_denied') {
-    // In PAT mode, name the key resolveGitHubTokenFromEnv took the clone token from.
-    const authHint =
-      auth.kind === 'app'
-        ? 'Check that the Archon GitHub App is installed on the org and has the Contents:Read permission.'
-        : `Check ${findGitHubPatKey(process.env) ?? GITHUB_PAT_KEYS.join(' or ')} permissions.`;
-    return new Error(`Authentication failed for ${owner}/${repo}. ${authHint}`);
-  }
-  return new Error(`Failed to clone ${owner}/${repo}: ${gitErrorDetail(error)}`);
+}
+
+function authenticationHint(auth: ReadinessAuth): string {
+  if (auth.kind === 'app')
+    return 'Check that the Archon GitHub App is installed on the org and has the Contents:Read permission.';
+  // Name the key resolveGitHubTokenFromEnv took the clone token from.
+  return `Check ${findGitHubPatKey(process.env) ?? GITHUB_PAT_KEYS.join(' or ')} permissions.`;
 }
 
 async function ensureRepositorySetup(auth: ReadinessAuth, repoPath: string): Promise<void> {

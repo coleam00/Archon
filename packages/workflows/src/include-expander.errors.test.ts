@@ -96,6 +96,28 @@ describe('expandWorkflowIncludes — errors', () => {
     expect(errors.find(err => err.filename === 'parent')?.error).toContain('Duplicate node id');
   });
 
+  test('an include id colliding with a namespaced id is a duplicate-id error naming both', () => {
+    const talk = wf('talk', [{ id: 'chat', prompt: 'hello' }]);
+    const block = wf('blk', [
+      { id: 'first', prompt: 'one' },
+      {
+        id: 'second',
+        prompt: 'read $first.output',
+        depends_on: ['first'],
+        context: { resume: 'first' },
+      },
+    ]);
+    const parent = wf('parent', [
+      { id: 'a__first', include: 'talk' },
+      { id: 'a', include: 'blk' },
+    ]);
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(talk, block, parent));
+    expect(workflows.has('parent')).toBe(false);
+    expect(errors.find(err => err.filename === 'parent')?.error).toBe(
+      "Duplicate node id: 'a__first' (include 'a__first' of workflow 'talk' and node 'first' inside included workflow 'blk')"
+    );
+  });
+
   test('reserves the engine-owned composed fan-out namespace from authored ids', () => {
     const block = wf('blk', [{ id: 'work', bash: 'echo work' }]);
     const parent = wf('parent', [

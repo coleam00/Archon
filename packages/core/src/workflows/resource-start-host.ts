@@ -37,6 +37,7 @@ import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
+import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
   finalizeWorkflowSource,
@@ -86,6 +87,12 @@ import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { recordHostDrain } from './host-drain-record';
+import { reportRefusedStart } from './refused-drain-start';
+import {
+  drainFault,
+  ResourceStartDrainError,
+  type ResourceStartDrainFailure,
+} from './resource-start-drain-error';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
 import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
@@ -383,35 +390,14 @@ export interface ResourceStartHost extends WorkflowHost {
   hostId: string;
   /** Start one admitted request: the CLI detaches it, the server runs it in-process unawaited. */
   startAdmitted: (requestId: string) => Promise<StartedExecutor | null>;
+  /** Told of each start this pass finds refused, once: no later pass prepares it again. */
+  startRefused?: (start: RefusedStartFields) => void;
   /**
    * Whether the installed engine changed since this process loaded its code. A failed
    * preparation is then left pending for a current process (`leaveForInstalledEngine`).
    * Omitted by a host that cannot tell, which rejects failures as before.
    */
   engineChanged?: () => boolean;
-}
-
-/**
- * A preparation, dispatch, resource drain, or damaged receipt failure. Unknown or untrusted
- * receipt origins omit `receiptId`.
- */
-export interface ResourceStartDrainFailure {
-  receiptId?: string;
-  error: unknown;
-}
-
-/**
- * A drain's failures, each tagged with the receipt it belongs to, so a caller that fired
- * one receipt reports its own failures apart from other pending work on the host.
- */
-export class ResourceStartDrainError extends AggregateError {
-  constructor(readonly failures: readonly ResourceStartDrainFailure[]) {
-    super(
-      failures.map(failure => failure.error),
-      `${String(failures.length)} resource start operation(s) failed; inspect their receipts or resources.`
-    );
-    this.name = 'ResourceStartDrainError';
-  }
 }
 
 function receiptIdOfLaunch(launch: PreparedWorkflowLaunch | undefined): string | undefined {
@@ -471,19 +457,22 @@ async function preparePendingBinding(
     return;
   const identity = { receiptId, bindingId, ownerId: randomUUID() };
   if (!(await host.deps.store.claimStartBindingPreparation(identity))) return;
-  let disposition: PreparationResult;
+  let disposition: PreparationResult | undefined;
   try {
     const followed = await followedStart(host, pass, identity, {
       ...binding,
       intent: binding.intent,
     });
-    if (!followed) return;
-    disposition = await prepareClaimedBinding(host, followed, identity);
+    disposition = followed && (await prepareClaimedBinding(host, followed, identity));
   } catch (error) {
-    return void failures.push({ receiptId, error });
+    const refused = await reportRefusedStart(host, identity);
+    return void failures.push({ receiptId, error, ...(refused ? { refused } : {}) });
   }
-  if (disposition.status === 'admitted')
+  if (disposition?.status === 'admitted')
     await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
+  // Refused by its trigger file or at a start limit, which is reported and fails no pass.
+  else if (disposition === undefined || disposition.status === 'refused')
+    await reportRefusedStart(host, identity);
 }
 
 /**
@@ -677,22 +666,26 @@ export async function startReceiptBindings(
  * Every drain of a host runs here, so here its outcome is recorded (`recordHostDrain`) for
  * attention: a failed pass is listed while starts wait on the host, and the next pass that
  * does not fail clears it, one the install hold keeps included: the hold then explains the
- * wait. A pass that failed throws its own error; one that succeeded but could not record
- * throws that, so its caller reports a drain whose failure attention cannot show.
+ * wait. A start the pass refused still fails it for its caller, but is not recorded: no later
+ * drain clears it (`drainFault`). A pass that failed throws its own error; one with nothing to
+ * record as failed throws a record it could not write, so its caller reports that.
  */
 export async function drainResourceStartHost(host: ResourceStartHost): Promise<void> {
   let failure: { error: unknown } | null = null;
+  let fault: { error: unknown } | null = null;
   try {
     const holds = await passHolds(host);
     if (holds !== null) await drainHostPass(host, holds);
   } catch (error) {
     failure = { error };
+    const remaining = drainFault(error);
+    if (remaining !== undefined) fault = { error: remaining };
   }
   try {
-    await recordHostDrain(host.deps.store, host.hostId, failure);
+    await recordHostDrain(host.deps.store, host.hostId, fault);
   } catch (error) {
     log.error({ err: error as Error, hostId: host.hostId }, 'resource_start.drain_record_failed');
-    if (failure === null) throw error;
+    if (fault === null) throw error;
   }
   if (failure !== null) throw failure.error;
 }
@@ -907,9 +900,8 @@ async function prepareAdmittedResourceSubmission(
   const base = await landingLane(host, codebase, run, launch.execution.isolation);
   const execution = await executionLane(host, {
     run,
-    lane: base.lane,
-    landing: base.landing,
-    startCommit: await definitionsStartCommit(run, codebase, base.baseOverride),
+    ...base,
+    startCommit: await definitionsStartCommit(run, codebase, base.baseOverride, base.remoteEnv),
     codebase,
     cwd: launch.execution.cwd,
     platformType: platform.getPlatformType(),

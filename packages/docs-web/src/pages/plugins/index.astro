@@ -1,13 +1,15 @@
 ---
 import MarketplaceShell from '../../components/MarketplaceShell.astro';
 import PluginCard from '../../components/PluginCard.astro';
-import { kindLabel, kindsIn, OFFICIAL_NOTICE, UNVETTED_NOTICE } from '../../data/plugin-labels';
+import { kindLabel, kindsIn, OFFICIAL_NOTICE } from '../../data/plugin-labels';
+import { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
 import { getPluginIndex } from '../../data/plugins';
 // Most recently updated first: what the community is working on now leads the page.
 const plugins = [...(await getPluginIndex())].sort((a, b) => b.pushedAt.localeCompare(a.pushedAt));
 const official = plugins.filter(plugin => plugin.official);
 const community = plugins.filter(plugin => !plugin.official);
 const kinds = kindsIn(plugins);
+const counted = plugins.some(plugin => plugin.installs);
 ---
 <MarketplaceShell title="Plugins" description="Workflow packs, agent providers and forges for Archon, published by the community on GitHub.">
   <section class="hero">
@@ -22,7 +24,7 @@ const kinds = kindsIn(plugins);
   </section>
 
   <div class="page">
-    <p class="notice" role="note"><span aria-hidden="true">⚠</span><span>{UNVETTED_NOTICE} Listing checks a plugin's manifest and nothing more.</span></p>
+    <p class="notice" role="note"><span aria-hidden="true">⚠</span><span>{UNVETTED_PLUGIN_NOTICE} Listing checks a plugin's manifest and nothing more.</span></p>
 
     <div class="controls">
       <input id="plugin-search" type="search" placeholder="Search plugins" aria-label="Search plugins" />
@@ -34,6 +36,7 @@ const kinds = kindsIn(plugins);
       </div>
       <label class="shelf-note">Sort <select id="plugin-sort">
         <option value="updated">Recently updated</option>
+        {counted && <option value="installs">Most installed</option>}
         <option value="stars">Repo stars</option>
         <option value="name">Name</option>
       </select></label>
@@ -60,9 +63,11 @@ const kinds = kindsIn(plugins);
     <p class="empty" id="plugin-none" hidden>No plugin matches.</p>
 
     <section class="shelf" id="manage">
-      <h2 class="shelf-title">Manage what you installed</h2>
+      <h2 class="shelf-title">Find and manage plugins</h2>
       <dl class="facts">
+        <dt>Search from the terminal</dt><dd><code>archon plugin search &lt;words&gt;</code></dd>
         <dt>See what is installed</dt><dd><code>archon plugin list</code></dd>
+        <dt>See available updates</dt><dd><code>archon plugin list --updates</code></dd>
         <dt>Move to the latest version</dt><dd><code>archon plugin update &lt;id&gt;</code></dd>
         <dt>Pin a version</dt><dd><code>archon plugin update &lt;id&gt;@&lt;tag&gt;</code></dd>
         <dt>Change a workflow pack</dt><dd><code>archon plugin copy &lt;id&gt;</code> <span class="fineprint">makes it your project's own copy</span></dd>
@@ -89,6 +94,7 @@ const kinds = kindsIn(plugins);
     const by: Record<string, (a: HTMLElement, b: HTMLElement) => number> = {
       // ISO 8601 UTC timestamps order correctly as strings.
       updated: (a, b) => (b.dataset.pushed ?? '').localeCompare(a.dataset.pushed ?? ''),
+      installs: (a, b) => Number(b.dataset.installs) - Number(a.dataset.installs),
       stars: (a, b) => Number(b.dataset.stars) - Number(a.dataset.stars),
       name: (a, b) => (a.dataset.name ?? '').localeCompare(b.dataset.name ?? ''),
     };

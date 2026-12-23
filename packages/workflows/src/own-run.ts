@@ -16,7 +16,7 @@
 import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
 import { holdUnconfirmed } from './run-hold';
-import { noExecutorCanWrite } from './run-scratch';
+import { noExecutorCanWrite, releaseEndedRun } from './run-scratch';
 import { readRunStopRequest, type RunStopRequest } from './schemas/run-stop-request';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
@@ -39,6 +39,9 @@ async function holdRun(
   await holdUnconfirmed(store, run ?? { id: runId, working_path: null }, unconfirmed);
 }
 
+/** What ending a sub-run takes: its record, and the release of what it used. */
+type SubrunEndDeps = Pick<WorkflowDeps, 'store' | 'releaseRunResources'>;
+
 /** How often an executor that was asked to stop looks whether its sub-runs have ended. */
 const SUBRUN_END_POLL_MS = 250;
 
@@ -52,14 +55,16 @@ async function descendantIds(store: IWorkflowStore, runId: string): Promise<stri
 }
 
 /**
- * Whether sub-run `id` has ended, or no process executes it and this call recorded its end. A
- * pending one may start meanwhile, so it reads as unended until the next look.
+ * Whether sub-run `id` has ended, or no process executes it and this call recorded its end, and
+ * so released what it used. A pending one may start meanwhile, so it reads as unended until the
+ * next look.
  */
 async function endRequestedSubrun(
-  store: IWorkflowStore,
+  deps: SubrunEndDeps,
   id: string,
   asked: RunStopRequest | undefined
 ): Promise<boolean> {
+  const { store } = deps;
   const child = await store.getWorkflowRun(id);
   if (!child || isTerminalRunStatus(child.status)) return true;
   if (!asked && readRunStopRequest(child.metadata) === undefined) return false;
@@ -69,7 +74,8 @@ async function endRequestedSubrun(
     return false;
   }
   if (!noExecutorCanWrite(child)) return false;
-  await store.cancelWorkflowRun(id, cancel);
+  const { cancelled } = await store.cancelWorkflowRun(id, cancel);
+  if (cancelled) await releaseEndedRun(deps, id);
   return true;
 }
 
@@ -84,13 +90,13 @@ async function endRequestedSubrun(
  * always end the wait by abandoning the sub-run.
  */
 async function endRequestedSubruns(
-  store: IWorkflowStore,
+  deps: SubrunEndDeps,
   runId: string,
   asked: RunStopRequest | undefined
 ): Promise<void> {
-  for (const id of (await descendantIds(store, runId)).reverse())
-    while (!(await endRequestedSubrun(store, id, asked)) && asked) {
-      await store.requestRunStop(id, asked);
+  for (const id of (await descendantIds(deps.store, runId)).reverse())
+    while (!(await endRequestedSubrun(deps, id, asked)) && asked) {
+      await deps.store.requestRunStop(id, asked);
       await new Promise(resolve => setTimeout(resolve, SUBRUN_END_POLL_MS));
     }
 }
@@ -157,7 +163,7 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
     const run = await store.getWorkflowRun(owned);
     const requested = run ? readRunStopRequest(run.metadata) : undefined;
     // Only a stop of this run depends on it: otherwise the sub-run keeps its request, as visible.
-    await endRequestedSubruns(store, owned, requested).catch((err: unknown) => {
+    await endRequestedSubruns(callerDeps, owned, requested).catch((err: unknown) => {
       if (requested) throw err;
       getLog().warn({ workflowRunId: owned, err }, 'executor.subrun_stop_unrecorded');
     });

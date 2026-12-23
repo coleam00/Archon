@@ -173,7 +173,10 @@ export async function countAttentionWaitStarts(
   source: {
     store: Pick<
       IWorkflowStore,
-      'listAttentionWaitStarts' | 'getWorkflowRunsByIds' | 'getCodebase' | 'listEventsForRuns'
+      | 'listAttentionWaitStarts'
+      | 'getWorkflowRunsByIds'
+      | 'getProjectIdentity'
+      | 'listEventsForRuns'
     >;
   },
   query: AttentionQueueQuery & { countBy: AttentionQueueCountBy; since?: Date }

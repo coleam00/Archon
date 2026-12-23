@@ -113,9 +113,9 @@ async function runResumeAttempt(
  * with the run `runResume` admitted, and it re-executes that run's frozen graph, skipping its
  * completed nodes.
  *
- * When the attempt pauses on a durable `time`/`event` wait, this command owns the
- * run's deadline: it sleeps until `metadata.wait.resumeAt` and re-executes through
- * the same continuation path `archon workflow resume` uses. That is what makes a
+ * When the attempt pauses on a time, event or usage-limit wait, this command owns
+ * waking the run: it sleeps until the wait is due (`awaitDurableWaitDeadline`) and
+ * re-executes through the same continuation path `archon workflow resume` uses. That is what makes a
  * CLI-only install able to finish a wait without `archon serve`. The pause itself is
  * unchanged — the row stays `paused` and the live owner is released between segments
  * — so another host can still take the run and this loop then stops, whether it notices

@@ -2937,6 +2937,12 @@ declare module 'archon:script' {
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
       } | null;
     }>;
+    readonly withdrawn: ReadonlyArray<{
+      readonly receiptId: string;
+      readonly bindingId: string;
+      readonly workflow: string | null;
+      readonly receivedAt: string;
+    }>;
     readonly holds: ReadonlyArray<{
       readonly id: string;
       readonly target: {
@@ -3496,6 +3502,11 @@ declare module 'archon:script' {
       };
       readonly restart: 'record' | 'binding';
       readonly resumable: boolean;
+      readonly openRestart?: {
+        readonly status: 'admitted' | 'queued' | 'pending';
+        readonly runId: string | null;
+        readonly receiptId: string;
+      };
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4366,6 +4377,12 @@ declare module 'archon:script' {
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }>;
+      readonly withdrawn: ReadonlyArray<{
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly workflow: string | null;
+        readonly receivedAt: string;
+      }>;
       readonly holds: ReadonlyArray<{
         readonly id: string;
         readonly target: {
@@ -4925,6 +4942,11 @@ declare module 'archon:script' {
         };
         readonly restart: 'record' | 'binding';
         readonly resumable: boolean;
+        readonly openRestart?: {
+          readonly status: 'admitted' | 'queued' | 'pending';
+          readonly runId: string | null;
+          readonly receiptId: string;
+        };
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;

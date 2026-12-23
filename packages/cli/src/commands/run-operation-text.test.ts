@@ -62,7 +62,10 @@ test('a stopping cancel warns of the sub-runs it could not cancel, as a stop doe
 const newRunId = QUEUED_START.request.id;
 
 /** What a restart and a start that admission queued print, over the start as it reads now. */
-async function queuedTexts({ request, slot, holds, runHolds }: QueuedStart): Promise<string[]> {
+async function queuedTexts(
+  { request, slot, holds, runHolds }: QueuedStart,
+  alreadyRequested = false
+): Promise<string[]> {
   const store = operationTextStore({
     getResourceStartRequest: async () => request,
     listResourceSlots: async () => (slot === null ? [] : [slot]),
@@ -96,16 +99,22 @@ async function queuedTexts({ request, slot, holds, runHolds }: QueuedStart): Pro
           requestId: newRunId,
           blocker: { kind: 'run' as const, id: 'holder' },
         },
+        withdrawn: false,
       },
     ],
   };
-  const common = { workflowName: 'plan', receiptId: 'receipt', start };
+  const common = {
+    workflowName: 'plan',
+    receiptId: 'receipt',
+    status: 'queued' as const,
+    start,
+  };
   return [
     await RUN_OPERATION_TEXT.runRestart.text(
-      { runs: [{ ...common, runId: 'stopped', newRunId }] },
+      { runs: [{ ...common, runId: 'stopped', newRunId, alreadyRequested }] },
       store
     ),
-    await RUN_OPERATION_TEXT.runStart.text({ ...common, status: 'queued', runId: newRunId }, store),
+    await RUN_OPERATION_TEXT.runStart.text({ ...common, runId: newRunId }, store),
   ];
 }
 
@@ -119,6 +128,49 @@ test('a queued restart or start names what holds its slot and a command that ans
     expect(text).toEndWith(`Inspect it: archon workflow get ${newRunId}`);
     expect(text).not.toContain('workflow logs');
   }
+});
+
+test('a repeated restart starts nothing and names the first, with commands that work where it stands', async () => {
+  const [queued = ''] = await queuedTexts(QUEUED_START, true);
+  expect(queued).toStartWith(
+    `Nothing was started: workflow run stopped is already being restarted as ${newRunId}, which is queued.`
+  );
+  expect(queued).toContain(`Withdraw this start: archon trigger withdraw --request ${newRunId}`);
+  expect(queued).toEndWith(`Inspect it: archon workflow get ${newRunId}`);
+
+  const text = (status: 'admitted' | 'pending', id: string | null) =>
+    RUN_OPERATION_TEXT.runRestart.text(
+      {
+        runs: [
+          {
+            runId: 'stopped',
+            workflowName: 'plan',
+            receiptId: 'receipt',
+            status,
+            newRunId: id,
+            start: { receiptId: 'receipt', outcome: 'matched', bindings: [] },
+            alreadyRequested: true,
+          },
+        ],
+      },
+      operationTextStore({})
+    );
+  expect(await text('admitted', newRunId)).toBe(
+    [
+      `Nothing was started: workflow run stopped is already being restarted as ${newRunId}, which has not ended.`,
+      'Workflow: plan',
+      `Inspect it: archon workflow get ${newRunId}`,
+      `Follow it: archon workflow logs ${newRunId} --follow`,
+    ].join('\n')
+  );
+  expect(await text('pending', null)).toBe(
+    [
+      'Nothing was started: workflow run stopped is already being restarted, as receipt receipt, which waits for its host to prepare it.',
+      'Workflow: plan',
+      'Inspect it: archon trigger inspect receipt',
+      'Withdraw it: archon trigger withdraw --request receipt',
+    ].join('\n')
+  );
 });
 
 test('a queued start that a drain took meanwhile is no longer called queued', async () => {

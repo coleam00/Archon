@@ -17,7 +17,10 @@ import {
   type OrderSubject,
   type ResolvedSubject,
 } from '@archon/workflows/schemas/order-entry';
-import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
+import {
+  ItemStartsMovedError,
+  startStandingSchema,
+} from '@archon/workflows/schemas/start-acceptance';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import { z } from 'zod';
@@ -42,7 +45,6 @@ import {
   readStartBack,
   type RefusedStart,
   startStandingOf,
-  startStandingSchema,
   startUnreadableRefusalSchema,
 } from './start-read-back';
 
@@ -79,8 +81,8 @@ export const itemOrderRefusals = refusalSet({
     z.object({ code: z.literal('no_order_binding'), message: z.string() }),
     z.object({ code: z.literal('several_order_bindings'), message: z.string() }),
     /**
-     * The item is in work. `standing` is null while its first start waits to be prepared, and
-     * `receiptId` is the receipt of a start that waits so.
+     * The item is in work. `receiptId` is the receipt of a start that waits to be prepared.
+     * `standing` is null only when that start's item has no record yet (`openItem`).
      */
     z.object({
       code: z.literal('item_open'),
@@ -134,8 +136,9 @@ type Refusal = Exclude<AnyRefusal, { code: 'input_invalid' | 'not_permitted' }>;
 type Refused = { ok: false; refusal: Refusal };
 
 /**
- * The item when it is in work, else null. A start that waits to be prepared may have no item
- * row yet, so those are read across the install, and before the item: that is the order a start
+ * The item when it is in work, else null. A start that waits to be prepared has no item row
+ * when its checkout gave no project as it was accepted, or an older Archon accepted it, so
+ * those are read across the install, and before the item: that is the order a start
  * moves through, so one that moves on between two reads is seen twice, never missed.
  */
 async function openItem(

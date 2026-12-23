@@ -31,7 +31,7 @@ export type CredentialDeps = {
       typeof namedCredentials,
       'findCredential' | 'listCredentials' | 'listDefaults' | 'setDefault' | 'clearDefault'
     >;
-    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
+    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
 };
 
@@ -176,7 +176,7 @@ const credentialList = operation(operatorDeclarations.credentialList, {
   run: async deps => {
     const { store, codebases } = deps.credentials;
     const credentials = await store.listCredentials();
-    const projects = projectsByKey(await codebases.listCodebases());
+    const projects = projectsByKey(await codebases.listCodebaseClaims());
     const stored = new Set(credentials.map(entry => `${entry.vendor}/${entry.name}`));
     return {
       ok: true,

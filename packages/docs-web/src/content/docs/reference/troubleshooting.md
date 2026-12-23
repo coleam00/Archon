@@ -545,10 +545,22 @@ archon project rename --project <id|name> --name <name> --repository <new-owner/
 
 ## Stored project path is relative
 
-Workflow runs and isolation cleanup reject a registration whose stored `default_cwd`
-is not absolute before using that path for Git or removing environments. The error
-names the project and gives a recovery command. Changing the invocation directory
-does not repair the registration.
+Older versions could store a project's `default_cwd` as a relative path. Archon refuses to
+use that project's checkout: a workflow run on it, a chat turn or `/setproject` that
+selects it, and isolation cleanup stop before using the path. The error names the project
+and gives a recovery command. Changing the invocation directory does not repair the
+registration.
+
+Commands that name another project are not affected, and what the project's runs left still
+shows in the attention queue. Two things wait for the repair. While the project has an active
+worktree or container, isolation listing and cleanup fail for every project. Event waits its
+runs left open are not read by observing sources, which log the repair instead.
+
+`archon project list` marks the row with its `problem`. Holds and state still take the project,
+but `archon metrics --project` refuses it, because it reads the packs in the checkout. When the
+stored path has no directory name of its own, such as `.`, the row also has no project key, so
+its KEY reads `-` (`null` in JSON), and holds and state refuse it too. Moving the project
+records a key.
 
 Move the project to its actual absolute path:
 
@@ -560,8 +572,13 @@ In chat, ask the assistant to move the project (its `projectMove` tool), or call
 `POST /api/project/move`. The repair decides the replacement the way a new
 registration would, keeping the project's kind: a path inside a git repository as the
 repository at its root, and a path in no repository is refused for a repository
-project. It refuses a path another project already holds, and a path that would move
-Archon storage or worktrees, including cross-run state and repo-local worktrees
-configured with `worktree.path`; nothing is changed. A successful repair preserves the
-registration's ID, settings, and history.
+project. It refuses a path another project already holds; nothing is changed. A relative
+path names no checkout, so the repair is not refused over `worktree.path`: worktrees that
+exist stay on disk and stay recorded at their absolute paths. A successful repair
+preserves the registration's ID, settings, and history.
+
+If you no longer need the project, `archon project remove --project "my-project"` removes it.
+While the project still has worktrees the removal is refused with the same recovery command,
+also with `--force`: move the project first, so Git can remove them from its checkout.
+
 Archon does not guess a replacement or rewrite legacy rows automatically.

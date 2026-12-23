@@ -46,7 +46,7 @@ mock.module('../db/connection', () => ({
 const { registerRepository, registerFolder, inspectProjectBaseBranch } = await import(
   './sql-registration'
 );
-const { getCodebase, updateCodebase, listCodebases } = await import('../db/codebases');
+const { getCodebase, updateCodebase, listCodebaseClaims } = await import('../db/codebases');
 // This test hosts a workflow run, so it registers providers the way CLI and server do.
 registerBuiltinProviders();
 const originalHome = process.env.ARCHON_HOME;
@@ -109,13 +109,13 @@ async function worktree(local: string, id: string, identifier: string): Promise<
 
 test('feature checkout stores null; worktrees follow a renamed advertised default despite stale origin/HEAD', async () => {
   const { remote, local } = await fixture('follow');
-  const before = await listCodebases();
+  const before = await listCodebaseClaims();
   expect(await inspectProjectBaseBranch({ path: local })).toEqual({
     kind: 'repo',
     defaultBranch: 'dev',
     reason: null,
   });
-  expect(await listCodebases()).toEqual(before);
+  expect(await listCodebaseClaims()).toEqual(before);
   const result = await registerRepository(local);
   expect(result.defaultBranch).toBeNull();
   expect((await getCodebase(result.codebaseId))?.default_branch).toBeNull();

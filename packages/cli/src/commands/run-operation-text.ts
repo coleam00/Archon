@@ -28,6 +28,7 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
 import { queuedStartLines, readQueuedStart } from './queued-start-text';
 
@@ -93,7 +94,7 @@ function abandonedLines(run: RunAbandoned): string[] {
       ? [`Abandoned workflow run: ${run.runId}`]
       : [`Retried the worktree release of cancelled workflow run: ${run.runId}`]),
     `Workflow: ${run.workflowName}`,
-    ...describeReleasedWorktrees(run.releasedWorktrees),
+    ...describeReleasedWorktrees(run.releasedWorktrees).map(line => line.message),
     ...(run.restartCommand
       ? [`Start it again from its record, without its completed nodes, with: ${run.restartCommand}`]
       : []),
@@ -159,7 +160,7 @@ function resumedLines(run: RunResumed): string[] {
 
 /**
  * The end of a queued start's text: what it waits for, read again in case a drain took it since,
- * and the command that answers for it now. No run exists yet, so there are no logs to follow.
+ * and the command that answers for it now. No run exists yet, so it has no transcript to print.
  */
 async function queuedLines(id: string, store: OperationTextStore): Promise<string[]> {
   const request = await store.getResourceStartRequest(id);
@@ -171,22 +172,35 @@ async function queuedLines(id: string, store: OperationTextStore): Promise<strin
   ];
 }
 
-/** A restart starts a new run, detached; it says which, and how to follow it once admitted. */
+/**
+ * A restart starts a new run, detached; it says which, and how to follow it once admitted. One
+ * whose run was already being restarted started nothing: it names that restart instead.
+ */
 async function restartedLines(run: RunRestarted, store: OperationTextStore): Promise<string[]> {
+  const { alreadyRequested } = run;
+  const already = `Nothing was started: workflow run ${run.runId} is already being restarted`;
   if (run.newRunId === null)
     return [
-      `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
+      alreadyRequested
+        ? `${already}, as receipt ${run.receiptId}, which waits for its host to prepare it.`
+        : `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
       `Workflow: ${run.workflowName}`,
       `Inspect it: archon trigger inspect ${run.receiptId}`,
+      ...(alreadyRequested ? [`Withdraw it: ${withdrawCommand(run.receiptId)}`] : []),
     ];
-  if (run.start.bindings[0]?.disposition?.status === 'queued')
+  if (run.status === 'queued')
     return [
-      `Restart of workflow run ${run.runId} recorded as ${run.newRunId}`,
+      alreadyRequested
+        ? `${already} as ${run.newRunId}, which is queued.`
+        : `Restart of workflow run ${run.runId} recorded as ${run.newRunId}`,
       ...(await queuedLines(run.newRunId, store)),
     ];
   return [
-    `Restarted workflow run ${run.runId} as ${run.newRunId}`,
+    alreadyRequested
+      ? `${already} as ${run.newRunId}, which has not ended.`
+      : `Restarted workflow run ${run.runId} as ${run.newRunId}`,
     `Workflow: ${run.workflowName}`,
+    ...(alreadyRequested ? [`Inspect it: archon workflow get ${run.newRunId}`] : []),
     `Follow it: archon workflow logs ${run.newRunId} --follow`,
   ];
 }

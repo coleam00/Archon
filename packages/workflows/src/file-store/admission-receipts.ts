@@ -5,31 +5,38 @@ import {
   readReceiptDocument,
   receiptFieldsSchema,
   receiptSchema,
+  requestSchema,
   storedReceiptSchema,
   type Binding,
   type Receipt,
   type ReceiptDocument,
+  type StoredReceipt,
 } from './admission-documents';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { WorkflowRun } from '../schemas/workflow-run';
+import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import {
   CLAIMABLE_START_BINDING_STATUSES,
+  OWED_START_BINDING_STATUSES,
   sourceReceiptAcceptanceSchema,
   startBindingInspectionSchema,
+  startCause,
+  type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import {
   SourceReceiptDigestConflictError,
   compareCodeUnits,
   compareStartReceipts,
   preparedBindingStart,
+  startWithdrawn,
   validateStartReceiptLimit,
   type DamagedStartReceipt,
   type IResourceStartStore,
   type StartBindingInspection,
 } from '../resource-start-store';
+import type { OpenRestart, StartStanding } from '../schemas/start-acceptance';
 import { rejectedPreparationRefusal } from '../schemas/binding-refusal';
-import { readJson } from './commit';
+import { readJson, readSnapshot } from './commit';
 import { FileStoreUnsupportedError } from './errors';
 import { disposition, documentPaths, type AdmissionTransaction } from './admission-transaction';
 
@@ -40,7 +47,7 @@ export type AdmissionQuery = <T>(call: (tx: AdmissionTransaction) => Promise<T>)
 
 /** The columns that select a binding for a host's pending list, read apart from its intent. */
 const pendingOn = bindingSchema.pick({ hostId: true, status: true });
-/** What taking a binding's queued request back to preparation reads of it. */
+/** Where a binding's start stands, read apart from its intent: its status and its requests. */
 const queuedOn = bindingSchema.pick({ status: true, requestIds: true });
 
 /**
@@ -63,12 +70,14 @@ function pendingDamage(read: ReceiptDocument, path: string, hostId: string): Dam
 type ReceiptOperations = Pick<
   IResourceStartStore,
   | 'acceptStartReceipt'
+  | 'openRestarts'
   | 'completeHandOff'
   | 'hasStartReceiptForDelivery'
   | 'getStartReceipt'
   | 'listStartReceipts'
   | 'listPendingStartBindings'
   | 'claimStartBindingPreparation'
+  | 'withdrawUnpreparedStart'
   | 'completeStartBindingPreparation'
   | 'failStartBindingPreparation'
   | 'resetStartBindingPreparation'
@@ -108,19 +117,95 @@ export function createReceiptOperations(
     requestId: string | null = null
   ): Promise<StartBindingInspection> {
     // Rejoin the overrides the stored document keeps beside the intent (see `bindingSchema`).
-    const { startOverrides, refusal, ...stored } = item;
+    const { startOverrides, refusal, withdrawnAt, ...stored } = item;
     const inspection = startBindingInspectionSchema.parse({
       ...stored,
       intent: item.intent && startOverrides ? { ...item.intent, startOverrides } : item.intent,
     });
     const request = requestId ? await tx.request(requestId) : null;
+    const requestStatus = request?.status ?? null;
     return {
       ...inspection,
       ...(refusal === undefined ? {} : { refusal }),
-      requestStatus: request?.status ?? null,
+      requestStatus,
+      withdrawn: startWithdrawn({ withdrawnAt, requestStatus }),
       disposition: request && request.status !== 'withdrawn' ? disposition(request) : null,
       retriedBy: retried.get(item.bindingId) ?? null,
     };
+  }
+  /** Where the start of `binding` stands while it waits or its run is live, else undefined. */
+  async function openStanding(
+    tx: AdmissionTransaction,
+    binding: StoredReceipt['bindings'][number]
+  ): Promise<StartStanding | undefined> {
+    const { status, requestIds } = queuedOn.parse(binding);
+    if (OWED_START_BINDING_STATUSES.includes(status)) return { status: 'pending', runId: null };
+    for (const id of requestIds) {
+      const request = await tx.read(pathFor('requests', id), requestSchema.pick({ status: true }));
+      if (request?.status === 'queued') return { status: 'queued', runId: id };
+      if (request?.status !== 'admitted') continue;
+      const run = await readSnapshot(root, id);
+      if (run && !isTerminalRunStatus(run.status)) return { status: 'admitted', runId: id };
+    }
+    return undefined;
+  }
+  /** The receipts that restart a run of `runIds`, each with that run, oldest first. */
+  async function restartsOf(
+    runIds: readonly string[]
+  ): Promise<{ runId: string; receipt: StoredReceipt }[]> {
+    const restarts: { runId: string; receipt: StoredReceipt }[] = [];
+    for (const path of await documentPaths(root, 'receipts')) {
+      let receipt: StoredReceipt;
+      try {
+        receipt = storedReceiptSchema.parse(await readJson(join(root, path)));
+      } catch (error) {
+        if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
+        // It names no run, and one damaged document must not refuse every restart: the drain
+        // reports it (`listPendingStartBindings`).
+        continue;
+      }
+      const cause = startCause(receipt);
+      if (cause.kind === 'restart' && runIds.includes(cause.runId))
+        restarts.push({ runId: cause.runId, receipt });
+    }
+    return restarts.sort((a, b) => compareStartReceipts(b.receipt, a.receipt));
+  }
+  /** See `IStartAcceptanceStore.openRestarts`. */
+  async function openRestarts(
+    tx: AdmissionTransaction,
+    runIds: readonly string[]
+  ): Promise<ReadonlyMap<string, OpenRestart>> {
+    const open = new Map<string, OpenRestart>();
+    if (runIds.length === 0) return open;
+    for (const { runId, receipt } of await restartsOf(runIds))
+      for (const binding of receipt.bindings) {
+        const standing = open.has(runId) ? undefined : await openStanding(tx, binding);
+        if (standing) open.set(runId, { ...standing, receiptId: receipt.id });
+      }
+    return open;
+  }
+  /**
+   * The receipt `input` repeats: the open restart of the run it restarts, or the one its
+   * delivery was recorded as. Undefined when it is new.
+   */
+  async function replayed(
+    tx: AdmissionTransaction,
+    { receipt }: SourceReceiptAcceptance,
+    deliveryPath: string | null
+  ): Promise<{ receiptId: string; replay: true } | undefined> {
+    const cause = startCause(receipt);
+    const open =
+      cause.kind === 'restart' ? (await openRestarts(tx, [cause.runId])).get(cause.runId) : null;
+    if (open) return { receiptId: open.receiptId, replay: true };
+    const previousId = deliveryPath ? await tx.read(deliveryPath, z.string()) : null;
+    if (!previousId && !(await tx.receipt(receipt.id))) return undefined;
+    const prior = previousId ? await tx.receipt(previousId) : null;
+    if (!prior) throw new Error(`Source receipt id '${receipt.id}' already exists`);
+    if (prior.contentDigest !== receipt.contentDigest)
+      throw new SourceReceiptDigestConflictError(
+        'Delivery identity was reused with different verified content'
+      );
+    return { receiptId: prior.id, replay: true };
   }
   return {
     // A hand-off is owed only by a run on an item, which this store never holds.
@@ -141,17 +226,8 @@ export function createReceiptOperations(
           input.receipt.deliveryId === null
             ? null
             : deliveryPathFor(input.receipt.sourceInstanceId, input.receipt.deliveryId);
-        const previousId = deliveryPath ? await tx.read(deliveryPath, z.string()) : null;
-        const existing = await tx.receipt(input.receipt.id);
-        if (existing || previousId) {
-          const prior = previousId ? await tx.receipt(previousId) : null;
-          if (!prior) throw new Error(`Source receipt id '${input.receipt.id}' already exists`);
-          if (prior.contentDigest !== input.receipt.contentDigest)
-            throw new SourceReceiptDigestConflictError(
-              'Delivery identity was reused with different verified content'
-            );
-          return { receiptId: prior.id, replay: true };
-        }
+        const replay = await replayed(tx, input, deliveryPath);
+        if (replay) return replay;
         const row: z.infer<typeof receiptSchema> = {
           ...input.receipt,
           outcome: input.outcome,
@@ -194,6 +270,7 @@ export function createReceiptOperations(
         if (deliveryPath) tx.documents[deliveryPath] = row.id;
         return { receiptId: row.id, replay: false };
       }),
+    openRestarts: runIds => query(tx => openRestarts(tx, runIds)),
     hasStartReceiptForDelivery: (sourceInstanceId, deliveryId) =>
       query(
         async tx =>
@@ -297,6 +374,17 @@ export function createReceiptOperations(
         if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
         item.status = 'preparing';
         item.ownerId = input.ownerId;
+        return true;
+      }),
+    // `complete`, as the SQL store's `withdrawUnpreparedStart` says why.
+    withdrawUnpreparedStart: input =>
+      write(async tx => {
+        const item = await tx.binding(input);
+        if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+        item.status = 'complete';
+        item.withdrawnAt = new Date().toISOString();
+        item.ownerId = null;
+        item.error = null;
         return true;
       }),
     completeStartBindingPreparation: input =>

@@ -6,7 +6,7 @@ import {
   toRepoPath,
 } from '@archon/git';
 import { resolveRepoLocalOverride } from '@archon/isolation';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { loadRepoConfig } from '../config/config-loader';
 import type { Codebase } from '../schemas/codebase';
 
@@ -39,12 +39,15 @@ export async function getProjectLocations(project: ProjectLocationIdentity): Pro
 /**
  * The first managed location (storage root, then worktree bases) that registering `current` at
  * `defaultCwd` would move, or null when every location stays. A project with a storage identity
- * moves none but a repo-local worktree directory, which sits inside the checkout.
+ * moves none but a repo-local worktree directory, which sits inside the checkout. A `current`
+ * whose stored path is not absolute names no checkout, so no location of it is known that could
+ * move; resolving it would read git and config in this process's directory.
  */
 export async function projectLocationMove(
   current: ProjectLocationIdentity,
   defaultCwd: string
 ): Promise<{ from: string; to: string } | null> {
+  if (!isAbsolute(current.default_cwd)) return null;
   const from = await getProjectLocations(current);
   const to = await getProjectLocations({ ...current, default_cwd: defaultCwd });
   const moved = from.findIndex((path, i) => path !== to[i]);

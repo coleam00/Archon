@@ -137,7 +137,12 @@ describe('plugins the config runs, in doctor and plugin list', () => {
         doctorCommand([() => checkForgeConfig(env), () => checkChatConfig(env)])
       ),
       await captureCommand(env, () =>
-        listPlugins({ configPath: join(home, 'config.yaml'), pluginsDir: join(home, 'plugins') })
+        listPlugins({
+          configPath: join(home, 'config.yaml'),
+          pluginsDir: join(home, 'plugins'),
+          archonVersion: '0.0.0',
+          projectDir: home,
+        })
       ),
     ];
     for (const { stdout, output } of results) {

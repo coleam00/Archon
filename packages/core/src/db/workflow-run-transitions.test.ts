@@ -53,6 +53,23 @@ describe('workflow run transitions', () => {
       }
     );
 
+    test.each(
+      [undefined, null, 7, 'text', [1]].map(value => ({
+        value,
+        label: JSON.stringify(value) ?? 'undefined',
+      }))
+    )('refuses a root serializer returning $label before writing the run', async ({ value }) => {
+      await expect(
+        createWorkflowRun({
+          workflow_name: 'test',
+          origin: { conversationId: 'conv' },
+          user_message: 'test',
+          metadata: { toJSON: () => value },
+        })
+      ).rejects.toThrow('Workflow metadata must serialize to an object');
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+
     test('falls back to empty object for non-critical metadata serialization failure', async () => {
       const circularObj: Record<string, unknown> = { someKey: 'value' };
       circularObj.self = circularObj;

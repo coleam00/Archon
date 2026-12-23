@@ -759,7 +759,7 @@ describe('executeResumedRun — progress rendering', () => {
     });
     expect(continuation).toEqual({
       run,
-      wait: { stepName: 'delay', cursor, signaled: false },
+      wait: { stepName: 'delay', cursor, context: wait },
     });
     expect(host.deps.store.getWorkflowRun).toHaveBeenCalledTimes(1);
     expect(consoleSpy.mock.calls.flat().join('\n')).toContain("waiting for 'delay' until");

@@ -142,6 +142,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
     lines: { 'ask:a1': ['Keep it?'] },
   });
   expect<unknown>(await listRunsNeedingAttention()).toEqual({
+    askedAt: expect.any(Number),
     // The row names no item, as a sub-run's does not; the queue item does.
     runs: [{ ...toRun(detailFixture.run), itemKey: 'issues/8' }],
     stuck: [],

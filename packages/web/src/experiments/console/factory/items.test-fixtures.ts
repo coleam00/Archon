@@ -46,6 +46,7 @@ export function itemOn(
     ],
     queued: [],
     skipped: [],
+    withdrawn: [],
     holds: [],
     held: [],
     preparing: [],

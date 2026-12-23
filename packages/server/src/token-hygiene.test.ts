@@ -41,7 +41,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/adapters/forge/github/api';
 import type { PlatformAdapterContext } from './platform-adapters';
-import { rootLogger } from '@archon/paths';
+import { getProjectSourcePath, rootLogger } from '@archon/paths';
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import {
   assertTokenAbsent,
@@ -69,6 +69,7 @@ const { ConversationLockManager, createGitHubAppAuthProvider, initializeWorkflow
   await import('@archon/core');
 const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
 const clone = await import('@archon/core/handlers/clone');
+const codebaseDb = await import('@archon/core/db/codebases');
 const { installCredentialHelper, installCredentialHelperScript } = await import(
   '@archon/core/github-auth/credential-helper-install'
 );
@@ -416,12 +417,14 @@ function cloneStore(): Parameters<typeof clone.cloneRepository>[0] {
   const store: Pick<
     Parameters<typeof clone.cloneRepository>[0],
     | 'listCodebaseClaims'
+    | 'findCodebaseByRepoUrl'
     | 'findCodebaseByDefaultCwd'
     | 'createCodebase'
     | 'getCodebaseCommands'
     | 'updateCodebaseCommands'
   > = {
     listCodebaseClaims: async () => [],
+    findCodebaseByRepoUrl: async () => null,
     findCodebaseByDefaultCwd: async () => null,
     createCodebase: async input => ({
       id: 'hygiene-codebase',
@@ -500,6 +503,11 @@ function widgetCodebase() {
     repository_url: `${webUrl}/acme/widget.git`,
     default_cwd: join(process.env.ARCHON_HOME ?? '', 'widget'),
     storage_key: null,
+    default_branch: null,
+    ai_assistant_type: null,
+    commands: {},
+    created_at: new Date(),
+    updated_at: new Date(),
   };
 }
 
@@ -665,21 +673,34 @@ const PATHS: TokenPath[] = [
           run: async (token: string, form: GitHubTokenForm, captured: CapturedOutput) => {
             supply(form, token);
             setMode('git-mode', mode);
-            const target = join(process.env.ARCHON_HOME ?? '', 'checkout', 'acme', 'widget');
-            const ready = ensureRepoReady(
-              webUrl,
-              form === 'app' ? { kind: 'app', provider: appProvider() } : { kind: 'pat' },
-              'acme',
-              'widget',
-              'main',
-              { name: 'acme/widget', default_cwd: target, storage_key: null },
-              false
+            const project = {
+              ...widgetCodebase(),
+              default_cwd: getProjectSourcePath('acme', 'widget'),
+            };
+            // The registered project, without a database.
+            const lock = spyOn(codebaseDb, 'withRegistrationLock').mockImplementation(async work =>
+              work([project])
             );
-            if (mode === 'ok') await ready;
-            else {
-              const error = await rejection(captured, ready);
-              if (mode === 'deny')
-                must(errorText(error).includes('Authentication failed'), 'a denied clone');
+            try {
+              const ready = ensureRepoReady(
+                webUrl,
+                form === 'app' ? { kind: 'app', provider: appProvider() } : { kind: 'pat' },
+                'acme',
+                'widget',
+                'main',
+                project,
+                false
+              );
+              if (mode === 'ok') {
+                await ready;
+                must(existsSync(join(project.default_cwd, '.git')), 'a clone');
+              } else {
+                const text = errorText(await rejection(captured, ready));
+                if (mode === 'deny') must(text.includes('Authentication failed'), 'a denied clone');
+                else must(text.includes('remote error: credential'), "git's own failure");
+              }
+            } finally {
+              lock.mockRestore();
             }
           },
         },
@@ -703,7 +724,10 @@ const PATHS: TokenPath[] = [
                 form === 'app' ? { githubAppAuth: appProvider() } : {}
               );
               if (mode === 'ok') captured.record(JSON.stringify(await cloned));
-              else await rejection(captured, cloned);
+              else {
+                const text = errorText(await rejection(captured, cloned));
+                must(text.includes('Failed to clone repository'), 'git to refuse the clone');
+              }
             },
           },
         ])
@@ -795,7 +819,7 @@ const PATHS: TokenPath[] = [
             supply(form, token);
             setMode('plugin-mode', mode);
             const { env, config } = forgeOptions();
-            const githubApp = form === 'app' ? appInstallations() : undefined;
+            const githubApp = form === 'app' ? () => appInstallations() : undefined;
             const read = createProjectForgeReader({
               discover: () => discoverPlugins({ config, env }),
               dispatch: (request, options) => dispatchForge(request, { ...options, env }),
@@ -958,7 +982,7 @@ const PATHS: TokenPath[] = [
           try {
             const environment = await resolveWorkflowGithubEnvironment(
               {
-                githubApp: appInstallations(provider),
+                githubApp: () => appInstallations(provider),
                 store: { getCodebase: async () => null },
               },
               widgetCodebase(),
@@ -974,14 +998,13 @@ const PATHS: TokenPath[] = [
           }
         },
       },
-      'user token injected over the bot token': {
+      'user token used while the App refuses to mint': {
         forms: ['user'],
-        run: async (token, _form, captured, another) => {
-          const bot = another('app');
-          fake.appToken = bot;
+        run: async (token, _form, captured) => {
+          fake.mint = 'refuse';
           const environment = await resolveWorkflowGithubEnvironment(
             {
-              githubApp: appInstallations(),
+              githubApp: () => appInstallations(),
               isPerUserGitHubEnabled: () => true,
               getUserGithubToken: async () => token,
               store: { getCodebase: async () => null },
@@ -991,51 +1014,7 @@ const PATHS: TokenPath[] = [
             { envVars: {} },
             { unselectedGitHubGit: 'inherit' }
           );
-          must(environment.envVars?.GH_TOKEN === token, 'the user token over the bot token');
-          captured.record(JSON.stringify(environment.protectedEnvKeys));
-        },
-      },
-      'bot token mint refused beside a user token': {
-        forms: ['user'],
-        run: async (token, _form, captured) => {
-          fake.mint = 'refuse';
-          await rejection(
-            captured,
-            resolveWorkflowGithubEnvironment(
-              {
-                githubApp: appInstallations(),
-                isPerUserGitHubEnabled: () => true,
-                getUserGithubToken: async () => token,
-                store: { getCodebase: async () => null },
-              },
-              widgetCodebase(),
-              'user-1',
-              { envVars: {} },
-              { unselectedGitHubGit: 'inherit' }
-            )
-          );
-        },
-      },
-      'user token lookup fails and scrubs the bot token': {
-        forms: ['app'],
-        run: async (token, _form, captured) => {
-          fake.appToken = token;
-          const provider = appProvider();
-          const environment = await resolveWorkflowGithubEnvironment(
-            {
-              githubApp: appInstallations(provider),
-              isPerUserGitHubEnabled: () => true,
-              getUserGithubToken: async () => {
-                throw new Error('token store unavailable');
-              },
-              store: { getCodebase: async () => null },
-            },
-            widgetCodebase(),
-            'user-1',
-            { envVars: {} },
-            { unselectedGitHubGit: 'inherit' }
-          );
-          must(environment.envVars?.GH_TOKEN === '', 'the scrub');
+          must(environment.envVars?.GH_TOKEN === token, 'the user token in the run env');
           captured.record(JSON.stringify(environment.protectedEnvKeys));
         },
       },

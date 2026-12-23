@@ -52,7 +52,6 @@ import {
   deleteCodebase,
   CodebaseNotFoundError,
   InvalidCodebaseDefaultCwdError,
-  listCodebases,
   listCodebaseRegistrations,
 } from './codebases';
 import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
@@ -96,9 +95,8 @@ describe('codebases', () => {
 
     const readers = [
       () => getCodebase('id'),
-      () => findCodebaseByRepoUrl('url'),
+      () => findCodebaseByRepoUrl('https://github.com/user/repo'),
       () => findCodebaseByDefaultCwd('projects/repo'),
-      () => listCodebases(),
     ];
     for (const [index, read] of readers.entries()) {
       test(`reader ${index} rejects legacy values without guessing`, async () => {
@@ -426,16 +424,10 @@ describe('codebases', () => {
       const result = await findCodebaseByRepoUrl('https://github.com/user/repo');
 
       expect(result).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM remote_agent_codebases WHERE repository_url = $1',
-        ['https://github.com/user/repo']
-      );
     });
 
     test('returns null when not found', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
       const result = await findCodebaseByRepoUrl('https://github.com/other/repo');
 

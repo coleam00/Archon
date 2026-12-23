@@ -206,16 +206,21 @@ async function localRemoteIdentity(path: string): Promise<string> {
 }
 
 /**
+ * Other addresses of a forge host: `host[:port]` to the host it is, as the forge's plugin
+ * declares them. `installRemoteAliases` answers this install's.
+ */
+export type RemoteAliases = Readonly<Record<string, string>>;
+
+/**
  * Compare transport spellings without conflating servers (a non-default port is
  * another server) or case-sensitive repo paths. A remote the parser cannot read
  * equals only its own spelling, hashed because it may embed a credential. A server that
- * is a key of `remoteAliases` (`host[:port]`, as a forge plugin declares them) is the host
- * it maps to.
+ * is a key of `remoteAliases` is the host it maps to.
  */
 export async function remoteIdentity(
   url: string,
-  cwd = process.cwd(),
-  remoteAliases: Readonly<Record<string, string>> = {}
+  remoteAliases: RemoteAliases,
+  cwd = process.cwd()
 ): Promise<string> {
   url = resolveRegistrationUrl(url, cwd);
   if (isAbsolute(url)) return localRemoteIdentity(url);

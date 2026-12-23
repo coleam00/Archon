@@ -298,6 +298,50 @@ describe('cancelWorkflow', () => {
       }
     );
 
+    // `next` waits at a gate and its process has gone, so cancel records its end itself.
+    test.each([
+      { end: 'recorded here', held: false, won: true, kept: false },
+      { end: 'recorded here while a hold names it', held: true, won: true, kept: true },
+      { end: 'recorded by another cancel', held: false, won: false, kept: true },
+    ])('a paused sub-run no process executes, $end, keeps its scratch: $kept', async c => {
+      const { parent, child, next } = topLevel();
+      const exited = Bun.spawn([process.execPath, '--version'], { stdout: 'ignore' });
+      await exited.exited;
+      const root = trackTempRoot(join(getArchonWorkspacesPath(), '_cwd', `cancel-${randomUUID()}`));
+      const { run: idle, checkout } = makeRunWithScratch(root, {
+        id: next.id,
+        parent_run_id: parent.id,
+        metadata: { execution_owner: { ...owner, pid: exited.pid } },
+      });
+      let ended = false;
+      mockGetWorkflowRun.mockImplementation(async id => {
+        if (id === parent.id) return parent;
+        return id === idle.id ? { ...idle, status: ended ? 'cancelled' : 'paused' } : null;
+      });
+      mockFindChildRuns.mockImplementation(async id => (id === parent.id ? [child, idle] : []));
+      mockCancelWorkflowRun.mockImplementation(async () => {
+        ended = true;
+        return { cancelled: c.won };
+      });
+      if (c.held) await operationsDeps.store.setRunHold(idle.id, 'commands may still run');
+      mockReleaseRunResources.mockClear();
+      if (c.won) mockReleaseRunResources.mockRejectedValueOnce(new Error('image removal denied'));
+      const live = await startRunLiveOwner(child.id);
+      try {
+        const result = await cancelWorkflow(parent.id, operator);
+
+        expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
+        expect(mockCancelWorkflowRun.mock.calls.map(([id]) => id)).toEqual([idle.id]);
+        expect(existsSync(checkout)).toBe(c.kept);
+        expect(mockReleaseRunResources.mock.calls).toEqual(c.won ? [[idle.id]] : []);
+        expect(result.cleanupWarnings).toEqual(
+          c.won ? [expect.stringContaining('image removal denied')] : []
+        );
+      } finally {
+        await live.close();
+      }
+    });
+
     test('warns of a sub-run it could neither stop nor cancel', async () => {
       const { parent, child, next } = topLevel();
       mockRequestRunStop.mockImplementation(async (id, requested) =>
@@ -481,7 +525,7 @@ describe('cancelWorkflow', () => {
     async (warnings, kept) => {
       const root = trackTempRoot(join(getArchonWorkspacesPath(), '_cwd', `cancel-${randomUUID()}`));
       const { run, checkout } = makeRunWithScratch(root, { status: 'running' });
-      mockGetWorkflowRun.mockResolvedValueOnce(run);
+      mockGetWorkflowRun.mockImplementation(async id => (id === run.id ? run : null));
       mockRequestDetachedRunStop.mockImplementationOnce(() =>
         Promise.resolve({
           pid: 42,
@@ -492,7 +536,7 @@ describe('cancelWorkflow', () => {
 
       if (!kept) mockReleaseRunResources.mockRejectedValueOnce(new Error('image removal denied'));
       const result = await cancelWorkflow(run.id, operator);
-      const reported = result.kind === 'stopping' ? [] : (result.cleanupWarnings ?? []);
+      const reported = result.cleanupWarnings ?? [];
       if (!kept) expect(reported.join(' ')).toContain('image removal denied');
 
       expect(existsSync(checkout)).toBe(kept);
@@ -592,7 +636,7 @@ describe('cancelWorkflow', () => {
       status: 'pending',
       working_path: '/repo/worktrees/pending',
     });
-    mockGetWorkflowRun.mockResolvedValueOnce(run);
+    mockGetWorkflowRun.mockImplementation(async id => (id === run.id ? run : null));
     mockReleaseRunResources.mockClear();
 
     const result = await cancelWorkflow(run.id, operator);

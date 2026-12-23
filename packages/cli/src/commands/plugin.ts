@@ -1,5 +1,5 @@
 /**
- * `archon plugin add | update | remove | list | copy`.
+ * `archon plugin search | add | update | remove | list | copy`.
  *
  * GitHub is the registry: a plugin is `owner/repo[/path]` (where its
  * `archon-plugin.json` lives) and a version is a tag. Resolution uses
@@ -14,37 +14,22 @@
  *   git at depth 1 and the plugin directory of that commit becomes one installed
  *   tree that workflow discovery reads (`plugin-pack.ts`).
  */
-import { capturePluginInstalled } from '@archon/paths/telemetry';
-import type { PluginInstalledProperties } from '@archon/paths/telemetry-events';
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
-import { parsePluginRef, type PluginRef } from './plugin-source';
-import type { PluginCommandEnvironment, PluginEnvironment } from './plugin-common';
+import { parsePluginRef } from './plugin-source';
+import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
-import { copyPlugin, listPlugins, removePlugin } from './plugin-installed';
+import { copyPlugin, listPlugins, removePlugin, type ListOptions } from './plugin-installed';
+import { searchPlugins, type SearchOptions } from './plugin-search';
+import { reportInstalled } from './plugin-telemetry';
 import { withPluginMutationLock } from './plugin-mutation-lock';
 
 const USAGE = attachmentUsage('plugin');
 
-/**
- * What a finished `add` or `update` reports to telemetry, or undefined when the id is not
- * known to be public. It is public only when the plugin came from github.com, where the
- * manifest read is unauthenticated (see above); a test or mirror that replaces the URLs
- * installs ids that mean nothing outside it.
- */
-export function installedEvent(
-  ref: PluginRef,
-  kind: string,
-  action: PluginInstalledProperties['action'],
-  env: Pick<PluginEnvironment, 'githubUrl' | 'rawUrl'>
-): PluginInstalledProperties | undefined {
-  if (env.githubUrl !== undefined || env.rawUrl !== undefined) return undefined;
-  return { pluginId: ref.id, kind, action };
-}
-
 export async function pluginCommand(
   subcommand: string | undefined,
   args: readonly string[],
-  env: PluginCommandEnvironment
+  env: PluginCommandEnvironment,
+  options: ListOptions & SearchOptions = {}
 ): Promise<number> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {
@@ -54,7 +39,11 @@ export async function pluginCommand(
     // Exact arity: an ignored extra argument would install something the
     // operator did not ask for, or silently drop a second plugin.
     if (subcommand === 'list' && args.length === 0) {
-      await listPlugins(env);
+      await listPlugins(env, options);
+      return 0;
+    }
+    if (subcommand === 'search') {
+      await searchPlugins(args, env, options);
       return 0;
     }
     const [target] = args;
@@ -73,11 +62,10 @@ export async function pluginCommand(
         break;
       case 'add':
       case 'update': {
-        const kind = await withPluginMutationLock(env.pluginsDir, () =>
+        const { kind } = await withPluginMutationLock(env.pluginsDir, () =>
           installPlugin(ref, subcommand === 'update' ? 'update' : 'install', env)
         );
-        const event = installedEvent(ref, kind, subcommand, env);
-        if (event) capturePluginInstalled(event);
+        reportInstalled({ pluginId: ref.id, kind, action: subcommand }, env);
         break;
       }
       default:

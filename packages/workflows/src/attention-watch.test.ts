@@ -363,7 +363,7 @@ describe('watchAttentionQueue', () => {
           if (boundary === 'run' && id === a) fault();
           return store.getWorkflowRun(id);
         };
-        failing.getCodebase = async id => {
+        failing.getProjectIdentity = async id => {
           if (boundary === 'codebase') fault();
           return {
             id,
@@ -1619,10 +1619,10 @@ describe('watchAttentionQueue', () => {
       const page = await store.listWorkflowRuns(options);
       return held ? { ...page, runs: [], total: 0 } : page;
     };
-    failing.getCodebase = async id =>
+    failing.getProjectIdentity = async id =>
       id === 'unreadable'
         ? Promise.reject(new Error('database unavailable'))
-        : store.getCodebase(id);
+        : store.getProjectIdentity(id);
     const stream = await watch(
       failing,
       { bookmarkIntervalMs: 0 },
@@ -1839,7 +1839,7 @@ describe('watchAttentionQueue', () => {
       const broken = { ...page.runs[0], id: 'broken', codebase_id: 'missing' };
       return { ...page, runs: [...page.runs, broken], total: page.total + 1 };
     };
-    failing.getCodebase = () => Promise.reject(new Error('database unavailable'));
+    failing.getProjectIdentity = () => Promise.reject(new Error('database unavailable'));
     const rejected = await watchAttentionQueue(
       failing,
       {

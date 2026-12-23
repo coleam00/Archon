@@ -3,41 +3,31 @@
  * repository in step with the pack.
  *
  * - The triggers directory holds exactly the pack's run-ended, asks-settled and fire-only
- *   files (`registeredAs`).
+ *   files (`registeredAs`), and the owned event files its event bindings (`pack-apply-events`).
  * - `--out` holds the pack's files of every kind and loses those of bindings it dropped.
  * - An installed timer whose binding the pack dropped is unscheduled, one whose job records
  *   another interval is rescheduled, and a new one is scheduled under `--schedule`.
- * - An event binding the pack dropped is named with the command that removes it from the owned
- *   event files, which an apply does not change yet.
  *
- * A file belongs to the apply only by its `pack` provenance (key and repository), never by
- * its name, and an installed timer only by the provenance of the file its job fires. A file
- * without provenance was written by hand: no apply removes it or unschedules its timer, and
- * one at a path the pack writes, in the triggers directory or `--out`, refuses the apply
- * unless `--force` takes it over. The exception is the pack's own event file in the format
- * before `pack`: when its binding equals the pack's, it is rewritten in the current format.
+ * One rule says what happens to each file of the three sets (`pack-apply-plan`); an installed
+ * timer belongs to the apply by the provenance of the file its job fires.
  * The triggers directory changes through `changeTriggerFiles`, as `trigger add` and `trigger
- * remove` change it, and timers through the primitives of `trigger schedule`. Adds and
- * replaces come first: a run that ends meanwhile may see an old file beside a new one, never a
- * moment with neither, and a timer's job is gone before its file.
+ * remove` change it, event files as `archon event` changes them, and timers through the
+ * primitives of `trigger schedule`. Adds and replaces come first: a run that ends meanwhile may
+ * see an old file beside a new one, never a moment with neither, and a timer's job is gone
+ * before its file. Event bindings come after the triggers and timers, so what starts work is
+ * registered after what carries it on.
  */
 import { shellWord } from '@archon/paths/shell-word';
-import { mkdir, readdir, rm } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { isRecord } from '@archon/paths/record';
 import { replaceFileAsync } from '@archon/paths/replace-file';
-import { eventFileIds, readEventFiles } from '@archon/core/workflows/event-files';
-import {
-  getTriggersPath,
-  isTriggerFileName,
-  readListedFile,
-} from '@archon/core/workflows/trigger-files';
+import { problemsText } from '@archon/core/workflows/config-problems';
+import { type EventSourceEntry, eventFileIds } from '@archon/core/workflows/event-files';
+import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { assertKnownRunAsUser } from '@archon/core/workflows/fire-binding';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
-import {
-  triggerProvenanceSchema,
-  type TriggerProvenance,
-} from '@archon/workflows/schemas/trigger-provenance';
 import { changeTriggerFiles } from '../triggers/add-trigger-file';
 import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
@@ -51,209 +41,37 @@ import {
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import { checkTimer, installTimer, replaceTimer, unscheduleJob } from './trigger-schedule';
+import {
+  executeEvents,
+  type EventsPlan,
+  type LeftBinding,
+  planEvents,
+  removeCommand,
+} from './pack-apply-events';
+import {
+  type ApplyPlan,
+  type ApplyScope,
+  type DesiredFile,
+  ownedBy,
+  planApply,
+  readPackFile,
+  readPackFiles,
+  type RegisteredFile,
+  withEdits,
+  writes,
+} from './pack-apply-plan';
+import { eventBindingId, fileText } from './pack-generated';
 import { type Generated, registeredAs } from './pack-next-steps';
 import type { PackBindingsOptions } from './pack-target';
 
-/**
- * A file the apply wants registered: where `pack bindings` writes it, its name there (which
- * `trigger add` keeps in the triggers directory) and its document.
- */
-export interface DesiredTriggerFile {
-  name: string;
-  path: string;
-  document: unknown;
-}
-
-export function desiredTriggerFile(path: string, document: unknown): DesiredTriggerFile {
-  return { name: basename(path), path, document };
-}
-
-/** A file in the triggers directory or `--out` as the apply reads it, without the schema. */
-export interface RegisteredTriggerFile {
-  name: string;
-  file: string;
-  /** The parsed JSON, or undefined when the file is not JSON. */
-  value: unknown;
-  pack: TriggerProvenance | undefined;
-}
-
-export interface ApplyScope {
-  key: string;
-  repository: string;
-}
-
-export interface ApplyPlan {
-  add: DesiredTriggerFile[];
-  replace: DesiredTriggerFile[];
-  /** Hand-written files at a path the pack writes, replaced because of `--force`. */
-  takeOver: DesiredTriggerFile[];
-  /**
-   * The pack's own event files in the format before `pack`, whose binding equals the pack's;
-   * written again in the current format.
-   */
-  rewrite: DesiredTriggerFile[];
-  unchanged: DesiredTriggerFile[];
-  /** This pack's files for the repository that it no longer produces. */
-  remove: RegisteredTriggerFile[];
-  /** Why the apply cannot run; it writes nothing while any is present. */
-  refused: string[];
-}
-
-/** Every `*.json` file in `directory`, with its `pack` provenance when it has a valid one. */
-export async function readRegisteredTriggerFiles(
-  directory: string
-): Promise<RegisteredTriggerFile[]> {
-  let names: string[];
-  try {
-    names = (await readdir(directory)).filter(isTriggerFileName).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  const files: RegisteredTriggerFile[] = [];
-  for (const name of names) {
-    const file = await readRegisteredTriggerFile(join(directory, name));
-    if (file !== undefined) files.push(file);
-  }
-  return files;
-}
-
-/** One file as the apply reads it; undefined when nothing is there. */
-async function readRegisteredTriggerFile(file: string): Promise<RegisteredTriggerFile | undefined> {
-  const text = await readListedFile(file);
-  if (text === undefined) return undefined;
-  let value: unknown;
-  try {
-    value = JSON.parse(text) as unknown;
-  } catch {
-    value = undefined;
-  }
-  // Read apart from the rest of the file, so an own file that no longer validates is
-  // still replaced or removed.
-  const raw = (value as { pack?: unknown } | null | undefined)?.pack;
-  const parsed = triggerProvenanceSchema.safeParse(raw);
-  return { name: basename(file), file, value, pack: parsed.success ? parsed.data : undefined };
-}
-
-function ownedBy(pack: TriggerProvenance | undefined, scope: ApplyScope): boolean {
-  return pack?.key === scope.key && pack.repository === scope.repository;
-}
-
-/**
- * A document as compared for "unchanged": keys sorted, and without `pack.version`, so a pack
- * update that leaves a file's binding as it was does not rewrite it.
- */
-function comparable(value: unknown): string {
-  const strip = (node: unknown, path: string): unknown => {
-    if (Array.isArray(node)) return node.map(entry => strip(entry, ''));
-    if (node === null || typeof node !== 'object') return node;
-    const entries = Object.entries(node)
-      .filter(([key]) => !(path === 'pack' && key === 'version'))
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, entry]) => [key, strip(entry, path === '' ? key : `${path}.${key}`)]);
-    return Object.fromEntries(entries);
-  };
-  return JSON.stringify(strip(value, ''));
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-/**
- * The dotted paths at which two objects differ, ignoring key order as `comparable` does:
- * objects are walked key by key, and anything else (arrays, values, a type mismatch) is
- * compared whole at its own path. Empty when they are equal.
- */
-function differingFields(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-  path = ''
-): string[] {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().flatMap(key => {
-    const at = path === '' ? key : `${path}.${key}`;
-    const [left, right] = [a[key], b[key]];
-    if (isPlainObject(left) && isPlainObject(right)) return differingFields(left, right, at);
-    return comparable(left) === comparable(right) ? [] : [at];
-  });
-}
-
-type FileAction =
-  | { action: 'add' | 'replace' | 'unchanged' | 'rewrite' | 'takeOver' }
-  | { action: 'refuse'; reason: string };
-
-/** What the apply does at the path of one file it wants, given what is there now. */
-function fileAction(
-  item: DesiredTriggerFile,
-  present: RegisteredTriggerFile | undefined,
-  scope: ApplyScope,
-  force: boolean
-): FileAction {
-  if (present === undefined) return { action: 'add' };
-  if (ownedBy(present.pack, scope))
-    return {
-      action: comparable(present.value) === comparable(item.document) ? 'unchanged' : 'replace',
-    };
-  if (present.pack !== undefined)
-    return {
-      action: 'refuse',
-      reason: `${present.file} belongs to pack '${present.pack.key}' for ${present.pack.repository}, not to this apply; move it out or apply that pack.`,
-    };
-  return withoutProvenance(item, present, force);
-}
-
-/**
- * What the apply does with a file without provenance at a path the pack writes. Only the
- * content tells the pack's own file in the format before `pack` from a hand-written one; the
- * name never does.
- */
-function withoutProvenance(
-  item: DesiredTriggerFile,
-  present: RegisteredTriggerFile,
-  force: boolean
-): FileAction {
-  const previous = previousFormat(item.document);
-  const fields =
-    isPlainObject(previous) && isPlainObject(present.value)
-      ? differingFields(present.value, previous)
-      : undefined;
-  if (fields?.length === 0) return { action: 'rewrite' };
-  if (force) return { action: 'takeOver' };
+/** A generated file as the triggers directory and `--out` hold it, under one name in both. */
+function desiredFile({ kind, path, document }: Generated, settings?: object): DesiredFile {
   return {
-    action: 'refuse',
-    reason:
-      fields === undefined
-        ? `${present.file} has no pack provenance, so it counts as written by hand. Pass --force to replace it with the pack's file.`
-        : `${present.file} has no pack provenance, and differs from the binding the pack writes there in ${fields.join(', ')}. If it is the pack's own file from before files carried 'pack', bring those back to the pack's values and it is rewritten; otherwise pass --force to replace it with the pack's file.`,
+    name: basename(path),
+    file: path,
+    kind: kind === 'event' ? 'event' : 'trigger',
+    document: settings === undefined ? document : { ...document, settings },
   };
-}
-
-/** What an apply of `desired` changes in a directory holding `registered`. */
-export function planApply(
-  desired: readonly DesiredTriggerFile[],
-  registered: readonly RegisteredTriggerFile[],
-  scope: ApplyScope,
-  force: boolean
-): ApplyPlan {
-  const plan: ApplyPlan = {
-    add: [],
-    replace: [],
-    takeOver: [],
-    rewrite: [],
-    unchanged: [],
-    remove: [],
-    refused: [],
-  };
-  const byName = new Map(registered.map(file => [file.name, file]));
-  const wanted = new Set(desired.map(file => file.name));
-  for (const item of desired) {
-    const verdict = fileAction(item, byName.get(item.name), scope, force);
-    if (verdict.action === 'refuse') plan.refused.push(verdict.reason);
-    else plan[verdict.action].push(item);
-  }
-  for (const file of registered)
-    if (ownedBy(file.pack, scope) && !wanted.has(file.name)) plan.remove.push(file);
-  return plan;
 }
 
 /** Carries out the triggers directory's plan, without refusals. */
@@ -265,9 +83,7 @@ async function executeApply(plan: ApplyPlan): Promise<void> {
         (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
     },
     {
-      place: [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite].map(
-        item => item.path
-      ),
+      place: writes(plan).map(({ name, document }) => ({ name, text: fileText(document) })),
       remove: plan.remove.map(file => file.name),
     }
   );
@@ -298,15 +114,23 @@ export interface TimerPlan {
   schedule: PackTimer[];
 }
 
-/**
- * An event binding the pack dropped: its file in `--out`, the owned files that register it, and
- * the command that removes it, or null when none does.
- */
-export interface DroppedEvent {
-  bindingId: string;
+/** A file of the pack's that someone edited, which the apply keeps, and both ways on. */
+export interface Edit {
+  name: string;
   file: string;
-  registered: string[];
-  remove: string | null;
+  /** The pack no longer has the binding. */
+  dropped: boolean;
+  keep: string;
+  drop: string;
+}
+
+const KEEP_EDIT = 'do nothing: no apply changes the file';
+
+/** One set of files the apply brings in step. */
+interface SetPlan {
+  directory: string;
+  plan: ApplyPlan;
+  edits: Edit[];
 }
 
 /**
@@ -326,11 +150,11 @@ const UNCHECKED_LINES: Record<PackApplyUnchecked, string> = {
 
 /** Everything one `pack bindings --apply` changes, planned before anything is written. */
 export interface PackApplyPlan {
-  triggers: { directory: string; plan: ApplyPlan };
+  triggers: SetPlan;
   /** `--out`, where every file is written; its `remove` is this pack's dropped files. */
-  out: { directory: string; plan: ApplyPlan };
+  out: SetPlan;
   timers: TimerPlan;
-  events: DroppedEvent[];
+  events: SetPlan & Pick<EventsPlan, 'sources' | 'left' | 'open' | 'leftSettings'>;
   /** `--schedule`: install the new timers, not only report them. */
   scheduleNew: boolean;
   /** What this plan did not check; the apply checks each before it writes. */
@@ -343,11 +167,39 @@ export function assertApplyFlags(options: PackBindingsOptions): void {
     throw new Error('--dry-run previews an apply; pass it with --apply.');
   if (options.schedule && !options.apply)
     throw new Error('--schedule installs the timers an apply adds; pass it with --apply.');
+  if (options.source !== undefined && !options.apply)
+    throw new Error(
+      '--source names the event source an apply adds new event bindings to; pass it with --apply.'
+    );
   // A partial set would read as the rest of the pack's bindings having been dropped.
   if (options.apply && options.only !== undefined)
     throw new Error(
       "--apply registers the pack's whole set for the repository, so it cannot take --only."
     );
+}
+
+/**
+ * The pack's timers, each with the file its job reads: the pack's, or the edited one the apply
+ * keeps in `--out`. An edited file that does not read refuses the apply, naming it.
+ */
+function packTimers(
+  generated: readonly Generated[],
+  { edited }: ApplyPlan
+): { timers: Map<string, PackTimer>; refused: string[] } {
+  const kept = new Map(edited.map(({ present }) => [present.name, present]));
+  const timers = new Map<string, PackTimer>();
+  const refused: string[] = [];
+  for (const item of generated.filter(({ kind }) => kind === 'timer')) {
+    const edit = kept.get(basename(item.path));
+    const config = triggerConfigSchema.safeParse(edit?.value ?? item.document);
+    if (config.success)
+      timers.set(item.id, { configPath: resolve(item.path), config: config.data });
+    else
+      refused.push(
+        `${item.path} was edited by hand and does not read as a timer: ${problemsText(config.error)}. Fix it, or delete it and apply again.`
+      );
+  }
+  return { timers, refused };
 }
 
 /**
@@ -357,22 +209,19 @@ export function assertApplyFlags(options: PackBindingsOptions): void {
  * named. That provenance's binding id says whether the pack keeps the timer. A kept timer's
  * job is replaced when it fires another file than the binding's own, or when its definition
  * records another interval: the job reads its file at each tick, so any other change to the
- * file needs no reschedule. Reads files only; it never asks the scheduler.
+ * file needs no reschedule. The job of a dropped timer whose edited file is kept, one of
+ * `keptFiles`, is kept with it. Reads files only; it never asks the scheduler.
  */
 async function planTimers(
-  generated: readonly Generated[],
+  timers: ReadonlyMap<string, PackTimer>,
+  keptFiles: ReadonlySet<string>,
   scope: ApplyScope,
   schedules: NativeScheduleOptions
 ): Promise<TimerPlan> {
-  const timers = new Map(
-    generated
-      .filter(item => item.kind === 'timer')
-      .map(item => [
-        item.id,
-        { configPath: resolve(item.path), config: triggerConfigSchema.parse(item.document) },
-      ])
+  const { owned: found, fired } = await ownedTimerJobs(scope, schedules);
+  const owned = found.filter(
+    ({ binding, configPath }) => timers.has(binding) || !keptFiles.has(configPath)
   );
-  const { owned, fired } = await ownedTimerJobs(scope, schedules);
   // A binding whose own file a job already fires needs no other job moved onto it.
   const placed = new Set(
     owned
@@ -418,113 +267,146 @@ async function ownedTimerJobs(
     // Not a trigger timer: another native job of this install (wake, isolation cleanup, home backup).
     if (configPath === undefined) continue;
     fired.add(configPath);
-    const file = await readRegisteredTriggerFile(configPath);
-    if (file?.pack !== undefined && ownedBy(file.pack, scope))
+    const file = await readPackFile(configPath);
+    if (file?.pack !== undefined && ownedBy(file, scope))
       owned.push({ job, configPath, binding: file.pack.binding });
   }
   return { owned, fired };
 }
 
-/**
- * The plugin binding id of an event file, `{ version, pack, binding }`; undefined for any
- * other file. A trigger file always has `sourceInstanceId` (`triggerConfigSchema`).
- */
-function eventBindingId(value: unknown): string | undefined {
-  const file = value as { sourceInstanceId?: unknown; binding?: { bindingId?: unknown } } | null;
-  const id = file?.binding?.bindingId;
-  return file?.sourceInstanceId === undefined && typeof id === 'string' ? id : undefined;
+/** The files `plan` keeps although the pack has them otherwise, each with the way to drop it. */
+function editsOf(
+  { edited }: ApplyPlan,
+  drop: (present: RegisteredFile, desired: DesiredFile | undefined) => string
+): Edit[] {
+  return edited.map(({ present, desired }) => ({
+    name: present.name,
+    file: present.file,
+    dropped: desired === undefined,
+    keep: KEEP_EDIT,
+    drop: drop(present, desired),
+  }));
 }
 
-/**
- * What the pack wrote at an event file's path before #7397: the plugin binding alone, with no
- * `version`, `pack` or `binding` envelope. Every other kind already carried `pack`, so
- * undefined for them.
- */
-function previousFormat(document: unknown): unknown {
-  return eventBindingId(document) === undefined
-    ? undefined
-    : (document as { binding: unknown }).binding;
+/** How to drop the edit of a file in `--out`, which nothing registers but a timer's job. */
+function dropOutEdit({ file, value }: RegisteredFile, desired: DesiredFile | undefined): string {
+  if (desired !== undefined) return `delete ${file} and apply again`;
+  return isRecord(value) && value.schedule !== undefined
+    ? `archon trigger schedule remove --config ${shellWord(file)}, then delete ${file}`
+    : `delete ${file}`;
 }
 
-/**
- * This pack's event bindings in `--out` that the pack no longer produces, by binding id: an
- * event the update turned into a timer under the same id is still a dropped event, though
- * its path is written again.
- */
-async function droppedEvents(
-  outBefore: readonly RegisteredTriggerFile[],
-  generated: readonly Generated[],
-  scope: ApplyScope
-): Promise<DroppedEvent[]> {
-  const kept = new Set(
-    generated.filter(item => item.kind === 'event').map(item => eventBindingId(item.document))
+/** The kept files of the three sets. Dropping a registered one's edit registers its `--out` copy. */
+function planEdits(
+  triggers: ApplyPlan,
+  out: ApplyPlan,
+  { plan: events, left }: EventsPlan,
+  { generated }: ApplyRequest
+): Record<'triggers' | 'out' | 'events', Edit[]> {
+  const outPaths = new Map(
+    generated.map(({ path, document }) => [eventBindingId(document) ?? basename(path), path])
   );
-  const dropped = outBefore.flatMap(file => {
-    const bindingId = eventBindingId(file.value);
-    return ownedBy(file.pack, scope) && bindingId !== undefined && !kept.has(bindingId)
-      ? [{ bindingId, file: file.file }]
-      : [];
-  });
-  if (dropped.length === 0) return [];
-  const { bindings } = await readEventFiles();
-  return dropped.map(event => {
-    const held = bindings.filter(({ value }) => eventFileIds(value).bindingId === event.bindingId);
-    return {
-      ...event,
-      registered: held.map(({ file }) => file),
-      remove: held.length === 0 ? null : `archon event remove ${shellWord(event.bindingId)}`,
-    };
-  });
+  const editedOut = new Set(out.edited.map(({ present }) => present.name));
+  const fromOut = (name: string, command: (path: string) => string): string => {
+    const path = outPaths.get(name) ?? name;
+    return editedOut.has(basename(path))
+      ? `delete ${path}, which was edited too, and apply again; then ${command(path)}`
+      : command(path);
+  };
+  return {
+    triggers: editsOf(triggers, ({ name, file, value }, desired) => {
+      if (desired !== undefined)
+        return fromOut(name, path => `archon trigger add ${shellWord(path)}`);
+      const { bindingId } = eventFileIds(value);
+      return bindingId === undefined
+        ? `delete ${file}`
+        : `archon trigger remove ${shellWord(bindingId)}`;
+    }),
+    out: editsOf(out, (present, desired) => {
+      // Deleting the copy would make a binding the user left out look new to the next apply.
+      const kept = left.find(binding => 'register' in binding && binding.file === present.file);
+      if (kept === undefined) return dropOutEdit(present, desired);
+      // One no apply has marked is new to the next apply once its edit is gone.
+      const registers = present.pack?.applied === true ? '' : ', which registers it';
+      return `run this command without --apply and with --only ${present.pack?.binding ?? kept.name} --force, and --labellers when you want them kept, then apply again${registers}`;
+    }),
+    events: editsOf(events, ({ name, value }, desired) => {
+      const { sourceInstanceId } = eventFileIds(value);
+      if (desired === undefined) return removeCommand(name, sourceInstanceId);
+      const source =
+        sourceInstanceId === undefined ? '' : ` --source ${shellWord(sourceInstanceId)}`;
+      return fromOut(name, path => `archon event add ${shellWord(path)}${source}`);
+    }),
+  };
+}
+
+/** What `pack bindings --apply` was asked to do, beside the files it generated. */
+export interface ApplyRequest {
+  generated: readonly Generated[];
+  scope: ApplyScope;
+  outDir: string;
+  force: boolean;
+  scheduleNew: boolean;
+  dryRun: boolean;
+  /** The caller left the run-ended and asks-settled checks out, which the plan reports. */
+  runChecksSkipped: boolean;
+  /** `--labellers`, `--source` and the source a first event binding brings (`planEvents`). */
+  labellers: string[] | undefined;
+  source: string | undefined;
+  defaultSource: EventSourceEntry;
 }
 
 /**
  * Everything the apply will change, read before anything is written. The triggers directory
- * holds the files the engine reads there (`registeredAs`); `--out` holds every kind. Both
- * follow one rule (`planApply`), and a refusal in either throws, naming each and the rewrites it holds back,
- * before anything is written.
+ * holds the files the engine reads there (`registeredAs`), the owned event files the event
+ * bindings, and `--out` every kind. All follow one rule (`planApply`), and the refusals of all
+ * are thrown together, with the rewrites they hold back, before anything is written.
  * Every timer the apply installs is checked as its install would check it, so a timer is
  * never removed for a replacement that would be refused. Without `assertKnownRunAsUser`, as
  * in a dry run, which opens no user store, the run-as user is left unchecked, and `unchecked`
  * says so, beside the `runChecksSkipped` the caller reports.
  */
 async function planPackApply(
-  generated: readonly Generated[],
-  scope: ApplyScope,
-  options: { force: boolean; scheduleNew: boolean; runChecksSkipped: boolean },
-  outDir: string,
+  request: ApplyRequest,
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: ((config: TriggerConfig) => Promise<void>) | undefined
 ): Promise<PackApplyPlan> {
-  const desired = (items: readonly Generated[]) =>
-    items.map(item => desiredTriggerFile(item.path, item.document));
+  const { generated, scope, outDir, force, scheduleNew } = request;
   const triggersDirectory = getTriggersPath();
-  const triggers = planApply(
-    desired(generated.filter(item => registeredAs(item) !== null)),
-    await readRegisteredTriggerFiles(triggersDirectory),
-    scope,
-    options.force
+  const outBefore = await readPackFiles(outDir);
+  const copies = new Map(
+    outBefore.filter(file => ownedBy(file, scope)).map(file => [file.name, file])
   );
-  const outBefore = await readRegisteredTriggerFiles(outDir);
-  const out = planApply(desired(generated), outBefore, scope, options.force);
-  const refused = [...triggers.refused, ...out.refused];
-  if (refused.length > 0) {
-    // Named so an operator previewing an update sees which files are safe in the same pass.
-    const blocked = [...rewriteLines(triggers, ''), ...rewriteLines(out, 'out')];
-    throw new Error(
-      [
-        `Cannot apply pack '${scope.key}' for ${scope.repository}:`,
-        ...refused.map(line => `  ${line}`),
-        ...(blocked.length > 0
-          ? ['Rewrites that wait until the refusals above are resolved:', ...blocked]
-          : []),
-        'Nothing was written.',
-      ].join('\n')
-    );
-  }
-  const timers = await planTimers(generated, scope, schedules);
+  const triggers = planApply(
+    generated.filter(item => registeredAs(item) !== null).map(item => desiredFile(item)),
+    withEdits(await readPackFiles(triggersDirectory), ({ name }) => copies.get(name)),
+    scope,
+    force
+  );
+  const { events, refused } = await planEvents({ ...request, outBefore }, schedules);
+  const out = planApply(
+    generated.map(item =>
+      desiredFile(item, events.leftSettings.get(eventBindingId(item.document) ?? ''))
+    ),
+    withEdits(outBefore),
+    scope,
+    force
+  );
+  const { timers: ownTimers, refused: badTimers } = packTimers(generated, out);
+  assertNoRefusals(
+    scope,
+    [...triggers.refused, ...out.refused, ...badTimers, ...refused],
+    [
+      ...rewriteLines(triggers, ''),
+      ...rewriteLines(out, 'out'),
+      ...rewriteLines(events.plan, 'events'),
+    ]
+  );
+  const keptFiles = new Set(out.edited.map(({ present }) => resolve(present.file)));
+  const timers = await planTimers(ownTimers, keptFiles, scope, schedules);
   const installs = [
     ...timers.reschedule.map(({ timer }) => timer),
-    ...(options.scheduleNew ? timers.schedule : []),
+    ...(scheduleNew ? timers.schedule : []),
   ];
   for (const timer of installs)
     await checkTimer({
@@ -532,21 +414,49 @@ async function planPackApply(
       schedules,
       assertKnownRunAsUser: async () => assertKnownRunAsUser?.(timer.config),
     });
+  const edits = planEdits(triggers, out, events, request);
   return {
-    triggers: { directory: triggersDirectory, plan: triggers },
-    out: { directory: outDir, plan: out },
+    triggers: { directory: triggersDirectory, plan: triggers, edits: edits.triggers },
+    out: { directory: outDir, plan: out, edits: edits.out },
     timers,
-    events: await droppedEvents(outBefore, generated, scope),
-    scheduleNew: options.scheduleNew,
+    events: { ...events, edits: edits.events },
+    scheduleNew,
     unchecked: [
       ...(assertKnownRunAsUser === undefined && installs.length > 0 ? ['runAsUser' as const] : []),
-      ...(options.runChecksSkipped ? ['runChecks' as const] : []),
+      ...(request.runChecksSkipped ? ['runChecks' as const] : []),
     ],
   };
 }
 
+/** Throws every reason the apply cannot run, and what it would have rewritten. */
+function assertNoRefusals(
+  scope: ApplyScope,
+  refused: readonly string[],
+  blocked: readonly string[]
+): void {
+  if (refused.length === 0) return;
+  throw new Error(
+    [
+      `Cannot apply pack '${scope.key}' for ${scope.repository}:`,
+      ...refused.map(line => `  ${line}`),
+      // Named so an operator previewing an update sees which files are safe in the same pass.
+      ...(blocked.length > 0
+        ? ['Rewrites that wait until the refusals above are resolved:', ...blocked]
+        : []),
+      'Nothing was written.',
+    ].join('\n')
+  );
+}
+
+/** Writes the `--out` files the plan changes, each renamed into place. */
+async function writeOut(files: readonly DesiredFile[]): Promise<void> {
+  for (const { file, document } of files) await replaceFileAsync(file, fileText(document));
+}
+
 /**
- * Carries out a plan after `--out` is written. A timer's job is removed before its file, so
+ * Carries out a plan. `--out` is written first, since a timer's job reads its file there, but
+ * for the event files: until a binding is registered, its copy is what holds the labellers it
+ * was written with, so an apply that fails before that leaves it for the next one. A timer's job is removed before its file, so
  * no tick fires a file that is gone. A reschedule replaces the job, which keeps the old one
  * listed when the install fails, so running the apply again finds it to replace.
  */
@@ -555,6 +465,9 @@ async function executePackApply(
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
 ): Promise<void> {
+  const out = writes(plan.out.plan);
+  await mkdir(plan.out.directory, { recursive: true });
+  await writeOut(out.filter(({ kind }) => kind !== 'event'));
   await executeApply(plan.triggers.plan);
   const request = (timer: PackTimer) => ({
     ...timer,
@@ -565,47 +478,31 @@ async function executePackApply(
   for (const { job, timer } of plan.timers.reschedule) await replaceTimer(job.job, request(timer));
   if (plan.scheduleNew)
     for (const timer of plan.timers.schedule) await installTimer(request(timer));
+  await executeEvents(plan.events);
+  await writeOut(out.filter(({ kind }) => kind === 'event'));
   for (const file of plan.out.plan.remove) await rm(file.file, { force: true });
 }
 
-/** A generated document as `pack bindings` writes it to a file. */
-export function fileText(document: unknown): string {
-  return `${JSON.stringify(document, null, 2)}\n`;
-}
-
 /**
- * Plans the apply and, unless `dryRun`, carries it out: writes only the `--out` files it
- * adds, replaces, takes over or rewrites, each renamed into place, since a timer may read
- * its file at any tick, then the triggers directory, the timers and the removals. The user store, which
- * checks a timer's run-as user, is opened only when a timer is installed, and never in a
- * dry run: opening it can create the install's database. `runChecksSkipped` says the caller
- * left the run-ended and asks-settled checks out, which the plan reports.
+ * Plans the apply and, unless `dryRun`, carries it out (`executePackApply`). The user store,
+ * which checks a timer's run-as user, is opened only when a timer is installed, and never in a
+ * dry run: opening it can create the install's database.
  */
 export async function applyPack(
-  generated: readonly Generated[],
-  scope: ApplyScope,
-  options: { force: boolean; scheduleNew: boolean; dryRun: boolean; runChecksSkipped: boolean },
-  outDir: string,
+  request: ApplyRequest,
   schedules: NativeScheduleOptions
 ): Promise<PackApplyPlan> {
   let host: Promise<CliReaders> | undefined;
   const knownRunAsUser = async (config: TriggerConfig) =>
     assertKnownRunAsUser(await (host ??= createCliCommandHost()), config);
-  const plan = await planPackApply(
-    generated,
-    scope,
-    options,
-    outDir,
-    schedules,
-    options.dryRun ? undefined : knownRunAsUser
+  const plan = await planPackApply(request, schedules, request.dryRun ? undefined : knownRunAsUser);
+  if (request.dryRun) return plan;
+  // A rewrite changes no binding, and an old-format file has no `binding.launch` to compare with.
+  const changed = writes({ ...plan.out.plan, rewrite: [] });
+  await checkReplacedFiles(
+    changed.map(({ file, document }) => ({ path: file, document })),
+    true
   );
-  if (options.dryRun) return plan;
-  const { add, replace, takeOver, rewrite } = plan.out.plan;
-  // A rewrite changes no binding, and the old file has no `binding.launch` to compare with.
-  await checkReplacedFiles([...add, ...replace, ...takeOver], true);
-  await mkdir(plan.out.directory, { recursive: true });
-  for (const item of [...add, ...replace, ...takeOver, ...rewrite])
-    await replaceFileAsync(item.path, fileText(item.document));
   await executePackApply(plan, schedules, knownRunAsUser);
   return plan;
 }
@@ -617,27 +514,81 @@ function planLine(verb: string, name: string, where: string): string {
 }
 
 function rewriteLines(plan: ApplyPlan, where: string): string[] {
-  return plan.rewrite.map(
-    item => `${planLine('rewrite', item.name, where)} (old format, same binding)`
-  );
+  return plan.rewrite.map(item => `${planLine('rewrite', item.name, where)} (same binding)`);
 }
 
-/** One directory's plan as lines, one per file it changes, then a count of each kind. */
-function fileLines(plan: ApplyPlan, where: string): string[] {
+/** Beside a change to an `--out` file from before a pack's files recorded their digest. */
+const unrecorded = (file: RegisteredFile | undefined, where: string): string =>
+  where === 'out' && file?.pack !== undefined && file.pack.digest === undefined
+    ? ' (no record of whether it was edited)'
+    : '';
+
+/** One set's plan as lines, one per file it changes or keeps, then a count of each kind. */
+function fileLines({ plan, edits }: SetPlan, where: string): string[] {
   const tag = where === '' ? '' : ` (${where})`;
   const line = (verb: string, name: string) => planLine(verb, name, where);
+  const count = (files: readonly unknown[], verb: string) => `${String(files.length)} ${verb}`;
   return [
-    ...plan.add.map(item => line('add', item.name)),
-    ...plan.replace.map(item => line('replace', item.name)),
+    ...plan.add.map(item => `${line('add', item.name)}${item.isNew ? ' (new in the pack)' : ''}`),
+    ...plan.replace.map(item => `${line('replace', item.name)}${unrecorded(item.present, where)}`),
     ...plan.takeOver.map(item => `${line('take over', item.name)} (written by hand; --force)`),
     ...rewriteLines(plan, where),
-    ...plan.remove.map(file => line('remove', file.name)),
-    `${String(plan.add.length)} to add, ${String(plan.replace.length)} to replace, ${String(plan.takeOver.length)} to take over, ${String(plan.rewrite.length)} to rewrite, ${String(plan.remove.length)} to remove, ${String(plan.unchanged.length)} unchanged${tag}.`,
+    ...plan.remove.map(file => `${line('remove', file.name)}${unrecorded(file, where)}`),
+    ...edits.flatMap(edit => [
+      `${line('keep', edit.name)} (edited by hand; the pack ${edit.dropped ? 'dropped it' : 'has it otherwise'}): ${edit.file}`,
+      `    to keep the edit: ${edit.keep}`,
+      `    to drop the edit: ${edit.drop}`,
+    ]),
+    `${[
+      count(plan.add, 'to add'),
+      count(plan.replace, 'to replace'),
+      count(plan.takeOver, 'to take over'),
+      count(plan.rewrite, 'to rewrite'),
+      count(plan.remove, 'to remove'),
+      count(edits, 'edited and kept'),
+      count(plan.unchanged, 'unchanged'),
+    ].join(', ')}${tag}.`,
+  ];
+}
+
+/** A binding the apply leaves as it is, and the command that changes that. */
+function leftLine(binding: LeftBinding): string {
+  if ('remove' in binding)
+    return `  the pack dropped ${binding.name}, but ${binding.file} was written by hand, so it stays registered. To remove it: ${binding.remove}`;
+  const { labellers } = binding;
+  const who =
+    labellers === undefined
+      ? ''
+      : labellers === null
+        ? ' (anyone the pack itself does not rule out can then start it by adding its label; to limit it, add --labellers <login,...>)'
+        : ` (only ${labellers.join(', ')} can then start it by adding its label)`;
+  return `  left out: ${binding.name} is not registered here, so nothing starts it, and no apply adds it. After the apply, this registers it: ${binding.register}${who}`;
+}
+
+/** The event bindings' plan as lines, with the sources they are with. */
+function eventLines(events: PackApplyPlan['events']): string[] {
+  const { plan, sources, left, open } = events;
+  const used = Object.values(plan).some(files => files.length > 0);
+  if (!used && left.length === 0) return [];
+  return [
+    ...sources.map(({ entry: { sourceInstanceId: id, module, observe }, created }) => {
+      const reads =
+        observe === undefined
+          ? `does not observe; to poll it: archon event source set ${shellWord(id)} --every <seconds>`
+          : `polled every ${String(observe.everySeconds)}s`;
+      return `  ${created ? 'add source' : 'event source'} ${id} (${module}, ${reads})`;
+    }),
+    ...fileLines(events, 'events'),
+    ...open.map(
+      name =>
+        `  no labellers are set on ${name}: anyone the pack itself does not rule out can start it by adding its label. To limit it: archon event set ${shellWord(name)} --labellers <login,...>`
+    ),
+    ...left.map(leftLine),
   ];
 }
 
 /**
- * The plan as lines: the triggers directory, `--out`, the timers, the event bindings and what
+ * The plan as lines: the triggers directory, `--out`, the event bindings, the timers and what
  * the plan left unchecked.
  */
 export function planLines(plan: PackApplyPlan): string[] {
@@ -645,8 +596,9 @@ export function planLines(plan: PackApplyPlan): string[] {
   const interval = (seconds: number | undefined) =>
     seconds === undefined ? 'unknown' : `${String(seconds)}s`;
   return [
-    ...fileLines(plan.triggers.plan, ''),
-    ...fileLines(plan.out.plan, 'out'),
+    ...fileLines(plan.triggers, ''),
+    ...fileLines(plan.out, 'out'),
+    ...eventLines(plan.events),
     ...timers.unschedule.map(
       ({ job, configPath }) => `  unschedule ${job.definition} (${configPath})`
     ),
@@ -659,17 +611,13 @@ export function planLines(plan: PackApplyPlan): string[] {
         ? `  schedule ${configPath}`
         : `  new timer, not scheduled: archon trigger schedule install --config ${shellWord(configPath)}`
     ),
-    ...plan.events.map(
-      event =>
-        `  event binding dropped: ${event.bindingId} (${event.file}); ${event.remove === null ? 'it is not registered' : `it is still registered, remove it: ${event.remove}`}`
-    ),
     ...plan.unchecked.map(item => `  ${UNCHECKED_LINES[item]}`),
-    `${String(timers.unschedule.length)} to unschedule, ${String(timers.reschedule.length)} to reschedule, ${String(plan.scheduleNew ? timers.schedule.length : 0)} to schedule, ${String(plan.events.filter(event => event.remove !== null).length)} dropped event binding(s) to remove.`,
+    `${String(timers.unschedule.length)} to unschedule, ${String(timers.reschedule.length)} to reschedule, ${String(plan.scheduleNew ? timers.schedule.length : 0)} to schedule.`,
   ];
 }
 
-/** One directory's changes in `--json`: the file names of each kind. */
-function fileChanges(plan: ApplyPlan) {
+/** One set's changes in `--json`: the names of each kind. */
+function fileChanges({ plan, edits }: SetPlan) {
   return {
     added: plan.add.map(item => item.name),
     replaced: plan.replace.map(item => item.name),
@@ -677,6 +625,7 @@ function fileChanges(plan: ApplyPlan) {
     rewritten: plan.rewrite.map(item => item.name),
     removed: plan.remove.map(file => file.name),
     unchanged: plan.unchanged.map(item => item.name),
+    edited: edits,
   };
 }
 
@@ -687,15 +636,27 @@ export function appliedJson(plan: PackApplyPlan, dryRun: boolean) {
   return {
     dryRun,
     directory: plan.triggers.directory,
-    ...fileChanges(plan.triggers.plan),
-    out: { directory: plan.out.directory, ...fileChanges(plan.out.plan) },
+    ...fileChanges(plan.triggers),
+    out: { directory: plan.out.directory, ...fileChanges(plan.out) },
     timers: {
       unscheduled: configPaths(plan.timers.unschedule),
       rescheduled: configPaths(plan.timers.reschedule.map(({ timer }) => timer)),
       scheduled: plan.scheduleNew ? configPaths(plan.timers.schedule) : [],
       notScheduled: plan.scheduleNew ? [] : configPaths(plan.timers.schedule),
     },
-    events: { removed: plan.events },
+    events: {
+      directory: plan.events.directory,
+      sources: plan.events.sources.map(({ entry, file, created }) => ({
+        id: entry.sourceInstanceId,
+        file,
+        created,
+        everySeconds: entry.observe?.everySeconds ?? null,
+      })),
+      ...fileChanges(plan.events),
+      new: plan.events.plan.add.flatMap(({ name, isNew }) => (isNew ? [name] : [])),
+      left: plan.events.left,
+      open: plan.events.open,
+    },
     unchecked: plan.unchecked,
   };
 }

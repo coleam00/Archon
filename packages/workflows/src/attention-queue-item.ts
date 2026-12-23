@@ -2,6 +2,7 @@
  * The attention queue item's schema: one variant per kind, each named for the API, and the
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
+import { openRestartSchema } from './schemas/start-acceptance';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
@@ -278,9 +279,10 @@ const overdueWaitItemSchema = z
 
 /**
  * A binding start refused as its binding row records it (`bindingRefusalSchema`): what a
- * `refused_start` item lists, and what a stop carries in `refusedStarts`.
+ * `refused_start` item lists, what a stop carries in `refusedStarts`, and what a drain reports
+ * of each start it refused (`queuedStartRefusedSchema` in core).
  */
-const refusedStartSchema = z
+export const refusedStartSchema = z
   .object({
     receiptId: z.string(),
     bindingId: z.string(),
@@ -383,6 +385,11 @@ const runFailedItemSchema = z
      * prepared, as a launch failure can.
      */
     resumable: z.boolean(),
+    /**
+     * The restart of the run that waits or runs now (`openRestarts`); absent when none does.
+     * While it is set, restarting the run again answers with this one.
+     */
+    openRestart: openRestartSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',

@@ -55,6 +55,7 @@ import {
   abandonWorkflow,
   abandonResumableRunsForConversation,
 } from './test-harness';
+import { describeReleasedWorktrees } from './abandon';
 
 const trackTempRoot = trackTempRoots();
 const scratchRoot = () =>
@@ -606,7 +607,7 @@ describe('abandonWorkflow', () => {
       status: 'running',
       metadata: { execution_owner: { host, pid, uid: process.getuid?.() } },
     });
-    mockGetWorkflowRun.mockResolvedValueOnce(run);
+    mockGetWorkflowRun.mockImplementation(async id => (id === run.id ? run : null));
 
     if (!kept)
       mockReleaseRunResources.mockRejectedValueOnce(new Error('root image removal denied'));
@@ -629,7 +630,9 @@ describe('abandonWorkflow', () => {
         id: `child-${randomUUID()}`,
         parent_run_id: root.id,
       });
-      mockGetWorkflowRun.mockResolvedValueOnce(root);
+      mockGetWorkflowRun.mockImplementation(
+        async id => [root, child].find(run => run.id === id) ?? null
+      );
       mockFindChildRuns.mockImplementation(async parentId => (parentId === root.id ? [child] : []));
       mockGetRunAncestry.mockResolvedValueOnce([root]);
       mockRequestDetachedRunStop.mockImplementationOnce(() =>
@@ -756,6 +759,7 @@ describe('abandonResumableRunsForConversation', () => {
       metadata: { execution_owner: { host: hostname(), pid, uid: process.getuid?.() } },
     });
     mockCancelResumableRunsForConversation.mockResolvedValueOnce([run]);
+    mockGetWorkflowRun.mockImplementation(async id => (id === run.id ? run : null));
 
     mockReleaseRunResources.mockClear();
     mockReleaseRunResources.mockRejectedValueOnce(new Error('reset image removal denied'));
@@ -819,7 +823,7 @@ describe('abandonResumableRunsForConversation', () => {
       const refusal = error as InstanceType<typeof AbandonRefusedError>;
       expect(refusal.reason).toBe('not_stopped');
       expect(refusal.message).toStartWith('Reset refused; no run was changed');
-      return refusal.message;
+      return refusal;
     };
 
     test.each(['running', 'pending'] as const)(
@@ -835,7 +839,7 @@ describe('abandonResumableRunsForConversation', () => {
           id === 'run-a' ? [live] : id === 'run-b' ? [makePausedRun({ id: 'run-c' })] : []
         );
 
-        const message = await refused();
+        const { message } = await refused();
 
         expect(message).toContain(`Run run-a (paused) has sub-run run-b still ${status}`);
         expect(message).toContain('archon workflow abandon --run run-a');
@@ -859,7 +863,7 @@ describe('abandonResumableRunsForConversation', () => {
           return { pid: 5151, stop, release };
         });
 
-        const message = await refused();
+        const { message } = await refused();
 
         const commands = ['cancel --run run-b', 'abandon --run run-a'];
         const [works, refusedNow] = host === 'server' ? commands : commands.reverse();
@@ -874,9 +878,11 @@ describe('abandonResumableRunsForConversation', () => {
       mockListResumableRunsForConversation.mockResolvedValue([makePausedRun({ id: 'run-a' })]);
       mockFindChildRuns.mockRejectedValue(new Error('db down'));
 
-      const message = await refused();
+      const { message, publicMessage } = await refused();
       expect(message).toContain('the sub-runs of run run-a could not be read (db down)');
       expect(message).not.toContain('bandon');
+      expect(publicMessage).toContain('The sub-runs of run run-a could not be read');
+      expect(publicMessage).not.toContain('db down');
     });
 
     test('a running run outside every reset tree neither blocks nor is touched', async () => {
@@ -2531,4 +2537,15 @@ describe('abandon owned worktrees', () => {
     await operations.cancelWorkflow('run-1', operator);
     expect(reclaim).not.toHaveBeenCalled();
   });
+});
+
+test('a removed worktree is named by path only in private', () => {
+  expect(
+    describeReleasedWorktrees([{ path: '/srv/wt', branch: 'task-1', branchDeleted: false }])
+  ).toEqual([
+    {
+      message: 'Removed worktree /srv/wt with any uncommitted changes; branch task-1 is kept.',
+      publicMessage: 'Removed a worktree with any uncommitted changes; branch task-1 is kept.',
+    },
+  ]);
 });

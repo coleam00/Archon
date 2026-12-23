@@ -3,12 +3,15 @@ import {
   spyOnStderr,
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { WORKTREE_SETUP_EVENT_TYPES } from '@archon/workflows/schemas/worktree-setup';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { appendFileSync, mkdirSync, mkdtempSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import { queuedStartLines } from './queued-start-text';
 import { workflowLogsCommand } from './workflow-query';
 
 describe('workflowLogsCommand', () => {
@@ -147,6 +150,25 @@ describe('workflowLogsCommand', () => {
     expect(await workflowLogsCommand(createTestWorkflowHost(), run('running').id, false)).toBe(1);
     expect(stdoutText()).toBe('');
     expect(stderrText()).toContain('Use --follow to wait for it');
+  });
+
+  it('says a queued start is queued, with nothing on stdout', async () => {
+    const { host } = queueStart(createTestWorkflowHost());
+
+    expect(await workflowLogsCommand(host, QUEUED_START.request.id, false)).toBe(1);
+    expect(stdoutText()).toBe('');
+    expect(stderrText()).toContain(queuedStartLines(QUEUED_START).join('\n'));
+  });
+
+  it('follows a queued start into the transcript of the run it is admitted as', async () => {
+    const row = `${JSON.stringify({ type: 'workflow_complete' })}\n`;
+    writeFileSync(transcriptPath, row);
+    const { host, getWorkflowRun } = queueStart(createTestWorkflowHost());
+    getWorkflowRun.mockResolvedValueOnce(null).mockResolvedValue(run('completed') as WorkflowRun);
+
+    expect(await workflowLogsCommand(host, QUEUED_START.request.id, true)).toBe(0);
+    expect(stdoutText()).toBe(row);
+    expect(stderrText()).toContain(queuedStartLines(QUEUED_START).join('\n'));
   });
 
   it('fails explicitly for missing and empty terminal transcripts', async () => {

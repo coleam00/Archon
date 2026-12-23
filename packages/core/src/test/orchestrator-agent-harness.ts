@@ -31,7 +31,7 @@ import {
   mockGetRecentWorkflowResultMessages,
   mockRequireUserAiPrefs,
   mockGetWorkflowRunDb,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockListDashboardRuns,
   mockProjectKeyOfCodebase,
   mockReadCredential,
@@ -122,9 +122,9 @@ mock.module('@archon/paths', () => ({
 mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
-  listCodebases: mockListCodebases,
+  listCodebaseClaims: mockListCodebaseClaims,
   listCodebaseRegistrations: async () =>
-    (await mockListCodebases()).map(row => ({
+    (await mockListCodebaseClaims()).map(row => ({
       id: row.id,
       name: row.name,
       kind: row.kind,
@@ -451,6 +451,7 @@ mock.module('../utils/workflow-source-root', () => ({
 mock.module('@archon/git', () => ({
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,

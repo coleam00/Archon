@@ -10,6 +10,7 @@ import {
   type BindingRefusal,
 } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import type { StartStanding } from '@archon/workflows/schemas/start-acceptance';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { isPreparationStageFailure } from '../workflows/preparation-refusal';
@@ -26,6 +27,7 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
     retryable: refusedBindingRetryable(binding),
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
+    withdrawn: binding.withdrawn,
   }));
 }
 
@@ -68,18 +70,8 @@ export async function startsOf(
   );
 }
 
-/**
- * Where a start of one binding stands: `pending` while no drain of its host has prepared it.
- * `runId` is the run it admitted or queued, else null.
- */
-export const startStandingSchema = z.object({
-  status: z.enum(['admitted', 'queued', 'pending']),
-  runId: z.string().nullable(),
-});
-
-export function startStandingOf(
-  inspected: StartReceiptInspection | null
-): z.infer<typeof startStandingSchema> {
+/** Where a start of one binding stands, from its receipt as it reads now. */
+export function startStandingOf(inspected: StartReceiptInspection | null): StartStanding {
   const disposition = inspected?.bindings[0]?.disposition ?? null;
   if (disposition?.status === 'admitted') return { status: 'admitted', runId: disposition.runId };
   if (disposition?.status === 'queued') return { status: 'queued', runId: disposition.requestId };
@@ -113,7 +105,7 @@ type StartUnreadableRefusal = z.infer<typeof startUnreadableRefusalSchema>;
 export async function readStartBack(
   getStartReceipt: IWorkflowStore['getStartReceipt'],
   receiptId: string,
-  written: SourceReceiptAcceptance
+  written: Pick<SourceReceiptAcceptance, 'outcome'>
 ): Promise<
   | { unreadable: StartUnreadableRefusal }
   | { start: AttentionStart; inspected: StartReceiptInspection | null; refused?: RefusedStart }

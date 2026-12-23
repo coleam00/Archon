@@ -10,6 +10,7 @@
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
+import { CardResults, type ActedCard, type KeepResult } from '../lib/action-results';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
 import { useNow } from '../lib/use-now';
@@ -91,16 +92,20 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   );
 }
 
-/** A failed run's text, then the resume, restart and abandon it allows. */
+/**
+ * A failed run's text, then the resume, restart and abandon it allows. While a restart of it
+ * is open its text names that one, and only abandon is offered.
+ */
 function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
   const { runId, workflow } = entry.failedIn;
+  const restarting = entry.openRestart !== undefined;
   return (
     <>
       <TextLines lines={entry.lines} />
       <div className="mt-2">
         <StuckRunActions
-          stuck={{ runId, workflow, resumable: entry.resumable }}
-          restartable={entry.restart === 'record'}
+          stuck={{ runId, workflow, resumable: entry.resumable && !restarting }}
+          restartable={entry.restart === 'record' && !restarting}
         />
       </div>
     </>
@@ -234,17 +239,26 @@ function cardKey(entry: AttentionEntry): string {
     : entry.ref;
 }
 
+/** An entry's card, as its actions' results name it. */
+export function entryCard(entry: AttentionEntry): ActedCard {
+  return { key: cardKey(entry), item: entry.item, projectName: entry.project?.name ?? null };
+}
+
 export function AttentionEntryList({
   entries,
   showProject,
+  keep,
 }: {
   entries: readonly AttentionEntry[];
   showProject: boolean;
+  keep: KeepResult;
 }): ReactElement {
   return (
     <>
       {entries.map(entry => (
-        <EntryCard key={cardKey(entry)} entry={entry} showProject={showProject} />
+        <CardResults key={cardKey(entry)} card={entryCard(entry)} keep={keep}>
+          <EntryCard entry={entry} showProject={showProject} />
+        </CardResults>
       ))}
     </>
   );

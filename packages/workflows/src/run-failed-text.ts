@@ -1,0 +1,85 @@
+/**
+ * What a `run_failed` attention entry says (`attentionItemWithoutRunLines` prints it): the
+ * failure, and the ways to clear it that the engine accepts now.
+ */
+import type { RunFailedQueueItem } from './attention-queue';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
+import { oneLine } from './one-line';
+import type { OpenRestart } from './schemas/start-acceptance';
+import { withdrawCommand } from './trigger-commands';
+
+const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
+
+/** The resume that clears a run its error says to fix and resume (`failed.resumeAfterFix`). */
+export const resumeAfterFixLine = (runId: string): string =>
+  `fix what its error names, then resume it, which continues in its worktree with its completed steps: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+
+/**
+ * A failed run no stop shows, one that observes its item, one on no item or one that failed at
+ * launch: its error, why nothing else shows it, and the ways to clear the entry the engine
+ * accepts (`restart`, `resumable`). No other step on an item clears it. A run its error says
+ * to fix and resume (`resumeAfterFix`) leads with that resume, the restart second. While a
+ * restart of it is open (`openRestart`), it names that restart and offers neither.
+ */
+export function runFailedLines(item: RunFailedQueueItem): string[] {
+  const {
+    failedIn: { runId, workflow },
+    failed: { error },
+  } = item;
+  return [
+    `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    item.item === undefined
+      ? 'it ran on no item, so nothing else shows this failure'
+      : 'no stop on the item shows this failure, and no other step on it clears it',
+    ...(item.openRestart === undefined
+      ? clearFailureLines(item)
+      : openRestartLines(item.openRestart, runId)),
+    `show the run: ${command(`get ${runId}`)}`,
+    ...(item.item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
+  ];
+}
+
+/** The ways to clear a failed run's entry that the engine accepts, while no restart is open. */
+function clearFailureLines({
+  failedIn: { runId },
+  failed: { resumeAfterFix },
+  restart,
+  resumable,
+}: RunFailedQueueItem): string[] {
+  const abandon = `abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
+  const again =
+    restart === 'record'
+      ? `start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
+      : "start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read";
+  return resumeAfterFix
+    ? [`to clear this, ${resumeAfterFixLine(runId)}`, `or ${again}`, `or ${abandon}`]
+    : [
+        `to clear this, ${again}`,
+        resumable
+          ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`
+          : `or ${abandon}`,
+      ];
+}
+
+/**
+ * The restart failed run `failedRunId` already has: how to inspect it and how to drop it.
+ * Abandoning the failed run only clears the entry, so its line says the restart still runs.
+ */
+function openRestartLines(
+  { status, runId, receiptId }: OpenRestart,
+  failedRunId: string
+): string[] {
+  const abandon = `or abandon the failed run, which clears this and leaves that restart to run: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', failedRunId)}`;
+  if (status === 'admitted')
+    return [
+      `a restart of it is running as ${String(runId)}: ${command(`get ${String(runId)}`)}`,
+      abandon,
+    ];
+  return [
+    runId === null
+      ? `a restart of it is recorded as receipt ${receiptId} and waits for its host to prepare it: archon trigger inspect ${receiptId}`
+      : `a restart of it is queued as ${runId}, which clears this once it starts: ${command(`get ${runId}`)}`,
+    `to drop that restart: ${withdrawCommand(runId ?? receiptId)}`,
+    abandon,
+  ];
+}

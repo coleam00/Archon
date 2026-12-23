@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
 import { EngineTablesLostError } from './postgres-tables';
@@ -388,6 +388,93 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     } finally {
       await db.close();
     }
+  });
+
+  // Bun fails a test on an uncaught error, so these also fail when a drop raises one.
+  describe('a connection PostgreSQL drops', () => {
+    async function drop(pid: number): Promise<void> {
+      const ended = await scratch.query<{ ended: boolean }>(
+        'SELECT pg_terminate_backend($1, 5000) AS ended',
+        [pid]
+      );
+      expect(ended.rows[0].ended).toBe(true);
+    }
+
+    test.each([
+      ['between two statements', 'SELECT 1', false],
+      ['during a statement', 'SELECT pg_sleep(30)', true],
+    ])(
+      '%s fails that transaction only, and the next one succeeds',
+      async (_when, statement, running) => {
+        const db = new PostgresAdapter(scratchUrl);
+        try {
+          let attempts = 0;
+          const failed = db.withTransaction(async query => {
+            attempts++;
+            const backend = await query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+            const [{ pid }] = backend.rows;
+            if (!running) await drop(pid);
+            await Promise.all([query(statement), ...(running ? [drop(pid)] : [])]);
+          });
+          await expect(failed).rejects.toThrow();
+          // Whether a dropped transaction's COMMIT landed is unknown, so it is never rerun.
+          expect(attempts).toBe(1);
+
+          const next = await db.withTransaction(query => query<{ n: number }>('SELECT 1 AS n'));
+          expect(next.rows).toEqual([{ n: 1 }]);
+        } finally {
+          await db.close();
+        }
+      }
+    );
+
+    test('while opening waits on the schema lock rejects the first query', async () => {
+      const holder = await scratch.connect();
+      let db: PostgresAdapter | undefined;
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT pg_advisory_xact_lock(1796)');
+        db = new PostgresAdapter(scratchUrl);
+        const failed = db.query('SELECT 1').then(
+          () => undefined,
+          (error: unknown) => error
+        );
+        let waiter: number | undefined;
+        for (let i = 0; i < 200 && waiter === undefined; i++) {
+          const waiting = await scratch.query<{ pid: number }>(
+            `SELECT pid FROM pg_locks
+              WHERE locktype = 'advisory' AND objid = 1796 AND NOT granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+          );
+          waiter = waiting.rows[0]?.pid;
+          if (waiter === undefined) await Bun.sleep(10);
+        }
+        if (waiter === undefined) throw new Error('the open never waited on the schema lock');
+        await drop(waiter);
+        expect(await failed).toBeInstanceOf(Error);
+      } finally {
+        await holder.query('ROLLBACK');
+        holder.release();
+        await db?.close();
+      }
+    });
+
+    test('while it listens is reported to the listener once', async () => {
+      const db = new PostgresAdapter(scratchUrl);
+      try {
+        const onError = mock((_err: Error) => {});
+        await db.listen('drop_probe', () => {}, onError);
+        const listening = await scratch.query<{ pid: number }>(
+          "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN drop_probe'"
+        );
+        await drop(listening.rows[0].pid);
+        // A new checkout is a round trip after the drop, so a second report would have arrived.
+        await db.query('SELECT 1');
+        expect(onError).toHaveBeenCalledTimes(1);
+      } finally {
+        await db.close();
+      }
+    });
   });
 
   // On a store with rows, the bundled SQL would fill two of these as a first upgrade does, and

@@ -29,6 +29,7 @@ const { receiptPath, scanReceipts } = await import('@archon/plugin-manifest/stor
 const { providerCommand } = await import('./provider');
 const { pluginCommand } = await import('./plugin');
 const { installBinaryPlugin } = await import('./plugin-binary');
+const { replacePlugin } = await import('./plugin-install');
 const { parsePluginRef } = await import('./plugin-source');
 type MaintainedProviderId = (typeof MAINTAINED_PROVIDER_IDS)[number];
 const windows = process.platform === 'win32';
@@ -301,6 +302,20 @@ integration.each([2, 4])(
     await assertUpgraded(env, 'claude');
   },
   testTimeout(15_000)
+);
+
+// Only an added provider is reported as an install; `archon update` replaces installed ones.
+integration(
+  'replacing a provider counts as adding it only when no receipt was there, readable or old',
+  async () => {
+    const claude = `${maintainedProviderPluginId('claude')}@${tag}`;
+    const fresh = await environment([]);
+    expect((await replacePlugin(claude, fresh)).added).toBe(true);
+    expect((await replacePlugin(claude, fresh)).added).toBe(false);
+    const old = await environment(['claude']);
+    expect((await replacePlugin(claude, old)).added).toBe(false);
+  },
+  testTimeout(30_000)
 );
 
 integration.each(['provider add', 'plugin update'] as const)(

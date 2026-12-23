@@ -20,6 +20,8 @@ const ids = [
   'test-author/untagged-pack',
   'test-author/archived-forge',
 ];
+// What github-preload.mjs reports to have been installed.
+const installs = { 'test-author/test-pack': 1204, 'test-author/archived-forge': 1 };
 // Rendered (and no-JS) order is most recently pushed first.
 assert.deepEqual(
   cards.map(card => card.id),
@@ -37,7 +39,17 @@ for (const id of ids) {
     name: { 'test-author/untagged-pack': 'automation-kit', 'test-author/archived-forge': 'example-forge' }[id] ?? 'review-kit',
     stars: String(stargazers_count),
     pushed: pushed_at,
+    installs: String(installs[id] ?? 0),
   });
+  const label = { 1204: '1,204 installs', 1: '1 install' }[installs[id]];
+  if (label) {
+    assert.match(card.html, new RegExp(`<b[^>]*>${label}</b>`));
+    assert.ok(page.includes(`${label} in the past year`));
+  } else {
+    // No count is not a zero: it can also mean nobody who reports telemetry added it.
+    assert.doesNotMatch(card.html, /\d installs?</);
+    assert.ok(!page.includes('in the past year'));
+  }
   const pushed = new RegExp(`<time datetime="${pushed_at}"[^>]*>${pushed_at.slice(0, 10)}</time>`);
   const tag = id.endsWith('/untagged-pack') ? 'No tags published' : 'v1.0.0';
   for (const html of [card.html, page]) {
@@ -88,7 +100,9 @@ runInNewContext(sortScript, {
   document: { querySelector: () => select, querySelectorAll: () => [list] },
   fetch: url => requests.push(url),
 });
+assert.ok(index.includes('Most installed'));
 for (const [value, expected] of [
+  ['installs', [ids[0], ids[3], ids[1], ids[2]]],
   ['stars', [ids[0], ids[1], ids[3], ids[2]]],
   ['name', [ids[2], ids[3], ids[0], ids[1]]],
   ['updated', ids],
@@ -102,6 +116,24 @@ for (const [value, expected] of [
   );
 }
 assert.deepEqual(requests, []);
+
+// `archon plugin search` reads this file; the page and the file list the same plugins.
+const catalog = JSON.parse(readFileSync(new URL('catalog.json', root), 'utf8'));
+assert.equal(catalog.schemaVersion, 1);
+assert.deepEqual(catalog.plugins.map(plugin => plugin.id).sort(), [...ids].sort());
+assert.deepEqual(
+  catalog.plugins.find(plugin => plugin.id === 'test-author/archived-forge'),
+  {
+    id: 'test-author/archived-forge',
+    kind: 'forge',
+    name: 'example-forge',
+    description: 'Example forge',
+    official: false,
+    archived: true,
+    archon: null,
+    pushedAt: '2024-02-01T00:00:00Z',
+  }
+);
 
 assert.ok(!index.includes('test-author/invalid-pack'));
 assert.ok(!existsSync(new URL('test-author/invalid-pack/index.html', root)));

@@ -1,5 +1,5 @@
 ---
-import { kindLabel } from '../data/plugin-labels';
+import { installsLabel, kindLabel } from '../data/plugin-labels';
 import type { ListedPlugin } from '../data/plugins';
 interface Props { plugin: ListedPlugin }
 const { plugin } = Astro.props;
@@ -12,6 +12,7 @@ const { manifest } = plugin;
   data-name={manifest.name}
   data-stars={plugin.stars}
   data-pushed={plugin.pushedAt}
+  data-installs={plugin.installs ?? 0}
 >
   <div class="tags">
     {plugin.official
@@ -24,6 +25,7 @@ const { manifest } = plugin;
   <div class="card-source mono">{plugin.id}</div>
   <p class="card-desc">{manifest.description}</p>
   <div class="signals">
+    {plugin.installs && <span>↓ <b>{installsLabel(plugin.installs)}</b></span>}
     <span>★ <b>{plugin.stars}</b> repo stars</span>
     <span>Updated <time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></span>
   </div>

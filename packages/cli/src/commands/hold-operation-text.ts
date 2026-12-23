@@ -14,7 +14,7 @@ import {
   type HoldAllow,
 } from '@archon/workflows/schemas/hold';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
-import { drainFailureAdvice } from '../utils/install-hosts';
+import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
 
 /** The command that withdraws this set of a hold, and not one set again since. */
@@ -28,13 +28,14 @@ function allowLine(allow: HoldAllow): string {
 }
 
 /**
- * What a withdrawal or allow left and started: the hosts the drain after it drained, each drain
- * that failed with what to run, the hosts it did not cover, and each start still held.
+ * What a withdrawal or allow left and started: the hosts the drain after it drained, each start it
+ * refused and each drain that failed with what to run, the hosts it did not cover, and each start still held.
  */
 function openedLines(
   result: {
     stillHeld: readonly HeldStart[];
     drainedHosts: readonly string[];
+    refusedStarts: readonly QueuedStartDrain['refusedStarts'][number][];
     failures: readonly QueuedStartDrain['failures'][number][];
     undrainedHosts: readonly string[];
   },
@@ -44,7 +45,7 @@ function openedLines(
     ...(result.drainedHosts.length === 0
       ? []
       : [`Drained host(s) ${result.drainedHosts.join(', ')}.`]),
-    ...result.failures.map(failure => drainFailureAdvice(failure, done)),
+    ...queuedStartDrainLines(result, done),
     ...(result.undrainedHosts.length === 0
       ? []
       : [

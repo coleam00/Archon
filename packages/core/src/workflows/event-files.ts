@@ -77,8 +77,26 @@ const KINDS = {
 } as const;
 export type EventFileKind = keyof typeof KINDS;
 
+export const restedOnFileSchema = z.object({
+  file: z.string(),
+  /** The file's digest or, for a source whose plugin refused a binding, its `pluginSourceDigest`. */
+  seen: z.string(),
+});
+/** Another file a fault rests on, as it was when the fault was found. */
+export type RestedOnFile = z.infer<typeof restedOnFileSchema>;
+
+/** Why a file cannot be used, even when it reads, such as an id another file has. */
+export interface EventFileFault {
+  fault: TriggerFileReport;
+  /**
+   * The other files the fault rests on: once one of them changes, it may be repaired. Absent
+   * when that is not known more closely than a binding's source file, as a whole.
+   */
+  faultRestsOn?: RestedOnFile[];
+}
+
 /** One file as read: its content, or why it does not read. */
-interface EventFileRead<Kind extends EventFileKind, Entry> {
+interface EventFileRead<Kind extends EventFileKind, Entry> extends Partial<EventFileFault> {
   kind: Kind;
   file: string;
   /** Of the file's bytes, so two processes can tell whether they read the same one. */
@@ -89,8 +107,6 @@ interface EventFileRead<Kind extends EventFileKind, Entry> {
   unknownKeys: string[];
   /** The content, when the file reads as one of its kind. */
   entry?: Entry;
-  /** Why the file cannot be used, even when it reads, such as an id another file has. */
-  fault?: TriggerFileReport;
 }
 export type EventSourceFile = EventFileRead<'source', EventSourceEntry>;
 export type EventBindingFile = EventFileRead<'binding', EventBindingEntry>;
@@ -212,11 +228,12 @@ function faultShared<File extends EventFile>(
     const id = identity(file);
     if (id === undefined) continue;
     const others = files.filter(other => other !== file && identity(other) === id);
-    if (others.length > 0)
-      file.fault ??= eventFileFault(
-        file,
-        `has the same ${what} as ${others.map(other => other.file).join(', ')}; keep one of them`
-      );
+    if (others.length === 0) continue;
+    file.fault = eventFileFault(
+      file,
+      `has the same ${what} as ${others.map(other => other.file).join(', ')}; keep one of them`
+    );
+    file.faultRestsOn = others.map(other => ({ file: other.file, seen: other.digest }));
   }
 }
 
@@ -256,7 +273,8 @@ export function eventFileFaults({ sources, bindings, unlisted }: EventFiles): Tr
  * taken, then with a number. Names that differ only in case are one file on macOS and Windows.
  */
 export function newEventFilePath(
-  files: EventFiles,
+  files: Pick<EventFiles, 'directory'> &
+    Record<'sources' | 'bindings', readonly Pick<EventFile, 'file'>[]>,
   kind: EventFileKind,
   ids: { sourceInstanceId: string; bindingId?: string }
 ): string {

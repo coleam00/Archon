@@ -1,8 +1,8 @@
 /**
  * The trigger operations: `archon trigger retry`, which starts a refused binding start again
  * (by its receipt) or finishes a hand-off trigger files that did not read left incomplete (by
- * the stopped item's ref); and the repairs of a stuck start, `trigger withdraw` (an untouched
- * queued request leaves its queue, its captured source with it) and `trigger
+ * the stopped item's ref); and the repairs of a stuck start, `trigger withdraw` (a start that
+ * has not run is dropped, unprepared or queued, its captured source with it) and `trigger
  * recover-preparation` (a binding whose preparation owner stopped is pending again). Each is
  * the implementation of its declaration in `./operator-declarations`; the operator table
  * (`./operator-operations`) holds them, and every surface reaches them through it.
@@ -17,7 +17,7 @@ import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
 import type { HandOffFile } from '../workflows/retry-handoff';
-import { withdrawQueuedStart } from '../workflows/queued-launch-source';
+import { withdrawStart, type WithdrawStartStore } from '../workflows/withdraw-start';
 import { attentionStartSchema } from './attention-operations';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -161,7 +161,8 @@ export const triggerRetryInputSchema = z.union(
 
 /**
  * A retry that was not refused again: its receipt, linked to the refused one (`retries`), and
- * where its start stands. `replay` when this start was retried before. `snapshot` when the
+ * where its start stands. `replay` when this start was already started again, by an earlier retry
+ * or, for a restart, by a later restart of its run that is still open: `receiptId` is that one's. `snapshot` when the
  * start ran as recorded at binding revision `bindingRevision` (a fire, a schedule, a webhook
  * or a label): a fix to the binding since then is not in it, so fire the binding to run its
  * current definition. A start a run caused is checked against its unchanged trigger file.
@@ -328,15 +329,26 @@ async function handOffFileOf(
 /** What the repairs of a stuck start write. */
 export interface TriggerRepairDeps {
   triggerRepairs: {
-    store: Pick<IWorkflowStore, 'withdrawQueuedResourceStart' | 'resetStartBindingPreparation'>;
+    store: WithdrawStartStore & Pick<IWorkflowStore, 'resetStartBindingPreparation'>;
   };
 }
 
 const repair = operationOver<TriggerRepairDeps>();
 
 const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
-  /** No untouched queued request has this id: it was admitted, started or already withdrawn. */
+  /** No start receipt and no start request has this id, or the receipt has no such binding. */
+  z.object({ code: z.literal('unknown_start'), message: z.string() }),
+  /** The start is past withdrawal; the message says where it stands: admitted, skipped, refused or already withdrawn. */
   z.object({ code: z.literal('not_queued'), message: z.string() }),
+  /** A process is preparing the start, which is left to it; the message names its owner. */
+  z.object({ code: z.literal('preparing'), message: z.string() }),
+  /** The receipt has several starts to withdraw; `bindings` lists them, and the input must name one. */
+  z.object({
+    code: z.literal('binding_required'),
+    message: z.string(),
+    bindings: z.array(z.string()),
+  }),
+  startUnreadableRefusalSchema,
   /** Only the operator side or an admin may withdraw a start: a stuck start has no starter. */
   notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
@@ -345,16 +357,28 @@ const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
 const triggerWithdrawRefusals = refusalSet({
   name: 'TriggerWithdrawRefusal',
   schema: triggerWithdrawRefusalSchema,
-  kinds: { not_queued: 'conflict', not_permitted: 'forbidden', input_invalid: 'invalid' },
+  kinds: {
+    unknown_start: 'unknown',
+    not_queued: 'conflict',
+    preparing: 'conflict',
+    binding_required: 'invalid',
+    start_unreadable: 'conflict',
+    not_permitted: 'forbidden',
+    input_invalid: 'invalid',
+  },
   described: {
-    conflict: 'No untouched queued request has this id',
-    forbidden: 'Only the operator side or an admin may withdraw a queued start',
-    invalid: 'The request does not name one queued request',
+    unknown:
+      'No start receipt and no start request has this id, or the receipt has no such binding',
+    conflict:
+      'The start was admitted, skipped, refused or already withdrawn, is being prepared, or does not read',
+    forbidden: 'Only the operator side or an admin may withdraw a start',
+    invalid: 'The request does not name one start',
   },
 });
 
 /**
- * A withdrawn request, and what became of the source its launch captured: `released` (or it
+ * A start withdrawn before it was prepared, which had captured no source (`not_captured`); or a
+ * withdrawn request, and what became of the source its launch captured: `released` (or it
  * captured none), `unreadable_launch` when its stored launch did not read so no source could be
  * found, or `left` with why its removal failed, so storage needs inspecting.
  */
@@ -362,24 +386,37 @@ const triggerWithdrawResultSchema = z.discriminatedUnion('source', [
   z.object({ requestId: z.string(), source: z.literal('released') }),
   z.object({ requestId: z.string(), source: z.literal('unreadable_launch') }),
   z.object({ requestId: z.string(), source: z.literal('left'), problem: z.string() }),
+  z.object({ receiptId: z.string(), bindingId: z.string(), source: z.literal('not_captured') }),
 ]);
 export type TriggerWithdrawResult = z.infer<typeof triggerWithdrawResultSchema>;
 
-/** Withdraw an untouched queued start request and release the source its launch captured. */
+/** Withdraw a start that has not run, unprepared or queued (`withdrawStart`). */
 const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
   input: z.strictObject({
-    request: z.string().min(1).describe('The queued request, as `trigger inspect` names it'),
+    request: z
+      .string()
+      .min(1)
+      .describe(
+        'The start to withdraw: the receipt a start returns, or the queued request `trigger inspect` names'
+      ),
+    binding: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'The binding whose start to withdraw; needed only when a receipt has several that can be'
+      ),
   }),
   result: triggerWithdrawResultSchema,
-  refusals: { set: triggerWithdrawRefusals, codes: ['not_queued'] },
+  refusals: {
+    set: triggerWithdrawRefusals,
+    codes: ['unknown_start', 'not_queued', 'preparing', 'binding_required', 'start_unreadable'],
+  },
   run: async (deps, input) => {
-    const withdrawn = await withdrawQueuedStart(deps.triggerRepairs.store, input.request);
-    if (withdrawn === null)
-      return triggerWithdrawRefusals.refuse({
-        code: 'not_queued',
-        message: `No untouched queued request has id ${input.request}: it was admitted, started or already withdrawn. Read where it stands (on the CLI: archon trigger inspect ${input.request}).`,
-      });
-    return { ok: true, result: { requestId: input.request, ...withdrawn } };
+    const withdrawn = await withdrawStart(deps.triggerRepairs.store, input.request, input.binding);
+    return 'code' in withdrawn
+      ? triggerWithdrawRefusals.refuse(withdrawn)
+      : { ok: true, result: withdrawn };
   },
 });
 

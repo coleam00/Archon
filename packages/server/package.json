@@ -131,6 +131,9 @@
       "src/services/server-discovery.integration.test.ts"
     ],
     [
+      "src/services/github-app-cold-start.integration.test.ts"
+    ],
+    [
       "src/adapters/web/transport.test.ts"
     ],
     [

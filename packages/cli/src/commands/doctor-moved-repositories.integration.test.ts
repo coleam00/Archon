@@ -204,13 +204,15 @@ test('the printed command makes the project follow its repository, and events re
     repoPath: before.default_cwd,
     isNew: false,
   });
-  expect(await codebases.listCodebases()).toHaveLength(1);
+  expect(await codebases.listCodebaseClaims()).toHaveLength(1);
 
   // A run's checkout is accepted, and an event under the new name meets this project's waits.
   const after = await codebases.getCodebase(before.id);
   if (!after?.repository_url) throw new Error('The recorded remote is gone');
-  await assertCheckoutRemote(after.default_cwd, after.repository_url);
-  expect(await foreignRepo(after.default_cwd, { host: 'github.com', path: NEW })).toBeUndefined();
+  await assertCheckoutRemote(after.default_cwd, after.repository_url, {});
+  expect(
+    await foreignRepo(after.default_cwd, { host: 'github.com', path: NEW }, {})
+  ).toBeUndefined();
   const { env } = await createRegisteredWorktree(createSqlWorkflowHost().records.isolation, {
     request: {
       codebaseId: after.id,

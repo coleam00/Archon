@@ -67,6 +67,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
     runs,
     queued: [],
     skipped: [],
+    withdrawn: [],
     holds: [],
     held: [],
     preparing: [],

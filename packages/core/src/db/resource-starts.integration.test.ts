@@ -36,6 +36,8 @@ import {
   WorkflowResourceBusyError,
 } from './workflows';
 import { getItemRuns } from './items';
+import { acceptStartReceipt as acceptReceiptIn } from './start-receipt-writes';
+import { CheckoutCodebaseAmbiguousError } from '../services/codebase-checkout-resolver';
 import { shippedIntentSchema } from './shipped-intent.test-fixture';
 
 let root = '';
@@ -582,6 +584,55 @@ describe('durable resource starts', () => {
     ).toHaveLength(2);
   });
 
+  test('a start whose checkout matches several projects is accepted without its item; with priority it is not', async () => {
+    const start = (id: string, priority?: true): SourceReceiptAcceptance => ({
+      receipt: {
+        id,
+        sourceInstanceId: 'ambiguous',
+        deliveryId: null,
+        contentDigest: id,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+        itemKey: 'ambiguous-1',
+        ...(priority && { priority }),
+      },
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'binding',
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: 'operator',
+          resource: 'ambiguous',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: root,
+            workflowName: 'test',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+      ],
+    });
+    const ambiguous = async (cwd: string): Promise<string> => {
+      throw new CheckoutCodebaseAmbiguousError(cwd, join(cwd, '.git'), 'a, b');
+    };
+    const ordinary = crypto.randomUUID();
+    expect(await acceptReceiptIn(start(ordinary), ambiguous)).toEqual({
+      receiptId: ordinary,
+      replay: false,
+    });
+    const items = await getDatabase().query('SELECT key FROM remote_agent_items');
+    expect(items.rows).toEqual([]);
+    const urgent = crypto.randomUUID();
+    await expect(acceptReceiptIn(start(urgent, true), ambiguous)).rejects.toBeInstanceOf(
+      CheckoutCodebaseAmbiguousError
+    );
+    expect(await getStartReceipt(urgent)).toBeNull();
+  });
+
   test('a binding with event inputs and a checkout hand-off stays readable by the v0.11.1 intent schema', async () => {
     const pr = { repo: { host: 'github.com', path: 'acme/orders' }, number: 7 };
     const receiptId = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
@@ -816,7 +867,9 @@ describe('durable resource starts', () => {
 
     const writer = await holdSqliteWriterLock();
     try {
-      expect((await withdrawQueuedResourceStart(queuedId))?.launch?.run.id).toBe(queuedId);
+      expect(await withdrawQueuedResourceStart(queuedId)).toMatchObject({
+        launch: { run: { id: queuedId } },
+      });
     } finally {
       expect(await writer.exited).toBe(0);
     }
@@ -1780,9 +1833,8 @@ for (const damage of ['missing', 'queued', 'skipped', 'withdrawn'] as const) {
 for (const damagedLaunch of ['{', '{}', 'mismatched-id']) {
   test(`SQL host drains valid predecessors before queued damage: ${damagedLaunch}`, async () => {
     const { createSqlWorkflowHost } = await import('../workflows/sql-host');
-    const { drainResourceStartHost, ResourceStartDrainError } = await import(
-      '../workflows/resource-start-host'
-    );
+    const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+    const { ResourceStartDrainError } = await import('../workflows/resource-start-drain-error');
     const host = createSqlWorkflowHost();
     const queue: string[] = [];
     const holders: string[] = [];
@@ -1842,9 +1894,8 @@ for (const damagedLaunch of ['{', '{}', 'mismatched-id']) {
 for (const damagedLaunch of ['{', '{}', 'mismatched-id']) {
   test(`SQL host drains independent resources after queued launch corruption: ${damagedLaunch}`, async () => {
     const { createSqlWorkflowHost } = await import('../workflows/sql-host');
-    const { drainResourceStartHost, ResourceStartDrainError } = await import(
-      '../workflows/resource-start-host'
-    );
+    const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+    const { ResourceStartDrainError } = await import('../workflows/resource-start-drain-error');
     const host = createSqlWorkflowHost();
     const queued: string[] = [];
     for (const resource of ['a', 'z']) {
@@ -1984,7 +2035,7 @@ async function acceptPagesOfPendingBindings(
 }
 
 async function expectAllBindingsPrepared(error: unknown): Promise<void> {
-  const { ResourceStartDrainError } = await import('../workflows/resource-start-host');
+  const { ResourceStartDrainError } = await import('../workflows/resource-start-drain-error');
   if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
   expect(error.failures).toHaveLength(201);
   expect(
