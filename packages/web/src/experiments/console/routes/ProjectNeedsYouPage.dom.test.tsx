@@ -283,7 +283,8 @@ function stopped(
   key: string,
   workflow: string,
   lines: string[],
-  restartable = false
+  restartable = false,
+  resumeAfterFix = false
 ): StoppedEntry {
   return {
     ref: `stopped:${runId}`,
@@ -294,6 +295,7 @@ function stopped(
     lines,
     stoppedIn: { runId, workflow },
     restartable,
+    resumeAfterFix,
   };
 }
 
@@ -954,6 +956,61 @@ test('the item filter hides the result of a card on another item, and does not r
     await press(root.querySelector('[data-item-filter="198"] a'));
     expect(root.querySelector('[data-attention-entry]')).toBeNull();
     expect(root.querySelector('[data-action-result]')).toBeNull();
+  } finally {
+    server.restore();
+  }
+});
+
+test('a stopped card with resumeAfterFix offers Resume before Restart, and Resume resumes its run', async () => {
+  const offBranch = stopped(
+    'run-9',
+    'issue-304',
+    'stage-build',
+    [
+      'stage-build failed: the run ended off its branch',
+      'fix what its error names, then resume it, which continues in its worktree with its completed steps: archon workflow resume --run run-9',
+      'or start it again from its record, which closes this: archon workflow restart --run run-9',
+    ],
+    true,
+    true
+  );
+  const originalFetch = globalThis.fetch;
+  const resumed: unknown[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/api/run/resume') return new Promise<Response>(() => {});
+      resumed.push(JSON.parse(String(init?.body)));
+      return Response.json({ runs: [{ runId: 'run-9', workflowName: 'stage-build' }] });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [offBranch]);
+    const card = root.querySelector(`[data-attention-entry="${offBranch.ref}"]`);
+    const buttons = [...(card?.querySelectorAll('button') ?? [])];
+    expect(buttons.map(button => button.textContent)).toEqual(['Resume', 'Restart']);
+    await press(buttons[0]);
+    await settle();
+    expect(resumed).toEqual([{ run: 'run-9' }]);
+    expect(card?.textContent).toContain('Resuming workflow: stage-build');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a stopped card with resumeAfterFix no longer offers Resume once its restart is queued', async () => {
+  // The list read after the restart never answers, so only the restart can take the button away.
+  const server = serveRestart(Response.json(queuedRestart));
+  server.listed = new Promise(() => {});
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [{ ...failed, resumeAfterFix: true }]);
+    await press(restartButton(root));
+    await settle();
+    const card = root.querySelector(`[data-attention-entry="${failed.ref}"]`);
+    expect(card?.textContent).toContain('Restart queued');
+    expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual(
+      ['Restart']
+    );
   } finally {
     server.restore();
   }
