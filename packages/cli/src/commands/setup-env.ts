@@ -201,13 +201,6 @@ export function generateEnvContent(config: SetupConfig): string {
     if (config.platforms[value]) platformWriters[value]();
   }
 
-  // Bot Display Name
-  if (config.botDisplayName !== 'Archon') {
-    lines.push('# Bot Display Name');
-    lines.push(['BOT_DISPLAY_NAME', config.botDisplayName]);
-    lines.push('');
-  }
-
   // Server
   // PORT is intentionally omitted: both the Hono server (packages/core/src/utils/port-allocation.ts)
   // and the Vite dev proxy (packages/web/vite.config.ts) default to 3090 when unset, which keeps

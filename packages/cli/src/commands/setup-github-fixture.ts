@@ -9,6 +9,8 @@ import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parse as parseDotenv } from 'dotenv';
 
+export const BOT_MENTION_QUESTION = 'Do you want to set a custom @mention name? (Default: archon)';
+
 export class GitHubSetupFixture {
   privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
     .privateKey.export({ type: 'pkcs8', format: 'pem' })
@@ -18,7 +20,8 @@ export class GitHubSetupFixture {
   appSlug!: string;
   inputValidation!: (string | Error | undefined)[];
   webhookSecret!: string;
-  botDisplayName!: string;
+  /** The custom @mention the operator types, or undefined to decline the question. */
+  botMention!: string | undefined;
   keyPem!: string;
   keyValidation!: (string | Error | undefined)[];
   root!: string;
@@ -65,7 +68,7 @@ export class GitHubSetupFixture {
       this.appSlug = 'fixture-app';
       this.inputValidation = [];
       this.webhookSecret = 'fixture-webhook-secret';
-      this.botDisplayName = 'Archon';
+      this.botMention = undefined;
       this.keyPem = this.privateKey;
       this.keyValidation = [];
       this.allowedUsers = '';
@@ -104,7 +107,8 @@ export class GitHubSetupFixture {
           'Enter allowed Slack user IDs (comma-separated, or leave empty for all):'
         )
           return 'U222';
-        if (options.message === 'Enter the bot display name:') return this.botDisplayName;
+        if (options.message === 'Enter the @mention name (without @):')
+          return this.botMention ?? this.cancelled;
         if (options.message === 'GitHub App ID:') {
           const error = await options.validate?.(this.appId);
           this.inputValidation.push(error);
@@ -144,8 +148,7 @@ export class GitHubSetupFixture {
       const confirmation = spyOn(prompts, 'confirm').mockImplementation(async options =>
         options.message.startsWith('Replace existing GitHub authentication')
           ? this.switchAnswer
-          : options.message === 'Do you want to set a custom bot display name? (Default: Archon)' &&
-            this.botDisplayName !== 'Archon'
+          : options.message === BOT_MENTION_QUESTION && this.botMention !== undefined
       );
       const platforms = spyOn(prompts, 'multiselect').mockResolvedValue(['github']);
       const notes = spyOn(prompts, 'note').mockImplementation(message => {
