@@ -318,7 +318,8 @@ async function readHead(top: string, checkout: string): Promise<string> {
   try {
     return (await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).trim();
   } catch (error) {
-    // With --quiet, exit 1 is git's answer that HEAD names no commit; any other is a failure.
+    // With --quiet, git exits 1 without a message when HEAD is unborn, and also when its commit
+    // object is missing or its branch ref is broken: all read as "has no commit" below.
     if (!(error instanceof GitFailure && error.code === 1))
       throw new DefinitionSourceError(
         `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
