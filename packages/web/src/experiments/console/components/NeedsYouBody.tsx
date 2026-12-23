@@ -11,7 +11,7 @@ import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { useKeptResults, type KeptResult } from '../lib/action-results';
 import { shortRunId } from '../lib/format';
-import { displayItemKey, matchesItemFilter } from '../lib/item-key';
+import { displayItemKey, inItemFilter } from '../lib/item-key';
 import { waitingCount } from '../lib/pending-input';
 import { runDetailPath, type RunsAttention } from '../primitives/run';
 import { invalidate } from '../store/cache';
@@ -69,11 +69,7 @@ export function NeedsYouBody({
     (waitingCount(attention) === 0 && list.itemAsks.answered.length === 0);
   const listed = attention === undefined ? new Set<string>() : listedCardKeys(attention);
   // A card the filter hides is not listed either, but it has not closed.
-  const closed = kept.filter(
-    ({ card }) =>
-      !listed.has(card.key) &&
-      (itemFilter.length === 0 || itemFilter.some(value => matchesItemFilter(card, value)))
-  );
+  const closed = kept.filter(({ card }) => !listed.has(card.key) && inItemFilter(card, itemFilter));
   return (
     <>
       <ClosedCardResults results={closed} showProject={list.showProject} onDismiss={dismiss} />

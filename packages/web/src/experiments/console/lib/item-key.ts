@@ -43,6 +43,11 @@ export function matchesItemFilter(of: { item?: { key: string } }, wanted: string
   return number !== null && number === issueNumber(key);
 }
 
+/** Whether an `?item=` filter shows something: it names its item, or names none and shows all. */
+export function inItemFilter(of: { item?: { key: string } }, wanted: readonly string[]): boolean {
+  return wanted.length === 0 || wanted.some(value => matchesItemFilter(of, value));
+}
+
 /**
  * The open asks of the items `wanted` names (`matchesItemFilter`; every ask when it names none),
  * without those answered here this session: what a card counts and the tab's status counts.
@@ -53,9 +58,5 @@ export function openAsksOf<Ask extends { ref: string; item?: { key: string } }>(
   wanted: readonly string[]
 ): Ask[] {
   const done = new Set(answered.map(record => record.ask.ref));
-  return asks.filter(
-    ask =>
-      !done.has(ask.ref) &&
-      (wanted.length === 0 || wanted.some(value => matchesItemFilter(ask, value)))
-  );
+  return asks.filter(ask => !done.has(ask.ref) && inItemFilter(ask, wanted));
 }

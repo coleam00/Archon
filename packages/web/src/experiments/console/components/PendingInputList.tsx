@@ -4,11 +4,11 @@ import { StatusStrip } from './StatusStrip';
 import { OriginBadge } from './OriginBadge';
 import { RunActionBar } from './RunActionBar';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
-import { AttentionEntryList, cardKey } from './AttentionEntryList';
+import { AttentionEntryList, entryCard } from './AttentionEntryList';
 import { AskRows, type AskName } from './AskRows';
 import { StuckRunActions, StuckRunReason } from './StuckRunActions';
 import type { ItemAsks } from './ItemAsksSection';
-import { CardResults, type KeepResult } from '../lib/action-results';
+import { CardResults, type ActedCard, type KeepResult } from '../lib/action-results';
 import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
@@ -31,17 +31,31 @@ export interface PendingInputListProps {
   openSingleAsk?: boolean;
 }
 
+const itemOf = (key: string | null | undefined): { key: string } | undefined =>
+  key == null ? undefined : { key };
+
+/** A stuck run's card, as its actions' results name it. */
+const stuckCard = ({ runId, itemKey, projectName }: StuckRun): ActedCard => ({
+  key: runId,
+  item: itemOf(itemKey),
+  projectName,
+});
+
+/** A waiting run's card, as its actions' results name it. */
+const waitingCard = ({ id, itemKey, projectName }: Run): ActedCard => ({
+  key: id,
+  item: itemOf(itemKey),
+  projectName: projectName ?? null,
+});
+
 /** The key of every card that can hold a run's actions, as the cards report their results under. */
 export function listedCardKeys({
   runs,
   stuck,
   entries,
 }: PendingInputListProps['waiting']): ReadonlySet<string> {
-  return new Set([
-    ...entries.map(cardKey),
-    ...stuck.map(run => run.runId),
-    ...runs.map(run => run.id),
-  ]);
+  const cards = [...entries.map(entryCard), ...stuck.map(stuckCard), ...runs.map(waitingCard)];
+  return new Set(cards.map(card => card.key));
 }
 
 /** What waits on the operator, one card each: both Needs you pages draw it. */
@@ -57,20 +71,12 @@ export function PendingInputList({
     <>
       <AttentionEntryList entries={entries} showProject={showProject} keep={keep} />
       {stuck.map(run => (
-        <CardResults
-          key={run.runId}
-          card={{ key: run.runId, item: itemOf(run.itemKey), projectName: run.projectName }}
-          keep={keep}
-        >
+        <CardResults key={run.runId} card={stuckCard(run)} keep={keep}>
           <StuckRunCard stuck={run} showProject={showProject} />
         </CardResults>
       ))}
       {runs.map(run => (
-        <CardResults
-          key={run.id}
-          card={{ key: run.id, item: itemOf(run.itemKey), projectName: run.projectName }}
-          keep={keep}
-        >
+        <CardResults key={run.id} card={waitingCard(run)} keep={keep}>
           <PendingInputCard run={run} showProject={showProject} />
         </CardResults>
       ))}
@@ -83,9 +89,6 @@ export function PendingInputList({
     </>
   );
 }
-
-const itemOf = (key: string | null | undefined): { key: string } | undefined =>
-  key == null ? undefined : { key };
 
 interface PendingInputCardProps {
   run: Run;
