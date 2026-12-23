@@ -417,7 +417,7 @@ async function readItemCommand(
     item
   );
   if (read === null) {
-    // No start has made the item yet; a refused one may have been for it.
+    // Nothing has written the item; a start refused before it was accepted may have been for it.
     const refused = (await refusedStartItems(host.deps.store)).filter(
       start => start.project?.codebaseId === codebase.id && start.start.itemKey === item
     );
@@ -428,7 +428,7 @@ async function readItemCommand(
     await writeStderr(
       refused.length === 0
         ? `No item '${item}' in project ${project.name}.\n`
-        : `No item '${item}' in project ${project.name}: no start has made it yet. Refused starts for it:\n${refused
+        : `No item '${item}' in project ${project.name}: no accepted start has named it. Refused starts for it:\n${refused
             .map(start => attentionItemLines(start, 'brief').join('\n'))
             .join('\n')}\n`
     );
