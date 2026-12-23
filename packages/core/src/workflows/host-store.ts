@@ -18,8 +18,11 @@ export interface IWorkflowHostStore {
     findCodebaseByDefaultCwd(cwd: string): Promise<Codebase | null>;
     findCodebaseByPathPrefix(cwd: string): Promise<Codebase | null>;
     findCodebaseByRepoUrl(url: string): Promise<Codebase | null>;
-    listCodebases(): Promise<readonly Codebase[]>;
-    /** Rows for name, storage and remote-ownership scans; an unreadable row must not fail the scan. */
+    /**
+     * Every row as stored, for finding a project: an unusable stored path must not fail the
+     * scan. Read a row with `getCodebase`, or check it with `assertAbsoluteDefaultCwd`, before
+     * using its `default_cwd`.
+     */
     listCodebaseClaims(): Promise<readonly Codebase[]>;
     /**
      * `place` puts the project's checkout at its `default_cwd`. It runs at most once, under the
@@ -99,7 +102,6 @@ export interface WorkflowHostRecordsReader {
     | 'findCodebaseByDefaultCwd'
     | 'findCodebaseByPathPrefix'
     | 'findCodebaseByRepoUrl'
-    | 'listCodebases'
     | 'listCodebaseClaims'
     | 'getCodebaseCommands'
   >;

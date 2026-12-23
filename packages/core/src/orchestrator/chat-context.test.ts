@@ -16,7 +16,7 @@ import {
   mockGetDefaultRemote,
   mockGetOrCreateConversation,
   mockGetRecentWorkflowResultMessages,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockLoadConfig,
   mockLoadRepoConfig,
   mockLogger,
@@ -40,7 +40,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockLoadRepoConfig.mockImplementation(() => Promise.resolve({}));
     mockGetOrCreateConversation.mockReset();
     mockGetCodebase.mockReset();
-    mockListCodebases.mockReset();
+    mockListCodebaseClaims.mockReset();
     mockSendQuery.mockClear();
     mockGetCodebaseEnvVars.mockReset();
     mockLoadConfig.mockReset();
@@ -48,7 +48,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     // Reset mocks between tests in this suite and restore safe defaults
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockGetCodebaseEnvVars.mockImplementation(() => Promise.resolve({}));
     mockLoadConfig.mockImplementation(() =>
       Promise.resolve(
@@ -65,7 +65,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     const codebase = makeCodebaseForSync();
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
@@ -91,7 +91,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     };
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
@@ -128,7 +128,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     const codebase = makeCodebaseForSync();
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
     mockLoadRepoConfig.mockResolvedValueOnce({ worktree: { remote: 'mar' } });
 
     const platform = makePlatform();
@@ -151,7 +151,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     const codebase = makeCodebaseForSync();
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
     mockGetDefaultRemote.mockResolvedValueOnce('upstream');
 
     const platform = makePlatform();
@@ -172,7 +172,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     const codebase = makeCodebaseForSync();
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
     mockSyncWorkspace.mockRejectedValueOnce(new Error('Network timeout'));
 
     const platform = makePlatform();
@@ -205,7 +205,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     const codebase = { ...makeCodebaseForSync(), kind: 'folder' as const, repository_url: null };
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'Summarize the folder structure.', {
@@ -221,7 +221,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     const codebase = makeCodebaseForSync();
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
     mockGetCodebaseEnvVars.mockResolvedValueOnce({ DB_SECRET: 'db-value' });
     mockLoadConfig.mockResolvedValueOnce(
       makeConfig({
@@ -261,7 +261,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     const codebase = makeCodebaseForSync();
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
     mockGetCodebaseEnvVars.mockRejectedValueOnce(new Error('db unavailable'));
     mockLoadConfig.mockResolvedValueOnce(
       makeConfig({
@@ -323,7 +323,7 @@ describe('discoverAllWorkflows — remote sync', () => {
       Promise.resolve(makeConversation({ ai_assistant_type: 'codex', codebase_id: 'codebase-1' }))
     );
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
 
     try {
       const platform = makePlatform();
@@ -356,7 +356,7 @@ describe('discoverAllWorkflows — remote sync', () => {
       Promise.resolve(makeConversation({ ai_assistant_type: 'claude', codebase_id: 'codebase-1' }))
     );
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
 
     try {
       const platform = makePlatform();
@@ -388,13 +388,13 @@ describe('discoverAllWorkflows — merge repo workflows over global', () => {
     mockSyncWorkspace.mockClear();
     mockGetOrCreateConversation.mockReset();
     mockGetCodebase.mockReset();
-    mockListCodebases.mockReset();
+    mockListCodebaseClaims.mockReset();
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockLogger.warn.mockClear();
 
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
@@ -461,12 +461,12 @@ describe('handleMessage — workflow context injection', () => {
     mockSendQuery.mockClear();
     (formatWorkflowContextSection as ReturnType<typeof mock>).mockClear();
     mockGetOrCreateConversation.mockReset();
-    mockListCodebases.mockReset();
+    mockListCodebaseClaims.mockReset();
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockLogger.warn.mockClear();
 
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );

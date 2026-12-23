@@ -10,7 +10,7 @@ import {
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockSendQuery,
   operator,
 } from '../../test/orchestrator-agent-harness';
@@ -211,7 +211,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
         if (entry === 'slash command')
           mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
         else {
-          mockListCodebases.mockResolvedValue([makeCodebase()]);
+          mockListCodebaseClaims.mockResolvedValue([makeCodebase()]);
           platform.getStreamingMode.mockReturnValue(
             entry === 'stream invocation' ? 'stream' : 'batch'
           );

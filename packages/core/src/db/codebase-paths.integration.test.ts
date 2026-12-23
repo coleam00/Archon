@@ -75,7 +75,7 @@ test('projectMove repairs a legacy repository row from a subdirectory to its roo
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
   const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
-  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
+  const project = (await codebases.listCodebaseClaims()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   // A repository root named like the legacy path, so the repair keeps its storage.
   const repoPath = await canonicalPath(join(root, 'subdir-repair', 'db'));
@@ -118,7 +118,7 @@ test('projectMove repairs a legacy repository row from a subdirectory to its roo
 test('projectMove refuses to repair a legacy row onto a checkout another project already holds', async () => {
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
-  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
+  const project = (await codebases.listCodebaseClaims()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const repoPath = await canonicalPath(join(root, 'held-repair', 'db'));
   await mkdir(join(repoPath, 'pkg'), { recursive: true });
@@ -147,7 +147,9 @@ afterAll(async () => {
 for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(stored =>
   (['both', 'current', 'replacement', 'unchanged'] as const).map(c => [stored, c] as const)
 )) {
-  test(`a ${stored} row's move respects repo-local configuration on ${configured} paths`, async () => {
+  // A relative path names no checkout, so nothing of it is known that could move.
+  const moves = stored === 'legacy' || configured === 'unchanged';
+  test(`a ${stored} row's move ${moves ? 'succeeds' : 'is refused'} with repo-local worktrees on ${configured} paths`, async () => {
     const codebases = await import('./codebases');
     const provider = new WorktreeProvider();
     const currentPath = join(root, stored, configured, 'old', 'db');
@@ -210,7 +212,7 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
       ['repo', storedPath, project.id]
     );
     expect(await move(project.id, replacementPath)).toMatchObject(
-      configured === 'unchanged'
+      moves
         ? { ok: true, result: { moved: stored === 'legacy' } }
         : { ok: false, refusal: { code: 'storage_would_move' } }
     );
@@ -221,7 +223,7 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
         id: project.id,
         name: project.name,
         kind: 'repo',
-        stored_default_cwd: configured === 'unchanged' ? replacementPath : storedPath,
+        stored_default_cwd: moves ? replacementPath : storedPath,
       },
     ]);
     if (configured === 'both') {
@@ -260,7 +262,7 @@ async function linkedCheckout(primary: string, linked: string): Promise<void> {
   await gitAt(primary, 'worktree', 'add', '-b', 'linked', linked);
 }
 
-test('legacy repair preserves worktrees anchored to each primary checkout', async () => {
+test('a move is refused when the worktrees are anchored to each primary checkout', async () => {
   const codebases = await import('./codebases');
   const current = join(root, 'linked-repair', 'old', 'db');
   const replacement = join(root, 'linked-repair', 'new', 'db');
@@ -271,22 +273,38 @@ test('legacy repair preserves worktrees anchored to each primary checkout', asyn
     await writeFile(join(primary, '.archon', 'config.yaml'), 'worktree:\n  path: .worktrees\n');
   }
   const project = await codebases.createCodebase({ name: 'linked repair', default_cwd: current });
-  const stored = relative(process.cwd(), current);
-  await db.query(
-    'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
-    [stored, project.id]
-  );
   expect(await move(project.name, replacement)).toMatchObject({
     ok: false,
     refusal: { code: 'storage_would_move' },
   });
-  expect(
-    (await codebases.listCodebaseRegistrations()).find(row => row.id === project.id)
-      ?.stored_default_cwd
-  ).toBe(stored);
+  expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(current);
 });
 
-test('legacy repair refuses malformed config on a linked checkout primary before writing', async () => {
+test("a `.` row's repair records a key no other project holds and keeps its name", async () => {
+  const codebases = await import('./codebases');
+  const holder = await codebases.createCodebase({
+    name: 'key holder',
+    default_cwd: join(root, 'dot-repair', 'holder', 'db'),
+  });
+  const project = await codebases.createCodebase({
+    name: 'dot',
+    default_cwd: join(root, 'dot-repair', 'dot'),
+  });
+  await db.query(
+    "UPDATE remote_agent_codebases SET default_cwd = '.', storage_key = NULL WHERE id = $1",
+    [project.id]
+  );
+  const replacement = join(root, 'dot-repair', 'new', 'db');
+  await codebases.moveCodebase(project.id, replacement);
+  expect(holder.storage_key).toBe('_local/db');
+  expect(await codebases.getCodebase(project.id)).toMatchObject({
+    name: 'dot',
+    default_cwd: replacement,
+    storage_key: '_local/dot-2',
+  });
+});
+
+test('a move refuses malformed config on a linked checkout primary before writing', async () => {
   const codebases = await import('./codebases');
   const primary = join(root, 'linked-invalid-config', 'primary');
   const linked = join(root, 'linked-invalid-config', 'db');
@@ -297,16 +315,10 @@ test('legacy repair refuses malformed config on a linked checkout primary before
     name: 'linked invalid config',
     default_cwd: linked,
   });
-  const stored = relative(process.cwd(), linked);
-  await db.query(
-    'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
-    [stored, project.id]
-  );
-  await expect(codebases.moveCodebase(project.id, linked)).rejects.toThrow();
-  expect(
-    (await codebases.listCodebaseRegistrations()).find(row => row.id === project.id)
-      ?.stored_default_cwd
-  ).toBe(stored);
+  await expect(
+    codebases.moveCodebase(project.id, join(root, 'linked-invalid-config', 'new'))
+  ).rejects.toThrow();
+  expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(linked);
 });
 
 for (const invalid of ['malformed', 'unreadable'] as const) {

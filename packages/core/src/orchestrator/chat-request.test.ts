@@ -22,7 +22,7 @@ import {
   mockGetRecentWorkflowResultMessages,
   mockRequireUserAiPrefs,
   mockIsRegisteredProvider,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
   mockSendQuery,
@@ -96,8 +96,8 @@ describe('chat turn credential delivery', () => {
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockChosenCredentials.mockReset();
     mockChosenCredentials.mockImplementation(async () => []);
     mockSelectCredential.mockClear();

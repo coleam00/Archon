@@ -7,9 +7,11 @@ import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { reportItemMetrics } from '@archon/workflows/item-metrics';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG } from '@archon/workflows/workflow-source';
 import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
@@ -855,3 +857,81 @@ test('a start on no item is listed once per binding as its newest refusal, until
   });
   expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
 });
+
+// A stored path older versions could write: `code/broken` keeps the key `_local/broken`; `.`
+// names no directory, so its project has no key.
+test.each([
+  ['code/broken', '_local/broken'],
+  ['.', null],
+])(
+  "what a project stored at '%s' left is listed, and other projects' attention and item metrics still read",
+  async (stored, key) => {
+    const brokenId = '55555555-5555-4555-8555-555555555555';
+    await getDatabase().query(
+      `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'broken', $2)`,
+      [brokenId, join(root, 'broken')]
+    );
+    const failed = async (codebaseId: string, itemKey?: string) => {
+      const run = await store().createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: codebaseId,
+        ...(itemKey === undefined ? {} : { item_key: itemKey }),
+      });
+      await store().claimPendingWorkflowRun(run.id);
+      await store().failWorkflowRun(run.id, 'boom');
+      return run.id;
+    };
+    await failed(brokenId);
+    const stopping = await failed(brokenId, 'issue-0');
+    // Its own checkout names no project, so the refused start is placed in the causing run's.
+    const gone = intent({ launch: { ...intent().launch, cwd: join(root, 'gone') } });
+    const start = await claimed(gone, { source: RUN_ENDED_SOURCE_ACTOR, id: stopping });
+    await store().failStartBindingPreparation({
+      ...start,
+      error: 'launch_preparation_failed',
+      refusal: 'no_default_provider',
+    });
+    await failed(CODEBASE_ID, 'issue-9');
+    await getDatabase().query(
+      'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
+      [stored, brokenId]
+    );
+
+    const source = attentionQueueSource(store(), {
+      findLatestByCodebaseAndWorkingPath: async () => null,
+      listActive: async () => [],
+    });
+    const listed = (await listAttentionQueue(source)).flatMap(item =>
+      'kind' in item ? [`${item.kind} ${String(item.project?.key ?? null)}`] : []
+    );
+    expect(listed.sort()).toEqual(
+      [
+        `refused_start ${String(key)}`,
+        `run_failed ${String(key)}`,
+        `stopped ${String(key)}`,
+        `stopped _local/${basename(root)}`,
+      ].sort()
+    );
+    const nowhere = join(root, 'no-packs');
+    const metrics = await reportItemMetrics(
+      source,
+      {
+        kind: 'live',
+        config: { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, load_default_workflows: false },
+        project: null,
+        globalWorkflows: nowhere,
+        globalCommands: nowhere,
+        globalScripts: nowhere,
+        bundledWorkflows: nowhere,
+        installed: { kind: 'receipts', pluginsDir: nowhere },
+      },
+      `_local/${basename(root)}`,
+      {
+        since: new Date(Date.now() - 86_400_000).toISOString(),
+        until: new Date(Date.now() + 60_000).toISOString(),
+      }
+    );
+    expect(metrics.items).toBe(1);
+  }
+);

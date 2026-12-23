@@ -19,8 +19,10 @@ import {
   LandingBranchCreateError,
   type CreatedLandingBranch,
 } from '../workflows/item-landing';
-import type { ProjectRef } from '@archon/workflows/project-ref';
-import { projectRefForCodebase } from './attention-queue';
+import type { Codebase } from '../schemas/codebase';
+import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
+import type { IWorkflowHostStore } from '../workflows/host-store';
+import type { RegisteredProjectRef } from './attention-queue';
 import { itemAct } from './item-act';
 import {
   inputInvalidRefusalSchema,
@@ -40,6 +42,8 @@ import {
 } from './run-target';
 
 export type LandingDeps = RunTargetDeps & {
+  /** Creating a branch uses the project's checkout, so its row is read with the path validated. */
+  runTargets: { codebases: Pick<IWorkflowHostStore['codebases'], 'getCodebase'> };
   landings: { store: Pick<IWorkflowStore, 'recordItemLanding' | 'getWorkflowRun'> };
 };
 
@@ -69,7 +73,7 @@ export const landingRecordRefusals = refusalSet({
     invalid:
       'The project name is shared by several projects, the branch is not a valid branch name, the start point names no commit, or the input is not a project, an item and a branch',
     failed:
-      "The branch could not be created on the project's remote: the project has no registered checkout or no remote, or the push failed; nothing was recorded",
+      "The branch could not be created on the project's remote: the project has no usable registered checkout or no remote, or the push failed; nothing was recorded",
   },
 });
 
@@ -89,21 +93,27 @@ type CreateRefusal = RefusedOutcome<{
 
 /**
  * Create `branch` on the remote of `project`'s checkout from `from`, or the refusal saying
- * why not. The checkout is found by project key: a project named by its key resolves with no
- * codebase id.
+ * why not.
  */
 async function createBranch(
   deps: LandingDeps,
-  project: ProjectRef,
+  project: RegisteredProjectRef,
   branch: string,
   from: string
 ): Promise<{ ok: true; create: CreatedLandingBranch } | CreateRefusal> {
   // The file store cannot record a landing, so refuse before the push changes the remote.
   if ((await loadStoreSelection()) === 'files') throw new FileStoreUnsupportedError('items');
-  const codebase = (await deps.runTargets.codebases.listCodebases()).find(
-    candidate => projectRefForCodebase(candidate).key === project.key
-  );
-  if (codebase === undefined)
+  let codebase: Codebase | null;
+  try {
+    codebase = await deps.runTargets.codebases.getCodebase(project.codebaseId);
+  } catch (error) {
+    if (!(error instanceof InvalidCodebaseDefaultCwdError)) throw error;
+    return landingRecordRefusals.refuse({
+      code: 'create_failed',
+      message: `${error.message} Nothing was created or recorded.`,
+    });
+  }
+  if (codebase === null)
     return landingRecordRefusals.refuse({
       code: 'create_failed',
       message: `Project ${project.name} has no registered checkout to create '${branch}' in. Nothing was created or recorded.`,

@@ -7,6 +7,7 @@ import {
   isInsideArchonWorkspaces,
   projectKeyForStorageRoot,
   resolveRunStorageRoot,
+  storageKeyToRecord,
   type ProjectStorageIdentity,
 } from '@archon/paths/archon-paths';
 import { stateProjectKeySchema } from './state-document-store';
@@ -46,10 +47,22 @@ export function projectRef(key: string, codebase: { id: string; name: string } |
   };
 }
 
+/** The columns of a codebase row that name its project (`IProjectStore.getProjectIdentity`). */
+export type StoredProjectIdentity = ProjectStorageIdentity & { id: string };
+
+/**
+ * The project a codebase row names; null without a row, or for a row with no key of its own
+ * (`storageKeyToRecord`).
+ */
+export function projectRefForIdentity(codebase: StoredProjectIdentity | null): ProjectRef | null {
+  const key = codebase === null ? null : storageKeyToRecord(codebase);
+  return key === null ? null : projectRef(key, codebase);
+}
+
 /** The project a run belongs to, from its trusted storage root (`resolveRunStorageRoot`). */
 export function projectRefForRun(
   run: Pick<WorkflowRun, 'output_root'>,
-  codebase: (ProjectStorageIdentity & { id: string }) | null
+  codebase: StoredProjectIdentity | null
 ): ProjectRef | null {
   const root = resolveRunStorageRoot(run, codebase);
   const key = root === null ? null : projectKeyOf(root);

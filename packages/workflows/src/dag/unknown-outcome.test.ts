@@ -862,7 +862,7 @@ describe('a failure whose outcome is unknown', () => {
       const [item] = await stoppedItems({
         ...store,
         getItem: async () => null,
-        getCodebase: async () => null,
+        getProjectIdentity: async () => null,
       });
       expect(item).toMatchObject({ kind: 'stopped', stoppedIn: { runId } });
       const outcomeUnknown =

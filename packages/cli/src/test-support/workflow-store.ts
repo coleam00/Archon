@@ -24,7 +24,6 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
   return {
     codebases: {
       getCodebase: async id => codebases.get(id) ?? null,
-      listCodebases: async () => [...codebases.values()],
       listCodebaseClaims: async () => [...codebases.values()],
       findCodebaseByDefaultCwd: async cwd =>
         [...codebases.values()].find(row => isSameDefaultCwd(row.default_cwd, cwd)) ?? null,

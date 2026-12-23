@@ -281,7 +281,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
             getItemRuns: () => Promise.reject(new Error('a run id reads no item')),
           },
           codebases: {
-            listCodebases: () => Promise.reject(new Error('a run id names no project')),
+            listCodebaseClaims: () => Promise.reject(new Error('a run id names no project')),
           },
         },
       },

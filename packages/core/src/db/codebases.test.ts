@@ -52,7 +52,6 @@ import {
   deleteCodebase,
   CodebaseNotFoundError,
   InvalidCodebaseDefaultCwdError,
-  listCodebases,
   listCodebaseRegistrations,
 } from './codebases';
 import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
@@ -98,7 +97,6 @@ describe('codebases', () => {
       () => getCodebase('id'),
       () => findCodebaseByRepoUrl('https://github.com/user/repo'),
       () => findCodebaseByDefaultCwd('projects/repo'),
-      () => listCodebases(),
     ];
     for (const [index, read] of readers.entries()) {
       test(`reader ${index} rejects legacy values without guessing`, async () => {

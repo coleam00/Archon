@@ -12,6 +12,7 @@ import { operatorDeclarations } from '../operations/operator-declarations';
 import { adminMay, UserLookupFailedError, type RunActor } from '../operations/run-authorization';
 import * as userDb from '../db/users';
 import { getLog } from './agent-log';
+import { defaultCwdProblem } from '../utils/codebase-path';
 import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
 import { chatWriters } from './chat-writers';
@@ -73,7 +74,11 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
   const codebase = reference.project;
 
   try {
-    await deleteProject({ id: codebase.id, default_cwd: codebase.stored_default_cwd });
+    await deleteProject({
+      id: codebase.id,
+      name: codebase.name,
+      default_cwd: codebase.stored_default_cwd,
+    });
   } catch (error) {
     const refusal = projectRemovalRefusalOf(error);
     if (!refusal) throw error;
@@ -105,7 +110,7 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
  * 4. Deactivates the active AI session ('project-changed'), so the next
  *    message starts fresh in the new project's context.
  * The argument is a project id or exact name (resolveProjectReference); a name
- * two projects share is refused. Updates by the DB primary key
+ * two projects share, or a project whose stored path is not absolute, is refused. Updates by the DB primary key
  * (conversation.id), never the platform conversation id.
  */
 export async function handleSetProject(
@@ -118,7 +123,7 @@ export async function handleSetProject(
   }
 
   const projectName = args.join(' ');
-  const codebases = await codebaseDb.listCodebases();
+  const codebases = await codebaseDb.listCodebaseClaims();
 
   const reference = resolveProjectReference(codebases, projectName);
   if (reference.kind === 'not_found') {
@@ -137,6 +142,8 @@ export async function handleSetProject(
     );
   }
   const codebase = reference.project;
+  const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
+  if (problem) return { message: problem.message, publicMessage: problem.publicMessage };
 
   // Deactivate the old session BEFORE rebinding the conversation: if either
   // session step throws, the switch aborts with the conversation untouched

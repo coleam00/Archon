@@ -68,7 +68,7 @@ describe('who a hold records as its setter', () => {
       written,
       userOf: async () => ({ role: 'admin', display_name: null, email: null }),
       holds: {
-        codebases: { listCodebases: async () => [] },
+        codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async ({ setBy }) => {
             written.push(setBy);
@@ -118,7 +118,7 @@ describe('a withdrawal drains the queued starts after the write', () => {
       calls,
       userOf: async () => null,
       holds: {
-        codebases: { listCodebases: async () => [] },
+        codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async () => {
             throw new Error('not called');

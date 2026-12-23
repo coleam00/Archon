@@ -226,6 +226,10 @@ function isDirectoryName(segment: string | undefined): segment is string {
  * (`storage_key` null) exactly where it resolves today. Null for a legacy relative path
  * such as `.`, which names no directory of its own; recording one would tie the project
  * to this process's directory.
+ *
+ * It is also the key a registered row is found by and listed with. Null means the row has no
+ * key of its own, so no lookup may match it by key; {@link projectKeyForCodebase} would
+ * answer with this process's directory instead.
  */
 export function storageKeyToRecord(project: ProjectStorageIdentity): string | null {
   const key = resolveProjectStorageKey(project, project.default_cwd);

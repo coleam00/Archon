@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { Codebase } from '../schemas/codebase';
 import { unknownProjectMessage } from '../services/project-reference';
 import { projectRefForCodebase, type RegisteredProjectRef } from './attention-queue';
@@ -22,7 +23,7 @@ function codebase(id: string, name: string): Codebase {
 
 /** The project `spec` names among `rows`, or its refusal's message thrown. */
 async function resolve(rows: Codebase[], spec: string): Promise<RegisteredProjectRef> {
-  const resolved = await resolveTargetProject({ listCodebases: async () => rows }, spec);
+  const resolved = await resolveTargetProject({ listCodebaseClaims: async () => rows }, spec);
   if (!resolved.ok) throw new Error(resolved.refusal.message);
   return resolved.project;
 }
@@ -72,6 +73,32 @@ describe('what a project spec names (projectRefOf, through resolveTargetProject)
     const refusal = resolve([tools, other], key);
     await expect(refusal).rejects.toThrow('web-tools-id');
     await expect(refusal).rejects.toThrow('other-id');
+  });
+
+  describe('beside a project whose stored path is not absolute', () => {
+    const relative = { ...codebase('broken-id', 'broken'), default_cwd: 'code/broken' };
+    const dot = { ...codebase('dot-id', 'dot'), default_cwd: '.' };
+
+    test('another project resolves by id, name and key', async () => {
+      const key = projectRefForCodebase(webTools).key;
+      for (const spec of [webTools.id, webTools.name, key])
+        expect((await resolve([relative, dot, webTools], spec)).codebaseId).toBe(webTools.id);
+    });
+
+    test('a name it shares with another project is ambiguous, naming both ids', async () => {
+      const refusal = resolve([{ ...relative, name: 'web-tools' }, webTools], 'web-tools');
+      await expect(refusal).rejects.toThrow('broken-id');
+      await expect(refusal).rejects.toThrow('web-tools-id');
+    });
+
+    test("this process's directory is no project's key, and a project without one refuses with its repair", async () => {
+      const here = projectKeyForCodebase(dot, dot.default_cwd);
+      expect(here).toStartWith('@cwd/');
+      await expect(resolve([dot, webTools], here)).rejects.toThrow(
+        unknownProjectMessage(here, { byKey: true })
+      );
+      await expect(resolve([dot, webTools], dot.id)).rejects.toThrow('archon project move');
+    });
   });
 
   test('a project key no codebase has is refused, as a name nothing has is', async () => {

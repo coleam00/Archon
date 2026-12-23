@@ -13,12 +13,13 @@ export type ProjectReference<T> =
  * Resolve a project id, then an exact (case-sensitive) name or, with `keyOf`, project key.
  * A name another project was stored under is its key, so text that names one project and
  * keys another is ambiguous and returned with its candidates, never guessed. Names are not
- * unique in storage either. Each caller words not_found and ambiguous itself.
+ * unique in storage either. A project whose key is null has none, and no text matches it by key.
+ * Each caller words not_found and ambiguous itself.
  */
 export function resolveProjectReference<T extends { id: string; name: string }>(
   projects: readonly T[],
   spec: string,
-  keyOf?: (project: T) => string
+  keyOf?: (project: T) => string | null
 ): ProjectReference<T> {
   const byId = projects.find(project => project.id === spec);
   if (byId) return { kind: 'found', project: byId };

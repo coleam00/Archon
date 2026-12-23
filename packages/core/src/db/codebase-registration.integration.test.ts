@@ -24,7 +24,7 @@ const {
   createCodebase,
   createManagedCodebase,
   findCodebaseByRepoUrl,
-  listCodebases,
+  listCodebaseClaims,
   withRegistrationLock,
 } = await import('./codebases');
 const { clearRemoteAliasSource, setRemoteAliasSource } = await import('../services/remote-aliases');
@@ -69,7 +69,7 @@ test('independent forge claims allocate separate managed roots', async () => {
   ]);
   expect(new Set(projects.map(project => project.name)).size).toBe(2);
   expect(new Set(projects.map(project => project.default_cwd)).size).toBe(2);
-  expect(await listCodebases()).toHaveLength(2);
+  expect(await listCodebaseClaims()).toHaveLength(2);
 });
 
 test('concurrent registrations with distinct names cannot claim the same remote', async () => {
@@ -111,7 +111,7 @@ test('a remote and its alias are one repository, owned by the oldest of the rows
   setRemoteAliasSource(async () => ({ 'ssh.github.com:443': 'github.com' }));
 
   expect((await findCodebaseByRepoUrl(canonical))?.id).toBe(older.id);
-  expect(await listCodebases()).toHaveLength(2);
+  expect(await listCodebaseClaims()).toHaveLength(2);
 
   await databases[0].query("DELETE FROM remote_agent_codebases WHERE name = 'acme/widgets-2'");
   await expect(

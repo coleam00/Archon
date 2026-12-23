@@ -34,7 +34,7 @@ const site = {
 const realCodebaseDb = { ...(await import('@archon/core/db/codebases')) };
 mock.module('@archon/core/db/codebases', () => ({
   ...realCodebaseDb,
-  listCodebases: async () => [site],
+  listCodebaseClaims: async () => [site],
 }));
 
 const roots = trackTempRoots();

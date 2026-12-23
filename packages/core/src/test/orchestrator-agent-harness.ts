@@ -31,7 +31,7 @@ import {
   mockGetRecentWorkflowResultMessages,
   mockRequireUserAiPrefs,
   mockGetWorkflowRunDb,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockListDashboardRuns,
   mockProjectKeyOfCodebase,
   mockReadCredential,
@@ -122,9 +122,9 @@ mock.module('@archon/paths', () => ({
 mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
-  listCodebases: mockListCodebases,
+  listCodebaseClaims: mockListCodebaseClaims,
   listCodebaseRegistrations: async () =>
-    (await mockListCodebases()).map(row => ({
+    (await mockListCodebaseClaims()).map(row => ({
       id: row.id,
       name: row.name,
       kind: row.kind,

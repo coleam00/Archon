@@ -241,7 +241,7 @@ const source: ItemReadSource = {
     getWorkflowRun: async id => runs.get(id) ?? null,
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
     getWorkflowRunsByIds: async ids => ids.flatMap(id => runs.get(id) ?? []),
-    getCodebase: async () => null,
+    getProjectIdentity: async () => null,
     getProjectByKey: async () => null,
     getItem: async id => (id === item.id ? item : null),
     listItemAsks: async () => [],

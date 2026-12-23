@@ -19,6 +19,7 @@ import {
   runProject,
   type AttentionQueueItem,
   type AttentionQueueSource,
+  type CodebaseCache,
   type RunAttentionQueueItem,
   heldRunOf,
   itemOccurrence,
@@ -105,7 +106,7 @@ export type AttentionWatchStore = Pick<
   | 'listAttentionQueueRows'
   | 'getWorkflowRun'
   | 'getWorkflowRunForAttention'
-  | 'getCodebase'
+  | 'getProjectIdentity'
   | 'getItem'
   | 'getItemPriority'
   | 'getItemAsk'
@@ -376,11 +377,11 @@ export async function watchAttentionQueue(
   // 3. The tail. Caches live for one page: a run is read once per page, after the page
   // was read, so the row reflects at least every event in it.
   let views = new Map<string, Promise<RunView | null>>();
-  let codebases = new Map<string, ReturnType<IWorkflowStore['getCodebase']>>();
+  let codebases: CodebaseCache = new Map();
   let answers = new Map<string, AnswerOrigin>();
   const projectRun = async (
     runId: string,
-    cache = new Map<string, ReturnType<IWorkflowStore['getCodebase']>>()
+    cache: CodebaseCache = new Map()
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;

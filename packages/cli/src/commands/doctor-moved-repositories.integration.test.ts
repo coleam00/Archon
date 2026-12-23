@@ -204,7 +204,7 @@ test('the printed command makes the project follow its repository, and events re
     repoPath: before.default_cwd,
     isNew: false,
   });
-  expect(await codebases.listCodebases()).toHaveLength(1);
+  expect(await codebases.listCodebaseClaims()).toHaveLength(1);
 
   // A run's checkout is accepted, and an event under the new name meets this project's waits.
   const after = await codebases.getCodebase(before.id);

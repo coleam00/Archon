@@ -827,7 +827,6 @@
       "getCodebaseCommands",
       "listCodebaseClaims",
       "listCodebaseRegistrations",
-      "listCodebases",
       "moveCodebase",
       "renameCodebase",
       "updateCodebase",

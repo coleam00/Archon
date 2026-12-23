@@ -89,7 +89,7 @@ export function startOperatorDeps(
   const written: SourceReceiptAcceptance[] = [];
   const ids = { requestId: randomUUID(), runId: randomUUID() };
   const codebases = {
-    listCodebases: async () => [codebase],
+    listCodebaseClaims: async () => [codebase],
     getCodebase: async (id: string) => (id === codebase.id ? codebase : null),
   };
   const deps = operatorDepsWith({

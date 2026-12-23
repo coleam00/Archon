@@ -92,6 +92,7 @@ export type TransactionView = Omit<
   | 'listCheckoutPaths'
   | 'getItemRuns'
   | 'getProjectByKey'
+  | 'getProjectIdentity'
   | 'getItem'
   | 'listItemRulings'
   | 'recordItemRuling'
