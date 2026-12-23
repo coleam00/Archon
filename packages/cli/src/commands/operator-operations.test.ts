@@ -17,6 +17,7 @@ import { operatorOperations } from '@archon/core/operations/operator-operations'
 import { captureCli, captureCommand } from '../test-support/command';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
+import { cliSurface } from '../test-support/operation-surface';
 import { operationTextStore } from '../test-support/operation-text-store';
 
 const track = trackTempRoots();
@@ -289,4 +290,16 @@ test("a flag only the command's other operation reads is refused with the usage"
   const stray = await tally('--at-most', '3', '--include-hidden');
   expect(stray.status).toBe(1);
   expect(String(stray.printed.error)).toContain('--include-hidden does not apply');
+});
+
+test('a conformance call made while another still runs gets its own result', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-turns-')));
+  const { call } = cliSurface(echoOperations, { store: operationTextStore() }, home, track);
+  // As when the runner stops a test at its time limit: its call is still running.
+  const [left, next] = await Promise.all([
+    call('testEcho', { value: 'left' }),
+    call('testEcho', { value: 'next' }),
+  ]);
+  expect(left).toEqual({ ok: true, result: { value: 'left' } });
+  expect(next).toEqual({ ok: true, result: { value: 'next' } });
 });

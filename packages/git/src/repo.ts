@@ -19,6 +19,7 @@ import type {
   WorkspaceSyncResult,
   WorkspaceSyncMode,
   WorkspaceSyncState,
+  WorktreePath,
 } from './types';
 import { toRepoPath } from './types';
 
@@ -347,6 +348,24 @@ async function isAncestor(
     throw new Error(`Failed to compare git ancestry in ${workspacePath}: ${err.message}`, {
       cause: error,
     });
+  }
+}
+
+/**
+ * The commit where `a` and `b` meet in the repository at `cwd`, or null when they share no
+ * history, which git says by exit 1. Any other failure throws: git did not answer.
+ */
+export async function mergeBase(
+  cwd: RepoPath | WorktreePath,
+  a: string,
+  b: string
+): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', cwd, 'merge-base', a, b]);
+    return stdout.trim();
+  } catch (error) {
+    if (error instanceof GitFailure && error.code === 1) return null;
+    throw error;
   }
 }
 

@@ -101,10 +101,10 @@ import {
 } from './run-ended';
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
 import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
-import { heldStartReads } from './held-item-starts';
+import { heldStartProjectKey, heldStartReads } from './held-item-starts';
 import { readItemAnswers } from './item-answers';
 import {
-  CheckoutCodebaseAmbiguousError,
+  oncePerCheckout,
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '../services/codebase-checkout-resolver';
@@ -145,21 +145,8 @@ function getLog(): ReturnType<typeof createLogger> {
 const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
-/**
- * The project a waiting or withdrawn binding is read in. A checkout that matches more than one is
- * logged and read in none, so it cannot fail every read; its preparation refuses such a start.
- */
-async function heldStartProjectKey(cwd: string): Promise<string | null> {
-  try {
-    return await launchProjectKeyOf(cwd);
-  } catch (error) {
-    if (!(error instanceof CheckoutCodebaseAmbiguousError)) throw error;
-    getLog().warn({ err: error, cwd }, 'held_start.project_ambiguous');
-    return null;
-  }
-}
-
-const listHeldStarts = () => installHold.listHeldStarts(heldStartProjectKey);
+const listHeldStarts = (projectKeyOf = oncePerCheckout(launchProjectKeyOf)) =>
+  installHold.listHeldStarts(heldStartProjectKey(projectKeyOf));
 
 // Every held-start read, so the bulk one and one item's agree on the project (`heldStartReads`).
 const heldStarts = heldStartReads({ listHeldStarts, projectKeyOf: launchProjectKeyOf });
@@ -313,8 +300,9 @@ async function outstandingStop(
  */
 async function listPreparingStarts(): Promise<PreparingStart[]> {
   const starts: PreparingStart[] = [];
+  const projectAt = oncePerCheckout(bindingProject);
   for (const { cwd, itemKey, ...start } of await installHold.listPreparingBindings()) {
-    const codebase = await bindingProject(cwd);
+    const codebase = cwd === null ? null : await projectAt(cwd);
     const item =
       codebase === null || itemKey === null
         ? null
@@ -325,8 +313,8 @@ async function listPreparingStarts(): Promise<PreparingStart[]> {
 }
 
 /** The project a binding's checkout is registered as; one that fails to resolve has none. */
-async function bindingProject(cwd: string | null): Promise<Codebase | null> {
-  if (cwd === null || !existsSync(cwd)) return null;
+async function bindingProject(cwd: string): Promise<Codebase | null> {
+  if (!existsSync(cwd)) return null;
   try {
     return await launchProjectOf(cwd);
   } catch (error) {
@@ -346,9 +334,10 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
+  const projectAt = oncePerCheckout(bindingProject);
   for (const stored of await refusedStartsDb.listStoredRefusedStarts()) {
     const { cwd: _cwd, causeCodebaseId: _cause, ...start } = stored;
-    const { codebase, item } = await placeRefusedStart(stored);
+    const { codebase, item } = await placeRefusedStart(stored, projectAt);
     const standing =
       item === null
         ? null
@@ -383,10 +372,11 @@ async function refusedStartStanding(
  * registered as, or, when that gives none, its causing run's; and its item there.
  */
 async function placeRefusedStart(
-  start: Pick<refusedStartsDb.StoredRefusedStart, 'cwd' | 'causeCodebaseId' | 'itemKey'>
+  start: Pick<refusedStartsDb.StoredRefusedStart, 'cwd' | 'causeCodebaseId' | 'itemKey'>,
+  projectAt = bindingProject
 ): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
   const codebase =
-    (await bindingProject(start.cwd)) ??
+    (start.cwd === null ? null : await projectAt(start.cwd)) ??
     (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId));
   const projectKey = codebase && storageKeyToRecord(codebase);
   const item =
@@ -450,7 +440,7 @@ export function createWorkflowStore(): IWorkflowStore {
     allowHold: holdsDb.allowHold,
     withdrawHold: holdsDb.withdrawHold,
     holdsKeeping: holdsDb.holdsKeeping,
-    listHeldStarts,
+    listHeldStarts: () => listHeldStarts(),
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,
@@ -481,7 +471,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listResourceSlots: resourceStarts.listResourceSlots,
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
-    ...createStartWithdrawals(heldStartProjectKey),
+    ...createStartWithdrawals(heldStartProjectKey(launchProjectKeyOf)),
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
     recordHostDrain: resourceStarts.recordHostDrain,

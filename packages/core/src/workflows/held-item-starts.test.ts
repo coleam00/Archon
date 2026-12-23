@@ -39,6 +39,25 @@ describe('heldStartReads', () => {
     );
   });
 
+  test('one read resolves each checkout once, the listing included, and the next read again', async () => {
+    const resolved: string[] = [];
+    const { all } = heldStartReads({
+      // As the store's listing does, for the holds on each start.
+      listHeldStarts: async projectKeyOf => {
+        await Promise.all(starts.map(({ cwd }) => projectKeyOf(cwd)));
+        return starts;
+      },
+      projectKeyOf: async cwd => {
+        resolved.push(cwd);
+        return 'project';
+      },
+    });
+    expect(await all()).toHaveLength(starts.length);
+    expect(resolved).toEqual(['/clear', '/ambiguous']);
+    await all();
+    expect(resolved).toHaveLength(4);
+  });
+
   test("one item's read still fails on the ambiguity, and any other failure fails both", async () => {
     await expect(readsWith(ambiguous).naming('item-2')).rejects.toBeInstanceOf(
       CheckoutCodebaseAmbiguousError
