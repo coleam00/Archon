@@ -5,6 +5,7 @@ import {
   pluginManifestSchema,
   type PluginManifest,
 } from '@archon/plugin-manifest';
+import { fetchInstallCounts } from './plugin-installs';
 import denylist from '../../plugin-denylist.json';
 import officialList from '../../plugin-official.json';
 
@@ -34,7 +35,7 @@ const commitSchema = z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) });
 const tagsSchema = z.array(z.object({ name: z.string() }));
 const blobSchema = z.object({ encoding: z.literal('base64'), content: z.string() });
 
-export interface ListedPlugin {
+export interface DiscoveredPlugin {
   id: string;
   manifest: PluginManifest;
   commit: string;
@@ -49,6 +50,11 @@ export interface ListedPlugin {
   installCommand: string;
   /** Named in `plugin-official.json`: the Archon team publishes or maintains it. */
   official: boolean;
+}
+
+export interface ListedPlugin extends DiscoveredPlugin {
+  /** Archon installs that added it in the past year; undefined when none did or it is unknown. */
+  installs?: number;
 }
 
 /** `owner/repo` of a plugin id, which may continue with the plugin's folder. */
@@ -77,7 +83,7 @@ export async function discoverPlugins({
   deniedRepositories?: readonly string[];
   officialPlugins?: readonly string[];
   log?: (message: string) => void;
-} = {}): Promise<ListedPlugin[]> {
+} = {}): Promise<DiscoveredPlugin[]> {
   const denied = new Set(deniedRepositories.map(repository => repository.toLowerCase()));
   const headers = {
     Accept: 'application/vnd.github+json',
@@ -144,7 +150,7 @@ export async function discoverPlugins({
     officialOnly.add(repository.full_name.toLowerCase());
   }
 
-  const plugins: ListedPlugin[] = [];
+  const plugins: DiscoveredPlugin[] = [];
   for (const repository of repositories.values()) {
     const repo = repository.full_name;
     if (denied.has(repo.toLowerCase())) {
@@ -229,7 +235,28 @@ export async function discoverPlugins({
   );
 }
 
+/** An id is reported as the operator typed it, so spellings of one plugin add up. */
+export function withInstalls(
+  plugins: readonly DiscoveredPlugin[],
+  counts: readonly (readonly [id: string, installs: number])[] = []
+): ListedPlugin[] {
+  const installs = new Map<string, number>();
+  for (const [id, count] of counts) {
+    const key = pluginKey(id);
+    installs.set(key, (installs.get(key) ?? 0) + count);
+  }
+  return plugins.map(plugin => ({ ...plugin, installs: installs.get(pluginKey(plugin.id)) }));
+}
+
+async function loadPluginIndex(): Promise<ListedPlugin[]> {
+  const [plugins, counts] = await Promise.all([
+    discoverPlugins({ officialPlugins: officialList.plugins }),
+    fetchInstallCounts(),
+  ]);
+  return withInstalls(plugins, counts);
+}
+
 let index: Promise<ListedPlugin[]> | undefined;
 export function getPluginIndex(): Promise<ListedPlugin[]> {
-  return (index ??= discoverPlugins({ officialPlugins: officialList.plugins }));
+  return (index ??= loadPluginIndex());
 }

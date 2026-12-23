@@ -9,6 +9,7 @@ const plugins = [...(await getPluginIndex())].sort((a, b) => b.pushedAt.localeCo
 const official = plugins.filter(plugin => plugin.official);
 const community = plugins.filter(plugin => !plugin.official);
 const kinds = kindsIn(plugins);
+const counted = plugins.some(plugin => plugin.installs);
 ---
 <MarketplaceShell title="Plugins" description="Workflow packs, agent providers and forges for Archon, published by the community on GitHub.">
   <section class="hero">
@@ -35,6 +36,7 @@ const kinds = kindsIn(plugins);
       </div>
       <label class="shelf-note">Sort <select id="plugin-sort">
         <option value="updated">Recently updated</option>
+        {counted && <option value="installs">Most installed</option>}
         <option value="stars">Repo stars</option>
         <option value="name">Name</option>
       </select></label>
@@ -92,6 +94,7 @@ const kinds = kindsIn(plugins);
     const by: Record<string, (a: HTMLElement, b: HTMLElement) => number> = {
       // ISO 8601 UTC timestamps order correctly as strings.
       updated: (a, b) => (b.dataset.pushed ?? '').localeCompare(a.dataset.pushed ?? ''),
+      installs: (a, b) => Number(b.dataset.installs) - Number(a.dataset.installs),
       stars: (a, b) => Number(b.dataset.stars) - Number(a.dataset.stars),
       name: (a, b) => (a.dataset.name ?? '').localeCompare(b.dataset.name ?? ''),
     };

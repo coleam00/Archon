@@ -559,6 +559,8 @@ export type AttentionEntry =
   | TextEntry;
 
 export interface RunsAttention {
+  /** When this read was sent (`performance.now()`): it knows of everything answered before. */
+  askedAt: number;
   runs: Run[];
   stuck: StuckRun[];
   asks: ItemAsk[];

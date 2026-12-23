@@ -370,6 +370,31 @@ describe("a run's definitions", () => {
     expect(error.message).toContain('shares no history with origin/dev');
   });
 
+  test("refuse with git's own error when git cannot read the merge base", async () => {
+    const { checkout } = project();
+    write(checkout, 'one.txt', '1');
+    commitAll(checkout, 'one');
+    const lost = git(checkout, 'rev-parse', 'HEAD');
+    write(checkout, 'two.txt', '2');
+    commitAll(checkout, 'two');
+    rmSync(join(checkout, '.git', 'objects', lost.slice(0, 2), lost.slice(2)), { force: true });
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('could not be read');
+    expect(error.message).toContain(lost);
+    expect(error.message).not.toContain('shares no history');
+  });
+
+  test('refuse a checkout with no commit', async () => {
+    const { checkout } = project();
+    git(checkout, 'switch', '-q', '--orphan', 'unborn');
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('has no commit');
+  });
+
   test('read the local branch as the base of a repository with no remote', async () => {
     const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
     git(root, 'init', '-q', '--initial-branch=main');

@@ -6,7 +6,7 @@ import type { RunsAttention } from '../primitives/run';
 import * as skill from '../skills';
 import { useEntity, type EntityView } from '../store/cache';
 import { K } from '../store/keys';
-import { matchesItemFilter } from './item-key';
+import { inItemFilter } from './item-key';
 
 /** What waits on the operator, by kind. */
 type Waiting = Pick<RunsAttention, 'runs' | 'stuck' | 'entries' | 'asks'>;
@@ -21,11 +21,9 @@ export function waitingCount(waiting: Waiting): number {
 
 /** What of `attention` waits on the items `wanted` names; all of it when it names none. */
 export function waitingOn<List extends Waiting>(attention: List, wanted: readonly string[]): List {
-  if (wanted.length === 0) return attention;
-  const matches = (of: { item?: { key: string } }): boolean =>
-    wanted.some(value => matchesItemFilter(of, value));
+  const matches = (of: { item?: { key: string } }): boolean => inItemFilter(of, wanted);
   const holds = ({ itemKey }: { itemKey?: string | null }): boolean =>
-    itemKey != null && matches({ item: { key: itemKey } });
+    matches(itemKey == null ? {} : { item: { key: itemKey } });
   return {
     ...attention,
     runs: attention.runs.filter(holds),

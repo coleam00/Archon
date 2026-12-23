@@ -24,10 +24,11 @@ import {
   removeEventFile,
 } from '@archon/core/workflows/event-files';
 import { createEventSet } from '@archon/core/workflows/event-set';
+import { EVENT_MOVE_COMMAND } from '@archon/core/workflows/old-event-sources';
 import { isRecord } from '@archon/paths/record';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { writeStdout } from '../utils/stdout';
-import { moveEventSources } from './event-move';
+import { moveEventSources, unmovedFiles } from './event-move';
 import {
   bindingFiles,
   type Document,
@@ -209,6 +210,11 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
   const { bindingId, sourceInstanceId: owner } = eventFileIds(given);
   if (bindingId === undefined)
     throw new Error(`${path} names no binding.bindingId, so it is not an event binding file.`);
+  const unmoved = await unmovedFiles({});
+  if (unmoved.length > 0)
+    throw new Error(
+      `Nothing was changed: this install still names ${unmoved.join(', ')}, which Archon no longer reads and which may hold this binding. Move it in first, so one event does not start work twice: ${EVENT_MOVE_COMMAND}. Then see what it brought before you add: archon event list`
+    );
   const files = await editableFiles();
   const sourceInstanceId = sourceFor(files, given, bindingId, options.source ?? owner);
   const [held] = bindingFiles(files, bindingId, sourceInstanceId);

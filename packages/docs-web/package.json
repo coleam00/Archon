@@ -20,7 +20,8 @@
   },
   "testGroups": [
     [
-      "src/data/plugins.test.ts"
+      "src/data/plugins.test.ts",
+      "src/data/plugin-installs.test.ts"
     ],
     [
       "src/api.test.ts"

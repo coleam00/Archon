@@ -18,7 +18,7 @@ import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { useForgeTitles } from '../factory/FactoryCards';
 import { itemTitle } from '../factory/lib/item-card';
 import { useBoardItems } from '../factory/useBoardItems';
-import { displayItemKey, matchesItemFilter } from '../lib/item-key';
+import { displayItemKey, inItemFilter, matchesItemFilter } from '../lib/item-key';
 import { useProjectAttention, waitingCount, waitingOn } from '../lib/pending-input';
 import type { ItemAsk, RunsAttention } from '../primitives/run';
 import type { Project } from '../primitives/project';
@@ -173,9 +173,7 @@ function ProjectNeedsYou({ projectId }: { projectId: string }): ReactElement {
   const everyAsk = useItemAsks(attention);
   const itemAsks = {
     ...everyAsk,
-    answered: everyAsk.answered.filter(
-      ({ ask }) => wanted.length === 0 || wanted.some(value => matchesItemFilter(ask, value))
-    ),
+    answered: everyAsk.answered.filter(({ ask }) => inItemFilter(ask, wanted)),
   };
   const every = useBoardItems(projectId);
   const boardReads = every.data ?? [];
@@ -222,6 +220,7 @@ function ProjectNeedsYou({ projectId }: { projectId: string }): ReactElement {
           attention={attention}
           error={error}
           emptyTitle={emptyTitle(entries)}
+          itemFilter={wanted}
           showProject={false}
           itemAsks={itemAsks}
           nameOf={nameOf}

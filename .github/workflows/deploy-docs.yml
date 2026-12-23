@@ -53,6 +53,9 @@ jobs:
         run: bun run build:docs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Install counts on /plugins/. A PostHog personal API key with the query:read scope
+          # on Archon's project only. Without it the site builds with no counts.
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
