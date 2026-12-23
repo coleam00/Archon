@@ -151,6 +151,9 @@ async function deliver(
   await to.handleWebhook(event, crypto.randomUUID(), 'issue_comment');
 }
 
+/** `path` as a log line holds it: JSON doubles each backslash of a Windows path. */
+const inLog = (path: string): string => JSON.stringify(path).slice(1, -1);
+
 /** The error records logged while `work` runs, as written to the log. */
 async function loggedErrors(work: () => Promise<void>): Promise<string[]> {
   const lines: string[] = [];
@@ -268,7 +271,7 @@ test.each([
       line.includes('github.repository_prepare_failed')
     );
     expect(others).toEqual([]);
-    expect(logged).toContain(root);
+    expect(logged).toContain(inLog(root));
     expect(logged).toContain('The requested URL returned error: 500');
     if (token) expect([posted, errors].join()).not.toContain(token);
   }
@@ -327,7 +330,7 @@ test.each([
       expect(posted[0]).toContain('The server log has the details.');
       expect(posted[0]).not.toContain(root);
       expect(errors.filter(line => line.includes('orchestrator_message_failed'))).toEqual([
-        expect.stringContaining(repoConfig),
+        expect.stringContaining(inLog(repoConfig)),
       ]);
 
       for (const command of ['/workflow list', '/workflow run x', '/workflow reload']) {
