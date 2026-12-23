@@ -169,12 +169,32 @@ describe('getAuth', (): void => {
     });
   });
 
-  test('a connection PostgreSQL drops is logged, not thrown', (): void => {
+  test('an idle connection PostgreSQL drops is logged once, not thrown', (): void => {
     getAuth(enabledEnv());
+    const client = new EventEmitter();
     const err = Object.assign(new Error('terminating connection'), { code: '57P01' });
 
-    expect(() => pool?.emit('error', err)).not.toThrow();
-    expect(logError).toHaveBeenCalledWith({ err }, 'web_auth.postgres_pool_connection_failed');
+    pool?.emit('connect', client);
+    // pg-pool's own listener on an idle client passes the client's error on to the pool.
+    client.on('error', error => pool?.emit('error', error, client));
+
+    expect(() => client.emit('error', err)).not.toThrow();
+    expect(logError.mock.calls).toEqual([[{ err }, 'web_auth.postgres_pool_connection_failed']]);
+  });
+
+  test('a connection PostgreSQL drops while a request holds it is logged once, not thrown', (): void => {
+    getAuth(enabledEnv());
+    const client = new EventEmitter();
+    const err = Object.assign(new Error('terminating connection'), { code: '57P01' });
+
+    pool?.emit('connect', client);
+
+    expect(() => {
+      client.emit('error', err);
+      // pg emits a second error when the socket then closes.
+      client.emit('error', new Error('Connection terminated unexpectedly'));
+    }).not.toThrow();
+    expect(logError.mock.calls).toEqual([[{ err }, 'web_auth.postgres_pool_connection_failed']]);
   });
 });
 
