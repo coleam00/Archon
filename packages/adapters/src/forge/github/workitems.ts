@@ -161,8 +161,8 @@ async function markedCandidates(
 /**
  * Why GitHub would create the issue without the labels it was asked for, checked before the
  * write so the create is refused rather than leaving an unlabelled issue behind. GitHub drops
- * every label from a token without push access, and any name the repository lacks, and
- * reports neither.
+ * every label from a user token without push access (an App labels with its Issues
+ * permission), and any name the repository lacks, and reports neither.
  */
 async function labelledCreateRefusal(
   fetchImpl: Fetch,
@@ -171,7 +171,7 @@ async function labelledCreateRefusal(
   wanted: readonly string[]
 ): Promise<ForgeError | undefined> {
   if (wanted.length === 0) return undefined;
-  if ((await readRepository(fetchImpl, token, repo)).permissions?.push === false)
+  if ((await readRepository(fetchImpl, token, repo)).pushes === false)
     return {
       kind: 'authorization',
       message: `the token cannot push to ${repo.path}; GitHub creates the issue without its labels for such a token`,
@@ -695,10 +695,10 @@ export async function handleGithubWorkItemLabelAdded(
 const openedIssueSchema = issueSchema.extend({ created_at: z.iso.datetime({ offset: true }) });
 
 /**
- * The open issues created at or after `since`, newest first. GitHub's `since` filters on
- * the last update, which is never before creation, so it narrows the pages without losing
- * an issue; the read stops at the first issue created before `since`. Pull requests share
- * the issues endpoint and are dropped.
+ * The open issues created at or after `since`, newest first; the read stops at the first one
+ * created before it. The URL does not carry the cutoff: it moves on every observe pass, and a
+ * URL that changes can never be answered as unchanged (`conditional-fetch.ts`). Pull requests
+ * share the issues endpoint and are dropped.
  */
 export async function handleGithubWorkItemOpened(
   request: Extract<ForgeRequest, { op: 'workitem.opened' }>,
@@ -715,7 +715,7 @@ export async function handleGithubWorkItemOpened(
         await githubRequest(
           fetchImpl,
           token,
-          `${root}/repos/${path}/issues?state=open&sort=created&direction=desc&since=${encodeURIComponent(request.since)}&per_page=100&page=${String(page)}`
+          `${root}/repos/${path}/issues?state=open&sort=created&direction=desc&per_page=100&page=${String(page)}`
         )
       );
     const fresh = rows.filter(row => Date.parse(row.created_at) >= since);

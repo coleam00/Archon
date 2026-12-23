@@ -41,9 +41,15 @@ import {
   type NativeScheduleConfig,
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
-import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
+import { archonCliInvocation } from '@archon/paths/cli-command';
+import { installationOf } from '../utils/cli-program-arguments';
 import { updateInstall, type CommandResult, type UpdateDeps, type UpdateFlags } from './update';
-import { parseUpdateFlags, updateFromCommandLine, type RunningArchon } from './update-entry';
+import {
+  parseUpdateFlags,
+  updateEntry,
+  updateFromCommandLine,
+  type RunningArchon,
+} from './update-entry';
 import { showOperation } from './update-move';
 import {
   refusal,
@@ -143,7 +149,12 @@ function withPass(job: WakeJob, recorded: WakePass): WakeJob {
 /** A keyed wake job of `INSTALLATION` whose own watch passed on the old code before the update. */
 function wakeJobOf(
   registered = true,
-  definition: { key?: string | undefined; installation?: string | undefined } = {}
+  definition: {
+    key?: string | undefined;
+    installation?: string | undefined;
+    executableMissing?: boolean;
+    intervalSeconds?: number | null;
+  } = {}
 ): WakeJob {
   return withPass(
     {
@@ -626,6 +637,48 @@ describe('archon update on a source install', () => {
     expect(calls).not.toContain('openForWrites');
   });
 
+  describe.each([
+    {
+      step: 'preflight',
+      fetch:
+        'fetch --quiet --no-write-fetch-head --no-auto-maintenance --refmap= origin refs/heads/dev',
+    },
+    { step: 'fast-forward', fetch: 'fetch --quiet origin refs/heads/dev' },
+  ])('the $step fetch', ({ step, fetch }) => {
+    /** An update whose fetch exits with `codes` in turn, then succeeds. */
+    async function updateWithFetchExits(codes: number[]) {
+      const { ran, envs, deps } = fakeInstall();
+      const exec = deps.exec;
+      deps.exec = async (argv, cwd, env) => {
+        const result = await exec(argv, cwd, env);
+        const code = argv.join(' ') === `git ${fetch}` ? (codes.shift() ?? 0) : 0;
+        return code === 0 ? result : { code, stdout: '', stderr: 'fatal: what git said' };
+      };
+      const report = await update(deps);
+      return { report, envs, fetches: ran.filter(command => command === `git ${fetch}`).length };
+    }
+
+    // Another start's half-written worktree entry ends a fetch with exit 1.
+    it('is repeated after exit 1', async () => {
+      const { report, envs, fetches } = await updateWithFetchExits([1]);
+      expect(report.ok).toBe(true);
+      expect(fetches).toBe(2);
+      // The repeat still fetches into the scratch object directory, or into the checkout.
+      expect(envs[`git ${fetch}`] !== undefined).toBe(step === 'preflight');
+    });
+
+    it("fails the step with git's output when the failure lasts", async () => {
+      const { report, fetches } = await updateWithFetchExits([128, 128, 128]);
+      expect(report.ok).toBe(false);
+      expect(fetches).toBe(3);
+      expect(stepOf(report, step)).toMatchObject({
+        status: 'failed',
+        summary: `git ${fetch} exited 128`,
+        output: 'fatal: what git said',
+      });
+    });
+  });
+
   it('refuses a target that is not a fast-forward and moves no ref', async () => {
     const { ran, calls, deps } = fakeInstall({ fastForward: false });
     const report = await update(deps);
@@ -693,20 +746,40 @@ describe('archon update on a source install', () => {
     );
   });
 
-  it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
-    const { calls, deps } = fakeInstall({
-      wake: wakeJobOf(false),
-    });
-    const report = await update(deps);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining('bun cli workflow wake schedule install'),
-      }),
-    ]);
-    expect(calls).not.toContain('openForWrites');
-  });
+  // The repair `wake schedule status` gives, as this checkout's CLI runs it.
+  const wakeRepair = showOperation([
+    { argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'remove'], cwd: CHECKOUT },
+    {
+      argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'install', '--interval', '60'],
+      cwd: CHECKOUT,
+    },
+  ]);
+
+  it.each([
+    ['not loaded', wakeJobOf(false), 'the scheduler has not loaded it'],
+    [
+      'running an executable that is gone',
+      wakeJobOf(true, { executableMissing: true }),
+      'runs /bin/archon, which no longer exists',
+    ],
+  ] as const)(
+    'refuses a wake job %s before holding anything, dry run or not',
+    async (_, wake, problem) => {
+      for (const dryRun of [false, true]) {
+        const { ran, calls, deps } = fakeInstall({ wake });
+        const report = await update(deps, { dryRun });
+        expect(report.ok).toBe(false);
+        expect(report.steps).toEqual([
+          expect.objectContaining({ name: 'preflight', status: 'failed' }),
+        ]);
+        const summary = report.steps[0]?.summary ?? '';
+        expect(summary).toContain(problem);
+        expect(summary).toContain(`Remove it, then install it again:\n\n${wakeRepair}\n\n`);
+        expect(writes(ran)).toEqual([]);
+        expect(calls).not.toContain('openForWrites');
+      }
+    }
+  );
 
   it('refuses when invoked from outside the checkout, before opening the install', async () => {
     let connected = false;
@@ -1287,28 +1360,35 @@ describe('archon update on a quick-installer install', () => {
   });
 
   it.each([
-    ['another installation', '/elsewhere/archon'],
-    ['a command that does not resolve', undefined],
-  ])('refuses a wake job that runs %s, before holding anything', async (_, installation) => {
-    const wake = wakeJobOf(true, { installation });
-    const { calls, dir, executable, deps } = fakeRelease({}, { wake });
-    const report = await update(deps, executable);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining(`not the archon this update replaces (${INSTALLATION})`),
-      }),
-    ]);
-    expect(report.steps[0]?.summary).toContain(
-      `install it from this archon with:\n\n${showOperation([
-        { argv: [executable, 'workflow', 'wake', 'schedule', 'remove'], cwd: '/projects/site' },
-        { argv: [executable, 'workflow', 'wake', 'schedule', 'install'], cwd: '/projects/site' },
-      ])}\n\n`
-    );
-    expect(calls).not.toContain('openForWrites');
-    untouched(dir, executable);
-  });
+    ['another installation', '/elsewhere/archon', 60, ['--interval', '60']],
+    ['a command that does not resolve', undefined, 60, ['--interval', '60']],
+    ['another installation at an unreadable interval', '/elsewhere/archon', null, []],
+  ])(
+    'refuses a wake job that runs %s, before holding anything',
+    async (_, installation, intervalSeconds, interval) => {
+      const wake = wakeJobOf(true, { installation, intervalSeconds });
+      const { calls, dir, executable, deps } = fakeRelease({}, { wake });
+      const report = await update(deps, executable);
+      expect(report.steps).toEqual([
+        expect.objectContaining({
+          name: 'preflight',
+          status: 'failed',
+          summary: expect.stringContaining(`not the archon this update replaces (${INSTALLATION})`),
+        }),
+      ]);
+      expect(report.steps[0]?.summary).toContain(
+        `install it from this archon with:\n\n${showOperation([
+          { argv: [executable, 'workflow', 'wake', 'schedule', 'remove'], cwd: '/projects/site' },
+          {
+            argv: [executable, 'workflow', 'wake', 'schedule', 'install', ...interval],
+            cwd: '/projects/site',
+          },
+        ])}\n\n`
+      );
+      expect(calls).not.toContain('openForWrites');
+      untouched(dir, executable);
+    }
+  );
 
   it.skipIf(process.platform === 'win32')(
     'names a failed check as the command sh runs with the same argv and directory',
@@ -1829,7 +1909,7 @@ describe('archon update on a Homebrew install', () => {
     expect(report.steps[0]?.summary).toContain(
       showOperation([
         cli('workflow', 'wake', 'schedule', 'remove'),
-        cli('workflow', 'wake', 'schedule', 'install'),
+        cli('workflow', 'wake', 'schedule', 'install', '--interval', '60'),
       ])
     );
     expect(calls).not.toContain('openForWrites');
@@ -1934,7 +2014,7 @@ describe('the wake job on the new code', () => {
     const fake = fakeInstall();
     const { install, deps } = fake;
     deps.wakeJob = () => readWakeJob(workflowWakeScheduleConfig(), scratch.scheduler);
-    deps.installation = () => installationOf(cliProgramArguments());
+    deps.installation = () => installationOf(archonCliInvocation());
     // The new code's `wake schedule install`, on the scratch scheduler.
     const exec = deps.exec;
     deps.exec = async (argv, cwd, env) => {
@@ -1967,6 +2047,11 @@ describe('the wake job on the new code', () => {
     }
   }
   const current = () => workflowWakeScheduleConfig();
+  /** The job's command when it runs `entry`, by default the one an earlier version recorded: no Bun flag. */
+  const recordedFor = (entry = archonCliInvocation().at(-1) ?? ''): [string, ...string[]] => {
+    const [bun, ...rest] = current().programArguments;
+    return [bun, entry, ...rest.slice(archonCliInvocation().length - 1)];
+  };
 
   it("withdraws on a pass of the installed definition's own watch on the new code", () =>
     on(current, async scratch => {
@@ -2009,8 +2094,7 @@ describe('the wake job on the new code', () => {
         const cli = join(scratch.home, 'other', 'packages', 'cli', 'src', 'cli.ts');
         mkdirSync(dirname(cli), { recursive: true });
         writeFileSync(cli, '');
-        const [bun, , ...args] = current().programArguments;
-        return { ...current(), programArguments: [bun, cli, ...args] };
+        return { ...current(), programArguments: recordedFor(cli) };
       },
       async scratch => {
         const { report, calls } = await updateWith(scratch, async () => undefined);
@@ -2040,9 +2124,25 @@ describe('the wake job on the new code', () => {
       }
     ));
 
+  it('updates past a job recorded before the command carried a Bun flag', () =>
+    on(
+      () => ({ ...current(), programArguments: recordedFor() }),
+      async scratch => {
+        const { report } = await updateWith(scratch, async () =>
+          watch(scratch, (await scratch.key()) ?? '', 'new')
+        );
+        expect(stepOf(report, 'wake-restart')).toMatchObject({ status: 'done' });
+      }
+    ));
+
   it('install upgrades a definition an earlier version installed for this archon, keeping its command and PATH, and refuses one of another', () =>
     on(
-      () => ({ ...current(), keyed: false, path: '/legacy/bin' }),
+      () => ({
+        ...current(),
+        keyed: false,
+        path: '/legacy/bin',
+        programArguments: recordedFor(),
+      }),
       async scratch => {
         const upgraded = await installWakeJob(current(), scratch.scheduler);
         expect(upgraded.result).toMatchObject({ upgraded: true });
@@ -2051,19 +2151,18 @@ describe('the wake job on the new code', () => {
         const [recorded] = await listNativeSchedules(scratch.home, scratch.scheduler);
         expect(recorded).toMatchObject({
           path: '/legacy/bin',
-          programArguments: current().programArguments,
+          programArguments: recordedFor(),
         });
         // The upgraded definition is what install writes from the job's own PATH, so installing
         // it again changes nothing; another installation's definition is refused.
         const again = await installWakeJob(
-          { ...current(), path: '/legacy/bin' },
+          { ...current(), path: '/legacy/bin', programArguments: recordedFor() },
           scratch.scheduler
         );
         expect(again.result).not.toHaveProperty('upgraded');
         await removeNativeSchedule(scratch.target, scratch.scheduler);
-        const [bun, , ...args] = current().programArguments;
         await installNativeSchedule(
-          { ...current(), keyed: false, programArguments: [bun, '/elsewhere/cli.ts', ...args] },
+          { ...current(), keyed: false, programArguments: recordedFor('/elsewhere/cli.ts') },
           scratch.scheduler
         );
         await expect(installWakeJob(current(), scratch.scheduler)).rejects.toThrow(
@@ -2074,6 +2173,20 @@ describe('the wake job on the new code', () => {
 });
 
 describe('archon update on another install kind', () => {
+  it('runs a source install as every other launch of it does', async () => {
+    const connected: string[][] = [];
+    const entry = updateEntry(
+      { env: {}, execPath: process.execPath, isBinary: false, version: 'dev', cwd: '/' },
+      async archon => {
+        connected.push(archon);
+        return fakeInstall().deps;
+      }
+    );
+    if (entry.installKind === 'docker') throw new Error('Expected a source install');
+    await entry.connect();
+    expect(connected).toEqual([archonCliInvocation()]);
+  });
+
   it('names the commands that update each kind', () => {
     const docker = refusal('docker').instead;
     expect(docker[0]).toStartWith('docker compose pull && docker compose up -d');

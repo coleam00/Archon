@@ -22,15 +22,19 @@ import { attentionClaimConformance } from './attention-claim-operations.conforma
 import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
+import { databaseConformance } from './database-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
+import { conformanceSubject, itemOrderConformance } from './item-order.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
 import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
+import { itemListConformance } from './item-list-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
 import { linkConformance } from './link-operations.conformance';
@@ -128,16 +132,20 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runEndTurnConformance,
   nodeSessionConformance,
   capacityConformance,
+  eventConformance,
   trackerConformance,
   isolationConformance,
   itemConfigConformance,
   itemConformance,
+  itemOrderConformance,
   itemRecordConformance,
   itemEndConformance,
+  itemListConformance,
   rulingConformance,
   landingConformance,
   linkConformance,
   homeBackupConformance,
+  databaseConformance,
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
@@ -216,7 +224,13 @@ export function runOperatorConformance(
       call: (name, input) => live().call(name, input),
     };
 
+    let priorUserId: string | undefined;
     beforeAll(async () => {
+      // The unnamed operator is the install operator (`installOperatorName`); fixing it to the
+      // user `runAs` starts as keeps who starts and who answers the same on every machine. Set
+      // before any surface connects: a surface may name its operator once, on first call.
+      priorUserId = process.env.ARCHON_USER_ID;
+      process.env.ARCHON_USER_ID = CONFORMANCE_OPERATOR;
       // Resolved, as a start resolves its checkout, so a start in it is in the conformance project.
       const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-operator-conformance-')));
       process.env.ARCHON_HOME = home;
@@ -276,10 +290,12 @@ export function runOperatorConformance(
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
       // One second apart, so two backups into one directory never share a name.
       let tick = 0;
+      // A wake pass of this host continues an answered pause; the queue names wakers as it does.
+      const hostWaking = 'wakes';
       const deps: OperatorDeps = {
-        queue: operatorAttentionQueue(store, records.isolation),
+        queue: operatorAttentionQueue(store, records.isolation, hostWaking),
         operations: createSqlWorkflowOperations(store, records),
-        roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        userOf: records.users.getUserById,
         projects: {
           codebases: records.codebases,
           renameProject: renameCodebase,
@@ -334,6 +350,17 @@ export function runOperatorConformance(
             distinctUsers: () => true,
           }
         ),
+        // An order is prepared and admitted on the conformance host, as a start is. No fixture
+        // depends on a forge plugin: the host reads its own URLs.
+        itemOrder: {
+          host: { deps: { ...createWorkflowDeps(), store }, records },
+          resolveSubject: async url => conformanceSubject(url),
+          started: async written =>
+            startReceiptBindings(
+              { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
+              new Set(written.map(({ receipt }) => receipt.id))
+            ).catch(() => undefined),
+        },
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
         // executes the run afterwards. A running run resumes only under a live-owner lease,
         // which nothing here opens, so the fixtures resume failed and paused runs.
@@ -343,6 +370,7 @@ export function runOperatorConformance(
         },
         // Nothing continues the signalled run here; the result says a wake pass will.
         continueSignaledWait: async (_ref, runId) => ({ runId, kind: 'scheduled' }),
+        hostWaking,
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({
@@ -353,6 +381,7 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: { store },
+        events: { bundled: {}, codebases: records.codebases },
         runCleanup: { store },
         triggerRepairs: { store },
         itemConfig: { store },
@@ -368,6 +397,7 @@ export function runOperatorConformance(
           engineVersion: 'conformance',
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
+          freeBytes: async () => Number.MAX_SAFE_INTEGER,
         },
         operatorTokens,
         oauthGrants,
@@ -409,6 +439,8 @@ export function runOperatorConformance(
       const { closeDatabase } = await import('../db/connection');
       await closeDatabase();
       if (open !== undefined) await removeTempTree(open.home);
+      if (priorUserId === undefined) delete process.env.ARCHON_USER_ID;
+      else process.env.ARCHON_USER_ID = priorUserId;
     });
 
     for (const fixtures of [...FIXTURES, ...ownFixtures]) fixtures(host);

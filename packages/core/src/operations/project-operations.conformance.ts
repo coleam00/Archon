@@ -5,13 +5,17 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { realpathSync, symlinkSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Codebase } from '../schemas/codebase';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '../test/project-removal-refusals';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
-import { projectRefusals, type ProjectRefusal } from './project-operations';
+import {
+  projectOperationEntries,
+  projectRefusals,
+  type ProjectRefusal,
+} from './project-operations';
 
 /** The project operations' fixtures, over the install `host` opens. */
 export function projectConformance(host: ConformanceHost): void {
@@ -19,11 +23,28 @@ export function projectConformance(host: ConformanceHost): void {
     const { call } = host;
 
     let projects = 0;
-    /** A registered project over a fresh directory: a Git checkout with no remote, or a folder. */
+    /**
+     * A registered project over a fresh directory: a folder, or a Git checkout with no remote
+     * whose one local branch is `main`.
+     */
     async function registered(kind: Codebase['kind']): Promise<Codebase> {
       projects += 1;
       const path = await mkdtemp(join(host.home, `project-${String(projects)}-`));
-      if (kind === 'repo') execFileSync('git', ['init', '-q', path]);
+      if (kind === 'repo') {
+        const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args]);
+        git('init', '-qb', 'main');
+        git(
+          '-c',
+          'user.name=T',
+          '-c',
+          'user.email=t@example.test',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          'init'
+        );
+      }
       const { createCodebase } = await import('../db/codebases');
       return createCodebase({ name: `project-${String(projects)}`, default_cwd: path, kind });
     }
@@ -34,12 +55,17 @@ export function projectConformance(host: ConformanceHost): void {
       refusal: { code, message: expect.any(String), ...fields } as ProjectRefusal,
     });
 
-    test('a base branch is pinned by name and cleared by ID, where no remote can refuse it', async () => {
+    test('with no remote, a local base branch is pinned by name and cleared by ID, and a missing one is refused', async () => {
       const project = await registered('repo');
       const named = { id: project.id, name: project.name };
-      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual({
+      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual(
+        refused('base_branch_not_found')
+      );
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_branch).toBe(project.default_branch);
+      expect(await call('projectSet', { project: project.name, baseBranch: 'main' })).toEqual({
         ok: true,
-        result: { project: named, baseBranch: 'release' },
+        result: { project: named, baseBranch: 'main' },
       });
       expect(await call('projectSet', { project: project.id, clearBaseBranch: true })).toEqual({
         ok: true,
@@ -81,6 +107,57 @@ export function projectConformance(host: ConformanceHost): void {
       expect(rows).toContainEqual(row);
       expect(row.key).toStartWith('_folder/');
     });
+
+    // A relative path is what older versions could write; an absolute one whose directory is
+    // gone is a checkout moved or deleted after registration.
+    for (const [kind, label, storedAs] of [
+      ['relative_path', 'a relative path', () => 'projects/repo'],
+      [
+        'missing_checkout',
+        'a checkout that no longer exists',
+        () => join(host.home, 'gone', 'checkout'),
+      ],
+    ] as const) {
+      test(`a row stored with ${label} is listed, marked with its repair, and not rewritten`, async () => {
+        const [bad, good] = [await registered('folder'), await registered('folder')];
+        const stored = storedAs();
+        const { getDatabase } = await import('../db/connection');
+        const storedPath = async (): Promise<string | undefined> =>
+          (
+            await getDatabase().query<{ default_cwd: string }>(
+              'SELECT default_cwd FROM remote_agent_codebases WHERE id = $1',
+              [bad.id]
+            )
+          ).rows[0]?.default_cwd;
+        type Row = { id: string; problem?: { kind: string; message: string } };
+        const list = async (): Promise<Row[]> => {
+          const listed = await call('projectList', {});
+          if (!listed.ok) throw new Error('the list was refused');
+          return (listed.result as { projects: Row[] }).projects;
+        };
+        await getDatabase().query(
+          'UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2',
+          [stored, bad.id]
+        );
+        try {
+          const rows = await list();
+          const problem = rows.find(row => row.id === bad.id)?.problem;
+          expect(problem?.kind).toBe(kind);
+          expect(problem?.message).toContain(bad.name);
+          expect(problem?.message).toContain(stored);
+          expect(problem?.message).toContain('archon project move');
+          expect(rows.find(row => row.id === good.id)).not.toHaveProperty('problem');
+          expect(await storedPath()).toBe(stored);
+        } finally {
+          // The move the problem names repairs the row, and later fixtures never meet it.
+          expect(
+            await call('projectMove', { project: bad.id, path: bad.default_cwd })
+          ).toMatchObject({ ok: true });
+        }
+        expect(await storedPath()).toBe(bad.default_cwd);
+        expect((await list()).find(row => row.id === bad.id)).not.toHaveProperty('problem');
+      });
+    }
 
     test('an unknown project is refused with the operation that lists the projects', async () => {
       const outcome = await call('projectRemove', { project: 'nowhere' });
@@ -176,6 +253,32 @@ export function projectConformance(host: ConformanceHost): void {
       });
     });
 
+    test('a repeat under another name is refused with the rename; the same name or none changes nothing', async () => {
+      const project = await registered('repo');
+      const differentName = refused('registration_refused', {
+        message: expect.stringMatching(new RegExp(`"${project.name}".*project rename`)),
+      });
+      const path = project.default_cwd;
+      expect(await call('projectAdd', { path, name: `${project.name}-other` })).toEqual(
+        differentName
+      );
+      // A checkout found through Git, not by its exact row, is held to the same rule.
+      const subdirectory = join(path, 'sub');
+      mkdirSync(subdirectory);
+      expect(
+        await call('projectAdd', { path: subdirectory, name: `${project.name}-other` })
+      ).toEqual(differentName);
+      const unchanged: SurfaceOutcome = {
+        ok: true,
+        result: {
+          project: expect.objectContaining({ id: project.id, name: project.name }),
+          registered: false,
+        },
+      };
+      expect(await call('projectAdd', { path, name: project.name })).toEqual(unchanged);
+      expect(await call('projectAdd', { path })).toEqual(unchanged);
+    });
+
     test('a path in no git repository is refused without folder, and nothing is registered', async () => {
       const path = await mkdtemp(join(host.home, 'plain-'));
       expect(await call('projectAdd', { path })).toEqual(refused('not_a_repository'));
@@ -206,7 +309,7 @@ export function projectConformance(host: ConformanceHost): void {
         expect(await call('projectAdd', input)).toEqual(refused('input_invalid'));
     });
 
-    test('a project is renamed by name; a taken name, a storage move and an unknown project are refused', async () => {
+    test('a project is renamed by name; a taken name and an unknown project are refused', async () => {
       const [project, other] = [await registered('repo'), await registered('repo')];
       const name = `renamed-${String(projects)}`;
       expect(await call('projectRename', { project: project.name, name })).toEqual({
@@ -216,11 +319,21 @@ export function projectConformance(host: ConformanceHost): void {
       expect(await call('projectRename', { project: project.id, name: other.name })).toEqual(
         refused('name_taken')
       );
-      // A folder project's storage is named after the project.
+      // The name is a label, for a folder project too: the key stays the one it registered with.
       const folder = await registered('folder');
-      expect(await call('projectRename', { project: folder.id, name: `${name}-folder` })).toEqual(
-        refused('storage_would_move')
-      );
+      const keyOf = async () => {
+        const listed = await call('projectList', {});
+        if (!listed.ok) throw new Error('projectList was refused');
+        return projectOperationEntries.projectList.result
+          .parse(listed.result)
+          .projects.find(row => row.id === folder.id)?.key;
+      };
+      const key = await keyOf();
+      expect(key).toStartWith('_folder/');
+      expect(
+        await call('projectRename', { project: folder.id, name: `${name}-folder` })
+      ).toMatchObject({ ok: true });
+      expect(await keyOf()).toBe(key);
       expect(await call('projectRename', { project: 'nowhere', name: 'any' })).toEqual(
         refused('unknown_project')
       );
@@ -246,7 +359,7 @@ export function projectConformance(host: ConformanceHost): void {
       });
     });
 
-    test('a move to a missing path, a held checkout, no repository or other storage is refused', async () => {
+    test('a move to a missing path, a held checkout, no repository or other worktrees is refused', async () => {
       const [project, other] = [await registered('repo'), await registered('repo')];
       const move = (path: string) => call('projectMove', { project: project.id, path });
       expect(await move(join(host.home, 'no-such-directory'))).toEqual(refused('path_missing'));
@@ -255,13 +368,19 @@ export function projectConformance(host: ConformanceHost): void {
       expect(await move(await mkdtemp(join(host.home, 'plain-')))).toEqual(
         refused('not_a_repository')
       );
-      // A repository project registered by a plain name keeps its storage under its checkout's
-      // directory name, so a checkout with another name would move it.
-      const renamed = await mkdtemp(join(host.home, 'renamed-checkout-'));
-      execFileSync('git', ['init', '-q', renamed]);
-      expect(await move(renamed)).toEqual(refused('storage_would_move'));
+      const checkout = realpathSync(await mkdtemp(join(host.home, 'renamed-checkout-')));
+      execFileSync('git', ['init', '-q', checkout]);
+      const config = join(checkout, '.archon', 'config.yaml');
+      await mkdir(join(checkout, '.archon'));
+      await writeFile(config, 'worktree:\n  path: .worktrees\n');
+      expect(await move(checkout)).toEqual(refused('storage_would_move'));
       const { getCodebase } = await import('../db/codebases');
       expect((await getCodebase(project.id))?.default_cwd).toBe(project.default_cwd);
+      // Under Archon's default worktree location, a checkout with another directory name is no
+      // storage move: the project keeps the identity it was registered with.
+      await rm(config);
+      expect(await move(checkout)).toMatchObject({ ok: true, result: { moved: true } });
+      expect((await getCodebase(project.id))?.storage_key).toBe(project.storage_key);
     });
 
     test('a project is removed and named, and is then unknown', async () => {

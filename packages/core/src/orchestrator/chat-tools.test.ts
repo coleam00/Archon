@@ -9,6 +9,7 @@ function makeCodebase(name: string): Codebase {
     name,
     repository_url: null,
     default_cwd: `/repos/${name}`,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -216,4 +217,24 @@ test('invoke_workflow resolves a project registered after the tool was built', a
   const out = await tool.handler({ workflow: 'archon-ship', project: 'fresh-app', prompt: 'x' });
   expect(out).toContain('Queued archon-ship on fresh-app');
   expect(launches[0]?.codebase.name).toBe('fresh-app');
+});
+
+test('an include-only block is refused and nothing is queued', async () => {
+  const launches: ChatLaunch[] = [];
+  const tool = buildInvokeWorkflowTool({
+    workflows: [
+      makeTestWorkflowWithSource({
+        name: 'review-cycle',
+        inputs: { implementor: { session: true } },
+      }),
+    ],
+    listCodebases: () => Promise.resolve([makeCodebase('my-app')]),
+    onLaunch: launch => {
+      launches.push(launch);
+      return null;
+    },
+  });
+  const out = await tool.handler({ workflow: 'review-cycle', project: 'my-app', prompt: 'review' });
+  expect(out).toMatch(/session input 'implementor'.*must be included/);
+  expect(launches).toEqual([]);
 });

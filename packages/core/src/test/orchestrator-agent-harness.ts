@@ -351,6 +351,8 @@ mock.module('../workflows/store-adapter', () => ({
 
 mock.module('../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -366,6 +368,7 @@ mock.module('../db/workflows', () => ({
   WorkflowNotResumableError: MockWorkflowNotResumableError,
 }));
 mock.module('../db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -411,6 +414,7 @@ const {
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
+  baseBranchFix: mock(() => ''),
   IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
@@ -445,6 +449,8 @@ mock.module('../utils/workflow-source-root', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,
@@ -462,7 +468,11 @@ mock.module('@archon/git', () => ({
 // conversation-cwd guard in handleMessage). Default: everything exists.
 export const mockExistsSync = mock((_path: string) => true);
 
+const realFs = await import('node:fs');
+
 mock.module('fs', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFs,
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key, so getEncryptionKey() finds a key

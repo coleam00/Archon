@@ -3,6 +3,7 @@
  * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
+import { cascadeFailureWarning } from '@archon/chat-contract';
 import type {
   RunAbandoned,
   RunAbandonRefusal,
@@ -27,7 +28,8 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import type { OperationText } from './operator-operations';
+import type { OperationText, OperationTextStore } from './operator-operations';
+import { queuedStartLines, readQueuedStart } from './queued-start-text';
 
 /** One line per run a refusal lists, for the operator to choose from. */
 export function itemRunLine(run: TargetRun): string {
@@ -39,12 +41,9 @@ function runTreeCancellationWarnings(
   cascadeFailures: number,
   blockedParentRunId: string | null
 ): string[] {
+  const cascade = cascadeFailureWarning(cascadeFailures);
   return [
-    ...(cascadeFailures > 0
-      ? [
-          `Warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`,
-        ]
-      : []),
+    ...(cascade ? [`Warning: ${cascade}`] : []),
     ...(blockedParentRunId
       ? [
           `Warning: parent run ${blockedParentRunId} was blocked on this sub-run and stays paused.`,
@@ -65,12 +64,16 @@ function cancelledLines(run: RunCancelled): string[] {
         'It was cancelled before its workflow started; no process was stopped.',
         ...warnings,
       ];
-    case 'cooperative':
+    case 'stopping':
       return [
-        `Cancelled workflow run: ${run.runId}`,
+        `Stopping workflow run: ${run.runId}`,
         ...head,
-        'Its executor stops at its next status check.',
+        "It and its unfinished sub-runs stop at their executors' next status check; each executor " +
+          'then ends what its nodes left running and records its run cancelled, a parent after its ' +
+          'sub-runs. Until then the run keeps its status and its checkout. A run whose commands cannot be ' +
+          `confirmed stopped is held (archon hold list). Follow it with: archon workflow get ${run.runId}`,
         ...warnings,
+        ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, null),
       ];
     case 'stopped':
       return [
@@ -154,13 +157,32 @@ function resumedLines(run: RunResumed): string[] {
   ];
 }
 
-/** A restart starts a new run, detached; it says which, and how to follow it. */
-function restartedLines(run: RunRestarted): string[] {
+/**
+ * The end of a queued start's text: what it waits for, read again in case a drain took it since,
+ * and the command that answers for it now. No run exists yet, so it has no transcript to print.
+ */
+async function queuedLines(id: string, store: OperationTextStore): Promise<string[]> {
+  const request = await store.getResourceStartRequest(id);
+  return [
+    ...(request?.status === 'queued'
+      ? queuedStartLines(await readQueuedStart(store, request))
+      : []),
+    `Inspect it: archon workflow get ${id}`,
+  ];
+}
+
+/** A restart starts a new run, detached; it says which, and how to follow it once admitted. */
+async function restartedLines(run: RunRestarted, store: OperationTextStore): Promise<string[]> {
   if (run.newRunId === null)
     return [
       `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
       `Workflow: ${run.workflowName}`,
       `Inspect it: archon trigger inspect ${run.receiptId}`,
+    ];
+  if (run.start.bindings[0]?.disposition?.status === 'queued')
+    return [
+      `Restart of workflow run ${run.runId} recorded as ${run.newRunId}`,
+      ...(await queuedLines(run.newRunId, store)),
     ];
   return [
     `Restarted workflow run ${run.runId} as ${run.newRunId}`,
@@ -169,8 +191,8 @@ function restartedLines(run: RunRestarted): string[] {
   ];
 }
 
-/** A start says where it stands, and how to follow the run it admitted or queued. */
-function startedLines(start: RunStarted): string[] {
+/** A start says where it stands, and how to follow the run it admitted or inspect a queued one. */
+async function startedLines(start: RunStarted, store: OperationTextStore): Promise<string[]> {
   const head = `Workflow: ${start.workflowName}`;
   if (start.runId === null)
     return [
@@ -178,10 +200,10 @@ function startedLines(start: RunStarted): string[] {
       head,
       `Inspect it: archon trigger inspect ${start.receiptId}`,
     ];
+  if (start.status === 'queued')
+    return [`Start recorded as ${start.runId}`, ...(await queuedLines(start.runId, store))];
   return [
-    start.status === 'queued'
-      ? `Queued workflow run ${start.runId} behind the runs holding its slot`
-      : `Started workflow run ${start.runId}`,
+    `Started workflow run ${start.runId}`,
     head,
     `Follow it: archon workflow logs ${start.runId} --follow`,
   ];
@@ -236,11 +258,14 @@ export const RUN_OPERATION_TEXT: {
       ),
   },
   runRestart: {
-    text: async result => result.runs.map(run => restartedLines(run).join('\n')).join('\n\n'),
+    text: async (result, store) => {
+      const runs = await Promise.all(result.runs.map(run => restartedLines(run, store)));
+      return runs.map(lines => lines.join('\n')).join('\n\n');
+    },
     refusal: refusal => refusalText(refusal, []),
   },
   runStart: {
-    text: async result => startedLines(result).join('\n'),
+    text: async (result, store) => (await startedLines(result, store)).join('\n'),
     refusal: refusal =>
       refusal.code === 'missing_inputs'
         ? `Error: ${refusal.message}\nPass each with --input ${refusal.inputs[0] ?? '<name>'}=<value>, or --input-file <name>=<path> for a file's content`

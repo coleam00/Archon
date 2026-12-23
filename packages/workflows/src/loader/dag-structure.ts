@@ -1,5 +1,5 @@
 import { RESUME_EXPORT_MARKER } from '../dag/resume-lineage';
-import type { AgentNode, DagNode, IncludeDirective, WaitNode, WorkflowNode } from '../schemas';
+import type { AuthoredDagNode, AuthoredNode, AgentNode, WaitNode, WorkflowNode } from '../schemas';
 import {
   canSuspend,
   isExecNode,
@@ -28,16 +28,20 @@ import { indexDependencies } from '../graph-plan';
 import type { IncludeCommandContent } from '../compiled-command';
 import { checkNodeReferences, priorRefIds, type DagScope } from './dag-references';
 
+import { parseWholeInputsRef } from '../output-ref';
+import { resumeSubject } from './session-inputs';
+
 /** What a nested `validateDagStructure` call inherits from the scopes around it. */
 export interface DagContext {
-  readonly enclosingNodes?: ReadonlyMap<string, DagNode | IncludeDirective>;
+  readonly enclosingNodes?: ReadonlyMap<string, AuthoredNode>;
   readonly includeAliases?: ReadonlyMap<string, string>;
-  readonly eligibleResumeSources?: ReadonlyMap<string, DagNode | IncludeDirective>;
+  readonly sessionInputs?: ReadonlySet<string>;
+  readonly eligibleResumeSources?: ReadonlyMap<string, AuthoredNode>;
   readonly loopBodyIds?: ReadonlySet<string>;
   readonly commandContents?: ReadonlyMap<string, IncludeCommandContent>;
 }
 
-type NodeCheck = (node: DagNode | IncludeDirective, scope: DagScope) => string | null;
+type NodeCheck = (node: AuthoredNode, scope: DagScope) => string | null;
 
 interface BindingRead {
   readonly producerIds: readonly string[];
@@ -73,7 +77,7 @@ interface BindingRead {
  * always reports the same one.
  */
 export function validateDagStructure(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   context: DagContext = {}
 ): string | null {
   const { enclosingNodes, includeAliases, eligibleResumeSources, loopBodyIds, commandContents } =
@@ -90,6 +94,7 @@ export function validateDagStructure(
     enclosingNodes,
     includeAliases,
     eligibleResumeSources,
+    sessionInputs: context.sessionInputs,
     loopBodyIds,
     commandContents,
     transitiveDepsOf: transitiveDepsLookup(nodes),
@@ -115,10 +120,10 @@ function firstError(scope: DagScope, check: NodeCheck): string | null {
 
 /** Nodes by id, or the error for the first duplicate, shadowing or reserved id. */
 function indexNodeIds(
-  nodes: readonly (DagNode | IncludeDirective)[],
-  enclosingNodes: ReadonlyMap<string, DagNode | IncludeDirective> | undefined
-): Map<string, DagNode | IncludeDirective> | string {
-  const nodesById = new Map<string, DagNode | IncludeDirective>();
+  nodes: readonly AuthoredNode[],
+  enclosingNodes: ReadonlyMap<string, AuthoredNode> | undefined
+): Map<string, AuthoredNode> | string {
+  const nodesById = new Map<string, AuthoredNode>();
   for (const node of nodes) {
     if (nodesById.has(node.id)) {
       return `Duplicate node id: '${node.id}'`;
@@ -140,8 +145,8 @@ function indexNodeIds(
 }
 
 function checkDependsOn(
-  nodes: readonly (DagNode | IncludeDirective)[],
-  nodesById: ReadonlyMap<string, DagNode | IncludeDirective>
+  nodes: readonly AuthoredNode[],
+  nodesById: ReadonlyMap<string, AuthoredNode>
 ): string | null {
   for (const node of nodes) {
     for (const dep of node.depends_on ?? []) {
@@ -154,7 +159,7 @@ function checkDependsOn(
 }
 
 /** The ready sets of Kahn's algorithm in execution order, or the cycle error. */
-function topologicalLayers(nodes: readonly (DagNode | IncludeDirective)[]): string[][] | string {
+function topologicalLayers(nodes: readonly AuthoredNode[]): string[][] | string {
   const { inDegree, dependents } = indexDependencies(nodes);
   let ready = nodes.filter(n => (inDegree.get(n.id) ?? 0) === 0).map(n => n.id);
   const layers: string[][] = [];
@@ -190,7 +195,7 @@ function topologicalLayers(nodes: readonly (DagNode | IncludeDirective)[]): stri
  */
 function checkSharedContextLayers(
   layers: readonly string[][],
-  nodesById: ReadonlyMap<string, DagNode | IncludeDirective>,
+  nodesById: ReadonlyMap<string, AuthoredNode>,
   insideLoopGroup: boolean
 ): string | null {
   for (const layer of layers) {
@@ -198,7 +203,7 @@ function checkSharedContextLayers(
     const sharedNode = layer
       .map(nodeId => nodesById.get(nodeId))
       .find(
-        (node): node is DagNode =>
+        (node): node is AuthoredDagNode =>
           node !== undefined &&
           !isIncludeDirective(node) &&
           isAgentNode(node) &&
@@ -213,14 +218,14 @@ function checkSharedContextLayers(
   return null;
 }
 
-function hasDurableWait(node: DagNode | IncludeDirective): boolean {
+function hasDurableWait(node: AuthoredNode): boolean {
   if (isIncludeDirective(node)) return false;
   if (isWaitNode(node)) return true;
   return isLoopGroupNode(node) && node.loop_group.nodes.some(hasDurableWait);
 }
 
 function checkSuspensionOrdering(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   transitiveDepsOf: (nodeId: string) => Set<string>
 ): string | null {
   const suspensionNodes = nodes.filter(canSuspend);
@@ -238,21 +243,33 @@ function checkSuspensionOrdering(
   return null;
 }
 
+function sessionResumeInputError(
+  nodeId: string,
+  input: string,
+  inputs: ReadonlySet<string> | undefined
+): string | null {
+  return inputs?.has(input) === true
+    ? null
+    : `Node '${nodeId}' context.resume names input '${input}', which is not a session input`;
+}
+
 /**
  * A same-scope source must be transitively upstream within the scope; an enclosing source
  * is proven at group entry, separately from output visibility.
  */
-function checkResumeAncestry(node: DagNode | IncludeDirective, scope: DagScope): string | null {
+function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null {
   if (isIncludeDirective(node)) return null;
   if (!isNodeContextResume(node.context)) return null;
   const { nodesById, enclosingNodes, eligibleResumeSources } = scope;
   const sourceId = node.context.resume;
+  const input = parseWholeInputsRef(sourceId);
+  if (input !== undefined) return sessionResumeInputError(node.id, input, scope.sessionInputs);
   const source = nodesById.get(sourceId) ?? eligibleResumeSources?.get(sourceId);
   if (source === undefined && enclosingNodes?.has(sourceId)) {
-    return `Node '${node.id}' context.resume source '${sourceId}' is not an upstream dependency of the loop_group`;
+    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency of the loop_group`;
   }
   if (source === undefined) {
-    return `Node '${node.id}' context.resume references unknown node '${sourceId}'`;
+    return `${resumeSubject(node)} references unknown node '${sourceId}'`;
   }
   // An include names the session of the node its workflow returns. Expansion rebinds the
   // reference to that node and validates the flattened graph again, so the node it
@@ -261,10 +278,10 @@ function checkResumeAncestry(node: DagNode | IncludeDirective, scope: DagScope):
     const alias = scope.includeAliases?.get(sourceId);
     const found =
       alias === undefined ? `'${sourceId}'` : `'${alias}' (include returns '${sourceId}')`;
-    return `Node '${node.id}' context.resume source ${found} is not a session-producing command, prompt, or loop node`;
+    return `${resumeSubject(node)} source ${found} is not a session-producing command, prompt, or loop node`;
   }
   if (nodesById.has(sourceId) && !scope.transitiveDepsOf(node.id).has(sourceId)) {
-    return `Node '${node.id}' context.resume source '${sourceId}' is not an upstream dependency`;
+    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency`;
   }
   return null;
 }
@@ -277,7 +294,7 @@ function checkResumeAncestry(node: DagNode | IncludeDirective, scope: DagScope):
  * load time with an actionable message instead. A literal `items` with no `$…output`
  * ref is left to the runtime fail-closed check (it must still parse to an array).
  */
-function checkFanOutItems(node: DagNode | IncludeDirective, scope: DagScope): string | null {
+function checkFanOutItems(node: AuthoredNode, scope: DagScope): string | null {
   if (
     isIncludeDirective(node) ||
     !(isWorkflowNode(node) || isComposeFanOutNode(node)) ||
@@ -311,7 +328,7 @@ function checkFanOutItems(node: DagNode | IncludeDirective, scope: DagScope): st
  * two carry only the directive here, since their plain values keep the lenient template
  * path.
  */
-function checkBindings(node: DagNode | IncludeDirective, scope: DagScope): string | null {
+function checkBindings(node: AuthoredNode, scope: DagScope): string | null {
   // Capture before narrowing: the include guard below would otherwise filter a
   // compose_fan_out node out of the binding check entirely.
   const composeFanOut = isComposeFanOutNode(node) ? node : undefined;
@@ -332,7 +349,7 @@ function checkBindings(node: DagNode | IncludeDirective, scope: DagScope): strin
   return null;
 }
 
-function composedDirectiveOrderError(node: DagNode, scope: DagScope): string | null {
+function composedDirectiveOrderError(node: AuthoredDagNode, scope: DagScope): string | null {
   const sources = [readComposedMeta(node)?.inputs, isWorkflowNode(node) ? node.with : undefined];
   for (const source of sources) {
     for (const [name, value] of Object.entries(source ?? {})) {
@@ -349,7 +366,7 @@ function agentNodeBindings(node: AgentNode) {
 }
 
 function bindingOrderError(
-  node: DagNode | IncludeDirective,
+  node: AuthoredNode,
   name: string,
   value: unknown,
   scope: DagScope
@@ -382,7 +399,7 @@ function workflowNodeBindingError(node: WorkflowNode): string | null {
 
 /** The producers a binding value reads, or the error for a misused checkout-start read. */
 function bindingProducerIds(
-  node: DagNode | IncludeDirective,
+  node: AuthoredNode,
   name: string,
   value: unknown,
   scope: DagScope
@@ -406,7 +423,7 @@ function bindingProducerIds(
 
 /** The producer a whole-value `$<node>.execution.checkoutStart` binding reads, or its misuse error. */
 function checkoutStartRead(
-  node: DagNode | IncludeDirective,
+  node: AuthoredNode,
   name: string,
   value: string,
   scope: DagScope
@@ -443,7 +460,7 @@ function checkoutStartRead(
  * Outer-DAG cycle/depends_on checks above operate on the flattened top-level node
  * list and treat each loop_group as one outer node.
  */
-function checkLoopGroupBody(node: DagNode | IncludeDirective, scope: DagScope): string | null {
+function checkLoopGroupBody(node: AuthoredNode, scope: DagScope): string | null {
   if (isIncludeDirective(node) || !isLoopGroupNode(node)) return null;
   // `workflow:` (sub-run) inside a loop_group body is rejected (bounds the
   // interaction surface — see the plan's NOT Building). This wholesale rejection
@@ -472,10 +489,7 @@ function checkLoopGroupBody(node: DagNode | IncludeDirective, scope: DagScope): 
     return `loop_group '${node.id}' body: wait nodes nested below another loop_group are not supported`;
   }
   const { nodesById, enclosingNodes } = scope;
-  const scopeNodes = new Map<string, DagNode | IncludeDirective>([
-    ...(enclosingNodes ?? []),
-    ...nodesById,
-  ]);
+  const scopeNodes = new Map<string, AuthoredNode>([...(enclosingNodes ?? []), ...nodesById]);
   const eligible = new Map(scope.eligibleResumeSources);
   for (const id of scope.transitiveDepsOf(node.id)) {
     const ancestor = nodesById.get(id);
@@ -485,6 +499,7 @@ function checkLoopGroupBody(node: DagNode | IncludeDirective, scope: DagScope): 
     enclosingNodes: scopeNodes,
     includeAliases: scope.includeAliases,
     eligibleResumeSources: eligible,
+    sessionInputs: scope.sessionInputs,
     loopBodyIds: priorRefIds(node.loop_group.nodes, scope),
     commandContents: scope.commandContents,
   });

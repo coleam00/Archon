@@ -1,3 +1,4 @@
+import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
@@ -25,6 +26,7 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { printEventWaitLine } from './event-wait-text';
 import {
   childBlockLines,
@@ -43,7 +45,12 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
-import type { LatestWorkflowNotice } from '@archon/workflows/workflow-notice';
+import { type MissingTarget, missingRunLines, missingStartMessage } from './run-target';
+import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
+import {
+  readWorkflowNotices,
+  type RecordedWorkflowNotice,
+} from '@archon/workflows/workflow-notice';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { printRefusedStart, stallMessageLine } from './workflow-run-output';
@@ -84,38 +91,43 @@ function printFiles(title: string, files: readonly { change: string; path: strin
   for (const file of files) console.log(`    ${file.change} ${file.path}`);
 }
 
+function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
+  for (const notice of notices) {
+    const labels = Object.entries(notice.labels).map(([key, value]) => `${key}=${value}`);
+    console.log(
+      `  Notice: ${[notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ')} (${formatAge(notice.at)} ago)`
+    );
+  }
+}
+
 export async function printStatusRun(
   host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
-  notice?: LatestWorkflowNotice,
+  notice?: RecordedWorkflowNotice,
   owner?: RunOwnerObservation | null
 ): Promise<void> {
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
   printItemLine(run.item_key);
   console.log(`  Path:   ${run.working_path ?? '(none)'}`);
-  console.log(`  Status: ${run.status}`);
+  console.log(`  Status: ${runStatusText(run)}`);
   // Only a run reported unreachable has a move to name; `unknown` has none.
   const ownerLine =
     owner === 'unreachable'
       ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+  const limit = await readRunLimit(host.deps.store, run);
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   printEventWaitLine(run);
   await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printDefinitions(run);
   console.log(runTimeLine(run));
-  if (notice !== undefined) {
-    // The run's own latest account of what it is doing or did.
-    const labels = Object.entries(notice.labels).map(([key, value]) => `${key}=${value}`);
-    console.log(
-      `  Notice: ${[notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ')} (${formatAge(notice.at)} ago)`
-    );
-  }
+  // The run's own latest account of what it is doing or did.
+  if (notice !== undefined) printNotices([notice]);
   if (run.active_nodes.length > 0) {
     console.log(
       `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${activeNodeLabels(run).join(', ')}`
@@ -163,10 +175,19 @@ async function stallMessageStatusLines(
   });
 }
 
+/**
+ * What `workflow wait` ends with: the run's own result, a deadline before the run existed, or no
+ * run, with how its start ended when it had one.
+ */
+export type WaitOutcome =
+  | Exclude<RunWaitResult, { kind: 'not_found' }>
+  | { kind: 'deadline'; runId: string; observedStatus: 'queued' }
+  | { kind: 'not_found'; runId: string; start?: MissingTarget['start'] };
+
 export async function writeWaitOutcome(
   runId: string,
   resolvedId: string,
-  result: RunWaitResult,
+  result: WaitOutcome,
   json: boolean | undefined
 ): Promise<void> {
   if (json) await writeJsonLine(waitOutcomePayload(runId, resolvedId, result));
@@ -174,9 +195,17 @@ export async function writeWaitOutcome(
 }
 
 /** The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it. */
-export function waitOutcomePayload(runId: string, resolvedId: string, result: RunWaitResult) {
-  if (result.kind === 'not_found')
-    return { ok: false, runId, action: 'wait', error: 'not_found' } as const;
+export function waitOutcomePayload(runId: string, resolvedId: string, result: WaitOutcome) {
+  if (result.kind === 'not_found') {
+    const message = missingStartMessage(result);
+    return {
+      ok: false,
+      runId,
+      action: 'wait',
+      error: 'not_found',
+      ...(message ? { message } : {}),
+    } as const;
+  }
   return {
     ok: true,
     action: 'wait',
@@ -189,15 +218,15 @@ export function waitOutcomePayload(runId: string, resolvedId: string, result: Ru
   } as const;
 }
 
-/** One human-readable line naming the run and what it needs. */
-export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): string {
+/** The human-readable answer: the run and what it needs, or why there is no run. */
+export function formatWaitOutcome(watchedRunId: string, result: WaitOutcome): string {
   switch (result.kind) {
     case 'deadline':
       return `Timed out waiting on run ${watchedRunId} — still ${result.observedStatus}.`;
     case 'aborted':
       return `Stopped waiting on run ${watchedRunId}.`;
     case 'not_found':
-      return `Workflow run not found: ${watchedRunId}`;
+      return missingRunLines(watchedRunId, result).join('\n');
     case 'owner_lost':
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
@@ -240,7 +269,8 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
 }
 
 /**
- * Say once, on stderr, that the wait is now watching the run.
+ * Say once, on stderr, that the wait is now watching the run. A wait on a queued start says
+ * so first (`announceWaitQueued`), as there is no run to watch yet.
  *
  * Until this line the command is completely silent, and neither a human nor a host
  * can tell an attached wait from one still resolving the id — or from one that died
@@ -264,19 +294,38 @@ export function announceWaitAttached(
   ownerLiveness?: UnknownOwnerLiveness
 ): Promise<void> {
   const recordedOwner = ownerLiveness?.recordedOwner;
+  const text = ownerLiveness ? ` ${describeUnknownOwner(recordedOwner)}` : '';
+  return announceWaiting(watchedRunId, observedStatus, json, text, {
+    ...(ownerLiveness ? { ownerLiveness: ownerLiveness.kind } : {}),
+    ...(recordedOwner ? { recordedOwner } : {}),
+  });
+}
+
+/** Say on stderr that the wait is waiting for a queued start's run, and what the start waits for. */
+export function announceWaitQueued(queued: QueuedStart, json?: boolean): Promise<void> {
+  const text = `\n${queuedStartLines(queued).join('\n')}`;
+  return announceWaiting(queued.request.id, 'queued', json, text, {
+    start: queuedStartJson(queued),
+  });
+}
+
+function announceWaiting(
+  runId: string,
+  observedStatus: WorkflowRunStatus | 'queued',
+  json: boolean | undefined,
+  text: string,
+  fields: Record<string, unknown>
+): Promise<void> {
   const line = json
     ? JSON.stringify({
         ok: true,
         action: 'wait',
-        runId: watchedRunId,
+        runId,
         result: 'waiting',
         observedStatus,
-        ...(ownerLiveness ? { ownerLiveness: ownerLiveness.kind } : {}),
-        ...(recordedOwner ? { recordedOwner } : {}),
+        ...fields,
       })
-    : `Waiting on run ${watchedRunId} — currently ${observedStatus}.${
-        ownerLiveness ? ` ${describeUnknownOwner(recordedOwner)}` : ''
-      }`;
+    : `Waiting on run ${runId} — currently ${observedStatus}.${text}`;
   return writeStderr(`${line}\n`);
 }
 
@@ -516,6 +565,8 @@ export function printRunDetail(
     requestedBy?: RequestedBy;
     throughput?: RunThroughput;
     usage: RunUsageReport;
+    /** What a usage-limit wait waits for (`readRunLimit`); absent for any other run. */
+    limit?: LimitFailure;
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -526,7 +577,7 @@ export function printRunDetail(
   console.log(`  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`);
   printDefinitions(run);
   console.log(`  Transcript: ${transcriptPath ?? '(unavailable)'}`);
-  console.log(`  Status: ${run.status}`);
+  console.log(`  Status: ${runStatusText(run)}`);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printRefusedStart(run);
@@ -534,7 +585,8 @@ export function printRunDetail(
   console.log(runTimeLine(run));
   for (const line of formatUsageReport(detail.usage)) console.log(line);
   printRunThroughput(detail.throughput);
-  printRunPauseLines(run);
+  printRunPauseLines(run, detail.limit);
+  printNotices(readWorkflowNotices(events));
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
   // metadata), and the console's runStatusLabel applies the same rule.
@@ -569,8 +621,8 @@ function printReason(terminalRecord: TerminalRecord | null): void {
  * it: an event or time wait, an answered attention wait, and a failed run's scheduled
  * resume.
  */
-function printRunPauseLines(run: WorkflowRun): void {
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+function printRunPauseLines(run: WorkflowRun, limit: LimitFailure | undefined): void {
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
   printWaitLines(run);
@@ -588,6 +640,8 @@ function printRunPauseLines(run: WorkflowRun): void {
 
 /** The waits the shared attention lines do not describe: event, time, and an attention wait's occurrence or answer. */
 function printWaitLines(run: WorkflowRun): void {
+  // The wait of a run asked to stop is withdrawn.
+  if (runStopRequest(run) !== undefined) return;
   const waitMeta = run.metadata.wait;
   if (run.status !== 'paused' || !isWorkflowWaitContext(waitMeta)) return;
   switch (waitMeta.kind) {

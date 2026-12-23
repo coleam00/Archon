@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -33,6 +34,7 @@ import {
   type NativeScheduleConfig,
   type NativeScheduleOptions,
 } from './native-schedule';
+import { shellWord } from '@archon/paths/shell-word';
 import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
 import { renderSystemdUnits } from './native-schedule-systemd';
 import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
@@ -377,16 +379,16 @@ describe('an installed job across an upgrade', () => {
     }
   );
 
-  // The CLI booted as cli.ts boots it, started by this Bun's resolved path, installs the
-  // wake job through its real configuration. However the launch's PATH reads (a service
-  // PATH without the link, a cwd .env naming PATH that the boot strips, a home .env
-  // replacing it), the job records the same executable, then the absolute entry script.
-  // On a host whose bun is a Homebrew link, that executable is the link.
+  // The CLI booted as cli.ts boots it (its shebang runs `bun --no-env-file`), started by this
+  // Bun's resolved path, installs the wake job through its real configuration. However the
+  // launch's PATH reads (a service PATH without the link, a cwd .env naming PATH that the boot
+  // leaves to the inherited value, a home .env replacing it), the job records the same
+  // executable, then the CLI's own entry. On a host whose bun is a Homebrew link, that
+  // executable is the link.
   itOnPosixHost.each([
     ['the inherited PATH', {}],
     ['a service PATH', { PATH: '/usr/bin:/bin' }],
-    // The boot strip deletes PATH, and a job refuses an empty PATH, so the home .env sets one.
-    ['a cwd .env naming PATH', { cwdEnv: 'PATH=/elsewhere\n', homeEnv: 'PATH=/usr/bin:/bin\n' }],
+    ['a cwd .env naming PATH', { cwdEnv: 'PATH=/elsewhere\n' }],
     ['a home .env replacing PATH', { homeEnv: 'PATH=/usr/bin:/bin\n' }],
   ])(
     'a source install started with %s records the stable bun and its entry script',
@@ -397,17 +399,20 @@ describe('an installed job across an upgrade', () => {
       if (launch.homeEnv) await writeFile(join(archonHome, '.env'), launch.homeEnv);
       const agents = await scratchDirectory();
       const fixture = resolve(import.meta.dir, 'fixtures', 'install-wake-schedule.ts');
-      const child = Bun.spawnSync([await realpath(process.execPath), fixture, agents], {
-        cwd,
-        env: { ...process.env, ARCHON_HOME: archonHome, PATH: launch.PATH ?? process.env.PATH },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
+      const child = Bun.spawnSync(
+        [await realpath(process.execPath), '--no-env-file', fixture, agents],
+        {
+          cwd,
+          env: { ...process.env, ARCHON_HOME: archonHome, PATH: launch.PATH ?? process.env.PATH },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       const recorded = readMacosLaunchAgent(await readFile(child.stdout.toString().trim(), 'utf8'));
       expect(recorded?.programArguments).toEqual([
         stableExecutable(process.execPath),
-        fixture,
+        ...archonCliInvocation().slice(1),
         'workflow',
         'wake',
         '--watch',
@@ -555,7 +560,7 @@ describe('systemd user timer', () => {
       expect(failure).toBeInstanceOf(NativeScheduleUnsupportedError);
       expect((failure as Error).message).toContain('systemctl --user is not reachable');
       expect((failure as Error).message).toContain(
-        `cd '/Users/example/Project <one>' && ARCHON_HOME='${units}' PATH='/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin' '/opt/archon' 'it'\\''s'`
+        `cd '/Users/example/Project <one>' && ARCHON_HOME=${shellWord(units, 'linux')} PATH=/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin /opt/archon 'it'\\''s'`
       );
       expect(commands).toHaveLength(1);
       expect(await readdir(units)).toEqual([]);
@@ -942,7 +947,7 @@ describe('a host with no supported scheduler', () => {
     expect(failure).toBeInstanceOf(NativeScheduleUnsupportedError);
     expect((failure as Error).message).toContain('every 37 seconds');
     expect((failure as Error).message).toContain(
-      "'/opt/archon/bin/archon' 'trigger' 'fire' '--config' '/tmp/a&b.json'"
+      "/opt/archon/bin/archon trigger fire --config '/tmp/a&b.json'"
     );
     await expect(inspectNativeSchedule(config(), { platform: 'freebsd' })).rejects.toBeInstanceOf(
       NativeScheduleUnsupportedError
@@ -978,7 +983,8 @@ describe('workflow wake native schedule', () => {
       ]);
       // The executable by the link that outlives an upgrade, when there is one.
       expect(generated.programArguments[0]).toBe(stableExecutable());
-      expect(generated.programArguments[1]).toBe(resolve(process.argv[1]));
+      const [, ...entry] = archonCliInvocation();
+      expect(generated.programArguments.slice(1, -4)).toEqual(entry);
       expect(generated.workingDirectory).toBe(archonHomeIdentity(generated.archonHome));
       expect(generated.path).toBe(process.env.PATH ?? '');
       expect(generated.output).toBe('discard');

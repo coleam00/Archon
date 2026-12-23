@@ -133,6 +133,20 @@ describe('formatWorkflowSection', () => {
       '  Inputs:\n    - base_branch (required): Branch to release from\n    - dry_run (default: false)\n    - note (optional)\n  Type:'
     );
   });
+
+  test('leaves out a block with a session input, which runs only when included', () => {
+    const section = formatWorkflowSection([
+      { name: 'implement', description: 'Implement', nodes: [] },
+      {
+        name: 'review-cycle',
+        description: 'Review cycle',
+        nodes: [],
+        inputs: { implementor: { session: true } },
+      },
+    ]);
+    expect(section).toContain('**implement**');
+    expect(section).not.toContain('review-cycle');
+  });
 });
 
 describe('buildOrchestratorSystemAppend', () => {
@@ -158,6 +172,7 @@ describe('buildOrchestratorSystemAppend', () => {
       id: 'cb-1',
       name: 'my-project',
       default_cwd: '/path/to/project',
+      storage_key: null,
       ai_assistant_type: 'claude',
       repository_url: null,
       default_branch: 'main',
@@ -341,6 +356,7 @@ test('the prompt shows a project address without its credential', () => {
     id: 'cb-1',
     name: 'app',
     default_cwd: '/app',
+    storage_key: null,
     ai_assistant_type: null,
     repository_url: 'https://user:synthetic-secret@git.example/acme/app',
     default_branch: null,
@@ -369,6 +385,7 @@ describe('workspaces root in the prompt', () => {
     id: 'cb-1',
     name: 'my-project',
     default_cwd: '/path/to/project',
+    storage_key: null,
     ai_assistant_type: 'claude',
     repository_url: null,
     default_branch: 'main',
@@ -464,7 +481,7 @@ describe('buildRunManagementSection', () => {
     }
     expect(section).toContain('--json');
     expect(section).toContain('--no-follow');
-    expect(section).toContain('has that process stopped first');
+    expect(section).toContain('its process is stopped first');
     expect(section).toContain('discard a run whose owner is gone');
   });
 
@@ -612,5 +629,38 @@ describe('formatPausedGateSection', () => {
     expect(section).toContain('archon workflow resume --run run-abc');
     expect(section).toContain('archon workflow abandon --run run-abc');
     expect(section).not.toContain('--choose');
+  });
+
+  const quotaWait = {
+    wait: {
+      owner: 'node',
+      nodeId: 'implement',
+      kind: 'quota',
+      pauseId: 'limit-1',
+      waitingSince: '2026-08-28T10:00:00.000Z',
+      resumeAt: '2026-08-28T12:00:00.000Z',
+    },
+  };
+
+  test("a usage limit on the provider's own login gives the store step, the switch, resume and abandon", () => {
+    const section = formatPausedGateSection({
+      ...pausedRun(quotaWait),
+      limit: { provider: 'claude', credential: { vendor: 'anthropic', source: 'native' } },
+    });
+
+    expect(section).toContain("on the provider's own anthropic login at 'implement'");
+    expect(section).toContain('archon ai key set anthropic --name <name>');
+    expect(section).toContain('archon credential use --vendor anthropic --name <name>');
+    expect(section).toContain('archon workflow resume --run run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
+  });
+
+  test('a usage limit whose failure recorded no credential offers no switch', () => {
+    const section = formatPausedGateSection(pausedRun(quotaWait));
+
+    expect(section).toContain('2026-08-28T12:00:00.000Z');
+    expect(section).not.toContain('archon credential use');
+    expect(section).toContain('archon workflow resume --run run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
   });
 });

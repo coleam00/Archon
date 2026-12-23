@@ -4,7 +4,7 @@
  */
 import { z } from '@hono/zod-openapi';
 import { runStartOriginSchema, startCauseSchema } from '@archon/workflows/schemas/resource-start';
-import { dashboardWorkflowRunSchema } from './workflow.schemas';
+import { dashboardWorkflowRunSummarySchema } from './workflow.schemas';
 
 export const START_CAUSE_SCHEMA_NAME = 'StartCause';
 export const startCauseApiSchema = startCauseSchema.meta({ id: START_CAUSE_SCHEMA_NAME });
@@ -24,8 +24,8 @@ const startOriginFieldSchema = runStartOriginSchema
   .openapi('RunStartOrigin')
   .nullable();
 
-/** A run as `GET /api/dashboard/runs` lists it: a dashboard row and why a binding started it. */
-export const listedWorkflowRunSchema = dashboardWorkflowRunSchema
+/** A run as `GET /api/dashboard/runs` lists it: a dashboard row without its input payloads, and why a binding started it. */
+export const listedWorkflowRunSchema = dashboardWorkflowRunSummarySchema
   .extend({ start_origin: startOriginFieldSchema })
   .openapi('ListedWorkflowRun');
 

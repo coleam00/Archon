@@ -4,8 +4,9 @@ import type { AttentionAnsweringRun } from '@archon/workflows/schemas/workflow-r
 import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
-import { userRoleSchema, type UserRole } from '../schemas/user';
-import { installOperatorId } from './operator-identity';
+import { userRoleSchema, type User, type UserRole } from '../schemas/user';
+import { PublicMessageError } from '../utils/public-message';
+import { installOperatorName } from './operator-identity';
 
 /**
  * Who acts on a run. `declared` is the operator's name as `attentionAnswererSchema` describes
@@ -30,14 +31,13 @@ export type RunActor =
  */
 export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
 
-/** The user a start would run as could not be looked up. The message is shown as is. */
-export class UserLookupFailedError extends Error {
+/** The user a start would run as could not be looked up. The message is shown as is, also in public. */
+export class UserLookupFailedError extends PublicMessageError {
   constructor(cause: Error) {
-    super(
+    const message =
       'Archon could not identify the user this would run as, so nothing was started. ' +
-        'Check the database with `archon doctor`, then try again.',
-      { cause }
-    );
+      'Check the database with `archon doctor`, then try again.';
+    super(message, { cause, publicMessage: message });
     this.name = 'UserLookupFailedError';
   }
 }
@@ -66,10 +66,9 @@ export function executionUserIdOf(actor: StartActor): string | undefined {
 /**
  * Who an answer, claim or item fact by `actor` is recorded as coming from, and how that name
  * was established. The operator with no declared name (the CLI without `--as`, HTTP without an
- * operator token on an install without web login) is the install operator, by the rule a run
- * start uses (`installOperatorId`: `ARCHON_USER_ID`, else `$USER`), else `operator`. An
- * operator's name is `token` when an operator token named it and `declared` otherwise; a user,
- * whom Archon resolved itself, has no proof. Undefined for a caller nobody identified.
+ * operator token on an install without web login) is `installOperatorName`, the name a server
+ * runs an operator's run start as. An operator's name is `token` when an operator token named it
+ * and `declared` otherwise; a user, whom Archon resolved itself, has no proof. Undefined for a caller nobody identified.
  */
 export function answererOf(
   actor: RunActor
@@ -79,7 +78,7 @@ export function answererOf(
       return 'proof' in actor
         ? { by: { declared: actor.declared }, byProof: actor.proof }
         : {
-            by: { declared: actor.declared ?? installOperatorId(process.env) ?? 'operator' },
+            by: { declared: actor.declared ?? installOperatorName(process.env) },
             byProof: 'declared',
           };
     case 'user':
@@ -115,22 +114,27 @@ export function authorizeRunAction(
   );
 }
 
-/** A signed-in user's role; undefined when they have none. */
-export type RoleOf = (userId: string) => Promise<UserRole | undefined>;
+/**
+ * A signed-in user's own row, as far as an operation reads it: the role it acts in and the name
+ * and email it is known by. Null when the user has no row.
+ */
+export type UserOf = (
+  userId: string
+) => Promise<Pick<User, 'role' | 'display_name' | 'email'> | null>;
 
 /**
  * Whether `actor` may act on what has no starter: the rule with no starter leaves the
  * operator and an admin. Not knowing who asks throws `UserLookupFailedError`: a failure to
  * report, never a refusal.
  */
-export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean> {
+export async function adminMay(actor: RunActor, userOf: UserOf): Promise<boolean> {
   const known = requireStartActor(actor);
-  return authorizeRunAction(known, null, await userRoleOf(known, roleOf));
+  return authorizeRunAction(known, null, await userRoleOf(known, userOf));
 }
 
 /** A known actor's user role: a signed-in user's, else undefined. */
-async function userRoleOf(known: StartActor, roleOf: RoleOf): Promise<UserRole | undefined> {
-  return known.kind === 'user' ? await roleOf(known.userId) : undefined;
+async function userRoleOf(known: StartActor, userOf: UserOf): Promise<UserRole | undefined> {
+  return known.kind === 'user' ? (await userOf(known.userId))?.role : undefined;
 }
 
 /**
@@ -142,9 +146,9 @@ export const actorRoleSchema = z.enum(['operator', ...userRoleSchema.options]);
 export type ActorRole = z.infer<typeof actorRoleSchema>;
 
 /** `actor`'s role. Not knowing who asks throws `UserLookupFailedError`, as {@link adminMay} does. */
-export async function actorRole(actor: RunActor, roleOf: RoleOf): Promise<ActorRole | undefined> {
+export async function actorRole(actor: RunActor, userOf: UserOf): Promise<ActorRole | undefined> {
   const known = requireStartActor(actor);
-  return known.kind === 'operator' ? 'operator' : await userRoleOf(known, roleOf);
+  return known.kind === 'operator' ? 'operator' : await userRoleOf(known, userOf);
 }
 
 /** How a refused caller gets admin; every `not_permitted` refusal for want of it ends with this. */

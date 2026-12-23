@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { providerRegistry } from '@archon/providers';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type {
   ResourceStartBindingIntent,
@@ -716,7 +715,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async itemId => {
         reads.push(itemId);
-        return itemAnswers({ asks: rows, rulings: [] });
+        return itemAnswers({ events: [], asks: rows, rulings: [] });
       }
     );
     const { receipts } = await starts(facts());
@@ -778,6 +777,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async () =>
         itemAnswers({
+          events: [],
           asks: [{ type: 'degraded', reason: 'run_unreadable', runId: 'old-run' }],
           rulings: [],
         })
@@ -968,6 +968,10 @@ describe('the triggers directory, each file read on its own', () => {
       expect.stringContaining('b-not-json.json'),
       expect.stringContaining('c-invalid.json'),
     ]);
+    // Only the file naming no source and host may be any start's file.
+    expect(files.unnamed.map(error => error.message)).toEqual([
+      expect.stringContaining('b-not-json.json'),
+    ]);
     expect([...files.byStart.keys()].map(key => JSON.parse(key) as unknown)).toEqual([
       ['build-after-plan', 'factory-host'],
       ['c', 'factory-host'],
@@ -1081,7 +1085,6 @@ describe('the outcomes after which an item stops', () => {
           assistants: { claude: {}, codex: {} },
           commands: {},
         }),
-        providers: providerRegistry,
         projectOf: async () => null,
         projectKeyOf: async () => 'acme/widgets',
       }
@@ -1120,7 +1123,6 @@ test('each binding of a project reads the workflows of its own definition source
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => null,
     projectKeyOf: async () => 'acme/widgets',
   };

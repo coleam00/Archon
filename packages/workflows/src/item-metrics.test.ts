@@ -30,6 +30,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
 function read(key: string, runs: WindowItemRun[], mergedAt: string | null): WindowItem {
   return {
     item: { id: key, projectKey: 'acme/web', key },
+    project: null,
     standing: { runId: runs.at(-1)?.id ?? null, state: 'resting', pack: null },
     runs,
     queued: [],

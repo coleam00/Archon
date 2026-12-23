@@ -5,7 +5,6 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { normalizeJsonSchemaForOpenAiStrict } from '@archon/provider-contract';
-import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { parseWorkflow } from './loader';
 import { embeddedPackSchemas } from './pack-schemas';
@@ -35,7 +34,7 @@ const parseContext = {
   }),
 };
 function parse(nodes: unknown[]) {
-  return parseWorkflow(yaml('test', nodes), 'test.yaml', providerRegistry, undefined, parseContext);
+  return parseWorkflow(yaml('test', nodes), 'test.yaml', undefined, parseContext);
 }
 
 async function fixture(files: Record<string, string>) {
@@ -47,8 +46,7 @@ async function fixture(files: Record<string, string>) {
     await fs.writeFile(fullPath, text);
   }
   const sourceRoots = { ...liveSourceRoots(cwd), globalWorkflows: join(cwd, 'global') };
-  const discover = () =>
-    discoverWorkflows(cwd, { providers: providerRegistry, loadDefaults: false, sourceRoots });
+  const discover = () => discoverWorkflows(cwd, { loadDefaults: false, sourceRoots });
   return { cwd, pack, discover };
 }
 
@@ -126,7 +124,7 @@ test('CHECK-17 INTEG-5 a bad schema fails only the workflows naming it, with its
 });
 
 test('CHECK-20 INTEG-5 schemas require a packaged workflow, and the refusal keeps the declared name', () => {
-  const result = parseWorkflow(yaml('declared', [node('check')]), 'file.yaml', providerRegistry);
+  const result = parseWorkflow(yaml('declared', [node('check')]), 'file.yaml');
   expect(result.error?.error).toContain('named schemas need a packaged workflow');
   expect(result.error?.workflowName).toBe('declared');
 });

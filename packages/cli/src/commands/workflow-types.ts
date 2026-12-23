@@ -1,5 +1,4 @@
 import { loadConfig } from '@archon/core/config/config-loader';
-import { providerRegistry } from '@archon/providers';
 import { generateOutputTypes } from '@archon/workflows/output-types';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
 
@@ -14,14 +13,12 @@ export async function workflowTypesCommand(
 ): Promise<number> {
   const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
   const cwd = await resolveDiscoveryCwd(invokingCwd);
-  // `--check` leaves a missing global config missing; generating creates it on first use.
-  const config = await loadConfig(cwd, { readOnly: options.check === true });
+  const config = await loadConfig(cwd);
   const result = await generateOutputTypes({
     cwd,
     targetCwd: invokingCwd,
     target,
     check: options.check === true,
-    providers: providerRegistry,
     envVarNames: Object.keys(config.envVars ?? {}),
     ...(options.out !== undefined ? { out: options.out } : {}),
   });

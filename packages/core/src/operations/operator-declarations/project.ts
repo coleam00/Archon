@@ -11,7 +11,7 @@ export const projectDeclarations = declareOperations({
     http: {
       method: 'get',
       summary:
-        'Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch',
+        'Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists, is still listed and carries a problem: its kind (relative_path or missing_checkout) and a message naming its repair',
       failure: 'Failed to read the projects',
     },
   },
@@ -43,7 +43,7 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           value: '<name>',
           description:
-            "The branch its worktrees start from; omit to follow the remote's default branch",
+            "The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote. Omit to follow the remote's default branch, or with no remote the checked-out branch",
         },
         name: {
           kind: 'string',
@@ -75,13 +75,21 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<name>',
-          description: 'Its new name; refused when another project has it',
+          description:
+            'Its new name, refused when another project has it; the project keeps its key and storage',
+        },
+        repository: {
+          kind: 'string',
+          value: '<owner/repo>',
+          description:
+            'Where its repository is now on the same forge, after a rename or transfer there.\nUpdates the recorded remote, and rewrites the git remotes in the project checkout\nthat point at the old repository',
         },
       },
     },
     http: {
       method: 'post',
-      summary: 'Rename a registered project',
+      summary:
+        'Rename a registered project; with repository, also follow a repository its forge renamed or transferred, which rewrites the git remotes of its checkout',
       failure: 'Failed to rename the project',
     },
   },
@@ -130,7 +138,7 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           value: '<name>',
           description:
-            "The branch its worktrees start from; the project's reachable remote must advertise it",
+            'The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote',
         },
         clearBaseBranch: {
           kind: 'boolean',

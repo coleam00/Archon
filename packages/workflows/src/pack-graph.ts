@@ -16,8 +16,7 @@ import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
-import { kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
-import { resolvedBodyNodes } from './graph-plan';
+import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -350,13 +349,24 @@ export async function packCopies(
   return { loaded, otherCopies };
 }
 
+/**
+ * A pack's stages: its discovered workflows from every scope, as both `archon pack bindings`
+ * and `archon validate workflows` resolve its binding names against them.
+ */
+export function packStages(
+  workflows: readonly WorkflowWithSource[],
+  packKey: string
+): WorkflowWithSource[] {
+  return workflows.filter(entry => entry.workflow.pack?.key === packKey);
+}
+
 /** The pack's dispatchable workflows; none found throws `PackNotFoundError`. */
 export function packWorkflows(
   discovered: WorkflowLoadResult,
   packKey: string,
   from: string
 ): readonly WorkflowWithSource[] {
-  const workflows = discovered.workflows.filter(entry => entry.workflow.pack?.key === packKey);
+  const workflows = packStages(discovered.workflows, packKey);
   if (workflows.length === 0) {
     // The same pack under another key: a project pack folder is keyed by its name, the
     // installed copy by `<owner>.<name>`, and an author often types the other one.
@@ -583,10 +593,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
     if (kinded.kind === 'asks_settled') {
       const stage = stageName(kinded.binding.asks_settled.workflow);
       const to = stageName(kinded.binding.workflow);
-      const { settled, option } = kinded.binding.asks_settled;
-      const options =
-        option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
-      return options.map(value => ({
+      const { settled } = kinded.binding.asks_settled;
+      return asksSettledOptions(kinded.binding.asks_settled).map(value => ({
         binding: { binding: id, problems: [...problems] },
         from: { stage, settled, ...(value === undefined ? {} : { option: value }) },
         to,
@@ -658,7 +666,7 @@ function stageRoles(nodes: Stage['nodes']): PackGraph['stages'][number]['roles']
       if (Array.isArray(model) && fallback !== undefined)
         for (const role of model.slice(0, -1))
           roles.set(`${role}\0${fallback}`, { role, fallback });
-      if (isLoopGroupNode(node)) visit(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
     }
   };
   visit(nodes);

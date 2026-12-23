@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
 import { DatabaseSchemaNotCurrentError } from './adapters/read-only';
+import { EngineTablesLostError } from './postgres-tables';
 import { endPgPool } from '../test/end-pg-pool';
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
@@ -65,5 +66,20 @@ describe.skipIf(!baseUrl)('PostgreSQL read-only open', () => {
     } finally {
       await reader.close();
     }
+  });
+
+  test('opens a database that lost a table, and only a read of that table fails, by name', async () => {
+    await scratch.query('DROP TABLE remote_agent_workflow_events');
+    const before = await tables();
+    const reader = new PostgresAdapter(scratchUrl, { readOnly: true });
+    try {
+      await reader.query('SELECT 1 FROM remote_agent_codebases');
+      await expect(
+        reader.query('SELECT 1 FROM remote_agent_workflow_events')
+      ).rejects.toBeInstanceOf(EngineTablesLostError);
+    } finally {
+      await reader.close();
+    }
+    expect(await tables()).toBe(before);
   });
 });

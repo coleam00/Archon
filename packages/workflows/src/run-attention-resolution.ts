@@ -16,6 +16,7 @@ import {
   type RunAttention,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { runStopRequest } from './schemas/run-stop-request';
 import type { IWorkflowStore } from './store';
 
 export type RunAttentionReadStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
@@ -62,28 +63,40 @@ export function isOwnerEndpointLocal(owner: ExecutionOwnerRecord | undefined): b
  * Whether two records name one process. The host is left out: it can be renamed while the
  * process runs, and an endpoint that answers here is on this host anyway.
  */
-function isSameExecutor(a: ExecutionOwnerRecord, b: ExecutionOwnerRecord): boolean {
-  return a.pid === b.pid && a.uid === b.uid;
+function isSameExecutor(
+  a: ExecutionOwnerRecord | undefined,
+  b: ExecutionOwnerRecord | undefined
+): boolean {
+  return a !== undefined && b !== undefined && a.pid === b.pid && a.uid === b.uid;
 }
 
-/** The process that executes a run: its record, and the runs whose endpoint it may answer at. */
+/** The processes that may execute a run: their records, and the runs whose endpoints they may answer at. */
 export interface RunExecutor {
-  /** The run's own record, or its nearest ancestor's: an unclaimed child runs in its parent's process. */
-  recordedOwner: ExecutionOwnerRecord | undefined;
-  /** The run first, then its ancestors, then the finished sub-runs under them, read only when reached. */
+  /**
+   * One entry per executor searched, the run's own first: the record of the run or of its
+   * nearest ancestor that has one (an unclaimed child runs in its parent's process).
+   * Undefined when that executor has no record. A finished run adds its parent's executor.
+   */
+  recordedOwners: readonly (ExecutionOwnerRecord | undefined)[];
+  /**
+   * The run first, then the ancestors each executor runs, then the finished sub-runs under
+   * them, read only when reached.
+   */
   endpointRunIds(): AsyncIterable<string>;
 }
 
 /**
- * Find the process that executes `run`: the one rule attention, `workflow wait` and
- * `workflow resume` judge an owner by. A process publishes one endpoint, for the run it was
+ * Find the processes that may execute `run`: the one rule attention, `workflow wait`, and
+ * `workflow resume`, `cancel`, `pause` and `abandon` (through core's `probeRunExecutor`) judge
+ * an owner by. A process publishes one endpoint, for the run it was
  * started on, and executes other runs of the tree without one: the sub-runs it starts, and,
  * once the sub-run it was started on has ended, the parent it continues with that parent's
  * later sub-runs. So the endpoint of an ancestor, or of a finished sub-run, answers for `run`
  * when both record the same process. An unfinished sub-run's endpoint answers for that
- * sub-run alone. An ancestor with no record cannot be told apart, so it counts. For a finished
- * sub-run the question is who continues its parent, which the parent's own process can do too
- * (`continueReleasedBlockedParent`), so the parent counts whatever it records.
+ * sub-run alone. An ancestor with no record cannot be told apart, so it counts.
+ * For a finished run the question is who continues its parent: its own process, or the
+ * parent's own executor (`continueReleasedBlockedParent`), found by the same rule from the
+ * parent up. Both are searched.
  */
 export async function runExecutor(
   store: RunExecutorReadStore,
@@ -97,23 +110,32 @@ export async function runExecutor(
     current = parent;
   }
   const owners = chain.map(({ metadata }) => readExecutionOwner(metadata));
-  const recordedOwner = owners.find(owner => owner !== undefined);
-  const executes = (owner: ExecutionOwnerRecord | undefined): boolean =>
-    owner !== undefined && recordedOwner !== undefined && isSameExecutor(owner, recordedOwner);
+  /** The executor of `chain[start]`: its record, and the runs of the chain from there it runs. */
+  const executorFrom = (
+    start: number
+  ): { recordedOwner: ExecutionOwnerRecord | undefined; ids: string[] } => {
+    const recordedOwner = owners.slice(start).find(owner => owner !== undefined);
+    const ids = chain
+      .filter(
+        (_, index) =>
+          index >= start &&
+          (owners[index] === undefined || isSameExecutor(owners[index], recordedOwner))
+      )
+      .map(({ id }) => id);
+    return { recordedOwner, ids };
+  };
+  const executors =
+    isTerminalRunStatus(run.status) && chain.length > 1
+      ? [executorFrom(0), executorFrom(1)]
+      : [executorFrom(0)];
+  const recorded = executors.flatMap(({ recordedOwner }) => recordedOwner ?? []);
   return {
-    recordedOwner,
+    recordedOwners: executors.map(({ recordedOwner }) => recordedOwner),
     async *endpointRunIds(): AsyncGenerator<string> {
-      const own = isTerminalRunStatus(run.status) ? 1 : 0;
-      const ids = new Set(
-        chain
-          .filter(
-            (_, index) => index <= own || owners[index] === undefined || executes(owners[index])
-          )
-          .map(({ id }) => id)
-      );
+      const ids = new Set(executors.flatMap(executor => executor.ids));
       yield* ids;
       // No sub-run can match a process nobody recorded.
-      if (recordedOwner === undefined) return;
+      if (recorded.length === 0) return;
       // Grows while it is walked: a finished sub-run's own finished sub-runs count too. Every
       // one is asked, however many there are: stopping early would read a live owner as gone.
       for (const parentId of ids)
@@ -121,7 +143,7 @@ export async function runExecutor(
           if (
             !ids.has(child.id) &&
             isTerminalRunStatus(child.status) &&
-            executes(readExecutionOwner(child.metadata))
+            recorded.some(owner => isSameExecutor(readExecutionOwner(child.metadata), owner))
           ) {
             ids.add(child.id);
             yield child.id;
@@ -132,7 +154,8 @@ export async function runExecutor(
 
 /**
  * Whether `run` itself waits on a process, so that a lost owner is reported under its id: the
- * run a resume or abandon moves. A running run does, and so does a pending one. A paused
+ * run a resume or abandon moves. A running run does, and so does a pending one, and a paused
+ * run asked to stop, which its executor has to record cancelled. A paused
  * parent does only once its children released it and one of their processes has to continue
  * it. While a child is unfinished the child is the one reported: resuming the parent would
  * only pause it on that child again.
@@ -141,7 +164,8 @@ export async function needsOwnProcess(
   store: RunAttentionReadStore,
   run: WorkflowRun
 ): Promise<boolean> {
-  if (run.status !== 'paused') return !isTerminalRunStatus(run.status);
+  if (run.status !== 'paused' || runStopRequest(run) !== undefined)
+    return !isTerminalRunStatus(run.status);
   const attention = runAttention(run);
   if (attention?.kind !== 'blocked_on_children') return false;
   const resolution = await resolveRunAttention(store, run);
@@ -184,8 +208,10 @@ async function resolveFrom(
   }
   if (attention) return { kind: 'attention', attention };
   // A pending top-level run waits for its start; a pending sub-run for the process that made it.
+  // A paused run asked to stop waits for the executor that records it cancelled.
   if (
     current.status === 'running' ||
+    runStopRequest(current) !== undefined ||
     (current.status === 'pending' && (!isRoot || current.parent_run_id !== null))
   ) {
     return { kind: 'owner_required', activeRuns: [current] };

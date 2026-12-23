@@ -1,8 +1,9 @@
 import type {
+  AuthoredDagNode,
+  AuthoredNode,
   BindingDirective,
   DagNode,
   DagNodeBase,
-  IncludeDirective,
   TriggerRule,
   WorkflowBase,
 } from './schemas';
@@ -329,18 +330,43 @@ export function isIncludeCommandReadError(
   return value?.kind === 'read_error';
 }
 
+/**
+ * The caller's `with:` entry that chose a block node's resume source, recorded when an
+ * include replaces `$INPUTS.<name>` with a node id. A bad source fails the resume checks
+ * of the workflow that chose it, and those errors name this entry, which that workflow's
+ * author wrote, rather than only the block's internal node. The include id is the one in
+ * that workflow, so an outer include does not rename it.
+ */
+const SESSION_ARGUMENT = Symbol('archon.session-argument');
+
+export interface SessionArgument {
+  readonly include: string;
+  readonly input: string;
+}
+
+interface NodeWithSessionArgument {
+  [SESSION_ARGUMENT]?: SessionArgument;
+}
+
+export function readSessionArgument(node: object): SessionArgument | undefined {
+  return (node as NodeWithSessionArgument)[SESSION_ARGUMENT];
+}
+
+/** Attach or drop a node's session argument. @see SESSION_ARGUMENT */
+export function setSessionArgument(node: object, argument: SessionArgument | undefined): void {
+  if (argument === undefined) delete (node as NodeWithSessionArgument)[SESSION_ARGUMENT];
+  else (node as NodeWithSessionArgument)[SESSION_ARGUMENT] = argument;
+}
+
 /** `structuredClone` a node and re-attach every engine-private payload declared above,
  * including on loop_group body nodes. */
-export function cloneNodeWithEngineMetadata<T extends DagNode | IncludeDirective>(node: T): T {
+export function cloneNodeWithEngineMetadata<T extends AuthoredNode>(node: T): T {
   const clone = structuredClone(node);
   preserveEngineMetadata(node, clone);
   return clone;
 }
 
-function preserveEngineMetadata(
-  source: DagNode | IncludeDirective,
-  target: DagNode | IncludeDirective
-): void {
+function preserveEngineMetadata(source: AuthoredNode, target: AuthoredNode): void {
   if (isIncludeDirective(source) || isIncludeDirective(target)) return;
   const homeMcpDirectory = readHomeMcpDirectory(source);
   if (homeMcpDirectory !== undefined) attachHomeMcpDirectory(target, homeMcpDirectory);
@@ -351,6 +377,7 @@ function preserveEngineMetadata(
   const bindings = readComposedBindings(source);
   if (bindings !== undefined) attachComposedBindings(target, structuredClone(bindings));
   setIncludeOutputAliases(target, readIncludeOutputAliases(source));
+  setSessionArgument(target, readSessionArgument(source));
   attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
   attachWorkflowScopedFields(target, readWorkflowScopedFields(source));
   // Each copy gets its own body: a block included at two sites runs in two scopes, and
@@ -368,7 +395,7 @@ function preserveEngineMetadata(
   }
 }
 
-function preserveCompiledLoopCommand(source: DagNode, target: DagNode): void {
+function preserveCompiledLoopCommand(source: AuthoredDagNode, target: AuthoredDagNode): void {
   if (isLoopNode(source) && isLoopNode(target)) {
     const compiled = (source.loop as typeof source.loop & LoopWithCompiledCommand)[
       COMPILED_LOOP_COMMAND

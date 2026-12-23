@@ -33,7 +33,7 @@ You can also register from chat (the `projectAdd` tool with `folder: true`) or t
   Contains 20 git repos: auth-service, billing-service, … (+10 more)
   ```
 
-- Artifacts and logs are stored under `~/.archon/workspaces/_folder/<slug>/`, and per-project [env vars](/getting-started/configuration/) work exactly as for repo projects.
+- Artifacts and logs are stored under `~/.archon/workspaces/_folder/<slug>/`, where the slug comes from the name the folder is registered with and stays the same when you [rename the project](/reference/cli/#project-rename), and per-project [env vars](/getting-started/configuration/) work exactly as for repo projects.
 
 ## When you want isolation for one service
 

@@ -18,6 +18,7 @@ import {
   waitAboutText,
 } from '@archon/workflows/schemas/item-wait';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import {
   sourceReceiptAcceptanceSchema,
   type BindingWake,
@@ -26,8 +27,10 @@ import {
   type SourceReceiptAcceptance,
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
+import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
 import { getDatabaseType, getDatabase, pool } from './connection';
-import { readItemAnswerRowsIn, readRunMetadataIn, type ItemAnswerRows } from './item-asks';
+import type { ItemAnswerRows } from '@archon/workflows/item-answers';
+import { readItemAnswerRowsIn, readRunMetadataIn } from './item-asks';
 import { recordRunRefusedStart } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
@@ -202,7 +205,7 @@ type Evaluated = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[numbe
 
 /**
  * What a wake binding with `inputs` or `checkout` maps from the run that left the met wait
- * (`runId`; `run` is null when it was deleted) and the asks and rulings on the wait's item:
+ * (`runId`; `run` is null when it was deleted) and the rows of the wait's item's answers:
  * the event inputs and the checkout hand-off, or why the start is refused. Synchronous, as it runs
  * while the wait is locked. Supplied by core's workflows, which own the mapping, so this
  * module reads rows and maps nothing itself (as `StartsOnSettle` is for asks).
@@ -238,6 +241,11 @@ export interface WakeMapping {
 export interface PreparedWake {
   /** The project its launch is in, or null when none is registered there. */
   projectKey: string | null;
+  /**
+   * Why the repository the wake names (`wake.repo`) is not the launch checkout's; absent
+   * when it is, or when the wake names none.
+   */
+  foreignRepo?: string;
   /**
    * Per run that left a matching open wait, each carried `{ input }` that run's workflow
    * does not declare. A run absent here, or one with no problems, is not refused for them.
@@ -296,23 +304,21 @@ function waitScope(
   const items = [itemKey, observedItemKey].filter(key => key !== undefined);
   for (const key of items) clauses.push(`i.key = ${param(key)}`);
   const forSubject = subject === undefined ? '' : ` for ${subject.kind} ${String(subject.number)}`;
+  const inRepo = wake.repo === undefined ? '' : ` in ${wake.repo.host}/${wake.repo.path}`;
   return {
     sql: clauses.map(clause => ` AND ${clause}`).join(''),
     params,
-    named: `wait '${wake.wait}' about '${waitAboutText(wake.about)}' from '${wake.workflowName}'${items.map(key => ` on item '${key}'`).join('')}${forSubject}`,
+    named: `wait '${wake.wait}' about '${waitAboutText(wake.about)}' from '${wake.workflowName}'${items.map(key => ` on item '${key}'`).join('')}${forSubject}${inRepo}`,
   };
 }
 
 /**
  * What a wake carries from the run that left the matched wait `row`, never the latest run on
  * the item: the inputs and checkout `wakeStart` maps, nothing for a wake that carries neither,
- * or why the start is refused. A refusal is recorded on the waiting run, where the run and
- * item reads show it, and the stop it makes shows once the set closes; the caller leaves the
- * set open.
+ * or why the start is refused. The caller records a refusal and leaves the set open.
  */
 async function carriedFromWaitingRun(
   query: TransactionQuery,
-  receiptId: string,
   binding: ResourceStartBindingIntent & { wake: BindingWake },
   row: WaitRow,
   inputProblems: PreparedWake['inputProblems'],
@@ -325,38 +331,29 @@ async function carriedFromWaitingRun(
       `Binding '${binding.bindingId}' wakes with inputs or a checkout, which this store cannot map`
     );
   const undeclared = inputProblems.get(row.run_id) ?? [];
-  const mapped =
-    undeclared.length > 0
-      ? {
-          refused: {
-            detail: `binding '${binding.bindingId}': ${undeclared.join('; ')}`,
-            reason: 'inputs_unmapped' as const,
-          },
-        }
-      : wakeStart(wake, {
-          runId: row.run_id,
-          run: await readRunMetadataIn(query, row.run_id),
-          item: await readItemAnswerRowsIn(query, row.item_id),
-        });
-  if ('refused' in mapped)
-    await recordRunRefusedStart(query, row.run_id, {
-      refused: {
-        receiptId,
-        bindingId: binding.bindingId,
-        workflow: binding.launch.workflowName,
-        reason: mapped.refused.reason,
-        refusedAt: new Date().toISOString(),
-      },
-    });
-  return mapped;
+  return undeclared.length > 0
+    ? {
+        refused: {
+          detail: `binding '${binding.bindingId}': ${undeclared.join('; ')}`,
+          reason: 'inputs_unmapped' as const,
+        },
+      }
+    : wakeStart(wake, {
+        runId: row.run_id,
+        run: await readRunMetadataIn(query, row.run_id),
+        item: await readItemAnswerRowsIn(query, row.item_id),
+      });
 }
 
 /**
  * The binding a wake makes once resolved against the open waits, or why it starts nothing.
  * A match is an open wait of the binding's workflow and name whose `about` is exactly the
  * event's, in the same form (a branch meets only a branch), on an item of the binding's
- * project, within `waitScope`. A wait about any other value (the commit the change has moved
- * past), or on another subject at the same commit, is not one. The match closes its whole set as met, guarded on the set still being open, so of
+ * project, within `waitScope`. A wake that names its event's repository (`repo`) is met only
+ * when a remote of the binding's launch checkout points there: neither a commit, a branch name
+ * nor a pull request's number says which repository it is in. A wait
+ * about any other value (the commit the change has moved past), or on another subject at the
+ * same commit, is not one. The match closes its whole set as met, guarded on the set still being open, so of
  * two deliveries for one wait only the first starts. A wake with `inputs` or `checkout` is
  * mapped from the run that left the matched wait first (`wakeStart`), unless the check made
  * before the transaction found carried inputs that run's workflow does not declare; a refusal
@@ -366,30 +363,41 @@ async function resolveWake(
   query: TransactionQuery,
   receiptId: string,
   binding: ResourceStartBindingIntent & { wake: NonNullable<ResourceStartBindingIntent['wake']> },
-  { projectKey, inputProblems }: PreparedWake,
+  { projectKey, foreignRepo, inputProblems }: PreparedWake,
   wakeStart: WakeStart | undefined
 ): Promise<{ binding: ResourceStartBindingIntent } | { evaluated: Evaluated }> {
   const { wake, ...rest } = binding;
   const notStarted = (
     status: Evaluated['status'],
     reason: string,
-    refused?: NonNullable<Evaluated['refused']>
-  ) => ({
+    detail: Pick<Evaluated, 'refused' | 'intent' | 'itemKey'> = {}
+  ): { evaluated: Evaluated } => ({
     evaluated: {
       bindingId: binding.bindingId,
       bindingRevision: binding.bindingRevision,
       status,
       reason,
-      ...(refused === undefined ? {} : { refused }),
+      ...detail,
     },
   });
+  // A wake rejected before any wait was matched keeps the binding's template, without the
+  // event's inputs or pull request, to name its workflow and place it; its item goes in its
+  // own slot. Never on a carried refusal: its `retryable` reads `intent`.
+  const {
+    rest: { itemKey, ...template },
+  } = splitEventDerived(rest);
+  const rejected = (reason: string) =>
+    notStarted('rejected', reason, {
+      intent: template,
+      ...(itemKey === undefined ? {} : { itemKey }),
+    });
   const scope = waitScope(wake, binding.itemKey);
   const { named } = scope;
   if (projectKey === null)
-    return notStarted(
-      'rejected',
+    return rejected(
       `launch.cwd '${binding.launch.cwd}' is in no registered project, so no ${named} can be on its items`
     );
+  if (foreignRepo !== undefined) return notStarted('unmatched', `no open ${named}: ${foreignRepo}`);
   const lock = getDatabaseType() === 'postgresql' ? ' FOR UPDATE OF w' : '';
   const about = waitAboutColumns(wake.about);
   const found = await query<WaitRow & { item_key: string }>(
@@ -404,25 +412,36 @@ async function resolveWake(
   const row = found.rows[0];
   if (row === undefined) return notStarted('unmatched', `no open ${named}`);
   if (items.length > 1)
-    return notStarted(
-      'rejected',
+    return rejected(
       `an open ${named} is on more than one item (${items.join(', ')}), so which one it is for cannot be known; nothing was started`
     );
   // Read before the set closes, so a start that cannot be mapped leaves the wait open.
-  const carried = await carriedFromWaitingRun(
-    query,
-    receiptId,
-    binding,
-    row,
-    inputProblems,
-    wakeStart
-  );
-  if ('refused' in carried)
-    return notStarted(
+  const carried = await carriedFromWaitingRun(query, binding, row, inputProblems, wakeStart);
+  if ('refused' in carried) {
+    // Once its wait has closed, nothing but a start by hand moves it on (`recordedRouteSchema`).
+    const refused = {
+      workflow: binding.launch.workflowName,
+      reason: carried.refused.reason,
+      route: { kind: 'wake' as const },
+    };
+    const { evaluated } = notStarted(
       'rejected',
       `${named} on item '${row.item_key}': ${carried.refused.detail}; '${binding.launch.workflowName}' was not started and the wait stays open`,
-      { workflow: binding.launch.workflowName, reason: carried.refused.reason }
+      { refused }
     );
+    // On the waiting run, where the run and item reads show it; the stop it makes shows once
+    // the set closes. Whether a retry applies is read from the binding as it is written.
+    await recordRunRefusedStart(query, row.run_id, {
+      refused: {
+        receiptId,
+        bindingId: binding.bindingId,
+        ...refused,
+        refusedAt: new Date().toISOString(),
+        retryable: refusedStartRetryable(evaluated.intent, refused),
+      },
+    });
+    return { evaluated };
+  }
   const met = await query(
     `UPDATE remote_agent_item_waits
      SET closed_as = 'met', closed_at = $2, met_by_receipt_id = $3, met_by_binding_id = $4

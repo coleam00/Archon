@@ -151,7 +151,7 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Cancel a pending or running run, by run id or by item',
+      summary: 'Cancel a run that has not ended, by run id or by item',
       failure: 'Failed to cancel the run',
     },
   },
@@ -378,7 +378,7 @@ export const runDeclarations = declareOperations({
           kind: 'integer',
           value: '<n>',
           description:
-            'Delete ended runs started more than <n> days ago, with their files, and state revisions older than that (default: 7)',
+            'Delete runs that ended more than <n> days ago, with their files, and state revisions older than that (default: 7)',
         },
         yes: YES,
       },

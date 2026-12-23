@@ -6,23 +6,29 @@
  * deadline is in the attention queue until it closes.
  */
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
-import { readItem } from '@archon/workflows/item-read';
+import { readItem, readItemOfRun } from '@archon/workflows/item-read';
 import type { ItemWait, ItemWaitAbout, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
 import {
   asksCheckoutMetadata,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
+import { runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { answerAttentionItem, withdrawAttentionItem } from '../operations/attention-items';
-import { createItemWaitObserver, loadWebhookSourcePlugins } from '../workflows/source-plugins';
+import {
+  loadTestSourceHost,
+  unrecorded,
+  writeEventFiles,
+} from '../workflows/event-files.test-fixture';
+import { createItemWaitObserver } from '../workflows/source-plugins';
 import { wakeStart } from '../workflows/wake-start';
 import {
   ask,
@@ -96,6 +102,8 @@ export function wakeReceipt(
     item?: string;
     subject?: ItemWaitSubject;
     observedItem?: string;
+    repo?: { host: string; path: string };
+    cwd?: string;
   } = {}
 ): SourceReceiptAcceptance {
   const binding: ResourceStartBindingIntent = {
@@ -106,7 +114,7 @@ export function wakeReceipt(
     resource: 'review',
     overlap: 'queue',
     launch: {
-      cwd: '/srv/conformance',
+      cwd: options.cwd ?? '/srv/conformance',
       workflowName: 'review',
       inputs: {},
       isolation: { kind: 'default' },
@@ -118,6 +126,7 @@ export function wakeReceipt(
       wait: options.wait ?? 'checks',
       about,
       ...(options.subject === undefined ? {} : { subject: options.subject }),
+      ...(options.repo === undefined ? {} : { repo: options.repo }),
       ...(options.observedItem === undefined ? {} : { observedItemKey: options.observedItem }),
       input: 'waited',
     },
@@ -386,7 +395,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const project = await projectKey(harness);
       // A source that, like the GitHub plugin, makes one delivery per observed check state.
       const modulePath = join(root, 'source.ts');
-      const configPath = join(root, 'sources.json');
+      const directory = join(root, 'events');
       await writeFile(
         modulePath,
         `export default ({ config }) => ({
@@ -397,36 +406,35 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
   },
 });\n`
       );
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          version: 1,
-          sources: [
-            {
-              sourceInstanceId: 'github',
-              module: modulePath,
-              // As the plugin makes it: one binding, for the wait's item.
-              config: wakeReceipt(HEAD, {
-                deliveryId: 'observe:check:77:completed:success:next-stage:pr-7',
-                observedItem: 'pr-7',
-              }),
-              observe: { everySeconds: 15 },
-            },
-          ],
-        })
+      await writeEventFiles(
+        [
+          {
+            sourceInstanceId: 'github',
+            module: modulePath,
+            // As the plugin makes it: one binding, for the wait's item.
+            config: wakeReceipt(HEAD, {
+              deliveryId: 'observe:check:77:completed:success:next-stage:pr-7',
+              observedItem: 'pr-7',
+            }),
+            observe: { everySeconds: 15 },
+          },
+        ],
+        directory
       );
-      const sources = await loadWebhookSourcePlugins(configPath, {
+      const sources = await loadTestSourceHost(directory, {
         acceptReceipt: input => acceptStartReceiptFor(input, project),
         isKnownUser: async () => true,
         hasDeliveryReceipt: (source, delivery) =>
           harness.store.hasStartReceiptForDelivery(source, delivery),
         getReceipt: id => harness.store.getStartReceipt(id),
+        bells: { ring: async () => undefined, recent: async () => [] },
       });
       const reads: string[] = [];
       const unread = async (): Promise<never> => {
         throw new Error('Only the commit is read for a check wait');
       };
       const observer = createItemWaitObserver({
+        record: unrecorded,
         sources,
         store: harness.store,
         forge: {
@@ -444,7 +452,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       });
       const at = (seconds: number) => new Date(Date.parse('2026-01-01T00:00:00Z') + seconds * 1000);
 
-      const [first] = (await observer?.pass(at(0))) ?? [];
+      const [first] = await observer.pass(at(0));
       expect(reads).toEqual([`${remote}@${HEAD}`]);
       expect(first?.receipts).toHaveLength(1);
       expect(await readReceipt(harness, first?.receipts[0] ?? '')).toMatchObject({
@@ -456,9 +464,107 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       // The woken stage ends waiting at the same commit; the check it was woken by is the
       // same delivery when observed again, a replay, and does not wake it twice.
       await completeWithWaits(harness, [checks(HEAD)]);
-      const [again] = (await observer?.pass(at(15))) ?? [];
+      const [again] = await observer.pass(at(15));
       expect(again).toMatchObject({ waits: 1, reads: 1, receipts: [] });
       expect(await harness.store.listOpenItemWaits()).toHaveLength(1);
+    } finally {
+      await removeTempTree(root);
+      await harness.close();
+    }
+  });
+
+  test("a fork clone's wait is observed at the upstream its bindings pin, and woken from there", async () => {
+    const harness = await makeHarness();
+    const root = await mkdtemp(join(tmpdir(), 'archon-observed-fork-'));
+    try {
+      // The project is registered from the fork; its checkout also has the upstream remote.
+      const checkout = join(root, 'checkout');
+      const fork = 'https://github.com/fork/widgets';
+      const upstream = 'https://github.com/acme/widgets';
+      execFileSync('git', ['init', '-q', checkout]);
+      execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', fork]);
+      execFileSync('git', ['-C', checkout, 'remote', 'add', 'upstream', upstream]);
+      await harness.db.query(
+        'UPDATE remote_agent_codebases SET repository_url = $1, default_cwd = $2 WHERE id = $3',
+        [fork, checkout, CONFORMANCE_CODEBASE_ID]
+      );
+      const waiting = await completeWithWaits(harness, [checks(HEAD)]);
+      const project = await projectKey(harness);
+      // A source that, like the GitHub plugin with a selector pinning upstream, reads the
+      // pull request's checks there and wakes the wait with an event of upstream.
+      const modulePath = join(root, 'source.ts');
+      const directory = join(root, 'events');
+      await writeFile(
+        modulePath,
+        `export default ({ config }) => ({
+  receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  observe: async ({ waits, forge, pinnedRead }) => {
+    for (const wait of waits) {
+      const { remote } = await pinnedRead({ wait, ...config.pinned });
+      await forge.prChecks({ remote, number: 7, revision: wait.about });
+    }
+    const { acceptance } = config;
+    return { acceptances: [{ ...acceptance, receipt: { ...acceptance.receipt, id: crypto.randomUUID() } }], unserved: [], failed: [] };
+  },
+});\n`
+      );
+      await writeEventFiles(
+        [
+          {
+            sourceInstanceId: 'github',
+            module: modulePath,
+            config: {
+              pinned: { repo: { host: 'github.com', path: 'acme/widgets' }, cwd: checkout },
+              acceptance: wakeReceipt(HEAD, {
+                deliveryId: 'observe:checks-settled:acme/widgets:7:next-stage:pr-7',
+                observedItem: 'pr-7',
+                repo: { host: 'github.com', path: 'acme/widgets' },
+                cwd: checkout,
+              }),
+            },
+            observe: { everySeconds: 15 },
+          },
+        ],
+        directory
+      );
+      const sources = await loadTestSourceHost(directory, {
+        acceptReceipt: input => acceptStartReceiptFor(input, project),
+        isKnownUser: async () => true,
+        hasDeliveryReceipt: (source, delivery) =>
+          harness.store.hasStartReceiptForDelivery(source, delivery),
+        getReceipt: id => harness.store.getStartReceipt(id),
+        bells: { ring: async () => undefined, recent: async () => [] },
+      });
+      const reads: string[] = [];
+      const unread = async (): Promise<never> => {
+        throw new Error("Only the pull request's checks are read");
+      };
+      const observer = createItemWaitObserver({
+        record: unrecorded,
+        sources,
+        store: harness.store,
+        forge: {
+          commitChecks: unread,
+          branchChecks: unread,
+          prReviews: unread,
+          prChecks: async request => {
+            reads.push(`${request.remote}#${String(request.number)}@${request.revision}`);
+            return {} as never;
+          },
+          issuesWithLabel: unread,
+          labelAdded: unread,
+          issuesOpened: unread,
+        },
+      });
+
+      const [report] = await observer.pass(new Date());
+      expect(report?.error).toBeUndefined();
+      expect(reads).toEqual([`${upstream}#7@${HEAD}`]);
+      expect(await readReceipt(harness, report?.receipts[0] ?? '')).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ status: 'pending', itemKey: 'pr-7', waited: { runId: waiting } }],
+      });
+      expect(await harness.store.listOpenItemWaits()).toEqual([]);
     } finally {
       await removeTempTree(root);
       await harness.close();
@@ -522,14 +628,14 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const id = await accept(carryingWake(), await projectKey(harness));
       const receipt = await harness.store.getStartReceipt(id);
       expect(receipt?.outcome).toBe('unmatched');
-      expect(receipt?.bindings).toMatchObject([{ status: 'rejected' }]);
+      expect(receipt?.bindings.map(item => item.refusal?.route)).toEqual([{ kind: 'wake' }]);
       expect(receipt?.reason).toContain(`the worktree at '${worktree}'`);
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.runId)).toEqual([waiting]);
-      const run = await harness.store.getWorkflowRun(waiting);
-      expect(readItemStopped(run?.metadata ?? {})?.refused).toMatchObject([
-        { receiptId: id, workflow: 'host', reason: 'checkout_refused' },
-      ]);
       expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
+      const { runs = [] } = (await readItemOfRun(itemDeps(harness).queue, waiting)) ?? {};
+      expect(runs.find(run => run.id === waiting)?.stopRecord?.refused).toMatchObject([
+        { reason: 'checkout_refused', route: { kind: 'wake' }, retryable: false, receiptId: id },
+      ]);
       await harness.store.withdrawItemWaits(waiting);
       expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);
     } finally {
@@ -565,10 +671,10 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const elsewhere = await accept(wakeReceipt(HEAD), 'someone/else');
       expect((await readReceipt(harness, elsewhere)).outcome).toBe('unmatched');
       const unregistered = await accept(wakeReceipt(HEAD), null);
-      expect(await readReceipt(harness, unregistered)).toMatchObject({
-        outcome: 'unmatched',
-        bindings: [{ status: 'rejected' }],
-      });
+      // Rejected, it keeps the binding's template to name its workflow; no event input is kept.
+      const [rejected] = (await harness.store.getStartReceipt(unregistered))?.bindings ?? [];
+      expect(rejected?.intent?.eventInputs).toBeUndefined();
+      expect(rejected?.intent?.launch).toEqual(wakeReceipt(HEAD).bindings[0]?.launch);
       const other = await accept(wakeReceipt(HEAD, { workflow: 'build' }), project);
       expect((await readReceipt(harness, other)).outcome).toBe('unmatched');
       expect(await harness.store.listOpenItemWaits()).toHaveLength(1);
@@ -726,6 +832,54 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
+  // A fork shares its upstream's commits, its `main` and its pull request numbers.
+  const forkShared = [
+    ['a review', { event: 'review', about: HEAD, subject: { kind: 'pr', number: 34 } }],
+    ['a check', { event: 'checks', about: HEAD, subject: null }],
+    ['a branch', { event: 'checks', about: { branch: 'main' }, subject: null }],
+  ] as const;
+  test.each(forkShared)(
+    '%s wakes a wait only from a repository of the launch checkout',
+    async (_, wait) => {
+      const harness = await makeHarness();
+      // A fork clone, registered from its fork, whose bindings pin the upstream.
+      const checkout = await mkdtemp(join(tmpdir(), 'archon-fork-clone-'));
+      try {
+        const git = (...args: string[]) => execFileSync('git', ['-C', checkout, ...args]);
+        git('init', '-q');
+        git('remote', 'add', 'origin', 'https://github.com/me/repo.git');
+        git('remote', 'add', 'upstream', 'https://github.com/owner/repo.git');
+        await harness.db.query(
+          'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
+          ['https://github.com/me/repo.git', CONFORMANCE_CODEBASE_ID]
+        );
+        await completeWithWaits(harness, [{ ...wait, within_minutes: 60 }], { item: 'issue-12' });
+        const project = await projectKey(harness);
+        const wake = (path: string) =>
+          wakeReceipt(wait.about, {
+            wait: wait.event,
+            ...(wait.subject && { subject: wait.subject }),
+            repo: { host: 'github.com', path },
+            cwd: checkout,
+          });
+        // The same value, in a repository no remote points at.
+        const other = await readReceipt(harness, await accept(wake('other/repo'), project));
+        expect(other.outcome).toBe('unmatched');
+        expect(other.reason).toContain(
+          `no remote of launch.cwd '${checkout}' points at github.com/other/repo`
+        );
+        expect(await harness.store.listOpenItemWaits()).toHaveLength(1);
+        // The upstream the bindings pin, spelled as its webhooks may (github.com paths ignore case).
+        const upstream = await readReceipt(harness, await accept(wake('Owner/Repo'), project));
+        expect(upstream).toMatchObject({ outcome: 'matched', bindings: [{ itemKey: 'issue-12' }] });
+        expect(await harness.store.listOpenItemWaits()).toEqual([]);
+      } finally {
+        await removeTempTree(checkout);
+        await harness.close();
+      }
+    }
+  );
+
   test('a wait that names a subject is met by no event about another, and one that names none takes no subject from links', async () => {
     const harness = await makeHarness();
     try {
@@ -781,7 +935,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       // A source that, like the GitHub plugin, makes one delivery per observed review and
       // waiting item, for a binding that maps the review to `pr-34`.
       const modulePath = join(root, 'source.ts');
-      const configPath = join(root, 'sources.json');
+      const directory = join(root, 'events');
       await writeFile(
         modulePath,
         `export default ({ config }) => ({
@@ -800,49 +954,52 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
   },
 });\n`
       );
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          version: 1,
-          sources: [
+      // The binding maps the review to `pr-<n>`, until the operator drops `item`.
+      const observerFor = async (item: string | undefined) => {
+        await writeEventFiles(
+          [
             {
               sourceInstanceId: 'github',
               module: modulePath,
               config: wakeReceipt(HEAD, {
                 deliveryId: 'observe:review:300:submitted:next-stage:',
                 wait: 'review',
-                item: 'pr-34',
+                ...(item === undefined ? {} : { item }),
                 subject: { kind: 'pr', number: 34 },
               }),
               observe: { everySeconds: 15 },
             },
           ],
-        })
-      );
-      const sources = await loadWebhookSourcePlugins(configPath, {
-        acceptReceipt: input => acceptStartReceiptFor(input, project),
-        isKnownUser: async () => true,
-        hasDeliveryReceipt: (source, delivery) =>
-          harness.store.hasStartReceiptForDelivery(source, delivery),
-        getReceipt: id => harness.store.getStartReceipt(id),
-      });
-      const unexpected = async (): Promise<never> => {
-        throw new Error('Only reviews are read for a review wait');
+          directory
+        );
+        const sources = await loadTestSourceHost(directory, {
+          acceptReceipt: input => acceptStartReceiptFor(input, project),
+          isKnownUser: async () => true,
+          hasDeliveryReceipt: (source, delivery) =>
+            harness.store.hasStartReceiptForDelivery(source, delivery),
+          getReceipt: id => harness.store.getStartReceipt(id),
+          bells: { ring: async () => undefined, recent: async () => [] },
+        });
+        const unexpected = async (): Promise<never> => {
+          throw new Error('Only reviews are read for a review wait');
+        };
+        return createItemWaitObserver({
+          record: unrecorded,
+          sources,
+          store: harness.store,
+          forge: {
+            commitChecks: unexpected,
+            branchChecks: unexpected,
+            prReviews: async () => ({}) as never,
+            prChecks: unexpected,
+            issuesWithLabel: unexpected,
+            labelAdded: unexpected,
+            issuesOpened: unexpected,
+          },
+        });
       };
-      const observer = createItemWaitObserver({
-        sources,
-        store: harness.store,
-        forge: {
-          commitChecks: unexpected,
-          branchChecks: unexpected,
-          prReviews: async () => ({}) as never,
-          prChecks: unexpected,
-          issuesWithLabel: unexpected,
-          labelAdded: unexpected,
-          issuesOpened: unexpected,
-        },
-      });
-      const [first] = (await observer?.pass(new Date('2026-01-01T00:00:00Z'))) ?? [];
+      const observer = await observerFor('pr-34');
+      const [first] = await observer.pass(new Date('2026-01-01T00:00:00Z'));
       expect(await readReceipt(harness, first?.receipts[0] ?? '')).toMatchObject({
         outcome: 'matched',
         bindings: [{ itemKey: 'pr-34' }],
@@ -854,12 +1011,27 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       await completeWithWaits(harness, [{ ...review, subject: { kind: 'pr', number: 34 } }], {
         item: 'issue-12',
       });
-      const [second] = (await observer?.pass(new Date('2026-01-01T00:01:00Z'))) ?? [];
-      // pr-34's is a replay of the first delivery; issue-12's is new and is recorded unmatched.
-      expect(second?.receipts).toHaveLength(1);
-      for (const id of second?.receipts ?? [])
-        expect((await readReceipt(harness, id)).outcome).toBe('unmatched');
+      const [second] = await observer.pass(new Date('2026-01-01T00:01:00Z'));
+      // pr-34's is a replay of the first delivery; issue-12's meets no wait and is not recorded.
+      expect(second?.receipts).toEqual([]);
+      expect(second?.replayed).toEqual([first?.receipts[0]]);
+      expect(
+        await harness.store.hasStartReceiptForDelivery(
+          'github',
+          'observe:review:300:submitted:next-stage:issue-12'
+        )
+      ).toBe(false);
       expect(await harness.store.listOpenItemWaits()).toHaveLength(2);
+
+      // The operator drops `item` from the binding: the same review now wakes issue-12.
+      const unmapped = await observerFor(undefined);
+      const [third] = await unmapped.pass(new Date('2026-01-01T00:02:00Z'));
+      expect(third?.receipts).toHaveLength(1);
+      expect(await readReceipt(harness, third?.receipts[0] ?? '')).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ itemKey: 'issue-12' }],
+      });
+      expect((await harness.store.listOpenItemWaits()).map(wait => wait.subject)).toEqual([null]);
     } finally {
       await removeTempTree(root);
       await harness.close();
@@ -886,7 +1058,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       // A source that, like the GitHub plugin, reads the reviews of the wait's subject. Each
       // pass is a new delivery, as a newly submitted review would be.
       const modulePath = join(root, 'source.ts');
-      const configPath = join(root, 'sources.json');
+      const directory = join(root, 'events');
       await writeFile(
         modulePath,
         `export default ({ config }) => ({
@@ -897,39 +1069,38 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
   },
 });\n`
       );
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          version: 1,
-          sources: [
-            {
-              sourceInstanceId: 'github',
-              module: modulePath,
-              // As the plugin makes it for a binding that maps no item: the subject, and the
-              // item the observation is for.
-              config: wakeReceipt(HEAD, {
-                deliveryId: 'observe:review:300:submitted:next-stage:issue-12',
-                wait: 'review',
-                subject: pr34,
-                observedItem: 'issue-12',
-              }),
-              observe: { everySeconds: 15 },
-            },
-          ],
-        })
+      await writeEventFiles(
+        [
+          {
+            sourceInstanceId: 'github',
+            module: modulePath,
+            // As the plugin makes it for a binding that maps no item: the subject, and the
+            // item the observation is for.
+            config: wakeReceipt(HEAD, {
+              deliveryId: 'observe:review:300:submitted:next-stage:issue-12',
+              wait: 'review',
+              subject: pr34,
+              observedItem: 'issue-12',
+            }),
+            observe: { everySeconds: 15 },
+          },
+        ],
+        directory
       );
-      const sources = await loadWebhookSourcePlugins(configPath, {
+      const sources = await loadTestSourceHost(directory, {
         acceptReceipt: input => acceptStartReceiptFor(input, project),
         isKnownUser: async () => true,
         hasDeliveryReceipt: (source, delivery) =>
           harness.store.hasStartReceiptForDelivery(source, delivery),
         getReceipt: id => harness.store.getStartReceipt(id),
+        bells: { ring: async () => undefined, recent: async () => [] },
       });
       const reads: string[] = [];
       const unexpected = async (): Promise<never> => {
         throw new Error('Only reviews are read for a review wait');
       };
       const observer = createItemWaitObserver({
+        record: unrecorded,
         sources,
         store: harness.store,
         forge: {
@@ -953,7 +1124,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
           issuesOpened: unexpected,
         },
       });
-      const [first] = (await observer?.pass(new Date('2026-01-01T00:00:00Z'))) ?? [];
+      const [first] = await observer.pass(new Date('2026-01-01T00:00:00Z'));
       // The engine's guard let the read through: the wait names pull request 34.
       expect(reads).toEqual([`${remote}#34`]);
       expect(await readReceipt(harness, first?.receipts[0] ?? '')).toMatchObject({
@@ -967,8 +1138,9 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         [{ event: 'review', about: HEAD, subject: pr34, within_minutes: 60 }],
         { item: 'issue-12' }
       );
-      const [late] = (await observer?.pass(new Date('2026-01-01T00:01:00Z'))) ?? [];
-      expect((await readReceipt(harness, late?.receipts[0] ?? '')).outcome).toBe('unmatched');
+      const [late] = await observer.pass(new Date('2026-01-01T00:01:00Z'));
+      // It meets no wait, so nothing is recorded.
+      expect(late?.receipts).toEqual([]);
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.subject)).toEqual([pr35]);
     } finally {
       await removeTempTree(root);

@@ -22,13 +22,15 @@ import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal
 import { captureCli } from '../test-support/command';
 import { projectCommand, projectConfigCommand } from './project';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const NO_STORE = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const NO_STORE = operationTextStore();
 
 function codebase(overrides: Partial<Codebase> & Pick<Codebase, 'id' | 'name' | 'kind'>): Codebase {
   return {
     repository_url: null,
     default_cwd: `/repos/${overrides.id}`,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     commands: {},
@@ -61,6 +63,22 @@ describe('archon project list', () => {
     expect(await PROJECT_OPERATION_TEXT.projectList.text({ projects: [] }, NO_STORE)).toBe(
       'No projects registered.'
     );
+  });
+
+  it('prints a row it cannot use in the table, and its problem after the table', async () => {
+    const row = { id: 'cb-old', name: 'old', kind: 'folder' as const, key: '_folder/old' };
+    const message = 'Project "old" has a stored default_cwd that is not absolute: rel.';
+    const problem = { kind: 'relative_path' as const, message };
+    const text = await PROJECT_OPERATION_TEXT.projectList.text(
+      { projects: [{ ...row, path: 'rel', baseBranch: null, problem }] },
+      NO_STORE
+    );
+    expect(text.split('\n')).toEqual([
+      'ID\tKIND\tNAME\tKEY\tPATH',
+      'cb-old\tfolder\told\t_folder/old\trel',
+      '',
+      message,
+    ]);
   });
 
   it('refuses an unknown subcommand or a config without a project before opening the store', async () => {
@@ -134,7 +152,15 @@ describe('projectConfigCommand', () => {
       join(project, '.archon', 'config.yaml'),
       `aliases:\n  '@planner': { provider: claude, model: opus }\nassistants:\n  codex:\n    additionalDirectories: ['${PATH_SECRET}']\nenv:\n  FORGE_SOURCE: gh\n  SECRET_TOKEN: ${ENV_SECRET}\n`
     );
-    rows = [codebase({ id: 'cb-repo', name: 'acme/widget', kind: 'repo', default_cwd: project })];
+    rows = [
+      codebase({
+        id: 'cb-repo',
+        name: 'acme/widget',
+        kind: 'repo',
+        default_cwd: project,
+        storage_key: null,
+      }),
+    ];
     stdout = [];
     stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
       chunk: string,
@@ -284,6 +310,60 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       expect(await stored()).toBeNull();
     });
   }
+
+  it('refuses, with no remote, a base branch the repository lacks at add and set', async () => {
+    // A checkout with no remote and one branch, main: its local branches decide.
+    const repo = join(
+      trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-local-')))),
+      'r'
+    );
+    mkdirSync(repo);
+    git(repo, ['init', '-qb', 'main']);
+    git(repo, [
+      '-c',
+      'user.name=F',
+      '-c',
+      'user.email=f@example.test',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'init',
+    ]);
+    const cli = cliIn(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-'))));
+    const refusal = (body: unknown) => (body as { refusal: { message: string } }).refusal.message;
+    const stored = async () =>
+      ((await cli('project', 'list')).body as { projects: { baseBranch: string | null }[] })
+        .projects[0]?.baseBranch;
+
+    const refusedAdd = await cli('project', 'add', '--path', repo, '--base-branch', 'nobranch');
+    expect(refusedAdd.status).toBe(2);
+    expect(refusedAdd.body).toMatchObject({
+      ok: false,
+      refusal: { code: 'base_branch_not_found' },
+    });
+    expect(refusal(refusedAdd.body)).toContain('does not exist locally');
+    expect(await stored()).toBeUndefined();
+
+    const added = await cli('project', 'add', '--path', repo, '--base-branch', 'main');
+    expect(added.status, JSON.stringify(added.body)).toBe(0);
+    const id = (added.body as { project: Codebase }).project.id;
+    expect(await stored()).toBe('main');
+
+    const refusedSet = await cli('project', 'set', '--project', id, '--base-branch', 'nobranch');
+    expect(refusedSet.status).toBe(2);
+    expect(refusedSet.body).toMatchObject({
+      ok: false,
+      refusal: { code: 'base_branch_not_found' },
+    });
+    // The fix names what a repository with no remote has, not a remote it lacks.
+    expect(refusal(refusedSet.body)).toContain('--clear-base-branch');
+    expect(refusal(refusedSet.body)).not.toContain('remote has');
+    expect(await stored()).toBe('main');
+
+    const set = await cli('project', 'set', '--project', id, '--base-branch', 'main');
+    expect(set.status, JSON.stringify(set.body)).toBe(0);
+  });
 
   it('removes a project on the database store, forcing only with --force', async () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));

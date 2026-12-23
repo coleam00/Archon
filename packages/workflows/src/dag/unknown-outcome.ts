@@ -71,7 +71,8 @@ export async function failRunOnUnknownOutcome(
 
 /**
  * Called where a node of a walk settled: whether it failed over a live unknown outcome it
- * owns. When it did, the walk starts nothing more, and the top-level walk fails the run.
+ * owns. When it did, the walk starts nothing more, and the run fails once its other nodes have
+ * stopped (`RunEnding`).
  * Only what the failed node ran decides: its own record, the body of the loop group it is,
  * or the instances of the composed fan-out it is. Another node's unknown outcome does not
  * make an ordinary failure stop the walk.
@@ -91,7 +92,8 @@ export async function reachedUnknownOutcome(
     outcome => outcome.absorbedBy === undefined
   );
   if (!live.some(outcome => ownedBy(ctx, node.id, outcome))) return false;
-  if (ctx.stepNamePrefix === '') await failRunOnUnknownOutcome(ctx, live);
+  if (ctx.stepNamePrefix === '')
+    ctx.ending.decide('failed', () => failRunOnUnknownOutcome(ctx, live));
   return true;
 }
 

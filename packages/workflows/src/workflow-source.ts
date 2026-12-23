@@ -76,6 +76,7 @@ export {
   capturedSourceReadGuard,
   isSourceReadFailure,
   isSystemError,
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
 } from './workflow-source/integrity';
@@ -88,6 +89,7 @@ export {
 } from './workflow-source/source-pack';
 export { captureWorkflowSource } from './workflow-source/capture';
 export {
+  assertWithdrawable,
   publishCapture,
   unreferencedEntries,
   withdrawUnreferencedEntries,
@@ -108,6 +110,7 @@ export {
   assertWorkflowSourceIntegrity,
   loadWorkflowSource,
   preparedSourceConfigRoot,
+  recordedSourceGone,
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,

@@ -154,6 +154,8 @@ describe('checkCwdEnvIsolation', () => {
       cwd: '/repo',
       files: ['.env', '.env.local'],
       keys: ['LOCAL_KEY', 'OTHER_KEY', 'SECRET_KEY'],
+      installKeys: [],
+      telemetryKeys: [],
     });
     expect(result).toEqual({
       label: 'Target repo .env',
@@ -164,7 +166,48 @@ describe('checkCwdEnvIsolation', () => {
     });
   });
 
+  it('names install-only keys as never loaded, not as stripped', () => {
+    const result = checkCwdEnvIsolation({
+      cwd: '/repo',
+      files: ['.env'],
+      keys: [],
+      installKeys: ['ARCHON_HOME', 'GITHUB_APP_ID'],
+      telemetryKeys: [],
+    });
+    expect(result.status).toBe('pass');
+    expect(result.message).toBe(
+      `ARCHON_HOME, GITHUB_APP_ID named in ${join('/repo', '.env')} only the install env sets; ` +
+        "Archon never loads the repo's value"
+    );
+  });
+
+  it('reports stripped, install-only and telemetry keys together', () => {
+    const { message } = checkCwdEnvIsolation({
+      cwd: '/repo',
+      files: ['.env'],
+      keys: ['API_KEY'],
+      installKeys: ['ARCHON_HOME'],
+      telemetryKeys: ['DO_NOT_TRACK'],
+    });
+    expect(message).toBe(
+      `1 key from ${join('/repo', '.env')} is kept out of runs, so the target repo's secrets ` +
+        "cannot reach Archon's processes: API_KEY. " +
+        `ARCHON_HOME named in ${join('/repo', '.env')} only the install env sets; ` +
+        "Archon never loads the repo's value. " +
+        `DO_NOT_TRACK named in ${join('/repo', '.env')} cannot turn telemetry on or choose where ` +
+        'it goes; set your own in ~/.archon/.env'
+    );
+  });
+
   it('skips when nothing was stripped', () => {
-    expect(checkCwdEnvIsolation({ cwd: '/repo', files: [], keys: [] }).status).toBe('skip');
+    expect(
+      checkCwdEnvIsolation({
+        cwd: '/repo',
+        files: [],
+        keys: [],
+        installKeys: [],
+        telemetryKeys: [],
+      }).status
+    ).toBe('skip');
   });
 });

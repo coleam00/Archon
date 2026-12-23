@@ -115,7 +115,7 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       }
     );
     test.each(['complete', 'fail', 'cancel', 'fan-out', 'reset'] as const)(
-      '%s publishes terminal status together with its event',
+      '%s publishes terminal status together with its event, and records when the run ended',
       async mode => {
         const run = await running(store, {
           origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
@@ -156,6 +156,8 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
         } finally {
           await pending;
         }
+        // Cleanup and run-file retention age an ended run by `completed_at`.
+        expect((await store.getWorkflowRun(run.id))?.completed_at).toBeInstanceOf(Date);
         expect(
           (await types(store, run.id)).filter(type =>
             TERMINAL_WORKFLOW_STATUSES.some(status => type === `workflow_${status}`)
@@ -246,7 +248,7 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       });
       expect((await store.getWorkflowRun(run.id))?.metadata.seeded).toBe('kept');
     });
-    test('a winning cancel node commits its completion before the terminal event, and the terminal record shows it finished', async () => {
+    test('a winning cancel node commits its completion before the terminal event, records when the run ended, and the terminal record shows it finished', async () => {
       const run = await running(store);
       const nodeEvent = stopCompleted(run.id);
       expect(
@@ -256,6 +258,7 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
           { nodeEvent }
         )
       ).toEqual({ cancelled: true, nodeEvent });
+      expect((await store.getWorkflowRun(run.id))?.completed_at).toBeInstanceOf(Date);
       const events = await store.listWorkflowEvents(run.id);
       expect(events.map(event => event.event_type)).toEqual([
         'node_completed',
@@ -416,8 +419,10 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       const live = await running(store, { origin });
       const child = await running(store, { parent_run_id: paused.id });
       await pauseAtAttention(store, child.id);
+      const listed = await store.listResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
       const results = await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
       expect(results.map(run => run.id).sort()).toEqual([paused.id, failed.id].sort());
+      expect(listed.map(run => run.id).sort()).toEqual(results.map(run => run.id).sort());
       for (const id of [paused.id, failed.id]) {
         expect(await store.getWorkflowRunStatus(id)).toBe('cancelled');
         expect((await types(store, id)).filter(type => type === 'workflow_cancelled')).toHaveLength(

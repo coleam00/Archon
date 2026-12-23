@@ -21,6 +21,14 @@ export const homeHelp: HelpGroup = {
       'backupRestore',
       'Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/'
     ),
+    operationEntry(
+      'backupCompact',
+      'Shrink the SQLite database file, with the server and every waker stopped'
+    ),
+    operationEntry(
+      'databaseRecreateTables',
+      'Recreate the engine tables a PostgreSQL database has lost, empty; their rows come back only from a backup'
+    ),
     {
       command: 'home',
       subcommand: 'backup-schedule',

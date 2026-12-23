@@ -1,6 +1,6 @@
 {
   "name": "@archon/chat-slack",
-  "version": "0.19.0",
+  "version": "0.20.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@archon/chat-contract": "workspace:*",
-    "@slack/bolt": "^4.6.0"
+    "@slack/bolt": "^4.6.0",
+    "@slack/web-api": "^7.15.0"
   }
 }

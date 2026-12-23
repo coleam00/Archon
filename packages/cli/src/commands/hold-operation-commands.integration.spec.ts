@@ -16,6 +16,7 @@ import { captureCli } from '../test-support/command';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import { operatorOperationCommand } from './operator-operations';
 import { holdOperationEntries } from '@archon/core/operations/hold-operations';
+import { claimQuietHome } from '@archon/core/operations/home-quiet';
 import { invokeOperation } from '@archon/core/operations/operation';
 import { triggerCommand } from './trigger';
 import { listLiveRuns, readHeldStarts } from '@archon/core/workflows/live-runs';
@@ -390,7 +391,7 @@ test('an item hold set while a start is prepared refuses it at admission, under 
   const completing = spyOn(host.deps.store, 'completeStartBindingPreparation').mockImplementation(
     async input => {
       const deps = {
-        roleOf: async () => undefined,
+        userOf: async () => null,
         holds: { store: host.deps.store, codebases: host.records.codebases },
         drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
       };
@@ -442,6 +443,28 @@ test('a withdrawal whose start fails still withdraws, exits 0, and reports a fai
     undrainedHosts: [],
   });
   expect((await host.deps.store.listHolds()).holds).toEqual([]);
+});
+
+test('a hold a crashed home restore left is withdrawn by the same unnamed CLI operator as their own', async () => {
+  const host = createSqlWorkflowHost();
+  expect((await host.deps.store.listHolds()).holds).toEqual([]);
+  // A restore that dies after it claims the home, before the swap, leaves exactly this hold.
+  const claimed = await claimQuietHome('restore', {
+    now: () => new Date(),
+    actor: { kind: 'operator' },
+    via: 'cli',
+    reason: 'archon home restore',
+    hasStore: true,
+  });
+  expect(claimed).toMatchObject({ ok: true });
+  // The name `archon hold set --install` records for the same operator.
+  expect((await host.deps.store.listHolds()).holds).toEqual([
+    expect.objectContaining({ setBy: 'cli' }),
+  ]);
+
+  const withdrawn = await holdOp(host, 'holdWithdraw', { install: true });
+  expect(withdrawn.status).toBe(0);
+  expect(withdrawn.json).toMatchObject({ ok: true, withdrawn: 'hold', setByOther: false });
 });
 
 test('archon hold runs each operation from its argv', async () => {

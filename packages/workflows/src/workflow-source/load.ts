@@ -9,7 +9,11 @@ import {
 } from '../schemas/workflow-run';
 import type { BaseRunDefinitions, RunDefinitions } from '../schemas/run-metadata';
 import { assertRunFilesNotRetired, type WorkflowRun } from '../schemas/workflow-run';
-import { sourceReadError, WorkflowSourceIntegrityError } from './integrity';
+import {
+  sourceReadError,
+  WorkflowSourceGoneError,
+  WorkflowSourceIntegrityError,
+} from './integrity';
 import {
   digestEntries,
   entryKey,
@@ -211,6 +215,26 @@ export async function resolveRunSourceCapture(
     );
   }
   return capture;
+}
+
+/**
+ * Why a keyed run's stored source is gone, when its store entry or its link to it is missing;
+ * undefined otherwise. A resume's admission asks only this, without loading the capture: any
+ * other failure (an unreadable record, a replaced link, a changed capture) belongs to the full
+ * read every continuing path still does ({@link resolveRunSourceCapture}), which reports it.
+ */
+export async function recordedSourceGone(
+  metadata: Record<string, unknown> | undefined
+): Promise<WorkflowSourceGoneError | undefined> {
+  const state = readWorkflowSourceState(metadata);
+  if (state.kind !== 'recorded' || state.record.store_key === undefined) return undefined;
+  try {
+    await assertRecordedEntry(state.record.root, state.record.store_key);
+    return undefined;
+  } catch (error) {
+    if (error instanceof WorkflowSourceGoneError) return error;
+    return undefined;
+  }
 }
 
 /**

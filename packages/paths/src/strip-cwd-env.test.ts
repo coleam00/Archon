@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { spawnSync } from 'child_process';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
-import { stripCwdEnv } from './strip-cwd-env';
+import { nestedSessionMarkerKeys, stripCwdEnv } from './strip-cwd-env';
 import { removeTempTree } from './test-utils';
 
 describe('stripCwdEnv', () => {
@@ -130,7 +130,42 @@ describe('stripCwdEnv — what it reports', () => {
       cwd: tmpDir,
       files: ['.env', '.env.local'],
       keys: ['TEST_STRIP_LOG_A', 'TEST_STRIP_LOG_B', 'TEST_STRIP_LOG_C'],
+      installKeys: [],
+      telemetryKeys: [],
     });
+  });
+
+  it('keeps the install-only keys the files name and reports them apart', () => {
+    const installEnv = {
+      ARCHON_HOME: process.env.ARCHON_HOME,
+      GITHUB_APP_ID: process.env.GITHUB_APP_ID,
+      PATH: process.env.PATH,
+    };
+    writeFileSync(
+      join(tmpDir, '.env'),
+      'ARCHON_HOME=/repo-home\nGITHUB_APP_ID=2222\nPATH=/repo-bin\nTEST_STRIP_LOG_A=leaked\n'
+    );
+    process.env.ARCHON_HOME = '/exported-home';
+    process.env.GITHUB_APP_ID = '1111';
+    process.env.TEST_STRIP_LOG_A = 'leaked';
+    try {
+      expect(stripCwdEnv(tmpDir)).toEqual({
+        cwd: tmpDir,
+        files: ['.env'],
+        keys: ['TEST_STRIP_LOG_A'],
+        installKeys: ['ARCHON_HOME', 'GITHUB_APP_ID', 'PATH'],
+        telemetryKeys: [],
+      });
+      expect(process.env.TEST_STRIP_LOG_A).toBeUndefined();
+      expect(process.env.ARCHON_HOME).toBe('/exported-home');
+      expect(process.env.GITHUB_APP_ID).toBe('1111');
+      expect(process.env.PATH).toBe(installEnv.PATH);
+    } finally {
+      for (const [key, value] of Object.entries(installEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });
 
@@ -186,6 +221,23 @@ describe('stripCwdEnv — nested Claude Code marker stripping', () => {
     expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-secret');
     expect(process.env.CLAUDE_CODE_USE_BEDROCK).toBe('1');
     expect(process.env.CLAUDE_CODE_USE_VERTEX).toBe('1');
+  });
+
+  it('selects the session markers and leaves the auth vars', () => {
+    const keys = nestedSessionMarkerKeys({
+      CLAUDECODE: '1',
+      CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
+      CLAUDE_CODE_SESSION_ID: 'x',
+      CLAUDE_CODE_OAUTH_TOKEN: 't',
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_CODE_USE_VERTEX: '1',
+      PATH: '/bin',
+    });
+    expect(keys.sort()).toEqual([
+      'CLAUDECODE',
+      'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST',
+      'CLAUDE_CODE_SESSION_ID',
+    ]);
   });
 
   it('strips NODE_OPTIONS and VSCODE_INSPECTOR_OPTIONS', () => {

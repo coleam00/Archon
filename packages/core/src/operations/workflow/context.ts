@@ -31,11 +31,17 @@ export interface WorkflowOperationsDeps {
     | 'persistWorkflowEvent'
     | 'cancelWorkflowRun'
     | 'requestOperatorPause'
+    | 'requestRunStop'
+    | 'setRunHold'
+    | 'listHolds'
     | 'answerAttentionWait'
     | 'cancelResumableRunsForConversation'
+    | 'listResumableRunsForConversation'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
     | 'getCodebase'
+    | 'failWorkflowRun'
+    | 'updateWorkflowRun'
   >;
   hostStore: { isolation: IIsolationStore };
   requestDetachedRunStop: typeof requestDetachedRunStop;

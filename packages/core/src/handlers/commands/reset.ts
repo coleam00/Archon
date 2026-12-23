@@ -1,10 +1,11 @@
 import { RunActionForbiddenError, type RunActor } from '../../operations/run-authorization';
 import {
+  AbandonRefusedError,
   describeReleasedWorktrees,
   type AbandonConversationRunsResult,
   type WorkflowOperations,
 } from '../../operations/workflow-operations';
-import type { CommandResult, Conversation } from '../../types';
+import type { CommandReply, Conversation } from '../../types';
 import * as db from '../../db/conversations';
 import * as sessionDb from '../../db/sessions';
 import { safeDeactivateSession } from '../../state/session-transitions';
@@ -15,7 +16,10 @@ import { getLog } from './log';
  * session alone does not deliver it: the execution binding (cwd +
  * isolation env) survives, and so does every resumable run, so the next
  * message can continue an old run on an old worktree instead of starting
- * over. This clears all three.
+ * over. This clears all three, or nothing when
+ * `abandonResumableRunsForConversation` refuses: a run's executor may still
+ * drive it, it has a pending or running sub-run, its sub-runs could not be
+ * read, or the runs changed during the check.
  *
  * `codebase_id` is deliberately PRESERVED. The resulting row —
  * {codebase_id: <kept>, cwd: null, isolation_env_id: null} — is byte-for-
@@ -26,13 +30,18 @@ export async function handleResetCommand(
   conversation: Conversation,
   actor: RunActor,
   operations: WorkflowOperations
-): Promise<CommandResult> {
+): Promise<CommandReply> {
   let abandonedRuns: AbandonConversationRunsResult;
   try {
     abandonedRuns = await operations.abandonResumableRunsForConversation(conversation.id, actor);
   } catch (error) {
     const err = error as Error;
     if (error instanceof RunActionForbiddenError) return { success: false, message: error.message };
+    // Nothing changed, and the refusal says why.
+    if (error instanceof AbandonRefusedError) {
+      getLog().info({ conversationId: conversation.id, reason: error.reason }, 'cmd.reset_refused');
+      return { success: false, message: error.message };
+    }
     getLog().error({ err, conversationId: conversation.id }, 'cmd.reset_abandon_failed');
     return { success: false, message: `Could not reset conversation: ${err.message}` };
   }
@@ -81,7 +90,7 @@ function resetResult(
   }: AbandonConversationRunsResult,
   session: { hadActiveSession: boolean; error: string | null },
   binding: { cleared: boolean; error: string | null }
-): CommandResult {
+): CommandReply {
   const parts = [
     session.error !== null
       ? `Could not clear the AI session: ${session.error}`

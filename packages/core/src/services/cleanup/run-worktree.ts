@@ -19,16 +19,16 @@ import {
 } from '@archon/isolation';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import {
-  execFileAsync,
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
-  listWorktrees,
+  readRemovalWork,
+  removalWorkReason,
   toBranchName,
   toRepoPath,
   toWorktreePath,
   worktreeExists,
 } from '@archon/git';
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
+import { deleteBranchAt } from '@archon/git/delete-branch';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as codebaseDb from '../../db/codebases';
 import type * as envUsersDb from '../../db/isolation-env-users';
@@ -60,6 +60,20 @@ type RemovalReaders = Pick<WorktreeOwnershipReaders, 'getCodebase'>;
 /** Runs before the registration claim; the check it returns runs under the worktree lock. */
 type PrepareCheck = (env: IsolationEnvironmentRow, repo: RepoPath) => Promise<() => Promise<void>>;
 
+/** True when the isolation record is the worktree this run's creation proof names. */
+function proofMatches(
+  env: IsolationEnvironmentRow | null,
+  run: WorkflowRun,
+  proof: OwnedWorktree
+): env is IsolationEnvironmentRow {
+  return (
+    env?.provider === 'worktree' &&
+    env.codebase_id === run.codebase_id &&
+    env.working_path === run.working_path &&
+    readWorktreeCreationId(env.metadata) === proof.creationId
+  );
+}
+
 /** The isolation record and repository behind a run's creation proof; throws when they disagree. */
 async function resolveOwnedWorktree(
   run: WorkflowRun,
@@ -68,12 +82,7 @@ async function resolveOwnedWorktree(
   getCodebase: WorktreeOwnershipReaders['getCodebase']
 ): Promise<{ env: IsolationEnvironmentRow; repo: RepoPath }> {
   const env = await store.getById(proof.envId);
-  if (
-    env?.provider !== 'worktree' ||
-    env.codebase_id !== run.codebase_id ||
-    env.working_path !== run.working_path ||
-    readWorktreeCreationId(env.metadata) !== proof.creationId
-  ) {
+  if (!proofMatches(env, run, proof)) {
     throw new Error('creation proof does not match its isolation record');
   }
   const reason = unknownPlatformReason(env.created_by_platform);
@@ -89,8 +98,13 @@ async function judgeLocalCompletedWorktree(
   liveTips: readonly string[]
 ): Promise<WorktreeDisposition> {
   const path = toWorktreePath(env.working_path);
-  if ((await worktreeExists(path)) && (await hasUncommittedChangesStrict(path))) {
-    return { disposition: 'retained', reason: 'uncommitted_changes' };
+  const work = (await worktreeExists(path)) ? await readRemovalWork(path) : 'none';
+  if (work !== 'none') {
+    return {
+      disposition: 'retained',
+      reason: 'uncommitted_changes',
+      detail: removalWorkReason(work),
+    };
   }
   const commits = await countUnpushedCommits(env, repo, liveTips);
   if (commits > 0) {
@@ -232,54 +246,6 @@ function unusedBranch(
   return { branch: toBranchName(env.branch_name), cutFrom };
 }
 
-/**
- * Delete a local branch only while its tip is exactly `expected`: a compare-and-delete,
- * never a force delete. `update-ref -d <ref> <old>` makes Git itself refuse when the ref
- * moved, so a commit landing between the read and the delete is never lost. Unlike
- * `git branch -d`, `update-ref` would delete a checked-out branch, so that is refused first.
- */
-async function deleteBranchAt(
-  repo: RepoPath,
-  branch: BranchName,
-  expected: string
-): Promise<'deleted' | 'moved' | 'checked_out'> {
-  if ((await listWorktrees(repo)).some(wt => wt.branch === branch)) return 'checked_out';
-  const ref = `refs/heads/${branch}`;
-  const before = await readBranchTip(repo, ref);
-  if (before === null) return 'deleted';
-  if (before !== expected) return 'moved';
-  try {
-    await execFileAsync('git', ['-C', repo, 'update-ref', '-d', ref, expected], {
-      timeout: 10000,
-    });
-    return 'deleted';
-  } catch (err) {
-    const after = await readBranchTip(repo, ref);
-    if (after === null) return 'deleted';
-    if (after !== expected) return 'moved';
-    throw new Error(`could not delete branch ${branch}: ${(err as Error).message}`, {
-      cause: err,
-    });
-  }
-}
-
-/** The commit a local branch ref points at, or null when the ref does not exist. */
-async function readBranchTip(repo: RepoPath, ref: string): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`],
-      { timeout: 10000 }
-    );
-    return stdout.trim();
-  } catch (err) {
-    // `rev-parse --verify --quiet` exits 1, silently, exactly when the ref is absent.
-    const code = (err as { code?: number | string }).code;
-    if (code === 1 || code === '1') return null;
-    throw err;
-  }
-}
-
 function refuse(reason: string): never {
   throw new Error(reason);
 }
@@ -311,7 +277,33 @@ async function unprovenCheckoutRelease(
   };
 }
 
-/** The checkout is already gone from disk: record that, unless Git still tracks it. */
+/**
+ * True when the worktree a run created has nothing left to release: its isolation record
+ * matches the creation proof and says destroyed, the checkout is gone from disk, and Git no
+ * longer registers it. This is the read side of what reclaimOwnedWorktree's markDestroyed and
+ * settleAbsentCheckout write. Any other state is reclaimRunWorktree's to release or report,
+ * so this answers false for it. A failed read (store, filesystem, Git) throws.
+ */
+export async function isOwnedWorktreeReleased(
+  run: WorkflowRun,
+  store: IIsolationStore,
+  getCodebase: (id: string) => Promise<{ default_cwd: string } | null>
+): Promise<boolean> {
+  const proof = readOwnedWorktree(run.metadata);
+  if (!proof) return false;
+  const env = await store.getById(proof.envId);
+  if (!proofMatches(env, run, proof) || env.status !== 'destroyed') return false;
+  const path = toWorktreePath(env.working_path);
+  if (await pathExists(path)) return false;
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  if (!codebase) return false;
+  return !(await isWorktreeRegistered(toRepoPath(codebase.default_cwd), path));
+}
+
+/**
+ * The checkout is already gone from disk: record that, unless Git still tracks it.
+ * isOwnedWorktreeReleased reads the state this leaves.
+ */
 async function settleAbsentCheckout(
   env: IsolationEnvironmentRow,
   repo: RepoPath,

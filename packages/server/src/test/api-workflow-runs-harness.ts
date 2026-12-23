@@ -78,6 +78,7 @@ mock.module('../auth', () => ({
   isArchonOwnedAuthPath: () => true,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 export function makeUser(id: string): User {
   return {
@@ -147,7 +148,7 @@ export const mockFindConversationByPlatformId = mock(
     }
 );
 export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
-  async () => {}
+  async () => 'answered'
 );
 export const mockAddMessage = mock(async () => ({
   id: 'msg-1',
@@ -203,7 +204,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath: () => wsRoot(),
   generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
@@ -223,12 +224,12 @@ function parseOwnerRepoFake(name: string): { owner: string; repo: string } | nul
 const resolveProjectStorageKeyFake = realStorage.resolveProjectStorageKey;
 
 /**
- * Mutable so the filesystem-touching artifact tests can point ARCHON_HOME at a
- * real temp dir. A hard-coded '/tmp/...' is fine for tests that only assert
- * status codes, but tests that mkdir/readdir need a path that is absolute on
- * Windows too.
+ * The Archon home the mocked path functions report. It starts as this process's scratch home,
+ * which the test preload creates and removes, so no test reads or writes a home it does not
+ * own. A test that needs a home of its own sets one with `setMockArchonHome` and removes it
+ * with `removeTempTree`, as `api.artifacts-separators.test.ts` does.
  */
-export let mockArchonHome = '/tmp/.archon';
+export let mockArchonHome = realStorage.getArchonHome();
 export function setMockArchonHome(home: string): void {
   mockArchonHome = home;
 }
@@ -279,7 +280,7 @@ mock.module('@archon/paths', () => ({
   resolveProjectStorageKey: resolveProjectStorageKeyFake,
   resolveRunStorageRoot: (
     run: { output_root?: string | null },
-    codebase: { kind?: string | null; name: string; default_cwd: string } | null
+    codebase: realStorage.ProjectStorageIdentity | null
   ): string | null => {
     if (
       run.output_root &&
@@ -298,6 +299,8 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -332,12 +335,15 @@ type MockCodebase = {
   name: string;
   kind?: 'repo' | 'folder';
   default_cwd: string;
+  storage_key: string | null;
   default_branch?: string | null;
 };
 export const mockGetCodebase = mock(async (_id: string) => null as null | MockCodebase);
 
 export const mockListCodebases = mock(
-  async (): Promise<unknown[]> => [{ name: 'project', default_cwd: '/tmp/project' }]
+  async (): Promise<unknown[]> => [
+    { name: 'project', default_cwd: '/tmp/project', storage_key: null },
+  ]
 );
 mock.module('@archon/core/db/codebases', () => ({
   listCodebases: mockListCodebases,
@@ -374,6 +380,8 @@ export const mockAnswerAttentionWait = mock<
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -495,6 +503,8 @@ type ItemLinksDb = typeof import('@archon/core/db/item-links');
 mock.module('@archon/core/db/item-links', () => ({
   ...unusedItemLinks,
   listItemLinks: mock<ItemLinksDb['listItemLinks']>(async () => []),
+  // The stop list reads an item's dependencies through the transaction-scoped read.
+  readItemLinks: mock<ItemLinksDb['readItemLinks']>(async () => []),
 }));
 
 type ItemAsksDb = typeof import('@archon/core/db/item-asks');
@@ -515,6 +525,7 @@ mock.module('@archon/core/db/item-asks', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listRunNodeActivity: mock(async () => new Map()),
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
@@ -547,6 +558,7 @@ export { RealDetachedRunOwnerUnavailableError };
 export const mockReclaimContainerEnv = mock(async () => {});
 mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));
@@ -651,7 +663,7 @@ export function makeApp(
     },
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
-    webhookSources: undefined,
+    webhookSources: { hasSource: () => false, receive: async () => 'unauthenticated' },
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     operatorDeps: serverOperatorDeps({
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),

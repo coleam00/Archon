@@ -63,6 +63,8 @@ export const route = {
   // `link record`, `link withdraw` and `landing record` are operations only.
   link: workflowRoute(runUnknownWorkflowSubcommand),
   landing: workflowRoute(runUnknownWorkflowSubcommand),
+  // `hold set` and `hold withdraw` are operations only.
+  hold: workflowRoute(runUnknownWorkflowSubcommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 

@@ -337,6 +337,10 @@ const NO_LIVE_DESCENDANTS = `remote_agent_workflow_runs.id NOT IN (
     SELECT p.id, p.parent_run_id FROM remote_agent_workflow_runs p JOIN up ON p.id = up.parent_run_id)
   SELECT id FROM up)`;
 
+/** A run a run hold names is kept: its row carries the slots and checkout the hold occupies. */
+const NO_RUN_HOLD = `NOT EXISTS (
+  SELECT 1 FROM remote_agent_run_holds rh WHERE rh.run_id = remote_agent_workflow_runs.id)`;
+
 /**
  * A run that a run which has not ended continues from is kept: the adopter reads the
  * source's artifacts as `$ADOPTED_RUN_DIR`, and deleting the source removes them.
@@ -378,22 +382,22 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 const DELETE_CHUNK = 500;
 
 /**
- * The old-run sweep's window (`runDeleteOld`): started, and last resumed, before `$1` days
- * ago, so a run resumed inside the window is not old however long ago it began.
+ * How old a run is, for the old-run sweep (`runDeleteOld`) and run-file retention alike: when
+ * it ended, however long ago it started. Every terminal write records `completed_at` and a
+ * resume clears it, so an ended run's `completed_at` is never before its latest start; a row
+ * with none (one that has not ended, or an older writer's) is measured from its latest start,
+ * the later of `started_at` and `active_phase_started_at`. A CASE rather than GREATEST or
+ * SQLite's scalar MAX: both dialects accept it, and a NULL `active_phase_started_at` falls to
+ * `started_at`. The file store's `endedAt` states the same rule in TypeScript; the store
+ * conformance case 'cleanup ages %s runs by when they ended, and older writers by their latest
+ * start' holds the two together on SQLite, PostgreSQL and the file store.
  */
-function startedBefore(): string {
-  const cutoff = getDialect().nowMinusDays(1);
-  return `started_at < ${cutoff} AND COALESCE(active_phase_started_at, started_at) < ${cutoff}`;
-}
+const RUN_ENDED_AT =
+  'COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END)';
 
-/**
- * Run-file retention's window: ended before `$1` days ago, so a long run keeps its files for
- * the whole window after it ends. Every terminal write records `completed_at` and a resume
- * clears it; a row with none (one that has not ended, or an older writer's) is measured from
- * its latest start.
- */
+/** Ended (`RUN_ENDED_AT`) before `$1` days ago: a long run keeps its row and files for the whole window after it ends. */
 function endedBefore(): string {
-  return `COALESCE(completed_at, active_phase_started_at, started_at) < ${getDialect().nowMinusDays(1)}`;
+  return `${RUN_ENDED_AT} < ${getDialect().nowMinusDays(1)}`;
 }
 
 /**
@@ -405,6 +409,7 @@ function endedBefore(): string {
  */
 const RETENTION_GUARDS: Record<RunFilesKeptReason, string> = {
   not_ended: `status IN (${terminalList})`,
+  run_hold: NO_RUN_HOLD,
   open_asks_or_waits: NO_OPEN_ASKS,
   live_sub_run: NO_LIVE_DESCENDANTS,
   live_continuation: NO_LIVE_ADOPTERS,
@@ -425,7 +430,7 @@ const FIRST_KEPT_REASON = `CASE ${retentionGuards
 /** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
 function oldRuns(): string {
   return `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
-         WHERE ${startedBefore()}
+         WHERE ${endedBefore()}
            AND ${ENDED_AND_UNREFERENCED}`;
 }
 
@@ -502,7 +507,7 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
               ${FIRST_KEPT_REASON} AS kept
          FROM remote_agent_workflow_runs
         WHERE files_retired_at IS NULL AND ${endedBefore()}
-        ORDER BY COALESCE(completed_at, active_phase_started_at, started_at), id`,
+        ORDER BY ${RUN_ENDED_AT}, id`,
       [olderThanDays]
     );
     const retention: RunFilesRetention = { eligible: [], kept: [] };

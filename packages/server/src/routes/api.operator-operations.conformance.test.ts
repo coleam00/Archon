@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
 import {
+  CONFORMANCE_OPERATOR,
   runOperatorConformance,
   type ConformanceHost,
   type OperationSurface,
@@ -42,6 +43,8 @@ const REFUSAL_STATUS = {
   binding_required: 400,
   not_retryable: 409,
   refused_again: 409,
+  start_unreadable: 409,
+  not_grantable: 409,
   unknown_run: 404,
   unknown_scope: 404,
   unknown_project: 404,
@@ -55,6 +58,14 @@ const REFUSAL_STATUS = {
   outside_project: 404,
   already_ended: 409,
   item_active: 409,
+  url_unresolved: 400,
+  wrong_subject: 400,
+  undeclared_input: 400,
+  unknown_repository: 404,
+  no_order_binding: 409,
+  several_order_bindings: 409,
+  item_open: 409,
+  binding_unusable: 409,
   project_ambiguous: 400,
   item_unreadable: 409,
   no_run: 409,
@@ -81,6 +92,7 @@ const REFUSAL_STATUS = {
   checkout_released: 409,
   checkout_missing: 409,
   outcome_unknown: 409,
+  source_unavailable: 409,
   not_continuable_here: 409,
   not_terminal: 409,
   pr_head: 409,
@@ -110,6 +122,7 @@ const REFUSAL_STATUS = {
   worktree_cleanup_failed: 500,
   workspace_retained: 500,
   store_not_copyable: 409,
+  store_not_postgresql: 409,
   store_absent: 409,
   copy_failed: 500,
   destination_inside_home: 400,
@@ -402,25 +415,23 @@ function operatorTokenRequests(host: ConformanceHost): void {
   });
 
   test('an Authorization value that is not an operator token is not ours: the request acts as the install operator', async () => {
-    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
     const itemId = await failedStep('token-foreign');
     const response = await endWith('Bearer some-proxy-credential', 'token-foreign');
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
-      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      by: { declared: CONFORMANCE_OPERATOR },
       byProof: 'declared',
     });
   });
 
   test("a chat turn's credential is not an operator token over HTTP: it proves no name", async () => {
     const { mintTurnCredential } = await import('@archon/core/db/operator-tokens');
-    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
     const { token } = await mintTurnCredential(null);
     const itemId = await failedStep('token-turn');
     const response = await endWith(`Bearer ${token}`, 'token-turn');
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
-      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      by: { declared: CONFORMANCE_OPERATOR },
       byProof: 'declared',
     });
   });

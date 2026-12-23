@@ -5,41 +5,21 @@
 
 import { join, normalize, resolve, sep, relative, isAbsolute, parse } from 'path';
 import type { PlatformPath } from 'path';
-import { homedir } from 'os';
 import { mkdir } from 'fs/promises';
 import { readFileSync } from 'fs';
 import { createLogger } from './logger';
 
-// The keys that decide the home live in a module with no imports; see there for why.
+// The keys that decide the home, and the function that reads them, live in modules that load
+// no logger; see there for why.
 export { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
+export { expandTilde, getArchonHome, isDocker } from './archon-home';
+import { getArchonHome, isDocker } from './archon-home';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('archon-paths');
   return cachedLog;
-}
-
-/**
- * Expand ~ to home directory
- */
-export function expandTilde(path: string): string {
-  if (path.startsWith('~')) {
-    const pathAfterTilde = path.slice(1).replace(/^[/\\]/, '');
-    return join(homedir(), pathAfterTilde);
-  }
-  return path;
-}
-
-/**
- * Detect if running in Docker container
- */
-export function isDocker(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (
-    env.WORKSPACE_PATH === '/workspace' ||
-    (env.HOME === '/root' && Boolean(env.WORKSPACE_PATH)) ||
-    env.ARCHON_DOCKER === 'true'
-  );
 }
 
 /**
@@ -84,38 +64,18 @@ export function getWSLDistroName(): string | undefined {
 }
 
 /**
- * Get the Archon home directory
- * - Docker: /.archon
- * - Local: ARCHON_HOME, else ARCHON_INSTALL_HOME (see agentArchonHomeEnv), else ~/.archon
- *
- * Always absolute: a relative ARCHON_HOME is resolved against this process's cwd, so the
- * value keeps its meaning when it is handed to a child that runs in another cwd.
+ * The env that keeps a shell command Archon starts on this install: the home, and whether it is
+ * a Docker install, which {@link getArchonHome} asks first. Spread it after a project's env,
+ * whose HOME and WORKSPACE_PATH then reach the command without moving the home.
  */
-export function getArchonHome(env: NodeJS.ProcessEnv = process.env): string {
-  if (isDocker(env)) {
-    return '/.archon';
-  }
-
-  const envHome = env.ARCHON_HOME;
-  if (envHome) {
-    if (envHome === 'undefined') {
-      throw new Error(
-        'ARCHON_HOME is set to the literal string "undefined". ' +
-          'This indicates a bug where an undefined value was coerced to a string. ' +
-          'Unset ARCHON_HOME or provide a valid path.'
-      );
-    }
-    return resolve(expandTilde(envHome));
-  }
-
-  // An agent node's env: ARCHON_HOME blank, the install's home carried here.
-  if (env.ARCHON_INSTALL_HOME) return resolve(expandTilde(env.ARCHON_INSTALL_HOME));
-
-  return join(homedir(), '.archon');
+export function archonHomeEnv(
+  env: NodeJS.ProcessEnv = process.env
+): Record<'ARCHON_HOME' | 'ARCHON_DOCKER', string> {
+  return { ARCHON_HOME: getArchonHome(env), ARCHON_DOCKER: String(isDocker(env)) };
 }
 
 /**
- * The env an agent node's processes get in place of the install's ARCHON_HOME: the key
+ * {@link archonHomeEnv} for an agent (a workflow's agent node, a chat turn): ARCHON_HOME
  * blanked, so one slip in an agent's shell (`rm -rf "$ARCHON_HOME"` after a skipped
  * `export`) cannot name the install, and the home carried in ARCHON_INSTALL_HOME, which
  * {@link getArchonHome} reads only when ARCHON_HOME is empty. So `archon` in that shell,
@@ -124,11 +84,11 @@ export function getArchonHome(env: NodeJS.ProcessEnv = process.env): string {
  * only overlays the provider's env, and a Bun child's `.env` would restore a deleted key.
  */
 export function agentArchonHomeEnv(env: NodeJS.ProcessEnv = process.env): AgentHomeEnv {
-  return { ARCHON_HOME: '', ARCHON_INSTALL_HOME: getArchonHome(env) };
+  return { ...archonHomeEnv(env), ARCHON_HOME: '', ARCHON_INSTALL_HOME: getArchonHome(env) };
 }
 
 /** The keys {@link agentArchonHomeEnv} sets. */
-export const AGENT_HOME_ENV_KEYS = ['ARCHON_HOME', 'ARCHON_INSTALL_HOME'] as const;
+export const AGENT_HOME_ENV_KEYS = ['ARCHON_HOME', 'ARCHON_INSTALL_HOME', 'ARCHON_DOCKER'] as const;
 export type AgentHomeEnv = Record<(typeof AGENT_HOME_ENV_KEYS)[number], string>;
 
 /**
@@ -247,6 +207,11 @@ export function getArchonConfigPath(archonHome: string = getArchonHome()): strin
  */
 export function getTriggerHostPath(archonHome: string = getArchonHome()): string {
   return join(archonHome, 'trigger-host.json');
+}
+
+/** Where forge plugins keep answers to observe reads (`<ARCHON_HOME>/cache/forge`), one directory each. */
+export function getForgeReadCachePath(archonHome: string = getArchonHome()): string {
+  return join(archonHome, 'cache', 'forge');
 }
 
 /** Path to the compiled CLI discovery manifest (`<ARCHON_HOME>/install.json`). */

@@ -119,6 +119,8 @@ export const mockCancelWorkflowRunCommand = mock<
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   updateWorkflowRunMetadataIfRunning: mock(async () => true),
   updateWorkflowRunMetadataIfPending: mock(async () => true),
@@ -155,6 +157,7 @@ mock.module('@archon/core/db/isolation-env-users', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),

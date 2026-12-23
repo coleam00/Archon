@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { NativeScheduleConfig } from '../triggers/native-schedule';
 import {
@@ -21,7 +21,8 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import type { InstalledJob } from '../triggers/native-schedule';
-import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
+import { archonCliInvocation } from '@archon/paths/cli-command';
+import { installationOf } from '../utils/cli-program-arguments';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {
     origin: { conversationId: 'conv' },
@@ -89,6 +90,7 @@ mock.module('@archon/core/workflows/resource-start-host', () => ({
 const getStartReceipt = mock(async (id: string) => ({
   // The second binding was recorded as unmatched: no host, nothing started.
   bindings: id === 'woken' ? [{ hostId: 'build-host' }, { hostId: null }] : [],
+  damagedBindings: id === 'damaged' ? [{ bindingId: 'b', error: 'binding b does not read' }] : [],
 }));
 const host = {
   deps: { store: { getWorkflowRun: getRun, getStartReceipt } },
@@ -158,9 +160,11 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
     if (original) Object.defineProperty(process, 'platform', original);
   }
 }
+import type { EventSetSnapshot } from '@archon/core/workflows/event-set';
+import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { workflowContinuationCommand } from './workflow-continuations';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
-import { followedWakeJob, lastPassRecorder, wakeJobChange } from './wake-job';
+import { envChange, followedWakeJob, lastPassRecorder } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
 import {
@@ -465,8 +469,8 @@ test('schedule status reports the installed interval and executable, and repairs
   }));
 
 test.each([
-  ['removed', 'job removed'],
-  ['removed and installed again before the next pass', 'job replaced'],
+  ['removed', 'job_removed'],
+  ['removed and installed again before the next pass', 'job_replaced'],
 ])('a watch following the wake job stops once the job is %s', async (what, reason) => {
   const directory = await mkdtemp(join(tmpdir(), 'archon-wake-job-'));
   try {
@@ -478,7 +482,7 @@ test.each([
     scan.mockImplementationOnce(async () => {
       await unlink(definition);
       // The same contents at the same path: only the file's identity tells them apart.
-      if (reason === 'job replaced') await writeFile(definition, 'job');
+      if (reason === 'job_replaced') await writeFile(definition, 'job');
       return [];
     });
     // Ends the loop if the check misses the change, so the failure is an assertion, not a hang.
@@ -495,7 +499,7 @@ test.each([
       ).toBe(0);
     });
     expect(scan, what).toHaveBeenCalledTimes(1);
-    expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, definition });
+    expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, path: definition });
   } finally {
     await removeTempTree(directory);
   }
@@ -540,28 +544,19 @@ async function withoutSleeps<T>(body: () => Promise<T>): Promise<T> {
   }
 }
 
-test('the wake job carries the sources file the installing shell names', () =>
+test('the wake job names no sources file, whatever the installing shell names', () =>
   onPlatform('win32', async () => {
     const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-'));
     try {
-      await withHome(home, 'relative-sources.json', async () => {
-        expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
-      });
-      await withHome(home, undefined, async () => {
-        expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
-      });
-      // The documented setup, the file in ARCHON_HOME's env file, renders the job as before.
-      await writeFile(join(home, '.env'), 'ARCHON_WEBHOOK_SOURCES=/srv/sources.json\n');
       await withHome(home, '/srv/sources.json', async () => {
         expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
       });
-      const [withSources, without, fromEnvFile] = install.mock.calls.map(
-        call => call[0].programArguments
-      );
-      // Resolved where install ran, since the job starts in ARCHON_HOME.
-      expect(withSources?.slice(-2)).toEqual(['--sources', resolve('relative-sources.json')]);
-      expect(without?.slice(-4)).toEqual(['workflow', 'wake', '--watch', '--json']);
-      expect(fromEnvFile).toEqual(without);
+      expect(install.mock.calls[0]?.[0].programArguments.slice(-4)).toEqual([
+        'workflow',
+        'wake',
+        '--watch',
+        '--json',
+      ]);
     } finally {
       await removeTempTree(home);
     }
@@ -928,9 +923,9 @@ test("status says whether the installed job's own watch passed a wake on this ar
         executable: null,
         executableMissing: false,
       });
-      installedJob = { archonHome: home, programArguments: cliProgramArguments(), key: JOB_KEY };
+      installedJob = { archonHome: home, programArguments: archonCliInvocation(), key: JOB_KEY };
       const at = '2026-12-11T10:00:00.000Z';
-      const installation = installationOf(cliProgramArguments());
+      const installation = installationOf(archonCliInvocation());
       await writeWakeLastPass(wakeLastPassPath(workflowWakeScheduleTarget()), {
         at,
         pid: 7,
@@ -995,52 +990,58 @@ test('only a watch the installed definition started writes the job record, namin
   }
 });
 
-test('a watch following the wake job stops when its sources file changes, and exits 0 after a failed pass', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-change-'));
+test('a watch goes on when an event file stops loading: it says so once, records it, and says when it observes something else', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-event-fault-'));
   try {
     await mkdir(join(home, 'schedules'));
     const definition = join(home, 'schedules', 'job.xml');
-    const sources = join(home, 'sources.json');
     await writeFile(definition, 'job');
-    await writeFile(sources, '{"version":1,"sources":[]}');
     await utimes(definition, new Date(0), new Date(0));
-    await utimes(sources, new Date(0), new Date(0));
     startedByJob(definition);
-    // A failed pass earlier in the watch's life does not make the planned stop a failure.
-    scan.mockRejectedValueOnce(new Error('database unavailable'));
-    scan.mockImplementationOnce(async () => {
-      await writeFile(sources, '{"version":1,"sources":[]} ');
-      return [];
-    });
-    // Ends the loop if the check misses the change, so the failure is an assertion, not a hang.
-    scan.mockImplementationOnce(async () => {
-      process.emit('SIGTERM');
+    const observed = observation([]);
+    const fault = { file: '/e/a.json', reason: '/e/a.json: binding.x: bad', fix: 'edit it' };
+    let passes = 0;
+    observed.pass.mockImplementation(async () => {
+      passes += 1;
+      observed.set.faults = passes === 2 || passes === 3 ? [fault] : [];
+      if (passes === 4) observed.observing.push(observing('added'));
+      if (passes === 5) process.emit('SIGTERM');
       return [];
     });
     await withHome(home, undefined, () =>
       withoutSleeps(async () => {
         expect(
-          await workflowContinuationCommand(host, [], {
-            json: true,
-            watch: true,
-            sources,
-          })
+          await workflowContinuationCommand(
+            host,
+            [],
+            { json: true, watch: true },
+            async () => observed.value
+          )
         ).toBe(0);
       })
     );
-    expect(scan).toHaveBeenCalledTimes(2);
-    expect(output.at(-1)).toEqual({
-      ok: true,
-      action: 'wake',
-      stop: 'sources changed',
-      definition: sources,
-    });
+    const lines = output.filter(line => (line as { action?: string }).action === 'observe');
+    expect(lines).toEqual([
+      { ok: false, action: 'observe', file: fault.file, error: fault.reason, fix: fault.fix },
+    ]);
+    expect(output.filter(line => 'observe' in (line as object))).toEqual([
+      { ok: true, action: 'wake', observe: [{ source: 'github', everySeconds: 60 }] },
+      {
+        ok: true,
+        action: 'wake',
+        observe: [
+          { source: 'github', everySeconds: 60 },
+          { source: 'added', everySeconds: 60 },
+        ],
+      },
+    ]);
     const record = (await readdir(join(home, 'schedules'))).find(name =>
       name.endsWith('.last-pass.json')
     );
-    expect(JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8')).sources).toBe(
-      sources
+    expect(JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'))).toMatchObject(
+      { ok: true, lastFailure: { errors: [fault.reason] } }
     );
+    expect(observed.stop).toHaveBeenCalledTimes(1);
   } finally {
     await removeTempTree(home);
   }
@@ -1079,7 +1080,7 @@ test('watch exits 75 before its next pass when the installed engine changed', as
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      restart: 'engine changed',
+      restart: 'engine_changed',
       loaded: 'a',
       current: 'b',
     });
@@ -1216,6 +1217,24 @@ test('a failed accepted report still drains cleanup and fails the wake', async (
   expect(output).toEqual([{ ok: false, action: 'wake', error: 'stdout closed' }]);
 });
 
+function observing(
+  sourceInstanceId: string,
+  unservedBindings: ObservingSource['unservedBindings'] = []
+): ObservingSource {
+  return {
+    sourceInstanceId,
+    everySeconds: 60,
+    version: 'v1',
+    plugin: { receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }) },
+    bindings: [],
+    descriptions: [],
+    refused: [],
+    labels: [],
+    openedIssues: [],
+    unservedBindings,
+  };
+}
+
 function observation(receipts: string[]) {
   const dispatch = mock(async () => null);
   const unserved = [
@@ -1228,6 +1247,7 @@ function observation(receipts: string[]) {
   const pass = mock(async () => [
     {
       source: 'github',
+      cause: 'interval' as const,
       waits: 2,
       labels: 1,
       openedIssues: 0,
@@ -1237,28 +1257,31 @@ function observation(receipts: string[]) {
       conflicts: 0,
       unserved,
       unservedBindings,
+      bindings: [],
     },
   ]);
+  const rung = mock(async () => false);
+  const sources = [observing('github', unservedBindings)];
+  const set: { -readonly [Key in keyof EventSetSnapshot]: EventSetSnapshot[Key] } = {
+    sources,
+    files: [],
+    faults: [],
+  };
+  const stop = mock(async () => undefined);
   return {
     dispatch,
     pass,
+    rung,
     unserved,
     unservedBindings,
+    set,
+    observing: sources,
+    stop,
     value: {
-      observer: {
-        observing: [
-          {
-            sourceInstanceId: 'github',
-            everySeconds: 60,
-            labels: [],
-            openedIssues: [],
-            unservedBindings,
-            wakes: [],
-            pastDeadlineWakes: [],
-          },
-        ],
-        pass,
-      },
+      observer: { observing: sources, pass, rung },
+      events: { current: set },
+      notices: [],
+      stop,
       dispatch,
     },
   };
@@ -1291,6 +1314,7 @@ test('watch says what it observes, and starts what an observed wait admitted on 
     ok: true,
     action: 'observe',
     source: 'github',
+    cause: 'interval' as const,
     waits: 2,
     labels: 1,
     openedIssues: 0,
@@ -1304,6 +1328,19 @@ test('watch says what it observes, and starts what an observed wait admitted on 
   expect(observed.dispatch).toHaveBeenCalledWith('request-1', 'build-host');
 });
 
+test('a wake reports an observed start whose binding does not read, and still drains the others', async () => {
+  const observed = observation(['woken', 'damaged']);
+  expect(
+    await workflowContinuationCommand(host, [], { json: true }, async () => observed.value)
+  ).toBe(1);
+  expect(output.find(line => (line as { action?: string }).action === 'observe')).toMatchObject({
+    ok: false,
+    started: 1,
+    error: 'binding b does not read',
+  });
+  expect(observedDrains()).toEqual(['build-host']);
+});
+
 test('a host whose drain failed is drained again on the next pass, with no new observation', async () => {
   const observed = observation(['woken']);
   // The wait closed when its receipt was recorded, so the next pass observes nothing; the
@@ -1312,6 +1349,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
     .mockImplementationOnce(async () => [
       {
         source: 'github',
+        cause: 'interval' as const,
         waits: 1,
         labels: 0,
         openedIssues: 0,
@@ -1321,6 +1359,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
         conflicts: 0,
         unserved: [],
         unservedBindings: [],
+        bindings: [],
       },
     ])
     .mockImplementationOnce(async () => [])
@@ -1354,13 +1393,14 @@ test('a host whose start is still queued is drained again while its label is obs
   const observed = observation([]);
   const report = {
     source: 'github',
+    cause: 'interval' as const,
     waits: 0,
     labels: 1,
     openedIssues: 0,
     reads: 1,
     conflicts: 0,
   };
-  const quiet = { unserved: [], unservedBindings: [] };
+  const quiet = { unserved: [], unservedBindings: [], bindings: [] };
   // The label start is recorded, then the same label is observed again: a replay. Each
   // drain returns with the start still queued at capacity.
   observed.pass
@@ -1432,6 +1472,28 @@ test('watch keeps observing at its interval while a resumed run is still running
   });
 });
 
+test('a watch observes at once when a delivery rang, without waiting for its next pass', async () => {
+  const observed = observation([]);
+  observed.rung.mockImplementationOnce(async () => false).mockImplementation(async () => true);
+  let passes = 0;
+  observed.pass.mockImplementation(async () => {
+    passes += 1;
+    if (passes === 2) process.emit('SIGTERM');
+    return [];
+  });
+  await withoutSleeps(async () => {
+    await workflowContinuationCommand(
+      host,
+      [],
+      { json: true, watch: true },
+      async () => observed.value
+    );
+  });
+  // Asked after one second and after two; the interval between passes is five.
+  expect(observed.rung).toHaveBeenCalledTimes(2);
+  expect(passes).toBe(2);
+});
+
 test('an engine update stops observation too, while a resumed run is still running', async () => {
   const originalTimeout = globalThis.setTimeout;
   const timers: {
@@ -1470,7 +1532,7 @@ test('an engine update stops observation too, while a resumed run is still runni
     // No observation pass started on the old engine after the update was seen.
     expect(passes).toBe(2);
     expect(
-      output.filter(line => (line as { restart?: string }).restart === 'engine changed')
+      output.filter(line => (line as { restart?: string }).restart === 'engine_changed')
     ).toHaveLength(1);
   } finally {
     timer.mockRestore();
@@ -1647,8 +1709,8 @@ test('after the install env file rotates, the next run the wake job resumes gets
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      stop: 'env changed',
-      definition: env,
+      stop: 'env_changed',
+      path: env,
     });
     // The job starts the next watcher, whose resume gets the rotated token.
     expect(await watcher()).toBe(0);
@@ -1674,20 +1736,68 @@ test('after the install env file rotates, the next run the wake job resumes gets
 test('a repo-scope env file created after the watch started is a change', async () => {
   const root = await mkdtemp(join(tmpdir(), 'archon-wake-repo-env-'));
   try {
-    const definition = join(root, 'job.xml');
-    await writeFile(definition, 'job');
-    startedByJob(definition);
-    const followed = await withHome(root, undefined, async () => followedWakeJob(true, undefined));
-    if (followed === undefined) throw new Error('the job was not followed');
     // The watch's cwd had no `.archon/.env` when it started.
     const repoEnv = join(root, '.archon', '.env');
-    const job = { ...followed, env: [{ path: repoEnv, identity: undefined }] };
-    expect(wakeJobChange(job)).toBeUndefined();
+    const env = [{ path: repoEnv, identity: undefined }];
+    expect(envChange(env)).toBeUndefined();
     await mkdir(join(root, '.archon'));
     await writeFile(repoEnv, 'CLAUDE_CODE_OAUTH_TOKEN=x\n');
-    expect(wakeJobChange(job)).toEqual({ reason: 'env changed', definition: repoEnv });
+    expect(envChange(env)).toMatchObject({ path: repoEnv });
   } finally {
     await removeTempTree(root);
+  }
+});
+
+test('a watch no job started warns once when an env file it loaded changes, and keeps running', async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-env-by-hand-')));
+  const saved = { ...process.env };
+  const savedCwd = process.cwd();
+  process.chdir(home);
+  const printed: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+    printed.push(args.map(String).join(' '));
+  });
+  try {
+    const env = join(home, '.env');
+    await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=old-token-value\n');
+    await utimes(env, new Date(0), new Date(0));
+    // The first pass rotates the token, the second sees the warning's baseline, the third ends.
+    let passes = 0;
+    scan.mockImplementation(async () => {
+      passes++;
+      if (passes === 1) await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=new-token-value\n');
+      if (passes === 3) process.emit('SIGTERM');
+      return [];
+    });
+    const watch = (json: boolean): Promise<number> =>
+      withoutSleeps(async () => {
+        replaceEnv({ ...saved, ARCHON_HOME: home, [SCHEDULE_KEY_ENV]: '' });
+        await loadCliEnv(home);
+        return workflowContinuationCommand(host, [], { json, watch: true });
+      });
+
+    expect(await watch(true)).toBe(0);
+    // Nothing restarts a watch started by hand, so it does not stop.
+    expect(scan).toHaveBeenCalledTimes(3);
+    // Both loops check before each pass, and one change warns once.
+    expect(output.filter(line => (line as { warning?: string }).warning !== undefined)).toEqual([
+      { ok: true, action: 'wake', warning: 'env_changed', path: env },
+    ]);
+    expect(output.some(line => (line as { stop?: string }).stop !== undefined)).toBe(false);
+    expect(JSON.stringify(output)).not.toContain('token-value');
+
+    passes = 0;
+    scan.mockClear();
+    expect(await watch(false)).toBe(0);
+    expect(scan).toHaveBeenCalledTimes(3);
+    const lines = printed.filter(line => line.includes(`env changed (${env})`));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('token-value');
+  } finally {
+    process.chdir(savedCwd);
+    replaceEnv(saved);
+    log.mockRestore();
+    await removeTempTree(home);
   }
 });
 
@@ -1724,7 +1834,7 @@ test('a resumed run executing when the env file changes runs to its end before t
     let runEnded = false;
     let ticksAfterStop = 0;
     const finishAfterStop = setInterval(() => {
-      if (!output.some(line => (line as { stop?: string }).stop === 'env changed')) return;
+      if (!output.some(line => (line as { stop?: string }).stop === 'env_changed')) return;
       stopSeenWhileRunning = true;
       if (++ticksAfterStop < 20) return;
       clearInterval(finishAfterStop);
@@ -1749,7 +1859,7 @@ test('a resumed run executing when the env file changes runs to its end before t
     expect(stopSeenWhileRunning).toBe(true);
     expect(passes).toBe(1);
     expect(scan).toHaveBeenCalledTimes(1);
-    const stopAt = output.findIndex(line => (line as { stop?: string }).stop === 'env changed');
+    const stopAt = output.findIndex(line => (line as { stop?: string }).stop === 'env_changed');
     const doneAt = output.findIndex(
       line => (line as { action?: string }).action === 'wake' && 'outcomes' in (line as object)
     );

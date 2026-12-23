@@ -1,4 +1,10 @@
-import { GitFailure, ConfiguredBaseBranchNotFoundError, type GitFailureKind } from '@archon/git';
+import {
+  GitFailure,
+  ConfiguredBaseBranchNotFoundError,
+  removalWorkReason,
+  type GitFailureKind,
+  type RemovalWork,
+} from '@archon/git';
 import type { WorktreeSetupFailureKind } from '@archon/workflows/schemas/worktree-setup';
 
 export class WorktreePostCreateError extends Error {
@@ -43,8 +49,11 @@ export class ExistingBranchDivergedError extends Error {
 }
 
 export class WorktreeUncommittedChangesError extends Error {
-  constructor(readonly path: string) {
-    super(`Worktree at ${path} has uncommitted changes.`);
+  constructor(
+    readonly path: string,
+    readonly work: Exclude<RemovalWork, 'none'>
+  ) {
+    super(`Worktree at ${path} ${removalWorkReason(work)}.`);
     this.name = 'WorktreeUncommittedChangesError';
   }
 }
@@ -146,10 +155,12 @@ type ErrorWithCleanupFailure = Error & { cleanupFailure?: string };
 
 /**
  * Record that the cleanup this error triggered did not finish, so the operator
- * learns what was left behind without losing the cause that started it.
+ * learns what was left behind without losing the cause that started it. Each cleanup
+ * step that leaves something adds its own detail.
  */
 export function recordCleanupFailure(err: Error, detail: string): void {
-  (err as ErrorWithCleanupFailure).cleanupFailure = detail;
+  const failed = err as ErrorWithCleanupFailure;
+  failed.cleanupFailure = failed.cleanupFailure ? `${failed.cleanupFailure} ${detail}` : detail;
 }
 
 /** The kind this error itself names, before its errno code or cause is consulted. */

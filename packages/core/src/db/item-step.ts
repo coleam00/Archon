@@ -43,7 +43,7 @@ export function stepRun(alias: string): string {
 /**
  * SQL true when the item `itemIdSql` names has a live step: a step of it (`stepRun`) that is
  * pending, running or paused. Such a run can still move the item on, and the items that
- * depend on it, so it holds back the stops of both (`stoppedItemRunsSql`).
+ * depend on it, so it holds back the stops of both (`stoppedItemRunsSql`, `dependencyHold`).
  */
 export function liveStepOn(itemIdSql: string): string {
   return `EXISTS (SELECT 1 FROM remote_agent_workflow_runs p

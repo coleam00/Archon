@@ -8,6 +8,7 @@
  * Not `home backup schedule`: `home backup` is an operator operation, which would take the
  * words after it as its own positionals.
  */
+import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -25,7 +26,6 @@ import {
   inspectInstalledSchedule,
   installNativeSchedule,
   removeNativeSchedule,
-  shellQuote,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
@@ -109,7 +109,7 @@ export function homeBackupScheduleConfig(
     output: 'log',
     keyed: true,
     removeCommand: REMOVE_COMMAND,
-    installCommand: `archon home backup-schedule install --to ${shellQuote(settings.to)} --keep ${String(settings.keep)}${settings.insideHome ? ' --inside-home' : ''} --interval ${String(intervalSeconds)}`,
+    installCommand: `archon home backup-schedule install --to ${shellWord(settings.to)} --keep ${String(settings.keep)}${settings.insideHome ? ' --inside-home' : ''} --interval ${String(intervalSeconds)}`,
   };
 }
 
@@ -147,7 +147,7 @@ function heldAs(source: HomeBackupSource): string {
  * The refusal of a schedule whose job would not hold what `archon home backup` holds here.
  * The timer starts the job with only ARCHON_HOME, PATH and its launch key, so the job's
  * environment is what the CLI loads on top of that from the home's `.env`. A GitHub App key
- * or event-sources file this command's environment names otherwise (the shell, or a
+ * this command's environment names otherwise (the shell, or a
  * repository's `.archon/.env`) would be missing from every scheduled backup while each run
  * reported success, so it is refused, by env key only: an inline key's value is never printed.
  */

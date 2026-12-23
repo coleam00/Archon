@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import {
+  goneOwner,
   makeDeps,
   makePlatform,
   makeFanResolver,
@@ -7,13 +8,12 @@ import {
   fanChildCond,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import type { InMemoryStoreEvent } from './test-utils';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
-import { tmpdir } from 'os';
+import { hostname, tmpdir } from 'os';
 import { executeWorkflow } from './executor';
 import { executionClaim } from './store';
 import { hydrateResumableRun } from './run-resume';
@@ -33,7 +33,6 @@ describe('workflow: fan-out children that pause (#4044)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -660,7 +659,7 @@ nodes:
     expect(notices).not.toContain('archon workflow ');
   });
 
-  it('an out-of-range child_index (shrunk items) is warned + a live orphan cancelled (I2)', async () => {
+  it('an orphan of a shrunk list whose process may still run it fails the node, naming it (I2)', async () => {
     await writeWorkflow('fan-child-echo2', fanChildEcho.replace('fan-child', 'fan-child-echo2'));
     await writeWorkflow(
       'fan-i2',
@@ -697,16 +696,21 @@ nodes:
       step_name: 'plan',
       data: { node_output: '["only-one"]' },
     });
-    // A leftover child at index 5 (items now length 1) still 'running'.
+    // A leftover child at index 5 (items now length 1). Its gate paused the row; the process it
+    // records is alive and may still run the nodes beside that gate.
     const orphan = await store.createWorkflowRun({
       workflow_name: 'fan-child-echo2',
       origin: { conversationId: 'conv-db' },
       user_message: 'gone',
       parent_run_id: parentRun.id,
       working_path: join(cwd, 'orphan-wt'),
-      metadata: { parent_node_id: 'work', child_index: 5 },
+      metadata: {
+        parent_node_id: 'work',
+        child_index: 5,
+        execution_owner: { host: hostname(), pid: process.ppid },
+      },
     });
-    await store.updateWorkflowRun(orphan.id, { status: 'running' });
+    await store.updateWorkflowRun(orphan.id, { status: 'paused' });
 
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
     const r = await executeWorkflow(
@@ -720,13 +724,13 @@ nodes:
       { ...hydrated! }
     );
 
-    // Index 0 ran fresh and the node completed; the out-of-range orphan was cancelled + tagged.
-    expect(r.success).toBe(true);
-    const orphanAfter = await store.getWorkflowRun(orphan.id);
-    expect(orphanAfter?.status).toBe('cancelled');
-    expect((orphanAfter?.metadata as Record<string, unknown>).cancelled_reason).toBe(
-      'fan_out_orphan'
+    // The engine cannot stop another process, so it records nothing about the orphan.
+    expect(r.success).toBe(false);
+    expect(await store.getWorkflowRun(orphan.id)).toMatchObject({ status: 'paused' });
+    const failure = store.events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'work'
     );
+    expect(String(failure?.data?.error)).toContain(`cancel run ${orphan.id}, or abandon it when`);
   });
 
   it('propagates orphan cancellation rollback without completing its parent', async () => {
@@ -766,16 +770,16 @@ nodes:
       step_name: 'plan',
       data: { node_output: '["only-one"]' },
     });
-    // A leftover child at index 5 (items now length 1) still 'running'.
+    // A leftover child at index 5 (items now length 1) still 'paused'.
     const orphan = await store.createWorkflowRun({
       workflow_name: 'fan-child-echo2',
       origin: { conversationId: 'conv-db' },
       user_message: 'gone',
       parent_run_id: parentRun.id,
       working_path: join(cwd, 'orphan-wt'),
-      metadata: { parent_node_id: 'work', child_index: 5 },
+      metadata: { parent_node_id: 'work', child_index: 5, execution_owner: goneOwner() },
     });
-    await store.updateWorkflowRun(orphan.id, { status: 'running' });
+    await store.updateWorkflowRun(orphan.id, { status: 'paused' });
 
     store.cancelFanOutRun = async () => {
       throw new Error('terminal projection read failed');
@@ -797,7 +801,7 @@ nodes:
       )
     ).rejects.toThrow('terminal projection read failed');
     expect((await store.getWorkflowRun(parentRun.id))?.status).not.toBe('completed');
-    expect((await store.getWorkflowRun(orphan.id))?.status).toBe('running');
+    expect((await store.getWorkflowRun(orphan.id))?.status).toBe('paused');
   });
 
   it('a user-cancelled fan-out child (untagged) is NOT resurrected on resume (C2)', async () => {

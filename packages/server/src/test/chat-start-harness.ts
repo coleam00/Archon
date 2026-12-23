@@ -252,7 +252,7 @@ export function drainingOperatorDeps(
   const host = { ...sqlHost, engine };
   const serverStarts = createServerResourceStartHost([HOST_ID], host, platforms);
   const operatorDeps = operatorDepsWith({
-    queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation),
+    queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation, 'wakes'),
     operations: createSqlWorkflowOperations(),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     ...runStartDeps(host, {

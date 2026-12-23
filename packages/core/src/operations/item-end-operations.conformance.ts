@@ -9,7 +9,11 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { refusedStartRef } from '@archon/workflows/attention-item-refs';
-import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
 
 export function itemEndConformance(host: ConformanceHost): void {
   describe('item end operation', () => {
@@ -33,6 +37,22 @@ export function itemEndConformance(host: ConformanceHost): void {
         item_key: key,
       });
       await host.store.failWorkflowRun(run.id, 'failed');
+      return run.item_id ?? '';
+    }
+    /**
+     * A step on item `key` of the conformance project that completed recording no stop, as a
+     * binary from before stops were recorded did: nothing on it is live and attention lists no
+     * stop of it, so a refused start on it is its own entry rather than on that stop.
+     */
+    async function quietStep(key: string): Promise<string> {
+      const run = await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        item_key: key,
+      });
+      await host.store.claimPendingWorkflowRun(run.id);
+      await host.store.completeWorkflowRun(run.id, { duration_ms: 1 });
       return run.item_id ?? '';
     }
     /** A binding start on item `key`, refused in preparation; its attention ref. */
@@ -74,7 +94,6 @@ export function itemEndConformance(host: ConformanceHost): void {
       await host.store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
       return refusedStartRef(id, 'build');
@@ -87,8 +106,7 @@ export function itemEndConformance(host: ConformanceHost): void {
     }
 
     test('an end by the operator unnamed holds and records the install operator', async () => {
-      const { installOperatorId } = await import('./operator-identity');
-      const by = { declared: installOperatorId(process.env) ?? 'operator' };
+      const by = { declared: CONFORMANCE_OPERATOR };
       const itemId = await failedStep('end-nobody');
       expect(
         await host.call('itemEnd', {
@@ -115,8 +133,8 @@ export function itemEndConformance(host: ConformanceHost): void {
 
     test("an end holds, and takes the item's refused starts out of attention, not another item's", async () => {
       const key = await projectKey();
-      const itemId = await failedStep('end-refused');
-      await failedStep('end-other');
+      const itemId = await quietStep('end-refused');
+      await quietStep('end-other');
       const ref = await refusedStart('end-refused');
       const other = await refusedStart('end-other');
       expect(await openRefs()).toEqual(expect.arrayContaining([ref, other]));

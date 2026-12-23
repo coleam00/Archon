@@ -28,7 +28,7 @@ export type CheckoutClaim =
  */
 export async function claimCheckout(
   root: string,
-  admission: Pick<AdmissionTransaction, 'request'>,
+  admission: Pick<AdmissionTransaction, 'request' | 'heldRuns'>,
   listReusableCheckouts: () => Promise<readonly ReusableCheckout[]>,
   run: WorkflowRun,
   use: CheckoutUse = {}
@@ -38,14 +38,19 @@ export async function claimCheckout(
   const at = claimedCheckout(path, use);
   const snapshots = await listRunSnapshots(root);
   snapshots.sort((a, b) => a.started_at.getTime() - b.started_at.getTime());
+  const held = await admission.heldRuns();
   const candidates: CheckoutCandidate[] = [];
   for (const other of snapshots)
     if (
-      !isTerminalRunStatus(other.status) &&
+      (!isTerminalRunStatus(other.status) || held.has(other.id)) &&
       other.id !== run.id &&
       (other.working_path === null || atCheckout(other.working_path, at))
     )
-      candidates.push({ ...other, ...(await admittedLaunch(admission, other)) });
+      candidates.push({
+        ...other,
+        ...(await admittedLaunch(admission, other)),
+        held: held.has(other.id),
+      });
   const decision = decideCheckout({
     id: run.id,
     path: at,
@@ -56,6 +61,7 @@ export async function claimCheckout(
       holdsCheckout({
         status: run.status,
         admitted: (await admittedLaunch(admission, run)).admitted,
+        held: held.has(run.id),
       }),
     ...(use.callerRunId === undefined ? {} : { callerRunId: use.callerRunId }),
   });
@@ -84,18 +90,19 @@ async function admittedLaunch(
 
 /**
  * The checkout paths the file store holds for live work (`ICheckoutPathStore`), read without its
- * lock: each run that is not terminal, by its recorded path or else its admitted launch's, and
- * each registered worktree.
+ * lock: each run that is not terminal or that a run hold keeps, by its recorded path or else its
+ * admitted launch's, and each registered worktree.
  */
 export async function listCheckoutPaths(
   root: string,
-  admission: Pick<AdmissionTransaction, 'request'>,
+  admission: Pick<AdmissionTransaction, 'request' | 'heldRuns'>,
   listReusableCheckouts: () => Promise<readonly ReusableCheckout[]>
 ): Promise<StoredCheckoutPath[]> {
   const paths = new Map<string, boolean>();
   for (const checkout of await listReusableCheckouts()) paths.set(checkout.workingPath, true);
+  const held = await admission.heldRuns();
   for (const run of await listRunSnapshots(root)) {
-    if (isTerminalRunStatus(run.status)) continue;
+    if (isTerminalRunStatus(run.status) && !held.has(run.id)) continue;
     const path = run.working_path ?? (await admittedLaunch(admission, run)).launch?.execution.cwd;
     if (path !== undefined && !paths.has(path)) paths.set(path, false);
   }

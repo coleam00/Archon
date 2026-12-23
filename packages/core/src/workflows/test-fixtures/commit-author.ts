@@ -105,10 +105,15 @@ try {
   if (mode === 'cli') {
     await closeDatabase();
     const cliEntry = join(root, 'cli.ts');
+    const executorLoaded = join(root, 'executor-loaded');
+    const cliSource = resolve(import.meta.dir, '../../../../cli/src');
     await writeFile(
       cliEntry,
       `
 import { mock } from 'bun:test';
+const { reenterCliThrough } = await import(${JSON.stringify(join(cliSource, 'test-support/reenter-cli.ts'))});
+await reenterCliThrough(import.meta.path);
+if (process.argv[2] === 'trigger') await Bun.write(${JSON.stringify(executorLoaded)}, '');
 if (process.env.GITHUB_APP_INSTALLATION_ID === '') delete process.env.GITHUB_APP_INSTALLATION_ID;
 globalThis.fetch = async () => { throw new Error('Network forbidden in commit-author fixture'); };
 mock.module(${JSON.stringify(Bun.resolveSync('@octokit/rest', import.meta.dir))}, () => ({
@@ -120,7 +125,7 @@ mock.module(${JSON.stringify(Bun.resolveSync('@octokit/rest', import.meta.dir))}
     }
   }
 }));
-await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.ts'))});
+await import(${JSON.stringify(join(cliSource, 'cli.ts'))});
 `
     );
     const child = Bun.spawn(
@@ -132,14 +137,12 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
       { cwd: root, env: process.env, stdout: 'inherit', stderr: 'inherit' }
     );
     if (await child.exited) throw new Error('CLI workflow failed');
+    // Without the entry the run's executor would reach the real GitHub.
+    if (!(await Bun.file(executorLoaded).exists()))
+      throw new Error("The run's executor did not run the fixture's CLI entry");
   } else {
     const source = await prepareWorkflowSource(deps, { sourceRoot: project });
-    const discovery = await discoverWorkflowsWithConfig(
-      project,
-      loadConfig,
-      deps.providers,
-      source.roots
-    );
+    const discovery = await discoverWorkflowsWithConfig(project, loadConfig, source.roots);
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'author')?.workflow;
     if (!workflow) throw new Error(JSON.stringify(discovery.errors));
     // A drained start, as every start is: in place, or in a worktree of its own.

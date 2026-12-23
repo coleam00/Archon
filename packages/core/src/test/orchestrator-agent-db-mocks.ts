@@ -54,6 +54,7 @@ export const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     name: 'test-project',
     repository_url: null,
     default_cwd: '/repos/test-project',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',

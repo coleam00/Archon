@@ -78,7 +78,7 @@ if [ -f scripts/build-binaries.sh ] && [ -f packages/cli/src/cli.ts ]; then
   TMP_BINARY=$(mktemp)
   trap "rm -f $TMP_BINARY" EXIT
 
-  # Compile for the native target only (not full cross-compile — that's CI's job).
+  # Compile for the native target only (the other platforms are CI's job).
   # Match the real release flags so any bundler quirk reproduces locally.
   bun build \
     --compile \
@@ -358,6 +358,38 @@ EOF
 ```
 
 Return the PR URL to the user.
+
+### Step 8.5: Dry-run the release workflow before merging (MANDATORY)
+
+> **Why**: the release workflow's smoke tests (missing provider, bundled defaults,
+> provider plugins, forge and chat plugins, `archon serve`) live in
+> `scripts/smoke-release-binaries.ts`. Test Suite's `serve-binary` job runs that same script
+> on every push to dev, and on pull requests that change the build or smoke scripts, but
+> against binaries built at the package version, not the release version. Only this dry run
+> runs it on the release build, and only it builds and smokes every platform's binaries, each
+> on a runner of that platform. On 0.20.0 the smokes ran only on the tag, so the release
+> shipped no binaries, its GitHub release had to be deleted, and the fix went out as 0.20.1.
+> Step 1.5's `--help` smoke does not reach them.
+
+With the release commit pushed to dev (Step 8), run the same workflow on it, without
+publishing, and wait for it:
+
+```bash
+gh workflow run release.yml --repo coleam00/Archon --ref dev -f version=vx.y.z -f dry-run=true
+sleep 10
+RUN_ID=$(gh run list --repo coleam00/Archon --workflow release.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run watch "$RUN_ID" --repo coleam00/Archon --exit-status --interval 30
+```
+
+`dry-run=true` builds every platform's binaries, runs the smokes on each build, and skips the
+`release` and `update-homebrew` jobs, so nothing is published. One smoke does not run on
+Windows: the Claude plugin with Claude Code installed, because the script installs Claude Code
+with a bash installer. Check the run's head commit is the release commit
+(`gh run view "$RUN_ID" --json headSha`).
+
+**If it fails, do not merge the release PR.** Nothing is public yet: fix the cause on a
+branch off dev, merge it, and re-run this step (the release PR picks the fix up). Re-run a
+failed job once before calling it a flake. Only a green dry run lets Step 9 tag.
 
 ### Step 9: Tag, Release, and Sync After Merge
 
@@ -835,7 +867,7 @@ Common causes:
 - **Module-init crash** — a dependency does `readFileSync('package.json')` or similar at module top level via a path that exists in `node_modules/` but not next to a compiled binary. Symptom: every binary subcommand crashes immediately; error typically mentions a missing file adjacent to `process.execPath`. Fix by lazy-importing the dependency behind the code path that actually uses it.
 - **Smoke-test timeout on Windows** — not actually a bug in the code; the Windows runner is slow. Rerun once; if it recurs, bump the test timeout.
 
-Step 1.5 now runs a local compiled-binary smoke test before any user-visible step. If the failure mode above reproduces locally, you've found it. If it doesn't, the bug is platform-specific (Windows cross-compile, Linux glibc, etc.) and you need the CI logs.
+Step 1.5 now runs a local compiled-binary smoke test before any user-visible step. If the failure mode above reproduces locally, you've found it. If it doesn't, the bug is platform-specific (a Windows-only compile fault, Linux glibc, etc.) and you need the CI logs.
 
 ### Fix and re-release as the NEXT patch
 
@@ -890,6 +922,7 @@ Include a line in the new release's CHANGELOG that references the broken prior v
   ship features as a patch.
 - **NEVER skip Step 1.5 (pre-flight compiled-binary smoke).** If the stack is a Bun/Node project with a build-binaries script, the `bun build --compile` smoke test runs before version bump, PR, or tag. Skipping it means every bundler regression or module-init crash only surfaces after the tag is pushed — by which point `releases/latest` is already 404-ing for every user. The ~30s cost is paid to keep the failure mode local.
 - If Step 1.5 fails, **abort the release** and fix the underlying issue on a feature branch. Do not "just skip it" and hope CI doesn't repro the problem.
+- **NEVER merge the release PR or tag before Step 8.5's dry run is green.** Only the dry run smokes the release build itself (dev's `serve-binary` job smokes a build at the package version) and builds every platform; a failure after the tag ships a release with no binaries (0.20.0).
 - NEVER skip the review step — always show the changelog before committing
 - NEVER include "Co-Authored-By: Claude" or any AI attribution in the commit
 - NEVER add emoji to changelog entries unless the user asks

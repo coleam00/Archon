@@ -96,11 +96,13 @@ the commands to set one; walk the user through it only when they ask to change m
 - The pack installs no trigger bindings. Nothing runs on its own until the operator
   enables them. `archon pack bindings sdlc --repo <host>/<owner>/<name>` writes the
   recommended binding per queue as files and registers nothing. With `--apply` it also
-  registers the pack's run-ended and asks-settled files, removes the files of bindings
-  the pack dropped, and reschedules or unschedules its timers; add `--schedule` to
+  registers the pack's run-ended, asks-settled and fire-only files, removes the files of
+  bindings the pack dropped, and reschedules or unschedules its timers; add `--schedule` to
   install the timers the pack added, and `--dry-run` to print the plan first. Run
   `--apply` again after every pack update. `archon trigger remove <binding-id>` turns
   one binding off, and `archon trigger check` lists every binding with its problems.
+  A binding a label, issue, check or webhook starts is registered apart, with `archon event
+  add <file>` and `archon event remove <binding-id>`; `archon event list` shows them all.
   Registering a binding starts runs: ask the user first. Until then, launch by hand.
 
 ## Inputs

@@ -91,13 +91,26 @@ export interface WorkflowRequest {
   parseWarnings?: readonly string[];
 }
 
-export interface CommandResult {
+/** A command's own answer, sent to the conversation as written. */
+export interface CommandReply {
   success: boolean;
   message: string;
   modified?: boolean; // Indicates if conversation state was modified
-  /** If set, orchestrator should execute this workflow request. */
-  workflow?: WorkflowRequest;
+  workflow?: never;
 }
+
+/**
+ * A command that hands a workflow start to the orchestrator. It carries no message: the
+ * table's answer (a refusal, a queued or pending notice, or the host's announcement once the
+ * run is admitted) is the only status the conversation hears about the start.
+ */
+export interface WorkflowHandoff {
+  workflow: WorkflowRequest;
+  message?: never;
+  success?: never;
+}
+
+export type CommandResult = CommandReply | WorkflowHandoff;
 
 export type MessageMetadata = WorkflowMessageMetadata;
 

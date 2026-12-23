@@ -1,16 +1,24 @@
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { readEventFiles } from './event-files';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StoredItemWait } from '@archon/workflows/schemas/item-wait';
 import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
 import {
+  loadTestSourceHost,
+  type TestSource,
+  unrecorded,
+  writeEventFiles,
+} from './event-files.test-fixture';
+import {
   createItemWaitObserver,
   type ItemWaitObserverStore,
-  loadWebhookSourcePlugins,
+  type WebhookSourceHostDependencies,
 } from './source-plugins';
 
 const roots: string[] = [];
@@ -53,37 +61,38 @@ function acceptance(
 }
 
 /** A store that accepts every receipt: a test passes only the parts its case is about. */
-type SourceDependencies = Parameters<typeof loadWebhookSourcePlugins>[1];
-function deps(over: Partial<SourceDependencies> = {}): SourceDependencies {
+function deps(over: Partial<WebhookSourceHostDependencies> = {}): WebhookSourceHostDependencies {
   return {
     acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
     isKnownUser: async () => true,
     hasDeliveryReceipt: async () => false,
     getReceipt: async () => null,
+    bells: { ring: async () => undefined, recent: async () => [] },
     ...over,
   };
 }
 
-async function fixture(result: unknown) {
+/** Owned files for one source, running `module`; `source` changes its entry. */
+async function sourceFiles(module: string, source: Partial<TestSource> = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
   roots.push(root);
   const modulePath = join(root, 'source.ts');
-  const configPath = join(root, 'sources.json');
-  await writeFile(
-    modulePath,
-    `export default ({ config }) => ({ receive: async () => config });\n`,
-    'utf8'
+  await writeFile(modulePath, module, 'utf8');
+  const directory = join(root, 'events');
+  await writeEventFiles(
+    [{ sourceInstanceId: 'source-1', module: modulePath, config: {}, ...source }],
+    directory
   );
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: 1,
-      sources: [{ sourceInstanceId: 'source-1', module: modulePath, config: result }],
-    }),
-    'utf8'
-  );
-  return { configPath };
+  return directory;
 }
+
+/** A source that answers every delivery with `result`. */
+const fixture = async (result: unknown): Promise<{ directory: string }> => ({
+  directory: await sourceFiles(
+    'export default ({ config }) => ({ receive: async () => config });\n',
+    { config: result }
+  ),
+});
 
 const delivery = () => ({ body: '', headers: {}, receivedAt: new Date().toISOString() });
 
@@ -101,14 +110,14 @@ async function refusalText(promise: Promise<unknown>): Promise<string> {
 
 describe('webhook source plugin host', () => {
   test('loads an operator module outside the repository and persists before acknowledging', async () => {
-    const { configPath } = await fixture({ status: 'received', acceptance: acceptance() });
+    const { directory } = await fixture({ status: 'received', acceptance: acceptance() });
     let release: (() => void) | undefined;
     const persisted = new Promise<void>(resolve => (release = resolve));
     const acceptReceipt = mock(async () => {
       await persisted;
       return { receiptId: acceptance().receipt.id, replay: false };
     });
-    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    const host = await loadTestSourceHost(directory, deps({ acceptReceipt }));
 
     const result = host.receive('source-1', {
       body: 'raw',
@@ -124,53 +133,16 @@ describe('webhook source plugin host', () => {
     expect(acceptReceipt).toHaveBeenCalledTimes(1);
   });
 
-  test('an invalid configuration is refused, naming the field', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
-    roots.push(root);
-    const configPath = join(root, 'sources.json');
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          { sourceInstanceId: 's', module: '/m.ts', config: {}, observe: { everySeconds: 10 } },
-        ],
-      }),
-      'utf8'
-    );
-    const load = loadWebhookSourcePlugins(configPath, deps());
-    await expect(load).rejects.toThrow('sources.0.observe.everySeconds');
-  });
-
   test('an archon: module loads the bundled plugin of that name, and an unknown one is refused', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
-    roots.push(root);
-    const write = async (module: string): Promise<string> => {
-      const configPath = join(root, `${module.replace(':', '-')}.json`);
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          version: 1,
-          sources: [{ sourceInstanceId: 'source-1', module, config: { status: 'bundled' } }],
-        }),
-        'utf8'
-      );
-      return configPath;
-    };
-    const dependencies = deps();
     const bundled = {
       'archon:fake': async () => ({
         default: ({ config }: { config: unknown }) => ({ receive: async () => config }),
       }),
     };
-
-    const host = await loadWebhookSourcePlugins(await write('archon:fake'), dependencies, {
-      bundled,
-    });
-    expect(host.hasSource('source-1')).toBe(true);
-    await expect(
-      loadWebhookSourcePlugins(await write('archon:missing'), dependencies, { bundled })
-    ).rejects.toThrow('archon:missing');
+    const load = async (module: string) =>
+      loadTestSourceHost(await sourceFiles('', { module }), deps(), { bundled });
+    expect((await load('archon:fake')).hasSource('source-1')).toBe(true);
+    await expect(load('archon:missing')).rejects.toThrow('archon:missing');
   });
 
   // Refused, not dropped: a handler that tries to pick a config or models is a mistake worth
@@ -181,9 +153,9 @@ describe('webhook source plugin host', () => {
   ])('a source plugin cannot choose %s of the start it hands over', async (_half, overrides) => {
     const overridden = acceptance();
     Object.assign(overridden.bindings[0], { startOverrides: overrides });
-    const { configPath } = await fixture({ status: 'received', acceptance: overridden });
+    const { directory } = await fixture({ status: 'received', acceptance: overridden });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    const host = await loadTestSourceHost(directory, deps({ acceptReceipt }));
     expect(await refusalText(host.receive('source-1', delivery()))).toContain(
       'cannot choose a run config or models'
     );
@@ -193,15 +165,15 @@ describe('webhook source plugin host', () => {
   test('does not persist unauthenticated or unknown-user receipts', async () => {
     const unauthenticated = await fixture({ status: 'rejected', reason: 'unauthenticated' });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const first = await loadWebhookSourcePlugins(
-      unauthenticated.configPath,
+    const first = await loadTestSourceHost(
+      unauthenticated.directory,
       deps({ acceptReceipt, isKnownUser: mock(async () => false) })
     );
     expect(await first.receive('source-1', delivery())).toBe('unauthenticated');
 
     const unknownUser = await fixture({ status: 'received', acceptance: acceptance() });
-    const second = await loadWebhookSourcePlugins(
-      unknownUser.configPath,
+    const second = await loadTestSourceHost(
+      unknownUser.directory,
       deps({ acceptReceipt, isKnownUser: mock(async () => false) })
     );
     await expect(second.receive('source-1', delivery())).rejects.toThrow('unknown run-as user');
@@ -222,9 +194,9 @@ describe('webhook source plugin host', () => {
     ],
     ['a duplicate binding identity', duplicateBinding, 'failed to normalize'],
   ])('refuses %s before persistence', async (_case, invalid, token) => {
-    const { configPath } = await fixture({ status: 'received', acceptance: invalid });
+    const { directory } = await fixture({ status: 'received', acceptance: invalid });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    const host = await loadTestSourceHost(directory, deps({ acceptReceipt }));
     await expect(host.receive('source-1', delivery())).rejects.toThrow(token);
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
@@ -235,19 +207,19 @@ describe('webhook source plugin host', () => {
       outcome: 'malformed',
       bindings: [],
     };
-    const { configPath } = await fixture({ status: 'received', acceptance: malformed });
+    const { directory } = await fixture({ status: 'received', acceptance: malformed });
     const acceptReceipt = mock(async () => ({ receiptId: malformed.receipt.id, replay: false }));
-    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    const host = await loadTestSourceHost(directory, deps({ acceptReceipt }));
     expect(await host.receive('source-1', delivery())).toBe('malformed');
     expect(acceptReceipt).toHaveBeenCalledTimes(1);
   });
 
   test('acknowledges a recorded delivery even after its run-as user is removed', async () => {
-    const { configPath } = await fixture({ status: 'received', acceptance: acceptance() });
+    const { directory } = await fixture({ status: 'received', acceptance: acceptance() });
     const acceptReceipt = mock(async () => ({ receiptId: 'first', replay: true }));
     const isKnownUser = mock(async () => false);
-    const host = await loadWebhookSourcePlugins(
-      configPath,
+    const host = await loadTestSourceHost(
+      directory,
       deps({
         acceptReceipt,
         isKnownUser,
@@ -261,10 +233,72 @@ describe('webhook source plugin host', () => {
     expect(isKnownUser).not.toHaveBeenCalled();
   });
 
+  const change = {
+    kind: 'commit' as const,
+    repo: { host: 'github.com', path: 'owner/repo' },
+    revision: 'c0ffee',
+  };
+
+  test('a delivery rings for what it says changed, also when it is a replay, once it is recorded', async () => {
+    const { directory } = await fixture({
+      status: 'received',
+      acceptance: acceptance(),
+      changes: [change],
+    });
+    const steps: unknown[] = [];
+    let replay = false;
+    const host = await loadTestSourceHost(
+      directory,
+      deps({
+        acceptReceipt: async () => {
+          steps.push('recorded');
+          return { receiptId: 'first', replay };
+        },
+        bells: { ring: async (...rung) => void steps.push(rung), recent: async () => [] },
+      })
+    );
+    await host.receive('source-1', delivery());
+    replay = true;
+    await host.receive('source-1', delivery());
+    const rung = ['source-1', [change]];
+    expect(steps).toEqual(['recorded', rung, 'recorded', rung]);
+  });
+
+  test('a delivery whose bell cannot be rung is not acknowledged', async () => {
+    const { directory } = await fixture({
+      status: 'received',
+      acceptance: acceptance(),
+      changes: [change],
+    });
+    const ring = async (): Promise<never> => {
+      throw new Error('the store is away');
+    };
+    const host = await loadTestSourceHost(
+      directory,
+      deps({ bells: { ring, recent: async () => [] } })
+    );
+    await expect(host.receive('source-1', delivery())).rejects.toThrow('the store is away');
+  });
+
+  test('a source whose deliveries only ring is refused without observe, naming the fix', async () => {
+    const load = async (observe?: { everySeconds: number }) =>
+      loadTestSourceHost(
+        await sourceFiles(
+          'export default () => ({ receive: async () => ({}), observe: async () => ({}), bells: { remoteAliases: {} } });\n',
+          { ...(observe && { observe }) }
+        ),
+        deps()
+      );
+    await expect(load()).rejects.toThrow('archon event source set source-1 --every 180');
+    expect((await load({ everySeconds: 180 })).observing).toMatchObject([
+      { bells: { remoteAliases: {} } },
+    ]);
+  });
+
   test('maps only typed delivery conflicts', async () => {
-    const { configPath } = await fixture({ status: 'received', acceptance: acceptance() });
-    const host = await loadWebhookSourcePlugins(
-      configPath,
+    const { directory } = await fixture({ status: 'received', acceptance: acceptance() });
+    const host = await loadTestSourceHost(
+      directory,
       deps({
         acceptReceipt: async () => {
           throw new SourceReceiptDigestConflictError('conflict');
@@ -275,10 +309,10 @@ describe('webhook source plugin host', () => {
   });
 
   test('does not acknowledge a receipt whose durable acceptance fails', async () => {
-    const { configPath } = await fixture({ status: 'received', acceptance: acceptance() });
+    const { directory } = await fixture({ status: 'received', acceptance: acceptance() });
     const cause = new Error('Delivery identity was reused with different verified content');
-    const host = await loadWebhookSourcePlugins(
-      configPath,
+    const host = await loadTestSourceHost(
+      directory,
       deps({
         acceptReceipt: async () => {
           throw cause;
@@ -294,6 +328,7 @@ describe('webhook source plugin host', () => {
 
 const REVISION = 'a'.repeat(40);
 const REMOTE = 'https://user:synthetic-secret@github.com/owner/repo.git';
+const UPSTREAM = 'https://github.com/upstream/repo';
 
 /**
  * A source that observes: it reads the checks at `revision` (by default the first wait's
@@ -308,6 +343,10 @@ async function observingFixture(
     prChecks?: boolean;
     /** Read this branch's head instead of a commit or pull request. */
     branch?: string;
+    /** Read at this URL instead of the wait's registered remote, without asking the engine. */
+    remote?: string;
+    /** Ask the engine where to read for a binding that pins this repository. */
+    pinned?: { repo: { host: string; path: string }; cwd: string };
     failed?: unknown[];
     failOnce?: boolean;
     catchReads?: boolean;
@@ -315,26 +354,28 @@ async function observingFixture(
     /** Declare the wake `host`/`checks` as one whose waits are still read past the deadline. */
     readPastDeadline?: boolean;
   },
-  observe: unknown = { everySeconds: 60 }
+  observe = { everySeconds: 60 }
 ) {
-  const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
-  roots.push(root);
-  const modulePath = join(root, 'source.ts');
-  const configPath = join(root, 'sources.json');
-  await writeFile(
-    modulePath,
+  return sourceFiles(
     `export default ({ config }) => {
   let failedOnce = false;
   return {
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
-  pastDeadlineWakes: config.readPastDeadline ? [{ workflow: 'host', wait: 'checks' }] : undefined,
-  observe: async ({ waits, forge }) => {
+  bindings: [{
+    bindingId: 'binding-1', event: 'checks', workflow: 'host', cwd: '/tmp/repo', delivered: false,
+    reads: [{ kind: 'wait' }],
+    wake: { workflow: 'host', wait: 'checks', ...(config.readPastDeadline && { readPastDeadline: true }) },
+  }],
+  observe: async ({ waits, forge, pinnedRead }) => {
     const once = async () => {
-      const pr = { remote: waits[0].remote, number: config.prNumber };
-      if (config.branch) await forge.branchChecks({ remote: waits[0].remote, branch: config.branch });
+      const asked = config.pinned && (await pinnedRead({ wait: waits[0], ...config.pinned }));
+      if (asked && asked.kind !== 'read') throw new Error(asked.reason ?? asked.kind);
+      const remote = config.remote ?? asked?.remote ?? waits[0].remote;
+      const pr = { remote, number: config.prNumber };
+      if (config.branch) await forge.branchChecks({ remote, branch: config.branch });
       else if (config.prNumber && config.prChecks) await forge.prChecks({ ...pr, revision: config.revision ?? waits[0].about });
       else if (config.prNumber) await forge.prReviews(pr);
-      else await forge.commitChecks({ remote: waits[0].remote, revision: config.revision ?? waits[0].about });
+      else await forge.commitChecks({ remote, revision: config.revision ?? waits[0].about });
     };
     const caught = [];
     if (config.catchReads) {
@@ -359,27 +400,15 @@ async function observingFixture(
   },
 };
 };\n`,
-    'utf8'
+    { config: plugin, observe }
   );
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'source-1',
-          module: modulePath,
-          config: { ...plugin, bindings: [{ wake: { workflow: 'host', wait: 'checks' } }] },
-          observe,
-        },
-      ],
-    }),
-    'utf8'
-  );
-  return configPath;
 }
 
-function waitStore(waits: Partial<StoredItemWait>[], itemKey = 'pr-7'): ItemWaitObserverStore {
+function waitStore(
+  waits: Partial<StoredItemWait>[],
+  itemKey = 'pr-7',
+  checkout = '/nonexistent/checkout'
+): ItemWaitObserverStore {
   return {
     listOpenItemWaits: async () =>
       waits.map(wait => ({
@@ -398,7 +427,7 @@ function waitStore(waits: Partial<StoredItemWait>[], itemKey = 'pr-7'): ItemWait
       })),
     getItem: (async () => ({ key: itemKey })) as never,
     getWorkflowRun: (async () => ({ codebase_id: 'codebase-1' })) as never,
-    getCodebase: (async () => ({ repository_url: REMOTE })) as never,
+    getCodebase: (async () => ({ repository_url: REMOTE, default_cwd: checkout })) as never,
   };
 }
 
@@ -440,19 +469,20 @@ function forgeReader() {
 
 describe("an observing source cannot choose a start's config or models", () => {
   const observer = async (plugin: { acceptances: unknown[]; labelAcceptances?: unknown[] }) => {
-    const configPath = await observingFixture(plugin);
+    const directory = await observingFixture(plugin);
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const sources = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    const sources = await loadTestSourceHost(directory, deps({ acceptReceipt }));
     return {
       acceptReceipt,
       // A thrown observation is a report line, not a rejection: the pass keeps going.
       pass: async (): Promise<string> => {
         const observer = createItemWaitObserver({
+          record: unrecorded,
           sources,
           store: waitStore([{}]),
           forge: forgeReader(),
         });
-        const lines = (await observer?.pass(new Date())) ?? [];
+        const lines = await observer.pass(new Date());
         return lines.map(line => line.error ?? '').join('\n');
       },
     };
@@ -488,37 +518,39 @@ describe("an observing source cannot choose a start's config or models", () => {
 
 describe('observing open item waits', () => {
   test('with no open waits, no source is called and nothing reads the forge', async () => {
-    const configPath = await observingFixture({ acceptances: [acceptance()] });
+    const directory = await observingFixture({ acceptances: [acceptance()] });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const sources = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    const sources = await loadTestSourceHost(directory, deps({ acceptReceipt }));
     const forge = forgeReader();
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
-    expect(observer?.observing).toEqual([
-      {
-        sourceInstanceId: 'source-1',
-        everySeconds: 60,
-        labels: [],
-        openedIssues: [],
-        unservedBindings: [],
-        wakes: [{ workflow: 'host', wait: 'checks' }],
-        pastDeadlineWakes: [],
-      },
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
+    expect(observer.observing).toMatchObject([
+      { sourceInstanceId: 'source-1', everySeconds: 60, labels: [], openedIssues: [] },
     ]);
-    expect(await observer?.pass(new Date())).toEqual([]);
+    expect(await observer.pass(new Date())).toEqual([]);
     expect(forge.reads).toEqual([]);
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
   test('the forge is asked only about a commit an open wait names', async () => {
-    const configPath = await observingFixture({
+    const directory = await observingFixture({
       acceptances: [acceptance()],
       revision: 'b'.repeat(40),
     });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const sources = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    const sources = await loadTestSourceHost(directory, deps({ acceptReceipt }));
     const forge = forgeReader();
-    const observer = createItemWaitObserver({ sources, store: waitStore([{}]), forge });
-    const [report] = (await observer?.pass(new Date())) ?? [];
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([{}]),
+      forge,
+    });
+    const [report] = await observer.pass(new Date());
     expect(report).toMatchObject({ source: 'source-1', waits: 1, reads: 0, receipts: [] });
     expect(report?.error).toContain('No open wait names commit');
     expect(report?.error).not.toContain('synthetic-secret');
@@ -530,20 +562,21 @@ describe('observing open item waits', () => {
     'a pull request is read only when an open wait is on the item it names (checks: %p)',
     async prChecks => {
       const observeNumber = async (prNumber: number, itemKey?: string, revision?: string) => {
-        const configPath = await observingFixture({
+        const directory = await observingFixture({
           acceptances: [],
           prNumber,
           prChecks,
           revision,
         });
-        const sources = await loadWebhookSourcePlugins(configPath, deps());
+        const sources = await loadTestSourceHost(directory, deps());
         const forge = forgeReader();
         const observer = createItemWaitObserver({
+          record: unrecorded,
           sources,
           store: waitStore([{}], itemKey),
           forge,
         });
-        const [report] = (await observer?.pass(new Date())) ?? [];
+        const [report] = await observer.pass(new Date());
         return { report, reads: forge.reads };
       };
       // The wait is on item pr-7. Checks are read at the commit the wait names.
@@ -568,11 +601,16 @@ describe('observing open item waits', () => {
 
   test("a branch's head is read only when an open wait is about that branch", async () => {
     const observeBranch = async (branch: string, about: StoredItemWait['about']) => {
-      const configPath = await observingFixture({ acceptances: [], branch });
-      const sources = await loadWebhookSourcePlugins(configPath, deps());
+      const directory = await observingFixture({ acceptances: [], branch });
+      const sources = await loadTestSourceHost(directory, deps());
       const forge = forgeReader();
-      const observer = createItemWaitObserver({ sources, store: waitStore([{ about }]), forge });
-      const [report] = (await observer?.pass(new Date())) ?? [];
+      const observer = createItemWaitObserver({
+        record: unrecorded,
+        sources,
+        store: waitStore([{ about }]),
+        forge,
+      });
+      const [report] = await observer.pass(new Date());
       return { report, reads: forge.reads };
     };
     expect(await observeBranch('dev', { branch: 'dev' })).toMatchObject({
@@ -586,8 +624,55 @@ describe('observing open item waits', () => {
     expect((await observeBranch('dev', 'dev')).reads).toEqual([]);
   });
 
+  test("a pull request is read in a repository the wait's checkout has a remote at, and no other", async () => {
+    // A fork clone: registered from the fork (REMOTE's spelling aside), with an upstream remote.
+    const checkout = await mkdtemp(join(tmpdir(), 'archon-observe-checkout-'));
+    roots.push(checkout);
+    execFileSync('git', ['init', '-q', checkout]);
+    execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
+    execFileSync('git', ['-C', checkout, 'remote', 'add', 'upstream', UPSTREAM]);
+    const observeWith = async (
+      read: Pick<Parameters<typeof observingFixture>[0], 'remote' | 'pinned'>,
+      cwd = checkout
+    ) => {
+      const directory = await observingFixture({
+        acceptances: [],
+        prNumber: 7,
+        prChecks: true,
+        ...read,
+      });
+      const sources = await loadTestSourceHost(directory, deps());
+      const forge = forgeReader();
+      const store = waitStore([{}], 'pr-7', cwd);
+      const observer = createItemWaitObserver({ record: unrecorded, sources, store, forge });
+      const [report] = await observer.pass(new Date());
+      return { report, reads: forge.reads };
+    };
+    const pinned = (path: string, cwd = checkout) => ({
+      pinned: { repo: { host: 'github.com', path }, cwd },
+    });
+    expect(await observeWith(pinned('upstream/repo'))).toMatchObject({
+      report: { reads: 1 },
+      reads: [{ remote: UPSTREAM, number: 7, revision: REVISION }],
+    });
+    const elsewhere = await observeWith(pinned('someone/else'));
+    expect(elsewhere.reads).toEqual([]);
+    expect(elsewhere.report?.error).toContain('points at github.com/someone/else');
+    // A plugin that reads elsewhere without that answer is refused.
+    const unasked = await observeWith({ remote: 'https://github.com/someone/else' });
+    expect(unasked.reads).toEqual([]);
+    expect(unasked.report?.error).toContain(
+      "No open wait is on pull request 7 of 'https://github.com/someone/else'"
+    );
+    // A checkout whose remotes cannot be read refuses the read and says why.
+    const missing = join(checkout, 'missing');
+    const unreadable = await observeWith(pinned('upstream/repo', missing), missing);
+    expect(unreadable.reads).toEqual([]);
+    expect(unreadable.report?.error).toContain(`the remotes of '${missing}' cannot be read`);
+  });
+
   test('a read the source could not make fails the pass, and what it did read is still admitted', async () => {
-    const configPath = await observingFixture({
+    const directory = await observingFixture({
       acceptances: [acceptance()],
       failed: [
         {
@@ -596,32 +681,38 @@ describe('observing open item waits', () => {
         },
       ],
     });
-    const sources = await loadWebhookSourcePlugins(
-      configPath,
+    const sources = await loadTestSourceHost(
+      directory,
       deps({ acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }) })
     );
     const observer = createItemWaitObserver({
+      record: unrecorded,
       sources,
       store: waitStore([{}]),
       forge: forgeReader(),
     });
-    const [report] = (await observer?.pass(new Date())) ?? [];
+    const [report] = await observer.pass(new Date());
     expect(report?.receipts).toHaveLength(1);
     expect(report?.error).toContain("on item 'pr-8': commit not found");
   });
 
   test('observes a source again only once its interval has passed', async () => {
-    const configPath = await observingFixture({ acceptances: [acceptance()] });
-    const sources = await loadWebhookSourcePlugins(
-      configPath,
+    const directory = await observingFixture({ acceptances: [acceptance()] });
+    const sources = await loadTestSourceHost(
+      directory,
       deps({ acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }) })
     );
     const forge = forgeReader();
-    const observer = createItemWaitObserver({ sources, store: waitStore([{}]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([{}]),
+      forge,
+    });
     const start = Date.parse('2026-01-01T00:00:00.000Z');
-    expect(await observer?.pass(new Date(start))).toHaveLength(1);
-    expect(await observer?.pass(new Date(start + 59_000))).toEqual([]);
-    expect(await observer?.pass(new Date(start + 60_000))).toHaveLength(1);
+    expect(await observer.pass(new Date(start))).toHaveLength(1);
+    expect(await observer.pass(new Date(start + 59_000))).toEqual([]);
+    expect(await observer.pass(new Date(start + 60_000))).toHaveLength(1);
     expect(forge.reads).toEqual([
       { remote: REMOTE, revision: REVISION },
       { remote: REMOTE, revision: REVISION },
@@ -629,12 +720,17 @@ describe('observing open item waits', () => {
   });
 
   test('admits an observed acceptance as a delivered one: run-as gate, replay and conflict', async () => {
-    const configPath = await observingFixture({ acceptances: [acceptance()] });
+    const directory = await observingFixture({ acceptances: [acceptance()] });
     const forge = forgeReader();
-    const observe = async (dependencies: Parameters<typeof loadWebhookSourcePlugins>[1]) => {
-      const sources = await loadWebhookSourcePlugins(configPath, dependencies);
-      const observer = createItemWaitObserver({ sources, store: waitStore([{}]), forge });
-      return (await observer?.pass(new Date())) ?? [];
+    const observe = async (dependencies: WebhookSourceHostDependencies) => {
+      const sources = await loadTestSourceHost(directory, dependencies);
+      const observer = createItemWaitObserver({
+        record: unrecorded,
+        sources,
+        store: waitStore([{}]),
+        forge,
+      });
+      return await observer.pass(new Date());
     };
     const acceptReceipt = mock(async () => ({ receiptId: 'first', replay: true }));
     const [unknown] = await observe(deps({ acceptReceipt, isKnownUser: async () => false }));
@@ -646,17 +742,19 @@ describe('observing open item waits', () => {
     ghost.receipt.deliveryId = 'delivery-ghost';
     ghost.bindings[0].runAsUserId = 'ghost';
     const mixedPath = await observingFixture({ acceptances: [ghost, acceptance()] });
-    const mixed = await loadWebhookSourcePlugins(
+    const mixed = await loadTestSourceHost(
       mixedPath,
       deps({
         acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }),
         isKnownUser: async id => id !== 'ghost',
       })
     );
-    const [partial] =
-      (await createItemWaitObserver({ sources: mixed, store: waitStore([{}]), forge })?.pass(
-        new Date()
-      )) ?? [];
+    const [partial] = await createItemWaitObserver({
+      record: unrecorded,
+      sources: mixed,
+      store: waitStore([{}]),
+      forge,
+    }).pass(new Date());
     expect(partial?.receipts).toHaveLength(1);
     expect(partial?.error).toContain('unknown run-as user');
 
@@ -677,44 +775,43 @@ describe('observing open item waits', () => {
     expect(conflicting).toMatchObject({ receipts: [], conflicts: 1 });
   });
 
-  test('a host that receives no webhooks loads only the sources that observe', async () => {
-    const configPath = await observingFixture({ acceptances: [] });
-    const config = JSON.parse(await Bun.file(configPath).text()) as {
-      sources: Record<string, unknown>[];
-    };
-    // A webhook-only source whose module this process could never load.
-    config.sources.push({
-      sourceInstanceId: 'webhook-only',
-      module: '/missing/source.ts',
-      config: {},
-    });
-    await writeFile(configPath, JSON.stringify(config), 'utf8');
-    const dependencies = deps();
-    await expect(loadWebhookSourcePlugins(configPath, dependencies)).rejects.toThrow(
-      'webhook-only'
+  test('a host that receives no webhooks runs only the sources that observe, and names any that does not load', async () => {
+    const directory = await observingFixture({ acceptances: [] });
+    const [module = ''] = (await readEventFiles(directory)).sources.map(
+      ({ entry }) => entry?.module
     );
-    const sources = await loadWebhookSourcePlugins(configPath, dependencies, {
-      observingOnly: true,
+    const add = (sourceInstanceId: string, named: string) =>
+      writeEventFiles([{ sourceInstanceId, module: named, config: {} }], directory);
+    await add('webhook-only', module);
+    const { events, observing, hasSource } = await loadTestSourceHost(directory, deps(), {
+      host: 'wake',
     });
-    expect(sources.observing.map(source => source.sourceInstanceId)).toEqual(['source-1']);
-    expect(sources.hasSource('webhook-only')).toBe(false);
+    expect(observing.map(source => source.sourceInstanceId)).toEqual(['source-1']);
+    expect(hasSource('webhook-only')).toBe(false);
+
+    await add('missing', '/missing/source.ts');
+    const { sources, faults } = await events.refresh();
+    expect(sources.map(source => source.sourceInstanceId)).toEqual(['source-1']);
+    expect(faults).toMatchObject([{ reason: expect.stringContaining('/missing/source.ts') }]);
   });
 
   test('a source without observe is never observed, and one whose plugin cannot is refused', async () => {
-    const { configPath } = await fixture({ status: 'rejected', reason: 'unauthenticated' });
-    const dependencies = deps();
-    const sources = await loadWebhookSourcePlugins(configPath, dependencies);
-    expect(
-      createItemWaitObserver({ sources, store: waitStore([{}]), forge: forgeReader() })
-    ).toBeUndefined();
+    const { directory } = await fixture({ status: 'rejected', reason: 'unauthenticated' });
+    const sources = await loadTestSourceHost(directory, deps());
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([{}]),
+      forge: forgeReader(),
+    });
+    expect(observer.observing).toEqual([]);
+    expect(await observer.pass(new Date())).toEqual([]);
 
-    const declared = JSON.parse(await Bun.file(configPath).text()) as {
-      sources: Record<string, unknown>[];
-    };
-    for (const source of declared.sources) source.observe = { everySeconds: 60 };
-    await writeFile(configPath, JSON.stringify(declared), 'utf8');
-    await expect(loadWebhookSourcePlugins(configPath, dependencies)).rejects.toThrow(
-      'its plugin cannot observe waits'
+    const observing = sourceFiles('export default () => ({ receive: async () => ({}) });\n', {
+      observe: { everySeconds: 60 },
+    });
+    await expect(loadTestSourceHost(await observing, deps())).rejects.toThrow(
+      'observe: its plugin cannot observe'
     );
   });
 });
@@ -732,22 +829,21 @@ async function labelFixture(
     listLabel?: string;
     asks?: { kind: 'issue' | 'pr'; number: number }[];
     reads?: unknown[];
-    unserved?: unknown[];
-    failureKind?: string;
   } = {}
 ) {
-  const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
-  roots.push(root);
-  const modulePath = join(root, 'source.ts');
-  const configPath = join(root, 'sources.json');
-  await writeFile(
-    modulePath,
+  return sourceFiles(
     `export default ({ config }) => ({
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
-  observedLabels: {
-    reads: config.reads ?? [config.read],
-    unserved: config.unserved ?? [{ bindingId: 'pr-binding', reason: 'issues only' }],
-  },
+  bindings: [
+    ...(config.reads ?? [config.read]).map(({ bindingId, ...read }) => ({
+      bindingId, event: 'label', workflow: 'work', cwd: '/tmp/repo', delivered: true,
+      reads: [{ kind: 'label', ...read }],
+    })),
+    {
+      bindingId: 'pr-binding', event: 'label', workflow: 'work', cwd: '/tmp/repo', delivered: true,
+      reads: [], unserved: 'issues only',
+    },
+  ],
   observe: async ({ labels, forge }) => {
     const acceptances = [];
     const labelFailures = [];
@@ -796,24 +892,11 @@ async function labelFixture(
     return { acceptances: [], labelAcceptances: acceptances, unserved: [], failed: [], labelFailures };
   },
 });\n`,
-    'utf8'
+    {
+      config: { ...plugin, read: LABEL_READ, binding: acceptance().bindings[0] },
+      observe: { everySeconds: 15 },
+    }
   );
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'source-1',
-          module: modulePath,
-          config: { ...plugin, read: LABEL_READ, binding: acceptance().bindings[0] },
-          observe: { everySeconds: 15 },
-        },
-      ],
-    }),
-    'utf8'
-  );
-  return configPath;
 }
 
 /**
@@ -884,6 +967,7 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
       },
       isKnownUser: async (id: string) => knownUser(id),
       hasDeliveryReceipt: async (_source: string, deliveryId: string) => receipts.has(deliveryId),
+      bells: { ring: async () => undefined, recent: async () => [] },
       getReceipt: async (id: string) => {
         const found = [...receipts.values()].find(receipt => receipt.receipt.id === id);
         return found
@@ -891,9 +975,11 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
               ...found.receipt,
               itemKey: null,
               retries: null,
+              firedSource: null,
               outcome: found.outcome,
               reason: null,
               bindings: [],
+              damagedBindings: [],
             }
           : null;
       },
@@ -902,16 +988,17 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
 }
 
 async function overdueObserver(waits: Partial<StoredItemWait>[], readPastDeadline = true) {
-  const configPath = await observingFixture({ acceptances: [], readPastDeadline });
-  const sources = await loadWebhookSourcePlugins(configPath, deps());
+  const directory = await observingFixture({ acceptances: [], readPastDeadline });
+  const sources = await loadTestSourceHost(directory, deps());
   const forge = forgeReader();
   const observed: ObservedItemWait[][] = [];
   const observer = createItemWaitObserver({
+    record: unrecorded,
     sources: {
       ...sources,
-      observe: (sourceInstanceId, passed, reader) => {
-        observed.push([...passed]);
-        return sources.observe(sourceInstanceId, passed, reader);
+      observe: (sourceInstanceId, passed, reader, pinnedRead) => {
+        observed.push([...passed.waits]);
+        return sources.observe(sourceInstanceId, passed, reader, pinnedRead);
       },
     },
     store: waitStore(waits),
@@ -927,7 +1014,7 @@ test('an overdue wait of a declared wake is read on every pass while it stays op
   const deadline = Date.parse('2026-01-01T01:00:00.000Z');
   // Marked so the plugin reads it only for bindings whose event no webhook carries.
   for (const after of [0, 60_000, 120_000]) {
-    const [report] = (await observer?.pass(new Date(deadline + after))) ?? [];
+    const [report] = await observer.pass(new Date(deadline + after));
     // Still polled, so never reported as stopped; attention lists it as overdue.
     expect(report?.unserved).toEqual([]);
   }
@@ -944,7 +1031,7 @@ test('an overdue wait of a wake the source does not declare is not read, and rep
     [{ deadlineAt: '2026-01-01T01:00:00.000Z' }],
     false
   );
-  const [report] = (await observer?.pass(new Date('2026-01-01T02:00:00.000Z'))) ?? [];
+  const [report] = await observer.pass(new Date('2026-01-01T02:00:00.000Z'));
   expect(observed).toEqual([]);
   expect(forge.reads).toEqual([]);
   expect(report?.unserved.map(entry => entry.reason)).toEqual([
@@ -957,18 +1044,18 @@ test('active and overdue waits mixed: the overdue one is passed marked past its 
     { deadlineAt: '2026-01-01T01:00:00.000Z' },
     { deadlineAt: '2026-01-01T03:00:00.000Z', about: 'b'.repeat(40) },
   ]);
-  const [report] = (await observer?.pass(new Date('2026-01-01T02:00:00.000Z'))) ?? [];
+  const [report] = await observer.pass(new Date('2026-01-01T02:00:00.000Z'));
   expect(report?.waits).toBe(2);
   expect(observed[0]?.map(wait => wait.pastDeadline)).toEqual([undefined, true]);
 });
 
 async function backedOff(kind: string, failOnce = false) {
-  const configPath = await observingFixture(
+  const directory = await observingFixture(
     { acceptances: [acceptance()], catchReads: true },
     { everySeconds: 15 }
   );
-  const sources = await loadWebhookSourcePlugins(
-    configPath,
+  const sources = await loadTestSourceHost(
+    directory,
     deps({ acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })) })
   );
   const forge = forgeReader();
@@ -992,6 +1079,7 @@ async function backedOff(kind: string, failOnce = false) {
     },
   };
   const observer = createItemWaitObserver({
+    record: unrecorded,
     sources,
     store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
     forge: throwing,
@@ -1004,18 +1092,18 @@ test.each(['rate_limited', 'unavailable'])(
   async kind => {
     const { forge, observer } = await backedOff(kind, true);
     const start = Date.parse('2026-06-01T00:00:00.000Z');
-    const [first] = (await observer?.pass(new Date(start))) ?? [];
+    const [first] = await observer.pass(new Date(start));
     expect(forge.reads).toHaveLength(1);
     expect(first?.receipts).toEqual(['receipt-1']);
     expect(first?.error).toContain('slow down');
 
-    await observer?.pass(new Date(start + 15_000));
+    await observer.pass(new Date(start + 15_000));
     expect(forge.reads).toHaveLength(1);
 
-    await observer?.pass(new Date(start + 60_000));
+    await observer.pass(new Date(start + 60_000));
     expect(forge.reads).toHaveLength(2);
 
-    await observer?.pass(new Date(start + 75_000));
+    await observer.pass(new Date(start + 75_000));
     expect(forge.reads).toHaveLength(3);
   }
 );
@@ -1023,22 +1111,22 @@ test.each(['rate_limited', 'unavailable'])(
 test('repeated temporary failures wait longer, once per pass', async () => {
   const { forge, observer } = await backedOff('rate_limited');
   const start = Date.parse('2026-06-01T00:00:00.000Z');
-  await observer?.pass(new Date(start));
-  await observer?.pass(new Date(start + 15_000));
+  await observer.pass(new Date(start));
+  await observer.pass(new Date(start + 15_000));
   expect(forge.reads).toHaveLength(1);
-  await observer?.pass(new Date(start + 60_000));
-  await observer?.pass(new Date(start + 120_000));
+  await observer.pass(new Date(start + 60_000));
+  await observer.pass(new Date(start + 120_000));
   expect(forge.reads).toHaveLength(2);
-  await observer?.pass(new Date(start + 180_000));
+  await observer.pass(new Date(start + 180_000));
   expect(forge.reads).toHaveLength(3);
 });
 
 test('a temporary failure stops later forge reads in the same pass', async () => {
-  const configPath = await observingFixture(
+  const directory = await observingFixture(
     { acceptances: [], catchReads: true, reads: 2 },
     { everySeconds: 15 }
   );
-  const sources = await loadWebhookSourcePlugins(configPath, deps());
+  const sources = await loadTestSourceHost(directory, deps());
   let calls = 0;
   const forge = {
     ...forgeReader(),
@@ -1048,11 +1136,12 @@ test('a temporary failure stops later forge reads in the same pass', async () =>
     },
   };
   const observer = createItemWaitObserver({
+    record: unrecorded,
     sources,
     store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
     forge,
   });
-  await observer?.pass(new Date('2026-06-01T00:00:00.000Z'));
+  await observer.pass(new Date('2026-06-01T00:00:00.000Z'));
   expect(calls).toBe(1);
 });
 
@@ -1060,12 +1149,12 @@ test.each(['not_found', 'unspecified'] as const)(
   'a %s failure does not pause the source',
   async label => {
     const kind = label === 'unspecified' ? undefined : label;
-    const configPath = await observingFixture(
+    const directory = await observingFixture(
       { acceptances: [acceptance()], catchReads: true },
       { everySeconds: 15 }
     );
-    const sources = await loadWebhookSourcePlugins(
-      configPath,
+    const sources = await loadTestSourceHost(
+      directory,
       deps({ acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })) })
     );
     const forge = forgeReader();
@@ -1079,21 +1168,22 @@ test.each(['not_found', 'unspecified'] as const)(
       },
     };
     const observer = createItemWaitObserver({
+      record: unrecorded,
       sources,
       store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
       forge: throwing,
     });
     const start = Date.parse('2026-06-01T00:00:00.000Z');
-    await observer?.pass(new Date(start));
-    await observer?.pass(new Date(start + 15_000));
+    await observer.pass(new Date(start));
+    await observer.pass(new Date(start + 15_000));
     expect(forge.reads).toHaveLength(2);
   }
 );
 
 test('an admission error does not pause the source', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] }, { everySeconds: 15 });
-  const sources = await loadWebhookSourcePlugins(
-    configPath,
+  const directory = await observingFixture({ acceptances: [acceptance()] }, { everySeconds: 15 });
+  const sources = await loadTestSourceHost(
+    directory,
     deps({
       acceptReceipt: async () => {
         throw new Error('store down');
@@ -1102,14 +1192,15 @@ test('an admission error does not pause the source', async () => {
   );
   const forge = forgeReader();
   const observer = createItemWaitObserver({
+    record: unrecorded,
     sources,
     store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
     forge,
   });
   const start = Date.parse('2026-06-01T00:00:00.000Z');
-  const [first] = (await observer?.pass(new Date(start))) ?? [];
+  const [first] = await observer.pass(new Date(start));
   expect(first?.error).toContain('store down');
-  await observer?.pass(new Date(start + 15_000));
+  await observer.pass(new Date(start + 15_000));
   expect(forge.reads).toHaveLength(2);
 });
 
@@ -1117,17 +1208,22 @@ describe('observing label bindings', () => {
   const MARKER = 'observe:label-seen:binding-1:github.com/owner/repo:factory';
 
   test('a label already on an issue starts nothing; a later add starts once, and a re-add again', async () => {
-    const configPath = await labelFixture();
+    const directory = await labelFixture();
     const store = receiptStore();
-    const sources = await loadWebhookSourcePlugins(configPath, store.dependencies);
+    const sources = await loadTestSourceHost(directory, store.dependencies);
     const issues = new Map([[5, 'event-1']]);
     const forge = labelForge(issues);
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     const matched = () =>
       [...store.receipts.values()].filter(receipt => receipt.outcome === 'matched').length;
     let now = Date.parse('2026-01-01T00:00:00.000Z');
     const pass = async () => {
-      const reports = (await observer?.pass(new Date(now))) ?? [];
+      const reports = await observer.pass(new Date(now));
       now += 15_000;
       return reports;
     };
@@ -1164,7 +1260,7 @@ describe('observing label bindings', () => {
 
   test('the forge lists only a declared label, and reads only items that list returned, by kind', async () => {
     const observeWith = async (plugin: Parameters<typeof labelFixture>[0]) => {
-      const sources = await loadWebhookSourcePlugins(
+      const sources = await loadTestSourceHost(
         await labelFixture(plugin),
         receiptStore().dependencies
       );
@@ -1173,8 +1269,13 @@ describe('observing label bindings', () => {
         [7, 'event-2'],
       ]);
       const forge = labelForge(listed, new Set(), new Map(), new Set([7]));
-      const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
-      const [report] = (await observer?.pass(new Date())) ?? [];
+      const observer = createItemWaitObserver({
+        record: unrecorded,
+        sources,
+        store: waitStore([]),
+        forge,
+      });
+      const [report] = await observer.pass(new Date());
       return { report, reads: forge.reads };
     };
     const undeclared = await observeWith({ listLabel: 'other' });
@@ -1205,17 +1306,13 @@ describe('observing label bindings', () => {
     const store = receiptStore(() => userKnown);
     const issues = new Map([[5, 'event-1']]);
     const observe = async (reads: unknown[]) => {
-      const sources = await loadWebhookSourcePlugins(
-        await labelFixture({ reads }),
-        store.dependencies
-      );
-      return (
-        (await createItemWaitObserver({
-          sources,
-          store: waitStore([]),
-          forge: labelForge(issues),
-        })?.pass(new Date())) ?? []
-      );
+      const sources = await loadTestSourceHost(await labelFixture({ reads }), store.dependencies);
+      return await createItemWaitObserver({
+        record: unrecorded,
+        sources,
+        store: waitStore([]),
+        forge: labelForge(issues),
+      }).pass(new Date());
     };
     // binding-1 is seen first; then its run-as user is removed and binding-2 is added.
     await observe([LABEL_READ]);
@@ -1233,7 +1330,7 @@ describe('observing label bindings', () => {
 
   test('a pass reads only the issues whose updatedAt changed since the last pass', async () => {
     const store = receiptStore();
-    const sources = await loadWebhookSourcePlugins(await labelFixture(), store.dependencies);
+    const sources = await loadTestSourceHost(await labelFixture(), store.dependencies);
     const issues = new Map([
       [5, 'event-1'],
       [6, 'event-2'],
@@ -1245,11 +1342,16 @@ describe('observing label bindings', () => {
       [7, '2026-01-01T00:00:03Z'],
     ]);
     const forge = labelForge(issues, new Set(), updated);
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     let now = Date.parse('2026-01-01T00:00:00.000Z');
     const pass = async () => {
       forge.reads.length = 0;
-      const [report] = (await observer?.pass(new Date(now))) ?? [];
+      const [report] = await observer.pass(new Date(now));
       now += 15_000;
       return { report, reads: [...forge.reads] };
     };
@@ -1277,63 +1379,72 @@ describe('observing label bindings', () => {
   });
 
   test('an add the forge did not yet record is read again, and starts once it is', async () => {
-    const sources = await loadWebhookSourcePlugins(
-      await labelFixture(),
-      receiptStore().dependencies
-    );
+    const sources = await loadTestSourceHost(await labelFixture(), receiptStore().dependencies);
     const issues = new Map<number, string | null>();
     const updated = new Map([[6, '2026-01-01T00:00:10Z']]);
     const forge = labelForge(issues, new Set(), updated);
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     const start = Date.parse('2026-01-01T00:00:00.000Z');
-    await observer?.pass(new Date(start));
+    await observer.pass(new Date(start));
 
     // The list shows issue 6's label before its event is readable.
     issues.set(6, null);
-    const [missing] = (await observer?.pass(new Date(start + 15_000))) ?? [];
+    const [missing] = await observer.pass(new Date(start + 15_000));
     expect(missing?.error).toContain('on issue 6: no add');
 
     // The issue is unchanged, but the event is readable now.
     issues.set(6, 'event-1');
     forge.reads.length = 0;
-    const [found] = (await observer?.pass(new Date(start + 30_000))) ?? [];
+    const [found] = await observer.pass(new Date(start + 30_000));
     expect(forge.reads).toEqual(['list factory', 'added 6']);
     expect(found?.receipts).toEqual(['observe:label:6:event-1:binding-1']);
   });
 
   test('an issue listed without updatedAt is read on every pass', async () => {
-    const sources = await loadWebhookSourcePlugins(
-      await labelFixture(),
-      receiptStore().dependencies
-    );
+    const sources = await loadTestSourceHost(await labelFixture(), receiptStore().dependencies);
     const forge = labelForge(new Map([[5, 'event-1']]));
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     const start = Date.parse('2026-01-01T00:00:00.000Z');
-    await observer?.pass(new Date(start));
-    await observer?.pass(new Date(start + 15_000));
+    await observer.pass(new Date(start));
+    await observer.pass(new Date(start + 15_000));
     expect(forge.reads).toEqual(['list factory', 'added 5', 'list factory', 'added 5']);
   });
 
   test('a remembered add whose admission failed starts on the next unchanged pass', async () => {
     let userKnown = true;
     const store = receiptStore(() => userKnown);
-    const sources = await loadWebhookSourcePlugins(await labelFixture(), store.dependencies);
+    const sources = await loadTestSourceHost(await labelFixture(), store.dependencies);
     const issues = new Map([[5, 'event-1']]);
     const updated = new Map([[5, '2026-01-01T00:00:01Z']]);
     const forge = labelForge(issues, new Set(), updated);
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     const start = Date.parse('2026-01-01T00:00:00.000Z');
-    await observer?.pass(new Date(start));
+    await observer.pass(new Date(start));
 
     issues.set(6, 'event-2');
     updated.set(6, '2026-01-01T00:00:10Z');
     userKnown = false;
-    const [failed] = (await observer?.pass(new Date(start + 15_000))) ?? [];
+    const [failed] = await observer.pass(new Date(start + 15_000));
     expect(failed?.error).toContain('unknown run-as user');
 
     userKnown = true;
     forge.reads.length = 0;
-    const [retried] = (await observer?.pass(new Date(start + 30_000))) ?? [];
+    const [retried] = await observer.pass(new Date(start + 30_000));
     expect(forge.reads).toEqual(['list factory']);
     expect(retried?.receipts).toEqual(['observe:label:6:event-2:binding-1']);
   });
@@ -1344,34 +1455,41 @@ describe('observing label bindings', () => {
     const updated = new Map([[5, '2026-01-01T00:00:01Z']]);
     const observer = async () =>
       createItemWaitObserver({
-        sources: await loadWebhookSourcePlugins(await labelFixture(), store.dependencies),
+        record: unrecorded,
+        sources: await loadTestSourceHost(await labelFixture(), store.dependencies),
         store: waitStore([]),
         forge,
       });
     const forge = labelForge(issues, new Set(), updated);
     const start = Date.parse('2026-01-01T00:00:00.000Z');
     const first = await observer();
-    await first?.pass(new Date(start));
+    await first.pass(new Date(start));
     issues.set(6, 'event-2');
     updated.set(6, '2026-01-01T00:00:10Z');
-    expect((await first?.pass(new Date(start + 15_000)))?.[0]?.receipts).toEqual([
+    expect((await first.pass(new Date(start + 15_000)))?.[0]?.receipts).toEqual([
       'observe:label:6:event-2:binding-1',
     ]);
 
     forge.reads.length = 0;
-    const [restarted] = (await (await observer())?.pass(new Date(start + 30_000))) ?? [];
+    const [restarted] = await (await observer()).pass(new Date(start + 30_000));
     expect(forge.reads).toEqual(['list factory', 'added 5', 'added 6']);
     expect(restarted?.receipts).toEqual([]);
   });
 
   test('a source with only label bindings it cannot observe is reported, and reads nothing', async () => {
-    const configPath = await labelFixture({ reads: [] });
-    const sources = await loadWebhookSourcePlugins(configPath, receiptStore().dependencies);
+    const directory = await labelFixture({ reads: [] });
+    const sources = await loadTestSourceHost(directory, receiptStore().dependencies);
     const forge = labelForge(new Map([[5, 'event-1']]));
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
-    expect(await observer?.pass(new Date())).toEqual([
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
+    expect(await observer.pass(new Date())).toEqual([
       {
         source: 'source-1',
+        cause: 'interval',
         waits: 0,
         labels: 0,
         openedIssues: 0,
@@ -1381,14 +1499,15 @@ describe('observing label bindings', () => {
         conflicts: 0,
         unserved: [],
         unservedBindings: [{ bindingId: 'pr-binding', reason: 'issues only' }],
+        bindings: [],
       },
     ]);
     expect(forge.reads).toEqual([]);
   });
 
   test('a rate_limited label read pauses the source', async () => {
-    const configPath = await labelFixture();
-    const sources = await loadWebhookSourcePlugins(configPath, receiptStore().dependencies);
+    const directory = await labelFixture();
+    const sources = await loadTestSourceHost(directory, receiptStore().dependencies);
     const inner = labelForge(new Map([[5, 'event-1']]), new Set([5]));
     const forge = {
       ...inner,
@@ -1402,13 +1521,18 @@ describe('observing label bindings', () => {
         }
       },
     };
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     const start = Date.parse('2026-06-01T00:00:00.000Z');
-    const [first] = (await observer?.pass(new Date(start))) ?? [];
+    const [first] = await observer.pass(new Date(start));
     expect(first?.error).toContain('events unavailable');
     const reads = forge.reads.length;
     expect(reads).toBeGreaterThan(0);
-    await observer?.pass(new Date(start + 15_000));
+    await observer.pass(new Date(start + 15_000));
     expect(forge.reads).toHaveLength(reads);
   });
 });
@@ -1422,16 +1546,14 @@ describe('observing opened issues', () => {
    * or from `askSince` when set, and records each `since` it was handed.
    */
   async function openedFixture(askSince?: string) {
-    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
-    roots.push(root);
-    const modulePath = join(root, 'source.ts');
-    const configPath = join(root, 'sources.json');
-    await writeFile(
-      modulePath,
+    const directory = await sourceFiles(
       `export const handed = [];
 export default ({ config }) => ({
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
-  observedOpenedIssues: { reads: [config.read] },
+  bindings: [{
+    bindingId: config.read.bindingId, event: 'opened', workflow: 'work', cwd: '/tmp/repo',
+    delivered: true, reads: [{ kind: 'opened-issues', repo: config.read.repo }],
+  }],
   observe: async ({ openedIssues, forge }) => {
     const openedIssueFailures = [];
     for (const read of openedIssues ?? []) {
@@ -1445,25 +1567,13 @@ export default ({ config }) => ({
     return { acceptances: [], unserved: [], failed: [], labelAcceptances: [], labelFailures: [], openedIssueFailures };
   },
 });\n`,
-      'utf8'
+      {
+        config: { read: READ, ...(askSince === undefined ? {} : { askSince }) },
+        observe: { everySeconds: 15 },
+      }
     );
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          {
-            sourceInstanceId: 'source-1',
-            module: modulePath,
-            config: { read: READ, ...(askSince === undefined ? {} : { askSince }) },
-            observe: { everySeconds: 15 },
-          },
-        ],
-      }),
-      'utf8'
-    );
-    const { handed } = (await import(modulePath)) as { handed: string[] };
-    return { configPath, handed };
+    const { handed } = (await import(join(directory, '..', 'source.ts'))) as { handed: string[] };
+    return { directory, handed };
   }
 
   function openedForge() {
@@ -1479,22 +1589,27 @@ export default ({ config }) => ({
   }
 
   test('the first pass only records the cutoff; later passes list from it, then from the last clean pass', async () => {
-    const { configPath, handed } = await openedFixture();
+    const { directory, handed } = await openedFixture();
     const store = receiptStore();
-    const sources = await loadWebhookSourcePlugins(configPath, store.dependencies);
+    const sources = await loadTestSourceHost(directory, store.dependencies);
     const forge = openedForge();
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     const start = Date.parse('2026-01-01T00:00:00.000Z');
 
     const before = Date.now();
-    const [first] = (await observer?.pass(new Date(start))) ?? [];
+    const [first] = await observer.pass(new Date(start));
     expect(first).toMatchObject({ openedIssues: 1, reads: 0 });
     expect(handed).toEqual([]);
     const cutoff = store.receipts.get(MARKER)?.receipt.occurredAt ?? '';
     expect(Date.parse(cutoff)).toBeGreaterThanOrEqual(before - 1000);
 
     // A pass soon after lists from the cutoff: the last clean pass less the overlap is older.
-    await observer?.pass(new Date(start + 15_000));
+    await observer.pass(new Date(start + 15_000));
     expect(handed).toEqual([cutoff]);
     expect(forge.asked).toEqual([cutoff]);
 
@@ -1509,8 +1624,8 @@ export default ({ config }) => ({
     });
     forge.asked.length = 0;
     const cleanAt = Date.now();
-    await observer?.pass(new Date(start + 30_000));
-    await observer?.pass(new Date(start + 45_000));
+    await observer.pass(new Date(start + 30_000));
+    await observer.pass(new Date(start + 45_000));
     expect(forge.asked[0]).toBe('2025-01-01T00:00:00.000Z');
     const moved = Date.parse(forge.asked[1] ?? '');
     expect(moved).toBeGreaterThanOrEqual(cleanAt - 600_000 - 1000);
@@ -1518,14 +1633,19 @@ export default ({ config }) => ({
   });
 
   test('a source that lists from another time than it was handed is refused', async () => {
-    const { configPath } = await openedFixture('2000-01-01T00:00:00.000Z');
+    const { directory } = await openedFixture('2000-01-01T00:00:00.000Z');
     const store = receiptStore();
-    const sources = await loadWebhookSourcePlugins(configPath, store.dependencies);
+    const sources = await loadTestSourceHost(directory, store.dependencies);
     const forge = openedForge();
-    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const observer = createItemWaitObserver({
+      record: unrecorded,
+      sources,
+      store: waitStore([]),
+      forge,
+    });
     const start = Date.parse('2026-01-01T00:00:00.000Z');
-    await observer?.pass(new Date(start));
-    const [second] = (await observer?.pass(new Date(start + 15_000))) ?? [];
+    await observer.pass(new Date(start));
+    const [second] = await observer.pass(new Date(start + 15_000));
     expect(second?.error).toContain('2000-01-01T00:00:00.000Z');
     expect(forge.asked).toEqual([]);
   });

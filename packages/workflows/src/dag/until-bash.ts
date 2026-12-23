@@ -6,11 +6,8 @@ import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { hostSpawnFailure, type RawSubprocessRejection } from '../subprocess';
 import { currentAdoptedRunDir, substituteWorkflowVariables } from '../workflow-variables';
 import { getLog } from './log';
-import {
-  buildNodeShellEnvironment,
-  nodeTemplateReferences,
-  type TemplateSources,
-} from './references';
+import { nodeTemplateReferences, type TemplateSources } from './references';
+import { buildNodeShellEnvironment } from '../env-delivery';
 import type { RunLayersContext } from './run-context';
 import { runSubprocessUntilRunStops } from './run-control';
 
@@ -85,19 +82,25 @@ export async function runUntilBash(
           nodeId: `${node.id}-iteration-${String(check.iteration)}`,
           label: '<until_bash>',
         },
-        env: buildNodeShellEnvironment(node, ctx, config.envVars, {
-          artifactsDir,
-          stateDir,
-          logDir,
-          workflowId: workflowRun.id,
-          baseBranch,
-          userMessage: workflowRun.user_message,
-          loopPrevOutput: check.loopPrevOutput,
-          issueContext: ctx.issueContext,
-          adoptedRunDir: currentAdoptedRunDir(),
-          ...listings,
-          nodeExecution: check.execution,
-        }),
+        env: await buildNodeShellEnvironment(
+          node,
+          { text: check.script, label: field, runtime: 'sh' },
+          ctx,
+          config.envVars,
+          {
+            artifactsDir,
+            stateDir,
+            logDir,
+            workflowId: workflowRun.id,
+            baseBranch,
+            userMessage: workflowRun.user_message,
+            loopPrevOutput: check.loopPrevOutput,
+            issueContext: ctx.issueContext,
+            adoptedRunDir: currentAdoptedRunDir(),
+            ...listings,
+            nodeExecution: check.execution,
+          }
+        ),
       }
     );
     return { kind: 'completed' };

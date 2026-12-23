@@ -5,7 +5,6 @@ import {
   mockDiscoverWorkflowsWithConfig,
   spyOnJsonStdout,
 } from '../test-support/workflow-command-harness';
-import { providerRegistry } from '@archon/providers';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { RunFixturesOptions } from '@archon/workflows/fixture-runner';
 import { workflowListCommand, workflowTestCommand } from './workflow-list';
@@ -360,11 +359,7 @@ describe('workflowListCommand', () => {
 
     // After the globalSearchPath refactor, discovery reads ~/.archon/workflows/
     // on every call with no option — every caller inherits home-scope for free.
-    expect(discoverWorkflowsWithConfig).toHaveBeenCalledWith(
-      '/test/path',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoverWorkflowsWithConfig).toHaveBeenCalledWith('/test/path', expect.any(Function));
   });
 
   it('should throw error when discoverWorkflows fails', async () => {
@@ -493,8 +488,7 @@ describe('workflowTestCommand', () => {
     expect(gitModule.findRepoRoot).toHaveBeenCalledWith('/test/repository/tools');
     expect(mockDiscoverWorkflowsWithConfig).toHaveBeenCalledWith(
       '/test/repository',
-      expect.any(Function),
-      providerRegistry
+      expect.any(Function)
     );
     expect(fixtureRunner.runFixtures).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: '/test/repository', targetCwd: '/test/repository/tools' })
@@ -673,6 +667,7 @@ describe('workflowTestCommand', () => {
       name: 'env',
       kind: 'repo',
       default_cwd: '/test/path',
+      storage_key: null,
       repository_url: null,
       default_branch: null,
       ai_assistant_type: null,
@@ -712,6 +707,7 @@ describe('workflowTestCommand', () => {
       name: 'env',
       kind: 'repo',
       default_cwd: '/test/path',
+      storage_key: null,
       repository_url: null,
       default_branch: null,
       ai_assistant_type: null,

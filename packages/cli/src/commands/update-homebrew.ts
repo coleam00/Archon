@@ -29,6 +29,7 @@ import {
   type Steps,
 } from './update-move';
 import { PluginSync } from './update-plugins';
+import { wakeJobRepair } from './wake-schedule';
 import type { Command, HomebrewReport } from './update-report';
 
 /** The formula the release publishes to its tap, by full name, so no other tap's archon answers. */
@@ -224,10 +225,7 @@ export class HomebrewMove implements Move {
       this.steps.fail(
         'preflight',
         `the wake job runs ${wake.executable ?? 'a command that does not resolve'}, not ${this.install.executable}, which brew upgrade keeps; the upgrade would remove what it runs. Install it again from this archon with:\n\n${showOperation(
-          [
-            this.command(['workflow', 'wake', 'schedule', 'remove'], this.install.invokedFrom),
-            this.command(['workflow', 'wake', 'schedule', 'install'], this.install.invokedFrom),
-          ]
+          wakeJobRepair(wake).map(args => this.command(args, this.install.invokedFrom))
         )}\n\nthen run the update again`
       );
   }

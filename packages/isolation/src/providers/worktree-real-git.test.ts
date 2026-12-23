@@ -3,10 +3,11 @@
  *
  * Only what real git itself decides is proved here, each once: a failed add keeps the
  * operator's changes, destruction proves ownership before it removes anything, a pull
- * request's head arrives only through the ref the forge named, and a create recovers once
- * another git process releases its lock. The logic around those calls
- * (base selection, adoption, rollback order, the setup lock) is proved fast in
- * worktree-create.test.ts and worktree-destroy.test.ts.
+ * request's head arrives only through the ref the forge named, a create recovers once
+ * another git process releases its lock or finishes its worktree entry, and a failed add
+ * leaves no branch of its own, or names commands that show and delete one that holds
+ * commits. The logic around those calls (base selection, adoption, rollback order, the
+ * setup lock) is proved fast in worktree-create.test.ts and worktree-destroy.test.ts.
  *
  * The unit suites' `worktree-test-fixture.ts` replaces `node:fs/promises` and
  * `@archon/paths` for its whole process, so this file gets its own `testGroups` entry.
@@ -40,7 +41,7 @@ import { join, resolve } from 'node:path';
 
 import {
   execFileAsync,
-  hasUncommittedChangesStrict,
+  readRemovalWork,
   readUncommittedWork,
   resolveBashPath,
   toBranchName,
@@ -57,6 +58,7 @@ import { postCheckoutHookExists } from './worktree/setup-lock';
 import { gitListsConfiguredHooks } from './git-hook-support';
 import type { IsolationRequest } from '../types';
 import {
+  classifyIsolationError,
   isKnownIsolationError,
   IsolationFailure,
   ExistingBranchDivergedError,
@@ -64,8 +66,7 @@ import {
   WorktreeUncommittedChangesError,
 } from '../errors';
 
-// The provider logs a full setup failure and its rollback. Both are expected here,
-// and a child logger takes the level set before it is created.
+// The provider logs a full setup failure and its rollback. Both are expected here.
 setLogLevel('silent');
 
 // Each successful create waits for the clock to leave the current second before it
@@ -139,7 +140,7 @@ describe('missing registered project directory', () => {
       const error = await provider
         .create({
           codebaseId: 'cb-missing',
-          codebaseName: CODEBASE_NAME,
+          project: { name: CODEBASE_NAME, storage_key: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'issue',
           identifier: '1778',
@@ -164,7 +165,7 @@ describe('missing registered project directory', () => {
     const error = await provider
       .create({
         codebaseId: 'cb-missing',
-        codebaseName: CODEBASE_NAME,
+        project: { name: CODEBASE_NAME, storage_key: null },
         canonicalRepoPath: toRepoPath(repoPath),
         workflowType: 'issue',
         identifier: '1778',
@@ -208,11 +209,25 @@ describe('WorktreeProvider against real git', () => {
     return locked === undefined ? null : locked.slice('locked'.length).trim();
   };
 
+  /** The commit a local branch is at, or null when there is no such branch. */
+  const branchCommit = async (branch: string): Promise<string | null> =>
+    (
+      await git(repoPath, 'for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`)
+    ).trim() || null;
+
   /** A task request on a new branch cut from main, with the repository as its own remote. */
   const ownedRequest = (branch: string): IsolationRequest => ({
     ...request,
     workflowType: 'task',
     taskBranch: { kind: 'new', branch: toBranchName(branch), fromBranch: toBranchName('main') },
+  });
+
+  /** A task request on a new branch cut from the local main: with no remote, nothing is fetched. */
+  const newTaskAttempt = (): IsolationRequest => ({
+    ...request,
+    workflowType: 'task',
+    baseBranch: toBranchName('main'),
+    taskBranch: { kind: 'new', branch: toBranchName('new-task') },
   });
 
   let templateRepo: string;
@@ -248,7 +263,7 @@ describe('WorktreeProvider against real git', () => {
     provider = new WorktreeProvider();
     request = {
       codebaseId: 'cb-1',
-      codebaseName: CODEBASE_NAME,
+      project: { name: CODEBASE_NAME, storage_key: null },
       canonicalRepoPath: toRepoPath(repoPath),
       workflowType: 'task',
       identifier: 'login',
@@ -302,39 +317,188 @@ describe('WorktreeProvider against real git', () => {
     expect(env.id).toBe(env.workingPath);
   });
 
-  test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
-    const remotePath = join(root, 'remote.git');
-    await git(root, 'init', '--bare', '-q', remotePath);
-    await git(repoPath, 'remote', 'add', 'origin', remotePath);
-    await git(repoPath, 'push', '-q', 'origin', 'main');
-    const attempt: IsolationRequest = {
-      ...request,
-      workflowType: 'task',
-      baseBranch: toBranchName('main'),
-      taskBranch: { kind: 'new', branch: toBranchName('new-task') },
-    };
+  test('a hook failure on a clean checkout rolls the add back', async () => {
+    const attempt = newTaskAttempt();
     const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
-    const marker = join(repoPath, '.git', 'hook-failed');
-    // A hook that fails on a clean checkout: the add is rolled back.
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
-      `#!/bin/sh\nif test ! -f "${marker}"; then touch "${marker}"; echo 'hook-failure already exists' >&2; exit 42; fi\n`,
+      '#!/bin/sh\necho ran >> "$(git rev-parse --git-common-dir)/hook-runs"\necho \'hook-failure already exists\' >&2\nexit 42\n',
       { mode: 0o755 }
     );
+
     await expect(provider.create(attempt)).rejects.toThrow('hook-failure already exists');
     expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
     expect(existsSync(path)).toBe(false);
+    expect(await branchCommit('new-task')).toBeNull();
+    // An add that got as far as its checkout is never tried again.
+    expect(await readFile(join(repoPath, '.git', 'hook-runs'), 'utf8')).toBe('ran\n');
+  });
 
-    // A hook that edits a file git was told to ignore, then fails: the edit stays.
+  describe("a create that meets another start's half-written worktree entry", () => {
+    /**
+     * Empty another worktree's `commondir` while each of the first `times` runs of a git
+     * command holding every word of `command` runs: the state `git worktree add` leaves between
+     * creating that file and writing it. Returns how often the command ran.
+     */
+    const halfWriteDuring = async (
+      times: number,
+      ...command: string[]
+    ): Promise<{ count: number }> => {
+      await git(repoPath, 'worktree', 'add', '-q', '-b', 'other', join(root, 'other'));
+      const commondir = join(repoPath, '.git', 'worktrees', 'other', 'commondir');
+      const written = await readFile(commondir, 'utf8');
+      const run = { count: 0 };
+      const realExec = gitModule.execFileAsync;
+      execSpy = spyOn(gitModule, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
+        const matches = command.every(word => args.includes(word));
+        if (!matches || ++run.count > times) return realExec(cmd, args, options);
+        await writeFile(commondir, '');
+        try {
+          return await realExec(cmd, args, options);
+        } finally {
+          await writeFile(commondir, written);
+        }
+      });
+      return run;
+    };
+    let execSpy: { mockRestore: () => void } | undefined;
+    afterEach(() => {
+      execSpy?.mockRestore();
+      execSpy = undefined;
+    });
+
+    test('waits it out and gets its worktree', async () => {
+      const adds = await halfWriteDuring(1, 'worktree', 'add');
+
+      const created = await provider.create(newTaskAttempt());
+
+      expect(adds.count).toBe(2);
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+      expect((await git(created.workingPath, 'branch', '--show-current')).trim()).toBe('new-task');
+    });
+
+    test('waits it out while it brings a local branch level with the remote', async () => {
+      const remotePath = join(root, 'remote.git');
+      await git(root, 'init', '--bare', '-q', remotePath);
+      await git(repoPath, 'remote', 'add', 'origin', remotePath);
+      await git(repoPath, 'push', '-q', 'origin', 'main');
+      const ahead = await git(
+        repoPath,
+        'commit-tree',
+        '-p',
+        TASK_BRANCH,
+        '-m',
+        'ahead',
+        'main^{tree}'
+      );
+      await git(repoPath, 'push', '-q', 'origin', `${ahead.trim()}:refs/heads/${TASK_BRANCH}`);
+      // The fetch from `.` is the one that writes the local branch.
+      const fetches = await halfWriteDuring(1, 'fetch', '.');
+
+      await provider.create({
+        ...request,
+        workflowType: 'task',
+        baseBranch: toBranchName('main'),
+        taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
+      });
+
+      expect(fetches.count).toBe(2);
+      expect(await branchCommit(TASK_BRANCH)).toBe(ahead.trim());
+    });
+
+    test('fails without its branch or a worktree when the entry stays unreadable', async () => {
+      const attempt = newTaskAttempt();
+      const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
+      const adds = await halfWriteDuring(Infinity, 'worktree', 'add');
+
+      await expect(provider.create(attempt)).rejects.toThrow('worktree add');
+
+      expect(adds.count).toBeGreaterThan(1);
+      expect(await branchCommit('new-task')).toBeNull();
+      expect(existsSync(path)).toBe(false);
+      expect(await registeredWorktrees()).not.toContain(resolve(path));
+    });
+
+    test('keeps a branch that existed before the start', async () => {
+      const before = await branchCommit(TASK_BRANCH);
+      expect(before).not.toBeNull();
+      await halfWriteDuring(Infinity, 'worktree', 'add');
+
+      // Once adopted by name, once met by a start that would have cut it.
+      await expect(provider.create(request)).rejects.toThrow('worktree add');
+      await expect(
+        provider.create({
+          ...newTaskAttempt(),
+          taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
+        } as IsolationRequest)
+      ).rejects.toThrow('worktree add');
+
+      expect(await branchCommit(TASK_BRANCH)).toBe(before);
+    });
+  });
+
+  test('a branch kept for its commits comes with commands that show and delete it', async () => {
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\ngit commit -q --allow-empty -m hook-work\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(newTaskAttempt()).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('expected the create to fail');
+    expect(await branchCommit('new-task')).not.toBeNull();
+
+    const commands = [...classifyIsolationError(error).matchAll(/`(git -C [^`]+)`/g)].map(
+      ([, command = '']) => command
+    );
+    expect(commands).toHaveLength(2);
+    const [show = '', remove = ''] = commands;
+    // Run as printed, from a directory that is not the repository.
+    const run = (command: string) =>
+      execFileAsync(resolveBashPath(), ['-c', command], { cwd: root });
+    expect((await run(show)).stdout).toContain('hook-work');
+    await run(remove);
+    expect(await branchCommit('new-task')).toBeNull();
+  });
+
+  test('a worktree left locked says so with a command that unlocks it as printed', async () => {
+    // A space and a `$`: the printed path has to be quoted, or a shell changes it.
+    process.env.ARCHON_HOME = join(root, 'archon $HOME dir');
+    const unlock = spyOn(gitModule, 'unlockWorktree').mockRejectedValueOnce(
+      new Error('fatal: unable to write lock file')
+    );
+    try {
+      const env = await provider.create(newTaskAttempt());
+      expect(await lockReasonOf(env.workingPath)).toMatch(/^archon: worktree setup in progress/);
+      expect((await typedFailure(provider.create(newTaskAttempt()))).kind).toBe('setup_unfinished');
+
+      expect(env.warnings).toHaveLength(1);
+      const [, command = ''] = /`([^`]+)`/.exec(env.warnings?.[0] ?? '') ?? [];
+      await execFileAsync(resolveBashPath(), ['-c', command], { cwd: root });
+
+      expect(await lockReasonOf(env.workingPath)).toBeNull();
+      expect((await provider.create(newTaskAttempt())).metadata.adopted).toBe(true);
+    } finally {
+      unlock.mockRestore();
+    }
+  });
+
+  test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
+    const attempt = newTaskAttempt();
+    const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
+    // The hook edits a file git was told to ignore, then fails: the edit stays.
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
       '#!/bin/sh\ngit update-index --assume-unchanged README.md\nprintf hidden-work > README.md\necho hidden-hook-failure >&2\nexit 42\n',
       { mode: 0o755 }
     );
+
     await expect(provider.create(attempt)).rejects.toThrow('hidden-hook-failure');
     expect(await readFile(join(path, 'README.md'), 'utf-8')).toBe('hidden-work');
     expect(await registeredWorktrees()).toContain(resolve(path));
     expect(await lockReasonOf(path)).toMatch(/^archon: worktree setup in progress: .+/);
+    // The kept checkout is on the branch, so the branch stays with it.
+    expect(await branchCommit('new-task')).not.toBeNull();
   });
 
   test('preserves hook output when the hook removes the index', async () => {
@@ -529,6 +693,31 @@ describe('WorktreeProvider against real git', () => {
       }
     );
 
+    test('work written while a removal waits is refused, not discarded', async () => {
+      const { created, options } = await createWithCopy();
+      const newFile = join(created.workingPath, 'new-file');
+      const realExec = gitModule.execFileAsync;
+      let removals = 0;
+      const execSpy = spyOn(gitModule, 'execFileAsync').mockImplementation(
+        async (cmd, args, options) => {
+          if (!args.includes('worktree') || !args.includes('remove'))
+            return realExec(cmd, args, options);
+          removals++;
+          await writeFile(newFile, 'valuable work');
+          throw Object.assign(new Error('half-written entry'), { code: 128 });
+        }
+      );
+      try {
+        await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+          WorktreeUncommittedChangesError
+        );
+      } finally {
+        execSpy.mockRestore();
+      }
+      expect(removals).toBe(1);
+      expect(await readFile(newFile, 'utf8')).toBe('valuable work');
+    });
+
     test('an edited copy is work, even when untouched copies may go', async () => {
       const { created, options } = await createWithCopy();
       await writeFile(join(created.workingPath, 'settings.json'), '{"a":2}\n');
@@ -561,7 +750,7 @@ describe('WorktreeProvider against real git', () => {
         'untouched-copies'
       );
       await writeFile(copy, '{"real":2}\n');
-      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('work');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('status');
     });
 
     test('a record that cannot be written fails the creation', async () => {
@@ -599,12 +788,14 @@ describe('WorktreeProvider against real git', () => {
       await writeFile(readme, 'valuable work');
       expect(await git(created.workingPath, 'status', '--porcelain')).toBe('');
 
-      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
-        WorktreeUncommittedChangesError
-      );
-      await expect(
-        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: true })
-      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      for (const removeUntouchedCopies of [false, true]) {
+        const error = await provider
+          .destroy(created.workingPath, { ...options, removeUntouchedCopies })
+          .catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(WorktreeUncommittedChangesError);
+        expect((error as WorktreeUncommittedChangesError).work).toBe('flagged_file');
+        expect((error as Error).message).toContain('git ls-files -v');
+      }
       expect(await readFile(readme, 'utf8')).toBe('valuable work');
       expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
     });
@@ -633,7 +824,7 @@ describe('WorktreeProvider against real git', () => {
       };
       await writeFile(join(created.workingPath, 'new-file'), 'valuable work');
       await git(created.workingPath, 'config', 'status.showUntrackedFiles', 'no');
-      expect(await hasUncommittedChangesStrict(toWorktreePath(created.workingPath))).toBe(true);
+      expect(await readRemovalWork(toWorktreePath(created.workingPath))).toBe('status');
 
       await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
         WorktreeUncommittedChangesError
@@ -835,7 +1026,7 @@ describe('WorktreeProvider against real git', () => {
       const cut = (identifier: string, token: string, branch?: string) =>
         provider.create({
           codebaseId: request.codebaseId,
-          codebaseName: CODEBASE_NAME,
+          project: { name: CODEBASE_NAME, storage_key: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'task',
           identifier,
@@ -872,7 +1063,7 @@ describe('WorktreeProvider against real git', () => {
     await git(root, 'clone', '-q', remote, clone);
     const base = {
       codebaseId: request.codebaseId,
-      codebaseName: CODEBASE_NAME,
+      project: { name: CODEBASE_NAME, storage_key: null },
       canonicalRepoPath: toRepoPath(clone),
       workflowType: 'issue' as const,
       baseBranch: toBranchName('main'),
@@ -901,7 +1092,7 @@ describe('WorktreeProvider against real git', () => {
           ['1', '2'].map(n =>
             provider.create({
               codebaseId: request.codebaseId,
-              codebaseName: CODEBASE_NAME,
+              project: { name: CODEBASE_NAME, storage_key: null },
               canonicalRepoPath: toRepoPath(clone),
               workflowType: 'issue',
               identifier: `${String(round)}${n}`,

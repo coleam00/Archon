@@ -399,6 +399,7 @@ describe('GitHub credentials', () => {
       name: 'demo',
       repository_url: repositoryUrl,
       default_cwd: '/tmp',
+      storage_key: null,
       kind: 'repo' as const,
     }));
 
@@ -433,11 +434,11 @@ describe('GitHub credentials', () => {
     await startWorkflow({
       deps: {
         ...withProviderEnv(providerEnv({ ANTHROPIC_API_KEY: 'provider-token' }), makeDeps(store)),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
         isPerUserGitHubEnabled: () => true,
         getUserGithubToken: mock(async () => 'user-token'),
         getUserGithubAuthor,
@@ -485,11 +486,11 @@ describe('GitHub credentials', () => {
     });
     const deps: WorkflowDeps = {
       ...makeDeps(store),
-      githubApp: {
+      githubApp: () => ({
         resolveInstallationToken: mock(async () => 'bot-token'),
         installCliShim: () => '/archon/bin/gh-shim',
         ...repositoryOnlyApp,
-      },
+      }),
     };
     const credentials: string[] = [];
     for (let execution = 0; execution < 2; execution++) {
@@ -521,6 +522,7 @@ describe('GitHub credentials', () => {
       name: 'services',
       repository_url: null,
       default_cwd: '/tmp/services',
+      storage_key: null,
       kind: 'folder' as const,
     }));
     const folderRun = async (deps: Partial<WorkflowDeps> = {}) => {
@@ -528,11 +530,11 @@ describe('GitHub credentials', () => {
       await startWorkflow({
         deps: {
           ...makeDeps(makeStore({ getCodebase: folderCodebase })),
-          githubApp: {
+          githubApp: () => ({
             resolveInstallationToken,
             installCliShim: () => '/archon/bin/gh-shim',
             installCredentialHelper: () => '/archon/bin/git-credential-archon',
-          },
+          }),
           ...deps,
         },
         origin: asUser,
@@ -571,11 +573,11 @@ describe('GitHub credentials', () => {
     const result = await startWorkflow({
       deps: {
         ...makeDeps(store),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
       },
       options: { codebaseId: 'codebase-1' },
     });
@@ -646,11 +648,11 @@ describe('GitHub credentials', () => {
     const forgeEnvs = await forgeEnvsAtRunEnd(
       store => ({
         ...makeDeps(store),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken,
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
       }),
       { codebaseId: 'codebase-1' }
     );
@@ -686,11 +688,11 @@ describe('GitHub credentials', () => {
       const result = await startWorkflow({
         deps: {
           ...makeDeps(makeStore({ getCodebase: demoCodebase(repositoryUrl) })),
-          githubApp: {
+          githubApp: () => ({
             resolveInstallationToken,
             installCliShim: () => '/archon/bin/gh-shim',
             ...repositoryOnlyApp,
-          },
+          }),
         },
         origin: { conversationId: 'db-c1' },
         options: { codebaseId: 'codebase-1' },
@@ -867,6 +869,27 @@ describe('credential preflight lifecycle', () => {
     ]);
   });
 
+  it('a model listing that could not be read starts the run and records a warning event', async () => {
+    const store = makeStore();
+    const listRunModels = mock(async () => ({
+      state: 'failed' as const,
+      reason: 'discovery is down',
+    }));
+    const result = await startWorkflow({
+      deps: { ...makeDeps(store), listRunModels },
+      workflow: makeWorkflow({ model: 'sonnet', effort: 'high' }),
+    });
+    expect(result.success).toBe(true);
+    expect(listRunModels).toHaveBeenCalledWith('claude', []);
+    expect(recordedEvents(store, 'model_effort_check_inconclusive')).toEqual([
+      {
+        workflow_run_id: 'run-123',
+        event_type: 'model_effort_check_inconclusive',
+        data: { provider: 'claude', reason: 'discovery is down' },
+      },
+    ]);
+  });
+
   it('a delivery refusal after a successful check blocks rather than using ambient credentials', async () => {
     const deliver = mock<Deliver>(async () => {
       throw new StoredCredentialDeliveryError('anthropic', {
@@ -933,6 +956,7 @@ describe("the run's repository for its exec nodes", () => {
         name: 'project',
         repository_url: 'https://github.com/o/r.git',
         default_cwd: '/tmp',
+        storage_key: null,
         kind: 'repo' as const,
       })),
     });

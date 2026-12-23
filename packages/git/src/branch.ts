@@ -5,8 +5,11 @@ import { GitFailure } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { fetchWithRetry } from './fetch';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, BranchName, WorktreePath } from './types';
 import { toBranchName } from './types';
+import { runWorktreeCommand } from './worktree-command';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -42,8 +45,9 @@ export async function getDefaultBranch(
 }
 
 /**
- * Count commits that would become unreachable if a local branch and its remote
- * counterpart were deleted.
+ * Count commits that would become unreachable if a local branch, its worktree and its
+ * counterpart on `remote` were deleted. The worktree's own `HEAD` counts because a detached
+ * one can hold commits the branch does not. Null means there is no worktree, or no remote.
  *
  * Every other local branch, remote branch, and tag is treated as a surviving
  * ref that can keep the candidate branch's commits reachable.
@@ -51,7 +55,8 @@ export async function getDefaultBranch(
 export async function getUniqueCommitCount(
   repoPath: RepoPath,
   branchName: BranchName,
-  remote = 'origin'
+  remote: string | null,
+  worktreePath: WorktreePath | null
 ): Promise<number> {
   try {
     const { stdout: refsOutput } = await execFileAsync(
@@ -67,10 +72,8 @@ export async function getUniqueCommitCount(
       ],
       { timeout: 10000 }
     );
-    const deletedRefs = new Set([
-      `refs/heads/${branchName}`,
-      `refs/remotes/${remote}/${branchName}`,
-    ]);
+    const deletedRefs = new Set([`refs/heads/${branchName}`]);
+    if (remote !== null) deletedRefs.add(`refs/remotes/${remote}/${branchName}`);
     const survivingRefs = refsOutput
       .split('\n')
       .map(ref => ref.trim())
@@ -78,7 +81,15 @@ export async function getUniqueCommitCount(
 
     const { stdout: commitsOutput } = await execFileAsync(
       'git',
-      ['-C', repoPath, 'rev-list', branchName, '--not', ...survivingRefs],
+      [
+        '-C',
+        worktreePath ?? repoPath,
+        'rev-list',
+        branchName,
+        ...(worktreePath ? ['HEAD'] : []),
+        '--not',
+        ...survivingRefs,
+      ],
       { timeout: 15000 }
     );
 
@@ -93,22 +104,44 @@ export async function getUniqueCommitCount(
   }
 }
 
+/** The work removing a checkout would discard, by what shows it. */
+export type RemovalWork = 'none' | 'status' | 'flagged_file';
+
 /**
- * Whether removing the checkout would discard work. Removal must see untracked and
+ * What work removing the checkout would discard. Removal must see untracked and
  * submodule changes regardless of user status settings, and edits to a file flagged
  * skip-worktree or assume-unchanged, which a plain status and `git worktree remove`
  * without `--force` both miss. A submodule alone does not count: without `--force`, Git
  * itself refuses to remove a worktree holding an initialized one.
+ * A present flagged file wins over status changes: a refusal that names only the visible
+ * changes would let an operator force the removal and lose the hidden edits with them.
  * Unlike `hasUncommittedChanges`, command failures propagate instead of becoming dirty evidence.
  * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
  * cleanup, which has ruled out an open PR, may let untouched copies go
  * (`readUncommittedWork` in `copy-record.ts`).
  */
-export async function hasUncommittedChangesStrict(
-  workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
-  if ((await readRemovalStatus(workingPath)).length > 0) return true;
-  return (await readIndexHiding(workingPath)).flaggedFile;
+export async function readRemovalWork(workingPath: RepoPath | WorktreePath): Promise<RemovalWork> {
+  const status = await readRemovalStatus(workingPath);
+  if ((await readIndexHiding(workingPath)).flaggedFile) return 'flagged_file';
+  return status.length > 0 ? 'status' : 'none';
+}
+
+/**
+ * Why removal keeps a checkout holding `work`, worded as a predicate of "the worktree".
+ * The one wording every refusal for kept work uses; the flagged-file text says how to find
+ * the hidden edits and that forcing the removal discards them.
+ */
+export function removalWorkReason(work: Exclude<RemovalWork, 'none'>): string {
+  switch (work) {
+    case 'status':
+      return 'has uncommitted changes';
+    case 'flagged_file':
+      return (
+        'has a file flagged skip-worktree or assume-unchanged, whose edits git status does not show; ' +
+        'list flagged files with git ls-files -v (an S or a lowercase letter marks one) and preserve ' +
+        'them first, because forcing the removal discards those edits'
+      );
+  }
 }
 
 /** The `git status --porcelain=v1 -z` output removal judges a checkout by. */
@@ -124,7 +157,7 @@ export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): P
       '--untracked-files=all',
       '--ignore-submodules=none',
     ],
-    { timeout: 5 * 60 * 1000 }
+    { timeout: GIT_TREE_TIMEOUT_MS }
   );
   return stdout;
 }
@@ -149,7 +182,7 @@ export async function readIndexHiding(workingPath: RepoPath | WorktreePath): Pro
     'git',
     ['-C', workingPath, 'ls-files', '-v', '--stage', '-z'],
     // Enough for a large checkout's full index listing: tens of MB at worst.
-    { timeout: 5 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }
+    { timeout: GIT_TREE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }
   );
   const hiding: IndexHiding = { submodule: false, flaggedFile: false };
   for (const record of stdout.split('\0')) {
@@ -189,7 +222,9 @@ export async function hasUncommittedChanges(
   workingPath: RepoPath | WorktreePath
 ): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', workingPath, 'status', '--porcelain']);
+    const { stdout } = await execFileAsync('git', ['-C', workingPath, 'status', '--porcelain'], {
+      timeout: GIT_TREE_TIMEOUT_MS,
+    });
     return stdout.trim().length > 0;
   } catch (error) {
     const err = error as Error & { code?: string };
@@ -220,13 +255,10 @@ export async function isBranchMerged(
   mainBranch: BranchName
 ): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', [
-      '-C',
-      repoPath,
-      'branch',
-      '--merged',
-      mainBranch,
-    ]);
+    const stdout = await runWorktreeCommand(repoPath, {
+      run: 'list-merged-branches',
+      into: mainBranch,
+    });
     const mergedBranches = stdout.split('\n').map(b => b.trim().replace(/^\* /, ''));
     return mergedBranches.includes(branchName);
   } catch (error) {
@@ -348,9 +380,7 @@ export async function isRevCoveredBy(
 ): Promise<boolean> {
   if (!(await hasCommitObject(workingPath, headSha))) {
     try {
-      await execFileAsync('git', ['-C', workingPath, 'fetch', '--no-tags', remote, headSha], {
-        timeout: 60000,
-      });
+      await fetchWithRetry(workingPath, ['--no-tags', remote, headSha], { timeout: 60000 });
     } catch (error) {
       throw new GitFailure(
         'coverage_fetch',

@@ -3,6 +3,10 @@
  * request needs into a new locked worktree, and deleting branches on destroy.
  */
 
+import { deleteBranchAt } from '@archon/git/delete-branch';
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
+import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from '@archon/git/lock-wait';
+import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { createHash } from 'crypto';
 
 import {
@@ -20,8 +24,8 @@ import {
 import { sameDirectory } from '@archon/paths/canonical-path';
 import { ExistingBranchDivergedError, IsolationFailure, recordCleanupFailure } from '../../errors';
 import type { DestroyResult, IsolationRequest, PRIsolationRequest, PrHeadFetch } from '../../types';
-import { WorktreeAddError, addLockedWorktree, rollBackOnFailure } from './setup-lock';
-import { GIT_OPERATION_TIMEOUT_MS, getForkReviewBranch, getLog } from './shared';
+import { WorktreeAddError, addLockedWorktree, asAddError, rollBackOnFailure } from './setup-lock';
+import { getForkReviewBranch, getLog } from './shared';
 import type { WorktreeRemote } from './shared';
 
 /**
@@ -110,7 +114,7 @@ async function localBranchExists(repoPath: string, branchName: string): Promise<
     const { stdout } = await execFileAsync(
       'git',
       ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `refs/heads/${branchName}`],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
+      { timeout: GIT_TREE_TIMEOUT_MS }
     );
     return stdout.trim().length > 0;
   } catch (error) {
@@ -128,7 +132,7 @@ async function remoteBranchExists(
   const read = await inspectRemoteBranch(
     { kind: 'local', repoPath: toRepoPath(repoPath), remote, env },
     branchName,
-    { timeoutMs: GIT_OPERATION_TIMEOUT_MS }
+    { timeoutMs: GIT_TREE_TIMEOUT_MS }
   );
   if (read.status === 'available') return read.exists;
   throw new Error(
@@ -204,23 +208,113 @@ async function createFromSameRepoPR(
   }
 
   const branchExisted = await localBranchExists(repoPath, prBranch);
-  const args = branchExisted
-    ? [worktreePath, prBranch]
-    : [worktreePath, '-b', prBranch, `${remote}/${prBranch}`];
-  await addLockedWorktree(repoPath, worktreePath, setupLockReason, args);
-
-  // Set up tracking for push/pull (non-fatal - worktree is usable without it)
-  try {
-    await execFileAsync(
-      'git',
-      ['-C', worktreePath, 'branch', '--set-upstream-to', `${remote}/${prBranch}`],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
+  if (branchExisted) {
+    await addLockedWorktree(repoPath, worktreePath, setupLockReason, prBranch);
+  } else {
+    await addWorktreeOnNewBranch(
+      repoPath,
+      worktreePath,
+      prBranch,
+      `refs/remotes/${remote}/${prBranch}`,
+      setupLockReason
     );
-  } catch (trackingError) {
-    getLog().warn({ err: trackingError, worktreePath, prBranch }, 'upstream_tracking_failed');
-    // Continue - the worktree was created successfully, tracking is just convenience
   }
+  await trackRemoteBranch(worktreePath, remote, prBranch);
   return !branchExisted;
+}
+
+/**
+ * Set the checked-out branch's upstream for push and pull. A failure is logged and the
+ * worktree kept: it is usable without one.
+ */
+async function trackRemoteBranch(
+  worktreePath: string,
+  remote: string,
+  branch: string
+): Promise<void> {
+  try {
+    await waitOutGitLocks(
+      () =>
+        execFileAsync(
+          'git',
+          ['-C', worktreePath, 'branch', '--set-upstream-to', `${remote}/${branch}`],
+          { timeout: GIT_TREE_TIMEOUT_MS }
+        ),
+      { event: 'upstream_tracking', path: worktreePath },
+      SHORT_LOCK_WAIT_MS
+    );
+  } catch (err) {
+    getLog().warn({ err, worktreePath, branch }, 'upstream_tracking_failed');
+  }
+}
+
+/**
+ * Create `branch` at `startPoint` and add its locked worktree. Returns the commit it was
+ * cut from. A failed add leaves no branch of this start's behind.
+ *
+ * The branch is its own git step because only that step's exit status proves this start
+ * created it: a failed `worktree add -b` leaves its branch too, but does not say whether
+ * another start made it. `--no-track` keeps the proof whole, since git can create the ref
+ * and then fail on writing its upstream. It also prevents gh from resolving the branch to
+ * the base branch's PR.
+ */
+async function addWorktreeOnNewBranch(
+  repoPath: string,
+  worktreePath: string,
+  branch: string,
+  startPoint: string,
+  setupLockReason: string
+): Promise<string> {
+  const commit = await commitOf(toRepoPath(repoPath), startPoint);
+  if (!commit) {
+    throw new IsolationFailure(
+      'start_commit_missing',
+      `Cannot create branch '${branch}': '${startPoint}' names no commit in ${repoPath}.`
+    );
+  }
+  try {
+    await execFileAsync('git', ['-C', repoPath, 'branch', '--no-track', branch, commit], {
+      timeout: GIT_TREE_TIMEOUT_MS,
+    });
+  } catch (error) {
+    throw asAddError(error);
+  }
+  try {
+    await addLockedWorktree(repoPath, worktreePath, setupLockReason, branch);
+  } catch (error) {
+    const addError = error instanceof Error ? error : new Error(String(error));
+    await deleteUnusedBranch(repoPath, branch, commit, addError);
+    throw addError;
+  }
+  return commit;
+}
+
+/** Delete the branch this start created at `commit`, or record on `addError` why it stays. */
+async function deleteUnusedBranch(
+  repoPath: string,
+  branch: string,
+  commit: string,
+  addError: Error
+): Promise<void> {
+  let kept: string;
+  try {
+    const outcome = await deleteBranchAt(toRepoPath(repoPath), toBranchName(branch), commit);
+    // Checked out: by our own checkout, which the rollback kept and reported, or by
+    // another start that took the branch.
+    if (outcome !== 'moved') return;
+    kept = 'it holds commits made during setup';
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    kept = `Archon could not check or delete it: ${message}`;
+  }
+  getLog().warn({ repoPath, branch, kept }, 'worktree.new_branch_kept');
+  recordCleanupFailure(
+    addError,
+    `The new branch '${branch}' was left behind (${kept}). ` +
+      `\`git -C "${repoPath}" log ${commit}..${branch}\` lists the commits added to it since ` +
+      `this start created it. Once nothing needs them, \`git -C "${repoPath}" branch -D ${branch}\` ` +
+      'deletes the branch and discards them.'
+  );
 }
 
 /** The commit a revision names in this repository, or undefined when it names none. */
@@ -247,10 +341,11 @@ export async function commitOf(repoPath: RepoPath, rev: string): Promise<string 
 export async function fetchPrHead(
   repoPath: RepoPath,
   remote: string,
-  head: PrHeadFetch
+  head: PrHeadFetch,
+  env?: NodeJS.ProcessEnv
 ): Promise<void> {
   if (await commitOf(repoPath, head.commit)) return;
-  await fetchWithRetry(repoPath, [remote, head.ref], { timeout: GIT_OPERATION_TIMEOUT_MS });
+  await fetchWithRetry(repoPath, [remote, head.ref], { env });
   if (await commitOf(repoPath, head.commit)) return;
   throw new IsolationFailure(
     'pr_head_missing',
@@ -279,15 +374,13 @@ async function createFromForkPR(
     );
   }
   await fetchPrHead(toRepoPath(repoPath), remote, head);
-  await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, head.commit]);
+  await addLockedWorktree(repoPath, worktreePath, setupLockReason, head.commit);
   await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
     if (await localBranchExists(repoPath, reviewBranch)) {
-      await execFileAsync('git', ['-C', repoPath, 'branch', '-D', reviewBranch], {
-        timeout: GIT_OPERATION_TIMEOUT_MS,
-      });
+      await runWorktreeCommand(repoPath, { run: 'force-delete-branch', branch: reviewBranch });
     }
     await execFileAsync('git', ['-C', worktreePath, 'checkout', '-b', reviewBranch, head.commit], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
   });
 }
@@ -300,7 +393,7 @@ export async function createFromExistingBranch(
   setupLockReason: string
 ): Promise<void> {
   try {
-    await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, branchName]);
+    await addLockedWorktree(repoPath, worktreePath, setupLockReason, branchName);
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
     const wrapped = new Error(
@@ -416,14 +509,14 @@ async function checkOutNewBranch(
     remote.kind === 'remote' &&
     (await remoteBranchExists(repoPath, remote.name, branchName, remoteEnv));
   if (!localExists && !remoteExists) {
-    const checkout = await cutBranch(
+    const cutFromCommit = await addWorktreeOnNewBranch(
       repoPath,
       worktreePath,
       branchName,
       startPoint,
       setupLockReason
     );
-    return { ...checkout, resolvedBaseBranch: baseBranch };
+    return { cutFromCommit, branchCreated: true, resolvedBaseBranch: baseBranch };
   }
 
   if (fromBranch) {
@@ -440,45 +533,19 @@ async function checkOutNewBranch(
       : 'local';
 
   getLog().info({ branchName, source, repoPath }, 'worktree.existing_branch_checked_out');
-  await addLockedWorktree(
-    repoPath,
-    worktreePath,
-    setupLockReason,
-    source === 'remote' && remote.kind === 'remote'
-      ? ['--track', worktreePath, '-b', branchName, `${remote.name}/${branchName}`]
-      : [worktreePath, branchName]
-  );
-  return { branchCreated: source === 'remote' };
-}
-
-async function cutBranch(
-  repoPath: string,
-  worktreePath: string,
-  branchName: string,
-  startPoint: string,
-  setupLockReason: string
-): Promise<{ cutFromCommit: string; branchCreated: true }> {
-  // --no-track prevents gh from resolving this branch to the base branch's PR.
-  await addLockedWorktree(repoPath, worktreePath, setupLockReason, [
-    '--no-track',
-    worktreePath,
-    '-b',
-    branchName,
-    startPoint,
-  ]);
-  // The branch was created at its start point a moment ago and nothing has written to
-  // it since, so its commit IS the cut-from commit -- read from the branch itself rather
-  // than re-resolving a start ref that may have moved in between.
-  const { stdout: cutFrom } = await rollBackOnFailure(
-    toRepoPath(repoPath),
-    worktreePath,
-    setupLockReason,
-    () =>
-      execFileAsync('git', ['-C', worktreePath, 'rev-parse', '--verify', 'HEAD^{commit}'], {
-        timeout: GIT_OPERATION_TIMEOUT_MS,
-      })
-  );
-  return { cutFromCommit: cutFrom.trim(), branchCreated: true };
+  if (source === 'remote' && remote.kind === 'remote') {
+    await addWorktreeOnNewBranch(
+      repoPath,
+      worktreePath,
+      branchName,
+      `refs/remotes/${remote.name}/${branchName}`,
+      setupLockReason
+    );
+    await trackRemoteBranch(worktreePath, remote.name, branchName);
+    return { branchCreated: true };
+  }
+  await addLockedWorktree(repoPath, worktreePath, setupLockReason, branchName);
+  return { branchCreated: false };
 }
 
 /**
@@ -495,7 +562,6 @@ async function catchUpWithRemote(
   const localRefName = `refs/heads/${branchName}`;
   const remoteRefName = `refs/remotes/${remote}/${branchName}`;
   await fetchWithRetry(toRepoPath(repoPath), [remote, `+${localRefName}:${remoteRefName}`], {
-    timeout: GIT_OPERATION_TIMEOUT_MS,
     env,
   });
   if (!localExists) return 'remote';
@@ -503,7 +569,7 @@ async function catchUpWithRemote(
   const { stdout: counts } = await execFileAsync(
     'git',
     ['-C', repoPath, 'rev-list', '--left-right', '--count', `${localRefName}...${remoteRefName}`],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
+    { timeout: GIT_TREE_TIMEOUT_MS }
   );
   const [localOnly, remoteOnly] = counts.trim().split(/\s+/).map(Number);
   if (localOnly > 0 && remoteOnly > 0) {
@@ -518,9 +584,7 @@ async function catchUpWithRemote(
   // A local-repo fetch without `+` only fast-forwards, and git refuses it for a
   // branch checked out in another worktree, so it cannot discard or move work
   // that changed after the commit count.
-  await fetchWithRetry(toRepoPath(repoPath), ['.', `${remoteRefName}:${localRefName}`], {
-    timeout: GIT_OPERATION_TIMEOUT_MS,
-  });
+  await fetchWithRetry(toRepoPath(repoPath), ['.', `${remoteRefName}:${localRefName}`]);
   return 'fast_forwarded';
 }
 
@@ -534,9 +598,7 @@ export async function deleteBranchTracked(
   result: DestroyResult
 ): Promise<boolean> {
   try {
-    await execFileAsync('git', ['-C', repoPath, 'branch', '-D', branchName], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
-    });
+    await runWorktreeCommand(repoPath, { run: 'force-delete-branch', branch: branchName });
     getLog().debug({ repoPath, branchName }, 'branch_deleted');
     return true;
   } catch (error) {
@@ -560,38 +622,6 @@ export async function deleteBranchTracked(
     }
     result.warnings.push(`Unexpected error deleting branch '${branchName}': ${err.message}`);
     getLog().error({ err, repoPath, branchName }, 'branch_delete_failed');
-    return false;
-  }
-}
-
-/**
- * Delete a remote branch and track the result. Never throws - remote branch deletion is best-effort.
- * Returns true if branch was deleted or already gone, false if deletion failed.
- */
-export async function deleteRemoteBranchTracked(
-  repoPath: string,
-  branchName: string,
-  result: DestroyResult,
-  remote = 'origin'
-): Promise<boolean> {
-  try {
-    await execFileAsync('git', ['-C', repoPath, 'push', remote, '--delete', branchName], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
-    });
-    getLog().debug({ repoPath, branchName }, 'remote_branch_deleted');
-    return true;
-  } catch (error) {
-    const err = error as Error;
-    try {
-      if (!(await remoteBranchExists(repoPath, remote, branchName, undefined))) return true;
-    } catch (inspectionError) {
-      getLog().warn(
-        { err: inspectionError, repoPath, branchName },
-        'remote_branch_delete_inspection_failed'
-      );
-    }
-    result.warnings.push(`Failed to delete remote branch '${branchName}': ${err.message}`);
-    getLog().error({ err, repoPath, branchName }, 'remote_branch_delete_failed');
     return false;
   }
 }

@@ -365,7 +365,6 @@ nodes:
     /** The flattened parent, exactly as discovery hands it to the executor. */
     async function expandedParent(): Promise<ResolvedWorkflow> {
       const discovered = await discoverWorkflows(testDir, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
       expect(discovered.errors).toEqual([]);
@@ -494,7 +493,6 @@ nodes:
       );
 
       const discovered = await discoverWorkflows(testDir, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
       // The error names the include alias the author wrote, not the flattened sink id.

@@ -20,10 +20,12 @@ import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { toBranchName } from '@archon/git';
 import { createFileWorkflowHost, isolationSchema } from './file-host';
+import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { FileStoreUnsupportedError, commit } from '@archon/workflows/file-store';
 import { deadlineWaitCursor } from '@archon/workflows/store';
+import { drainFailedItems } from '@archon/workflows/drain-failed-items';
 const roots = trackTempRoots();
 // Restore the keys in place: assigning a new object to process.env drops
 // Bun's case-insensitive Windows env, so later files read PATH as undefined.
@@ -406,12 +408,12 @@ test('file checkout cleanup preserves registered paths and aliases, and removes 
   });
 
   for (const path of [checkout, alias, home, join(checkout, 'subdirectory')]) {
-    await second.records.codebases.removeUnregisteredCheckout(path, detached =>
+    await removeCheckoutUnlessRegistered(second.records.codebases, path, detached =>
       rm(detached, { recursive: true })
     );
     expect(await readFile(join(checkout, 'operator-work.txt'), 'utf8')).toBe('keep my work');
   }
-  await second.records.codebases.removeUnregisteredCheckout(unowned, detached =>
+  await removeCheckoutUnlessRegistered(second.records.codebases, unowned, detached =>
     rm(detached, { recursive: true })
   );
   await expect(access(unowned)).rejects.toThrow();
@@ -436,7 +438,7 @@ test('file checkout removal releases the registration lock before removing', asy
     await rm(detached, { recursive: true });
   });
 
-  await first.records.codebases.removeUnregisteredCheckout(checkout, remove);
+  await removeCheckoutUnlessRegistered(first.records.codebases, checkout, remove);
 
   expect(remove).toHaveBeenCalledTimes(1);
   expect(await first.records.codebases.listCodebases()).toHaveLength(1);
@@ -507,7 +509,6 @@ for (const persistent of [false, true]) {
                   worktreeRemoved: true,
                   directoryClean: true,
                   branchDeleted: false,
-                  remoteBranchDeleted: false,
                   warnings: [],
                 };
               },
@@ -945,8 +946,25 @@ for (const [damage, owner] of [
       expect(failure.cause).toBeInstanceOf(Error);
     }
 
-    if (damage === 'healthy' || owner !== 'host') return;
+    if (damage === 'healthy') return;
+    // The independent work has started: the damaged document is all that waits on the host.
+    const listed = async () => drainFailedItems(store, await store.listFailedHostDrains(), []);
+    expect(await listed()).toMatchObject([
+      {
+        kind: 'drain_failed',
+        host: { hostId: 'host', cause: expect.stringContaining(document) },
+        starts: [{ kind: 'damaged_receipt', document }],
+        drainWith: 'archon trigger drain --host host',
+      },
+    ]);
     if (damage === 'unreadable') await rm(path, { recursive: true });
+    if (owner === 'other') {
+      // Removing the document lets the next drain pass, which closes the item.
+      await rm(path, { force: true });
+      await drainResourceStartHost({ ...host, hostId: 'host', startAdmitted: async () => null });
+      expect(await listed()).toEqual([]);
+      return;
+    }
     await writeFile(path, bytes);
     expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([
       { receiptId, bindingId: 'binding', status: 'pending', ownerId: null },
@@ -1096,6 +1114,31 @@ test('a binding on a pull request head its forge cannot read is refused before a
         forgeRefusal: { pack: 'deliver', failures: [unsupported] },
       },
     ]);
+  } finally {
+    restore();
+  }
+});
+
+test('a preparation failure is stored as a refusal with its credentials masked', async () => {
+  const token = 'ghs_SECRET1234567890';
+  const { store, receiptId, started, drain, restore } = await prHeadBinding(async () => {
+    throw new Error(`forge refused token ${token}`);
+  });
+  try {
+    await expect(drain()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(started).toEqual([]);
+    const bindings = (await store.getStartReceipt(receiptId))?.bindings;
+    expect(bindings).toMatchObject([
+      {
+        status: 'rejected',
+        error: 'launch_preparation_failed',
+        refusal: {
+          reason: 'launch_preparation_failed',
+          problem: expect.stringContaining('[REDACTED]'),
+        },
+      },
+    ]);
+    expect(JSON.stringify(bindings)).not.toContain(token);
   } finally {
     restore();
   }

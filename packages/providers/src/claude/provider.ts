@@ -59,6 +59,7 @@ import { createLogger } from '@archon/paths';
 import { withResumedOutcome, resumedOutcome } from '../shared/resumed';
 import { closeOpenToolCalls } from '../shared/tool-calls';
 import { diagnoseBinary } from '../shared/binary-diagnostics';
+import { assessClaudeCodeVersion, requireSupportedClaudeCode } from './version-floor';
 import {
   buildPluginListCommand,
   type PluginScope,
@@ -356,6 +357,11 @@ function buildBaseClaudeOptions(
     ...(requestOptions?.forkSession !== undefined
       ? { forkSession: requestOptions.forkSession }
       : {}),
+    // Inline `settings` (a workflow node's plugin overlay) and `sandbox` reach Claude
+    // Code over stdin, not its command line, as `mcp:` servers already do. Unset is
+    // deprecated and warns whenever Archon names the executable. Needs Claude Code
+    // CLAUDE_CODE_MIN_VERSION or newer (./version-floor.ts), checked at node start.
+    settingsDelivery: 'initialize',
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
     systemPrompt: claudeSystemPrompt(requestOptions),
@@ -472,6 +478,7 @@ async function* buildQueryOptions(
   const resolvedCliPath = isContainerRun
     ? undefined
     : await resolveClaudeBinaryPath(assistantDefaults.claudeBinaryPath);
+  if (resolvedCliPath !== undefined) await requireSupportedClaudeCode(resolvedCliPath);
 
   // A container run gets ONLY the Archon-managed bag + a minimal base — host
   // process.env never crosses the boundary (the isolation invariant); the host
@@ -628,7 +635,8 @@ export class ClaudeProvider implements IAgentProvider {
       'claude-binary',
       'Claude binary',
       () => resolveClaudeBinaryWithSource(config.claudeBinaryPath),
-      request.signal
+      request.signal,
+      assessClaudeCodeVersion
     );
   }
 

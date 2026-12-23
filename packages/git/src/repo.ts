@@ -6,7 +6,10 @@ import { readdir } from 'fs/promises';
 import { join } from 'path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { fetchWithRetry } from './fetch';
+import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
 import { waitOutGitLocks } from './lock-wait';
+import { PREVIOUS_REMOTE } from './remote-urls';
 import { getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
@@ -27,31 +30,38 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Fetch is repeatable, but Git has no distinct ref-contention exit status.
- * Bound recovery for exited subprocess failures without guessing their cause
- * from stderr. Known failures and spawn/termination errors propagate immediately.
+ * Fetch `branch` into its remote-tracking ref, and prove absence when the fetch fails: a
+ * probe that shows the remote does not have the branch throws the typed
+ * `ConfiguredBaseBranchNotFoundError`; any other failure propagates as it is.
  */
-export async function fetchWithRetry(
+export async function fetchBranch(
   repoPath: RepoPath,
-  fetchArgs: string[],
-  options: { timeout: number; env?: NodeJS.ProcessEnv }
+  remote: string,
+  branch: BranchName,
+  options: { timeout?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await execFileAsync('git', ['-C', repoPath, 'fetch', ...fetchArgs], options);
-      return;
-    } catch (error) {
-      if (
-        !(error instanceof GitFailure) ||
-        error.kind !== 'unclassified' ||
-        typeof error.code !== 'number' ||
-        error.code <= 0
-      )
-        throw error;
-      if (attempt === 2) throw error;
-      getLog().warn({ err: error, repoPath, attempt: attempt + 1 }, 'git.fetch_retry');
-      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-    }
+  try {
+    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
+    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
+    await fetchWithRetry(
+      repoPath,
+      [remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`],
+      options
+    );
+  } catch (error) {
+    const inspection = await inspectRemoteBranch(
+      { kind: 'local', repoPath, remote, env: options.env },
+      branch
+    ).catch((inspectionError: unknown) => {
+      getLog().warn(
+        { err: inspectionError, repoPath, remote },
+        'workspace.fetch_failure_inspection_failed'
+      );
+      return null;
+    });
+    if (inspection?.status === 'available' && !inspection.exists)
+      throw new ConfiguredBaseBranchNotFoundError(branch, remote, undefined, { cause: error });
+    throw error;
   }
 }
 
@@ -121,10 +131,12 @@ export type RemoteChoice =
 export async function chooseRemote(repoPath: RepoPath): Promise<RemoteChoice> {
   const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });
   // Split on LF or CRLF (Windows git) and trim each entry defensively
-  const remotes = stdout
+  const listed = stdout
     .split(/\r?\n/)
     .map(r => r.trim())
     .filter(r => r.length > 0);
+  // Counting the remote a follow holds for a moment would make a sole other remote ambiguous.
+  const remotes = listed.length === 1 ? listed : listed.filter(r => r !== PREVIOUS_REMOTE);
   if (remotes.length === 0) return { kind: 'none' };
   if (remotes.includes('origin')) return { kind: 'remote', name: 'origin' };
   if (remotes.length === 1) return { kind: 'remote', name: remotes[0] };
@@ -179,10 +191,10 @@ export async function syncWorkspace(
 
   await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 
-  const previousHead = await readShortSha(workspacePath, 'HEAD');
-
+  let previousHead: string;
   if (mode !== 'reset') {
-    const state = await classifyWorkspaceState(workspacePath, branchToSync, remote);
+    const { state, head } = await classifyWorkspaceState(workspacePath, branchToSync, remote);
+    previousHead = head;
 
     if (mode === 'fetch-only' || state !== 'behind') {
       return unchangedSyncResult(branchToSync, mode, state, previousHead);
@@ -208,6 +220,7 @@ export async function syncWorkspace(
       });
     }
   } else {
+    previousHead = await readShortSha(workspacePath, 'HEAD');
     // Hard-reset local working tree to match the remote — only safe for Archon-managed
     // clones, never for a user's local working directory. Two runs starting on one
     // project reset the same clone at once; the second waits for the first's index lock.
@@ -250,31 +263,12 @@ async function fetchWorkspaceBranch(
   env: NodeJS.ProcessEnv | undefined
 ): Promise<void> {
   try {
-    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
-    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
-    await fetchWithRetry(
-      workspacePath,
-      [remote, `+refs/heads/${branchToSync}:refs/remotes/${remote}/${branchToSync}`],
-      { timeout: 60000, env }
-    );
+    await fetchBranch(workspacePath, remote, branchToSync, { timeout: 60000, env });
   } catch (error) {
     const err = error as Error;
-    if (baseBranch) {
-      const inspection = await inspectRemoteBranch(
-        { kind: 'local', repoPath: workspacePath, remote, env },
-        baseBranch
-      ).catch((inspectionError: unknown) => {
-        getLog().warn(
-          { err: inspectionError, workspacePath, remote },
-          'workspace.fetch_failure_inspection_failed'
-        );
-        return null;
-      });
-      if (inspection?.status === 'available' && !inspection.exists) {
-        throw new ConfiguredBaseBranchNotFoundError(baseBranch, remote);
-      }
-    }
-
+    // Only a configured base is reported as a missing base branch; a default branch that
+    // cannot be fetched is an ordinary sync failure.
+    if (baseBranch && error instanceof ConfiguredBaseBranchNotFoundError) throw error;
     throw new Error(`Sync fetch from ${remote}/${branchToSync} failed: ${err.message}`, {
       cause: error,
     });
@@ -356,29 +350,34 @@ async function isAncestor(
   }
 }
 
+/**
+ * The checkout's state against the remote branch, with its HEAD as eight hex digits, read
+ * once. A dirty checkout's HEAD may be unborn, so it reads as '' there rather than failing.
+ */
 async function classifyWorkspaceState(
   workspacePath: RepoPath,
   branchToSync: BranchName,
   remote = 'origin'
-): Promise<WorkspaceSyncState> {
+): Promise<{ state: WorkspaceSyncState; head: string }> {
   if (await hasTrackedModifications(workspacePath)) {
-    return 'dirty';
+    return { state: 'dirty', head: await readShortSha(workspacePath, 'HEAD') };
   }
 
   const localSha = await readSha(workspacePath, 'HEAD');
   const remoteRef = `${remote}/${branchToSync}`;
   const remoteSha = await readSha(workspacePath, remoteRef);
+  const head = localSha.slice(0, 8);
 
   if (localSha === remoteSha) {
-    return 'in_sync';
+    return { state: 'in_sync', head };
   }
   if (await isAncestor(workspacePath, localSha, remoteSha)) {
-    return 'behind';
+    return { state: 'behind', head };
   }
   if (await isAncestor(workspacePath, remoteSha, localSha)) {
-    return 'ahead';
+    return { state: 'ahead', head };
   }
-  return 'diverged';
+  return { state: 'diverged', head };
 }
 
 /**
@@ -469,25 +468,51 @@ function stderrOf(error: unknown): string {
 }
 
 /**
- * Git reports these causes only as stderr lines, not exit codes. Matching whole
- * fatal lines keeps a URL, path, or branch name from changing the result. An
- * HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
- * precedes it. The cause only chooses the guidance a GitResult reports; it
- * never decides retry.
+ * Git reports these causes only as stderr lines, not exit codes. Anchoring each
+ * match to its line keeps a URL, path, or branch name from changing the result.
+ * An HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
+ * precedes it. Git ends most SSH and file:// failures with "Could not read from
+ * remote repository." whatever the cause, so that line must not be matched. The
+ * cause only chooses the guidance a GitResult reports; it never decides retry.
  */
 function reportedCause(error: unknown): 'missing' | 'denied' | 'no_space' | undefined {
   const stderr = stderrOf(error);
-  if (/^fatal: repository '.*' not found\r?$/m.test(stderr)) return 'missing';
+  if (/^(?:fatal: repository '.*' not found|ERROR: Repository not found\.)\r?$/m.test(stderr))
+    return 'missing';
   if (
     /^fatal: (?:Authentication failed for|could not read (?:Username|Password) for) '/m.test(
       stderr
     ) ||
-    /^fatal: Could not read from remote repository\.\r?$/m.test(stderr) ||
     /^fatal: .*The requested URL returned error: 403\r?$/m.test(stderr)
   )
     return 'denied';
   if (/: No space left on device\r?$/m.test(stderr)) return 'no_space';
   return undefined;
+}
+
+/**
+ * The transport reasons that hold no server path, each matched in full. Transport text in
+ * general does not qualify: curl names the CA file's path when it cannot load one.
+ */
+const PUBLIC_TRANSPORT_REASONS = [
+  /^Could not resolve host: [^\s/\\]+$/,
+  /^Failed to connect to [^\s/\\]+ port \d+(?: after \d+ ms)?: [A-Za-z' ]+$/,
+  /^The requested URL returned error: \d{3}$/,
+  /^SSL certificate problem: [A-Za-z -]+$/,
+];
+
+/**
+ * Git's reason for a failure when it is one of the known forms that hold no server path, else
+ * undefined. An unknown form is withheld, never cleaned. Like `reportedCause` it only words a
+ * report; it never decides retry or control flow.
+ */
+function publicReason(error: unknown): string | undefined {
+  if (error instanceof GitFailure && error.kind === 'timeout') return 'git timed out';
+  if (reportedCause(error) === 'missing') return 'repository not found';
+  const reason = /^fatal: unable to access '.*': (.+?)\r?$/m.exec(stderrOf(error))?.[1];
+  return reason !== undefined && PUBLIC_TRANSPORT_REASONS.some(form => form.test(reason))
+    ? reason
+    : undefined;
 }
 
 export async function cloneRepository(
@@ -516,7 +541,7 @@ export async function cloneRepository(
     // GIT_TERMINAL_PROMPT=0 turns any missing-creds scenario into an
     // immediate, readable error instead of a hung stdin credential prompt.
     await execFileAsync('git', args, {
-      timeout: 120000,
+      timeout: GIT_CLONE_TIMEOUT_MS,
       env,
     });
     return { ok: true, value: undefined };
@@ -527,17 +552,15 @@ export async function cloneRepository(
       { url: shownUrl, targetPath, errorMessage: sanitizedMessage },
       'clone_repository_failed'
     );
-    // GitHub over SSH prints this before the generic "Could not read from remote
-    // repository" line. Dev reported it as not found on clone but as denied on
-    // fetch, so only clone reads it.
-    const cause = /^ERROR: Repository not found\.\r?$/m.test(stderrOf(error))
-      ? 'missing'
-      : reportedCause(error);
+    const cause = reportedCause(error);
     if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: shownUrl } };
     if (cause === 'denied')
       return { ok: false, error: { code: 'permission_denied', path: shownUrl } };
     if (cause === 'no_space') return { ok: false, error: { code: 'no_space', path: targetPath } };
-    return { ok: false, error: { code: 'unknown', message: sanitizedMessage } };
+    return {
+      ok: false,
+      error: { code: 'unknown', message: sanitizedMessage, publicReason: publicReason(error) },
+    };
   }
 }
 
@@ -568,7 +591,14 @@ export async function syncRepository(
     if (cause === 'denied')
       return { ok: false, error: { code: 'permission_denied', path: repoPath } };
     if (cause === 'no_space') return { ok: false, error: { code: 'no_space', path: repoPath } };
-    return { ok: false, error: { code: 'unknown', message: `Fetch failed: ${err.message}` } };
+    return {
+      ok: false,
+      error: {
+        code: 'unknown',
+        message: `Fetch failed: ${err.message}`,
+        publicReason: publicReason(error),
+      },
+    };
   }
 
   try {

@@ -9,38 +9,43 @@
  * task instance lasts as long as the watcher). So the interval is how soon a watcher that
  * exited, for any reason, is started again.
  */
-import { readFileSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
 import {
   readWakeLastPass,
   wakeJobId,
   wakeLastPassPath,
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
+import { sourcesArgument } from '@archon/core/workflows/old-event-sources';
 import { getArchonHome } from '@archon/paths';
-import { WAKE_SCHEDULE_INSTALL_COMMAND } from '@archon/workflows/queue-items-without-run';
-import { archonHomeIdentity } from '@archon/paths/home-identity';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import {
-  cliProgramArguments,
-  installationOf,
-  scheduledCliProgramArguments,
-} from '../utils/cli-program-arguments';
+  archonCommand,
+  WAKE_SCHEDULE_INSTALL_COMMAND,
+  WAKE_SCHEDULE_REMOVE_ARGS,
+  wakeScheduleInstallArgs,
+} from '@archon/workflows/wake-schedule-commands';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
+import { installationOf, scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
+import { describeScheduleHealth } from './schedule-command';
 import {
   inspectInstalledSchedule,
   installNativeSchedule,
   removeNativeSchedule,
   replaceNativeSchedule,
+  type InstalledJob,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
+  type NativeScheduleStatus,
   type NativeScheduleTarget,
+  NativeScheduleUnsupportedError,
   type ScheduledExecutable,
 } from '../triggers/native-schedule';
 
-// Owned by the engine, whose `no_waker` attention item names it too.
+// Owned by the engine (`wake-schedule-commands`), whose `no_waker` attention item names it too.
 export { WAKE_SCHEDULE_INSTALL_COMMAND };
 
 /** Task Scheduler repeats a task in whole minutes only, from one minute. */
@@ -57,44 +62,14 @@ export function workflowWakeScheduleTarget(): NativeScheduleTarget {
   return { id: wakeJobId(archonHomeIdentity()), archonHome: getArchonHome() };
 }
 
-/**
- * Whether the install's own env file sets ARCHON_WEBHOOK_SOURCES. The watch the job starts
- * reads that file, so the job needs no `--sources` of its own, and a job installed that way
- * renders exactly as it did before `--sources` existed.
- */
-function homeEnvNamesSources(archonHome: string): boolean {
-  let contents: string;
-  try {
-    contents = readFileSync(join(archonHome, '.env'), 'utf8');
-  } catch {
-    return false;
-  }
-  return /^\s*(?:export\s+)?ARCHON_WEBHOOK_SOURCES\s*=\s*\S/m.test(contents);
-}
-
 export function workflowWakeScheduleConfig(
   intervalSeconds = defaultWakeIntervalSeconds()
 ): NativeScheduleConfig {
   const { id, archonHome } = workflowWakeScheduleTarget();
   const [executable, ...prefix] = scheduledCliProgramArguments();
-  // The job sets only ARCHON_HOME and PATH, so a sources file only this shell names travels
-  // as an argument. Otherwise the job could read it only from ARCHON_HOME/.env, which every
-  // process on the install loads, a server included, and which wins over a process's own
-  // environment, so a server sharing the home could not leave observing to the job.
-  const sources = homeEnvNamesSources(archonHome)
-    ? undefined
-    : process.env.ARCHON_WEBHOOK_SOURCES?.trim();
   return {
     id,
-    programArguments: [
-      executable,
-      ...prefix,
-      'workflow',
-      'wake',
-      '--watch',
-      '--json',
-      ...(sources ? ['--sources', resolve(sources)] : []),
-    ],
+    programArguments: [executable, ...prefix, 'workflow', 'wake', '--watch', '--json'],
     // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
     workingDirectory: archonHomeIdentity(archonHome),
     archonHome,
@@ -104,8 +79,8 @@ export function workflowWakeScheduleConfig(
     output: 'discard',
     // Its watch writes the job's record only when started by this definition (`wake-job.ts`).
     keyed: true,
-    removeCommand: 'archon workflow wake schedule remove',
-    installCommand: `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`,
+    removeCommand: archonCommand(WAKE_SCHEDULE_REMOVE_ARGS),
+    installCommand: archonCommand(wakeScheduleInstallArgs(intervalSeconds)),
   };
 }
 
@@ -159,11 +134,18 @@ export interface Outcome {
   text: string;
 }
 
+/** A job's command line without the `--sources <file>` an earlier version recorded in it. */
+export function withoutSources(programArguments: readonly string[]): string[] {
+  const at = programArguments.indexOf('--sources');
+  return programArguments.filter((_, index) => at === -1 || (index !== at && index !== at + 1));
+}
+
 /**
  * Installs the job, or upgrades a definition an earlier version installed for this same
- * installation: one with no launch key, whose watch can never write the job's record. The
- * upgrade keeps that definition's command, PATH and interval and adds only the key, through
- * the replace that puts the old files back when it fails. Any other definition that differs
+ * installation: one with no launch key, whose watch can never write the job's record, or one
+ * that passes the old sources file, which nothing reads. The upgrade keeps that definition's
+ * command, PATH and interval otherwise, through the replace that puts the old files back when
+ * it fails. Any other definition that differs
  * is refused, as install refuses it.
  */
 export async function installWakeJob(
@@ -172,28 +154,15 @@ export async function installWakeJob(
 ): Promise<Outcome> {
   const installed = await inspectInstalledSchedule(config, scheduler);
   const legacy = installed?.job;
-  const [executable, ...rest] = legacy?.programArguments ?? [];
   if (
-    installed &&
     legacy &&
-    executable !== undefined &&
-    legacy.key === undefined &&
-    installationOf(legacy.programArguments) === installationOf(cliProgramArguments())
+    (legacy.key === undefined || sourcesArgument(legacy.programArguments) !== undefined) &&
+    installationOf(legacy.programArguments) === installationOf(archonCliInvocation())
   ) {
-    const intervalSeconds = installed.status.intervalSeconds ?? config.schedule.intervalSeconds;
-    await replaceNativeSchedule(
-      config,
-      {
-        ...config,
-        programArguments: [executable, ...rest],
-        path: legacy.path ?? config.path,
-        schedule: { ...config.schedule, intervalSeconds },
-      },
-      scheduler
-    );
+    const intervalSeconds = await rewriteWakeJob(config, legacy, installed.status, scheduler);
     return {
       result: { path: installed.status.path, upgraded: true },
-      text: `Upgraded the wake watcher job an earlier version installed, so its own watch records its passes again (restarted within ${String(intervalSeconds)}s when it exits): ${installed.status.path}`,
+      text: `Upgraded the wake watcher job an earlier version installed: its own watch records its passes, and it names no sources file (restarted within ${String(intervalSeconds)}s when it exits): ${installed.status.path}`,
     };
   }
   const { path } = await installNativeSchedule(config, scheduler);
@@ -202,6 +171,50 @@ export async function installWakeJob(
     result: { path },
     text: `Installed the wake watcher job (restarted within ${every}s when it exits): ${path}`,
   };
+}
+
+/** Writes the installed job again as this version defines it, with its own command, PATH and interval. */
+async function rewriteWakeJob(
+  config: NativeScheduleConfig,
+  job: InstalledJob,
+  status: Pick<NativeScheduleStatus, 'intervalSeconds'>,
+  scheduler: NativeScheduleOptions
+): Promise<number> {
+  const intervalSeconds = status.intervalSeconds ?? config.schedule.intervalSeconds;
+  const [executable = config.programArguments[0], ...rest] = withoutSources(job.programArguments);
+  await replaceNativeSchedule(
+    config,
+    {
+      ...config,
+      programArguments: [executable, ...rest],
+      path: job.path ?? config.path,
+      schedule: { ...config.schedule, intervalSeconds },
+    },
+    scheduler
+  );
+  return intervalSeconds;
+}
+
+/**
+ * Rewrites the installed job without its `--sources`, when that names a file `moved` admits.
+ * Whether it did, or with `dryRun` would.
+ */
+export async function dropWakeJobSources(
+  moved: (path: string) => boolean,
+  { dryRun, schedules }: { dryRun: boolean; schedules: NativeScheduleOptions }
+): Promise<boolean> {
+  const config = workflowWakeScheduleConfig();
+  let installed: Awaited<ReturnType<typeof inspectInstalledSchedule>>;
+  try {
+    installed = await inspectInstalledSchedule(config, schedules);
+  } catch (error) {
+    if (error instanceof NativeScheduleUnsupportedError) return false;
+    throw error;
+  }
+  const named = installed?.job && sourcesArgument(installed.job.programArguments);
+  if (!installed?.job || named === undefined || !moved(named)) return false;
+  if (!dryRun) await rewriteWakeJob(config, installed.job, installed.status, schedules);
+  return true;
 }
 
 async function remove(config: NativeScheduleConfig): Promise<Outcome> {
@@ -302,30 +315,48 @@ export function wakeJobPassesOn(
   return job.lastWakePass;
 }
 
+/**
+ * The CLI arguments that repair or move the installed `job`: remove, then install with the
+ * job's own interval, or no flag when that is unreadable. Install refuses a definition that
+ * differs from the installed one, which an older job's executable can, so the repair is always
+ * remove, then install.
+ */
+export function wakeJobRepair(job: { intervalSeconds: number | null }): string[][] {
+  return [[...WAKE_SCHEDULE_REMOVE_ARGS], wakeScheduleInstallArgs(job.intervalSeconds)];
+}
+
+/** `steps` shown inline, as `archon <args>, then archon <args>`. */
+export function showArchonCommands(steps: string[][]): string {
+  return steps.map(archonCommand).join(', then ');
+}
+
+/**
+ * Why the scheduler cannot run the installed wake job (its recorded executable is gone, or the
+ * scheduler has not loaded it), with its repair rendered by `show`, which also renders the
+ * space or break that follows the colon; undefined when it can.
+ * `wake schedule status`, `trigger check` and `archon update` show the same repair, each as its
+ * own commands.
+ */
+export function describeWakeJobHealth(
+  job: ScheduledExecutable & Pick<NativeScheduleStatus, 'path' | 'registered' | 'intervalSeconds'>,
+  show: (steps: string[][]) => string
+): string | undefined {
+  return describeScheduleHealth(
+    'wake watcher job',
+    job,
+    `Remove it, then install it again:${show(wakeJobRepair(job))}`
+  );
+}
+
 async function status(config: NativeScheduleConfig): Promise<Outcome> {
   const read = await readWakeJob(config);
-  const installation = installationOf(cliProgramArguments());
+  const installation = installationOf(archonCliInvocation());
   const passesHere = wakeJobPassesOn(read, installation, engineFingerprint()) ?? null;
   const job = read.installed ? { ...read, passesHere } : read;
   if (!job.installed) return { result: { installed: false }, text: NOT_INSTALLED };
-  const { path, registered, intervalSeconds, executable, executableMissing } = job;
-  const reinstall =
-    intervalSeconds === null
-      ? WAKE_SCHEDULE_INSTALL_COMMAND
-      : `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`;
-  // Install refuses a definition that differs from the installed one, which an older
-  // job's executable can, so the repair is always remove, then install.
-  const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
-  if (executableMissing)
-    return {
-      result: job,
-      text: `The wake watcher job runs ${executable}, which no longer exists, so the scheduler cannot start it: ${path}. ${repair}`,
-    };
-  if (!registered)
-    return {
-      result: job,
-      text: `The wake watcher job is installed, but the scheduler has not loaded it: ${path}. ${repair}`,
-    };
+  const unhealthy = describeWakeJobHealth(job, steps => ` ${showArchonCommands(steps)}`);
+  if (unhealthy !== undefined) return { result: job, text: unhealthy };
+  const { path, intervalSeconds } = job;
   const last =
     job.lastPassUnreadable !== undefined
       ? ` Its last-pass record ${wakeLastPassPath(config)} could not be read: ${job.lastPassUnreadable}`

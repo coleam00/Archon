@@ -1,12 +1,16 @@
 /**
  * Decoding a stored start: a binding row's intent (`readStoredIntent`) and a request row's
  * disposition, which admission and the receipt reads share, and the receipt reads themselves
- * (`archon trigger list` and `trigger inspect`).
+ * (`archon trigger list` and `trigger inspect`). Both the receipt read and the host's
+ * pending-binding list decode each binding row on its own (`readBindingRow`), so one unreadable
+ * row cannot hide its siblings or every pending start on the host.
  */
 import { z } from 'zod';
 import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
 import type {
+  DamagedStartReceipt,
+  PendingStartBindingInspection,
   ResourceStartRequestInspection,
   StartBindingInspection,
   StartReceiptInspection,
@@ -16,12 +20,15 @@ import type {
   ResourceStartDisposition,
 } from '@archon/workflows/schemas/resource-start';
 import {
+  CLAIMABLE_START_BINDING_STATUSES,
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
+  resourceStartRequestStatusSchema,
   sourceReceiptInputSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
+import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
 import { sqlInList } from './sql-in-list';
@@ -122,13 +129,8 @@ function readForgeRefusal(stored: unknown): ForgeRefusal | null {
 }
 
 function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
-  const requestStatus =
-    row.request_status === 'queued' ||
-    row.request_status === 'admitted' ||
-    row.request_status === 'skipped' ||
-    row.request_status === 'withdrawn'
-      ? row.request_status
-      : null;
+  // Null when the join found no request, or one with a status this binary does not know.
+  const requestStatus = resourceStartRequestStatusSchema.safeParse(row.request_status).data ?? null;
   let requestDisposition: ResourceStartDisposition | null = null;
   if (
     typeof row.request_id === 'string' &&
@@ -160,6 +162,7 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     intent: row.intent == null ? null : readStoredIntent(row),
     requestStatus,
     disposition: requestDisposition,
+    retriedBy: typeof row.retried_by === 'string' ? row.retried_by : null,
     ...refusalOf(row.refusal),
   };
 }
@@ -171,8 +174,20 @@ function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal'> {
   return refusal.success ? { refusal: refusal.data } : {};
 }
 
+/**
+ * The receipt that retries binding `b`'s refusal: one whose `retries` names `b`'s receipt and
+ * which carries `b`'s binding. The retry's once-key admits at most one. One text for the
+ * receipt reads (`retriedBy`) and the refused-start listing, which lists a retried refusal as
+ * its retry.
+ */
+export const retryingReceiptSql = `SELECT CAST(rr.id AS TEXT) FROM remote_agent_start_receipts rr
+                          JOIN remote_agent_start_receipt_bindings rb ON rb.receipt_id = rr.id
+                         WHERE rr.retries_receipt_id = b.receipt_id
+                           AND rb.binding_id = b.binding_id`;
+
 export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,
-            r.blocker_run_id AS request_blocker_id, r.blocker_kind AS request_blocker_kind
+            r.blocker_run_id AS request_blocker_id, r.blocker_kind AS request_blocker_kind,
+            (${retryingReceiptSql} LIMIT 1) AS retried_by
        FROM remote_agent_start_receipt_bindings b
        LEFT JOIN remote_agent_resource_start_requests r
          ON r.receipt_id = b.receipt_id AND r.binding_id = b.binding_id
@@ -185,6 +200,13 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
   if (!receipt.rows[0]) return null;
   const bindings = await getDatabase().query<Record<string, unknown>>(receiptBindingsSql, [id]);
   const row = receipt.rows[0];
+  const readable: StartBindingInspection[] = [];
+  const damagedBindings: StartReceiptInspection['damagedBindings'] = [];
+  for (const entry of bindings.rows.map(readBindingRow)) {
+    if ('document' in entry)
+      damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
+    else readable.push(entry);
+  }
   return {
     id: String(row.id),
     sourceInstanceId: String(row.source_instance_id),
@@ -197,9 +219,14 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
     ),
     itemKey: typeof row.item_key === 'string' ? row.item_key : null,
     retries: typeof row.retries_receipt_id === 'string' ? row.retries_receipt_id : null,
+    firedSource:
+      row.fired_source == null
+        ? null
+        : bindingSourceSchema.parse(parseStoredJson(row.fired_source)),
     outcome: row.outcome as StartReceiptInspection['outcome'],
     reason: typeof row.reason === 'string' ? row.reason : null,
-    bindings: bindings.rows.map(inspectBinding),
+    bindings: readable,
+    damagedBindings,
   };
 }
 
@@ -243,18 +270,60 @@ export async function listStartReceipts(
   }));
 }
 
+/**
+ * Each row is decoded on its own, so one unreadable row cannot hide every pending start on the
+ * host: it comes back as a damaged entry naming its receipt and binding, and reading goes on
+ * until `limit` bindings are found, since damaged entries do not count toward it.
+ */
 export async function listPendingStartBindings(options: {
   hostId: string;
   limit?: number;
   receiptIds?: readonly string[];
-}): Promise<StartBindingInspection[]> {
-  const receiptIds = options.receiptIds;
+}): Promise<PendingStartBindingInspection[]> {
+  const { receiptIds, limit = 100 } = options;
   if (receiptIds?.length === 0) return [];
-  const params: unknown[] = [options.hostId, options.limit ?? 100];
-  const receiptFilter = receiptIds ? ` AND receipt_id IN (${sqlInList(params, receiptIds)})` : '';
-  const result = await getDatabase().query<Record<string, unknown>>(
-    `SELECT * FROM remote_agent_start_receipt_bindings WHERE host_id = $1 AND preparation_status IN ('pending','failed')${receiptFilter} ORDER BY created_at, binding_id LIMIT $2`,
-    params
-  );
-  return result.rows.map(inspectBinding);
+  const listed: PendingStartBindingInspection[] = [];
+  for (let read = 0, bindings = 0; bindings < limit; ) {
+    const params: unknown[] = [options.hostId];
+    const claimable = sqlInList(params, CLAIMABLE_START_BINDING_STATUSES);
+    const receiptFilter = receiptIds
+      ? ` AND b.receipt_id IN (${sqlInList(params, receiptIds)})`
+      : '';
+    const wanted = limit - bindings;
+    const page = `LIMIT $${String(params.push(wanted))} OFFSET $${String(params.push(read))}`;
+    const { rows } = await getDatabase().query<Record<string, unknown>>(
+      `SELECT b.*, (${retryingReceiptSql} LIMIT 1) AS retried_by FROM remote_agent_start_receipt_bindings b WHERE b.host_id = $1 AND b.preparation_status IN (${claimable})${receiptFilter} ORDER BY b.created_at, b.binding_id ${page}`,
+      params
+    );
+    for (const row of rows) {
+      const entry = readBindingRow(row);
+      if (!('document' in entry)) bindings += 1;
+      listed.push(entry);
+    }
+    read += rows.length;
+    if (rows.length < wanted) break;
+  }
+  return listed;
+}
+
+/** One binding row, or the damaged entry naming it when it does not read. */
+function readBindingRow(
+  row: Record<string, unknown>
+): StartBindingInspection | (DamagedStartReceipt & { bindingId: string }) {
+  try {
+    return inspectBinding(row);
+  } catch (cause) {
+    const receiptId = String(row.receipt_id);
+    const bindingId = String(row.binding_id);
+    // The parse error's text goes in the message: drain reports render only `message`.
+    return {
+      document: `remote_agent_start_receipt_bindings(${receiptId}, ${bindingId})`,
+      receiptId,
+      bindingId,
+      error: new Error(
+        `Unreadable start binding '${bindingId}' of receipt '${receiptId}': ${cause instanceof Error ? cause.message : String(cause)}; repair or remove that row of remote_agent_start_receipt_bindings`,
+        { cause }
+      ),
+    };
+  }
 }

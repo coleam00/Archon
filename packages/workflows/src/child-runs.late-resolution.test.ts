@@ -46,7 +46,6 @@ describe('workflow: late resolution is a deliberate affordance', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -99,7 +98,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(0);
@@ -605,7 +603,6 @@ nodes:
       const { workflows } = await discoverWorkflowsWithConfig(
         cwd,
         deps.loadConfig,
-        providerRegistry,
         preparedSource.roots
       );
       const parent = workflows.find(w => w.workflow.name === 'parent')?.workflow;

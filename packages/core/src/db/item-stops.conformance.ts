@@ -571,6 +571,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       };
       const run = await leaving(itemStoppedMetadata(null, { refused: [refused] }));
       expect(await standingAndStops(harness, run)).toEqual({ state: 'waiting', stops: [] });
+      const refusedOnRun = async () =>
+        (await readItemOfRun(deps.queue, run))?.runs.find(r => r.id === run)?.stopRecord?.refused;
+      expect(await refusedOnRun()).toEqual([refused]);
       await harness.store.withdrawItemWaits(run);
       expect(await stopped()).toEqual([
         expect.objectContaining({
@@ -578,6 +581,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           refused: [refused],
         }),
       ]);
+      await completeOnItem(harness, 'land', 'landed');
+      expect(await stopped()).toEqual([]);
+      expect(await refusedOnRun()).toEqual([refused]);
     } finally {
       await harness.close();
     }
@@ -617,7 +623,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           item => 'kind' in item && item.kind === 'stopped'
         );
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       // pr-7 merges at 08:00Z; its first run failed before that, the later ones run now.
@@ -705,7 +711,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         outcome: 'unmatched',
         bindings: [],
       });
-      const known = { ...entry, receiptId, reason: 'item_missing' as const };
+      const known = { ...entry, receiptId, reason: 'item_missing' as const, retryable: true };
       const query = harness.db.query.bind(harness.db);
       const stopped = async () =>
         readItemStopped((await harness.store.getWorkflowRun(runId))?.metadata ?? {});

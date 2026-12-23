@@ -34,7 +34,8 @@ export function constrainingCatalog(lookup: {
 
 // ---------------------------------------------------------------------------
 // Effort. GET /api/providers carries the core-owned ladder for every provider
-// that accepts it; a listed model can narrow it to the levels it reports.
+// that accepts it; GET /api/providers/{id}/models carries, per listed model, the
+// levels it may be saved with (`effortLevels`). The server owns that rule.
 // ---------------------------------------------------------------------------
 
 export type EffortOption = NonNullable<ProviderInfo['effortLevels']>[number];
@@ -52,10 +53,8 @@ export function effortOptionsForAgent(
 }
 
 /**
- * The levels `modelId` may be saved with: the provider's ladder, narrowed to the levels the
- * listing reports for that model (possibly none). A model the listing does not name, or names
- * without levels, keeps the whole ladder. A reported level off the ladder (a provider-native one
- * such as Pi's `off`) is never offered: tier and alias `effort` accept only the ladder.
+ * The levels `modelId` may be saved with: the listed model's `effortLevels` as the server
+ * computed them, else the provider's whole ladder (a model the listing does not name).
  */
 export function effortOptionsForModel(
   ladder: readonly EffortOption[] | null,
@@ -64,8 +63,7 @@ export function effortOptionsForModel(
 ): readonly EffortOption[] | null {
   if (ladder === null) return null;
   const id = modelId.trim();
-  const levels = listedModels(catalog)?.find(m => m.id === id)?.reasoningLevels;
-  return levels === undefined ? ladder : ladder.filter(l => levels.includes(l));
+  return listedModels(catalog)?.find(m => m.id === id)?.effortLevels ?? ladder;
 }
 
 /** Whether `effort` may be saved: blank, or one of the offered levels (null: no control to check). */

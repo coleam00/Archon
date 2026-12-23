@@ -5,6 +5,7 @@
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import {
   homebrewPrefix,
   resolveInstallKind,
@@ -105,7 +106,7 @@ export function updateEntry(
     installKind,
     checkout,
     invokedFrom: running.cwd,
-    connect: () => connect([running.execPath, join(checkout, 'packages', 'cli', 'src', 'cli.ts')]),
+    connect: () => connect(archonCliInvocation()),
   };
 }
 

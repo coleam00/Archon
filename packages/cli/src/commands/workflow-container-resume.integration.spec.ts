@@ -16,12 +16,12 @@ import { ContainerBackend } from '@archon/isolation';
 import * as isolation from '@archon/isolation';
 import * as git from '@archon/git';
 import * as credentials from '@archon/workflows/run-preflight';
+import type { RunPreflightNotes } from '@archon/workflows/run-preflight';
 import * as subprocess from '@archon/workflows/subprocess';
 import { isWorkflowWaitContext, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { executionClaim } from '@archon/workflows/store';
-import { skipFsyncInThisFile } from '@archon/workflows/file-store/test-utils';
 import { captureCommand } from '../test-support/command';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
@@ -33,8 +33,9 @@ import { continueResumedRun } from './workflow-control';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
 
+const NO_NOTES: RunPreflightNotes = { credentials: [], modelListings: [] };
+
 const roots = trackTempRoots();
-skipFsyncInThisFile();
 const restores: (() => void)[] = [];
 afterEach(() => {
   for (const restore of restores.splice(0).reverse()) restore();
@@ -118,7 +119,7 @@ async function prepare(root: string, home: string) {
   // The node-start checkout probe runs `docker exec` through execFileAsync; answer it as a
   // missing container would instead of spawning a real docker for the made-up container id.
   watch(spyOn(git, 'execFileAsync')).mockRejectedValue(new Error('No such container'));
-  const auth = watch(spyOn(credentials, 'assertRunCredentials')).mockResolvedValue([]);
+  const auth = watch(spyOn(credentials, 'assertRunCredentials')).mockResolvedValue(NO_NOTES);
   // Set by a test whose resumed node builds a verification image. The container mounts
   // `$ARTIFACTS_DIR` at the same host path, so the node's `docker build --iidfile` record
   // lands where cleanup looks for it.
@@ -515,7 +516,7 @@ test.each(['restart', 'credentials'] as const)(
         f.auth.mockImplementation(async (...args) => {
           if (typeof args[2] === 'object' && args[2]?.execContext?.kind === 'container')
             throw new Error('credentials refused');
-          return [];
+          return NO_NOTES;
         });
       }
       const error = await f.command(candidate).catch((e: unknown) => e);
@@ -539,7 +540,7 @@ test.each(['restart', 'credentials'] as const)(
       expect(f.apply).not.toHaveBeenCalled();
       expect(f.accepted).not.toHaveBeenCalled();
       expect(f.execute).not.toHaveBeenCalled();
-      f.auth.mockResolvedValue([]);
+      f.auth.mockResolvedValue(NO_NOTES);
       if (!failed) throw new Error('Missing failed run');
       await f.command(failed);
       expect(f.apply).toHaveBeenCalledTimes(1);
@@ -669,7 +670,7 @@ for (const [index, stage] of (
           f.auth.mockImplementation(async (...args) => {
             if (typeof args[2] === 'object' && args[2]?.execContext?.kind === 'container')
               await block();
-            return [];
+            return NO_NOTES;
           });
         } else watch(spyOn(launch, 'recordConversationLaunch')).mockImplementationOnce(block);
         const pending = f.command(candidate).catch(error => error);
@@ -698,7 +699,7 @@ for (const [index, stage] of (
         expect(f.accepted).not.toHaveBeenCalled();
         expect(f.execute).not.toHaveBeenCalled();
         expect(process.listeners(signal)).toEqual(baseline);
-        f.auth.mockResolvedValue([]);
+        f.auth.mockResolvedValue(NO_NOTES);
         if (!failed) throw new Error('Missing failed run');
         await f.command(failed);
         expect(f.apply).toHaveBeenCalledTimes(1);
@@ -764,7 +765,9 @@ test('a signal during an admitted container resume fails the run under its claim
       await exited.promise;
       return execute(...args);
     });
-    await f.command(candidate).catch(() => undefined);
+    // The signal keeps the execution unsettled until the process exits, so the command never returns.
+    void f.command(candidate).catch(() => undefined);
+    await exited.promise;
     const claim = fail.mock.calls[0]?.[2]?.expectedExecutionClaim;
     expect(typeof claim).toBe('string');
     expect(claim).not.toBe(executionClaim(candidate.metadata));

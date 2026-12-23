@@ -38,11 +38,32 @@ export const mockListWorkflowRuns = mock<IWorkflowStore['listWorkflowRuns']>(() 
 export const mockCancelWorkflowRun = mock<IWorkflowStore['cancelWorkflowRun']>(() =>
   Promise.resolve({ cancelled: true })
 );
+/** Records the request as pending, as a store does for a running run. */
+export const mockRequestRunStop = mock<IWorkflowStore['requestRunStop']>(async (_id, requested) =>
+  Promise.resolve(requested)
+);
+export const mockSetRunHold = mock<IWorkflowStore['setRunHold']>(async (runId, reason) => ({
+  id: 'hold-set',
+  target: { scope: 'run', runId },
+  setBy: 'engine',
+  setAt: '2026-12-22T00:00:00.000Z',
+  reason,
+  setId: 'hold-set',
+}));
 export const mockCancelResumableRunsForConversation = mock<
   IWorkflowStore['cancelResumableRunsForConversation']
 >(() => Promise.resolve([]));
+export const mockListResumableRunsForConversation = mock<
+  IWorkflowStore['listResumableRunsForConversation']
+>(() => Promise.resolve([]));
 export const mockFindChildRuns = mock<IWorkflowStore['findChildRuns']>(() => Promise.resolve([]));
 export const mockGetRunAncestry = mock<IWorkflowStore['getRunAncestry']>(() => Promise.resolve([]));
+export const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(() =>
+  Promise.resolve({ failed: true })
+);
+export const mockUpdateWorkflowRun = mock<IWorkflowStore['updateWorkflowRun']>(
+  async () => undefined
+);
 
 export const mockReleaseRunResources = mock<(runId: string) => Promise<void>>(
   async () => undefined
@@ -130,12 +151,24 @@ export const store: WorkflowOperationsDeps['store'] = {
   requestOperatorPause: async () => {
     throw new Error('Unexpected requestOperatorPause');
   },
+  requestRunStop: mockRequestRunStop,
+  setRunHold: mockSetRunHold,
+  // The holds this file's stops set, as a store reports them.
+  listHolds: async () => ({
+    holds: await Promise.all(
+      mockSetRunHold.mock.results.flatMap(({ type, value }) => (type === 'return' ? [value] : []))
+    ),
+    allows: [],
+  }),
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
+  listResumableRunsForConversation: mockListResumableRunsForConversation,
   findChildRuns: mockFindChildRuns,
   getRunAncestry: mockGetRunAncestry,
   answerAttentionWait: async () => {
     throw new Error('Unexpected answerAttentionWait');
   },
+  failWorkflowRun: mockFailWorkflowRun,
+  updateWorkflowRun: mockUpdateWorkflowRun,
 };
 export const operationsDeps: WorkflowOperationsDeps = {
   getUserRole: async () => undefined,

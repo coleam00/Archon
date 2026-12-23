@@ -10,7 +10,6 @@ import { mkdir, readFile, realpath, stat, writeFile } from 'fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { isPathInside } from '@archon/paths';
-import type { ProviderRegistry } from '@archon/provider-contract';
 import {
   convertOutputSchema,
   indent,
@@ -20,7 +19,7 @@ import {
   UnsupportedSchemaError,
   type SchemaLiteral,
 } from './output-types/schema-to-ts';
-import type { DagNode, IncludeDirective, WorkflowLoadError } from './schemas';
+import type { AuthoredDagNode, AuthoredNode, WorkflowLoadError } from './schemas';
 import { isIncludeDirective, isLoopGroupNode, isOutputFormatEnforced, isWaitNode } from './schemas';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { parseWorkflow } from './loader';
@@ -36,7 +35,7 @@ import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { sourcePackFolder } from './workflow-source/source-pack';
 import { isYamlFile, readScopePacks } from './workflow-discovery/pack-layout';
 import { liveFiles } from './workflow-discovery/files';
-import { shellWord } from './shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 /** Where a pack's generated types live, relative to the pack directory. */
 export const PACK_OUTPUT_TYPES_FILE = join('.shared', 'outputs.generated.ts');
@@ -52,7 +51,6 @@ export interface OutputTypesOptions {
   readonly out?: string;
   /** Compare instead of writing. */
   readonly check: boolean;
-  readonly providers: ProviderRegistry;
   /** Names (never values) from the project config's `env:` section. */
   readonly envVarNames?: readonly string[];
 }
@@ -101,7 +99,7 @@ function nodeTypes(workflowName: string, id: string, schema: unknown): NodeTypes
 }
 
 /** Whether the author declared this node's output: a wait's schema is the engine's own. */
-function declaresOutput(node: DagNode): boolean {
+function declaresOutput(node: AuthoredDagNode): boolean {
   return node.output_format !== undefined && isOutputFormatEnforced(node) && !isWaitNode(node);
 }
 
@@ -112,7 +110,7 @@ function declaresOutput(node: DagNode): boolean {
  */
 function declaredOutputs(workflow: WorkflowDefinition): NodeTypes[] {
   const found: NodeTypes[] = [];
-  const visit = (nodes: readonly (DagNode | IncludeDirective)[]): void => {
+  const visit = (nodes: readonly AuthoredNode[]): void => {
     for (const node of nodes) {
       if (isIncludeDirective(node)) continue;
       if (declaresOutput(node)) {
@@ -328,12 +326,7 @@ async function selectFile(
     );
   }
   const content = await readFile(filePath, 'utf-8');
-  const parsed = parseWorkflow(
-    content,
-    basename(filePath),
-    context.providers,
-    context.configuredEnvNames
-  );
+  const parsed = parseWorkflow(content, basename(filePath), context.configuredEnvNames);
   if (!parsed.workflow)
     throw new Error(`Workflow file '${filePath}' does not load: ${parsed.error.error}`);
   return { target, workflows: [parsed.workflow] };
@@ -451,7 +444,6 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   const workflowsRoot = join(cwd, workflowFolder);
   const context: WorkflowParseContext = {
     files: liveFiles,
-    providers: options.providers,
     configuredEnvNames: new Set([
       ...archonPaths.getArchonEnvNames(cwd),
       ...(options.envVarNames ?? []),

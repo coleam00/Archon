@@ -5,10 +5,8 @@ import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { registeredProjectForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
-import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import type { WorkflowLoadResult, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
@@ -83,8 +81,18 @@ async function resolveProjectRoot(
   if (!cwd) return { refused: 'CWD_REQUIRED' };
   const path = await canonicalPath(cwd);
   // The resolver runs git in `cwd` and throws for a missing path or a file; for a request
-  // that is bad input, not a 500.
-  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return { refused: 'INVALID_CWD' };
+  // that is bad input, not a 500. A path beneath a regular file stats as ENOTDIR, which
+  // throwIfNoEntry does not suppress, so it folds into the same refusal; other stat
+  // failures (EACCES, ELOOP) still surface.
+  try {
+    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+      return { refused: 'INVALID_CWD' };
+    }
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOTDIR') throw error;
+    return { refused: 'INVALID_CWD' };
+  }
   const project = await registeredProjectForPath(path, codebaseDb);
   return project ? { root: project.default_cwd } : { refused: 'INVALID_CWD' };
 }
@@ -95,7 +103,7 @@ function refuseCwd(c: Context, code: CwdRefusal): Response {
 
 /** The workflows of a project: its own, the home ones and the bundled ones. */
 function discover(cwd: string): Promise<WorkflowLoadResult> {
-  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+  return discoverWorkflowsWithConfig(cwd, loadConfig);
 }
 
 /**
@@ -123,7 +131,7 @@ async function resolveRecommendedWorkflows(
 function listNode(node: DagNode): Record<string, unknown> {
   const kind = nodeTypeName(node);
   if (!isLoopGroupNode(node)) return { ...node, kind };
-  const nodes = resolvedBodyNodes(node.loop_group).map(listNode);
+  const nodes = node.loop_group.nodes.map(listNode);
   return { ...node, kind, loop_group: { ...node.loop_group, nodes } };
 }
 

@@ -13,16 +13,35 @@ import {
 import { collectStrictSchemaViolations } from '../packages/workflows/src/dag/capability-preflight';
 import { parseWorkflow } from '../packages/workflows/src/loader';
 import { runStart } from '../packages/workflows/src/test-utils';
-import type { WorkflowModelRef } from '../packages/workflows/src/schemas';
+import {
+  type AuthoredNode,
+  type DagNode,
+  type WorkflowModelRef,
+  isIncludeDirective,
+  isLoopGroupNode,
+} from '../packages/workflows/src/schemas';
 
 registerBuiltinProviders();
 
+/**
+ * The nodes a workflow file declares itself. An `include:` is left out: it has no schema of
+ * its own, and the file it names is linted too.
+ */
+function declaredNodes(nodes: readonly AuthoredNode[]): DagNode[] {
+  return nodes.flatMap((node): DagNode[] => {
+    if (isIncludeDirective(node)) return [];
+    if (!isLoopGroupNode(node)) return [node];
+    const body = declaredNodes(node.loop_group.nodes);
+    return [{ ...node, loop_group: { ...node.loop_group, nodes: body } }];
+  });
+}
+
 function bundledStrictSchemaViolations(content: string, name: string): string[] {
-  const parsed = parseWorkflow(content, `${name}.yaml`, providerRegistry);
+  const parsed = parseWorkflow(content, `${name}.yaml`);
   if (parsed.workflow === null) throw new Error(parsed.error.error);
   return collectStrictSchemaViolations(
     providerRegistry,
-    parsed.workflow.nodes,
+    declaredNodes(parsed.workflow.nodes),
     runStart(parsed.workflow.provider ?? 'codex')
   ).map(issue => {
     const location = `${name}:${issue.nodeId} ${issue.schemaPath}`;
@@ -161,7 +180,7 @@ describe('sdlc pack tier coverage', () => {
       const source = BUNDLED_WORKFLOWS[name];
       if (source === undefined) continue;
 
-      const parsed = parseWorkflow(source, name, providerRegistry);
+      const parsed = parseWorkflow(source, name);
       expect(parsed.error).toBeNull();
       const workflow = parsed.workflow;
       if (workflow === null) continue;

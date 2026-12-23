@@ -8,21 +8,23 @@
  * rule (`listStoppedItemRuns`: a recorded stop, asks or waits that all closed, a cancel or a
  * failure of a top-level step), is listed while it is the newest step on the item (a run that
  * observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is
- * recorded on it (`getItemMerge`); a stop that is no failure is also left out while the item
- * depends on an open item (`item-depends-on.ts`), and a quiet one while it has parts. It takes
+ * recorded on it (`getItemMerge`); a stop that is no failure is also left out while an item
+ * it depends on holds it, which the store decides (`listStoppedItemRuns`), and a quiet one
+ * while it has parts. It takes
  * no answer. Asks, waits and starts refused before the end on an item whose end holds are
  * left out too. A failed run no stop shows, one that observes its item, one on no item or one
  * that failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
  * launch is listed whatever its item's state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
-import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
+import { launchFailureReason } from './schemas/run-terminal-reason';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
+  EVENT_SOURCES_REF,
   UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
   preparingItemRef,
@@ -36,6 +38,7 @@ import { refusalReasonText, stopCause } from './attention-text';
 import { limitFields } from './attention-queue-item';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
+  itemProject,
   queueItemOf,
   runProject,
   withPriority,
@@ -52,13 +55,13 @@ import {
 } from './attention-queue';
 import { projectRef, projectRefForRun } from './project-ref';
 import type { AttentionQueueItemSources } from './run-queue-items';
-import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
+import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
 import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
 import { readOwnClose } from './work-order';
@@ -74,16 +77,21 @@ import {
 import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
-import { stateProjectKeySchema } from './state-document-store';
+import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
 import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
 import type { PreparingStart } from './resource-start-store';
 
+/** What placing an ask or a wait a run left on its item reads. */
+type LeftOnItemReads =
+  | 'getItem'
+  | 'getItemPriority'
+  | 'getWorkflowRun'
+  | 'getCodebase'
+  | 'getProjectByKey';
+
 /** The store reads an ask's queue item needs. */
-export type AskItemStore = Pick<
-  IWorkflowStore,
-  'listOpenItemAsks' | 'getItem' | 'getItemPriority' | 'getWorkflowRun' | 'getCodebase'
->;
+export type AskItemStore = Pick<IWorkflowStore, 'listOpenItemAsks' | LeftOnItemReads>;
 
 /**
  * The end that holds on item `itemId`, or null when none or an unreadable one, read once per
@@ -103,7 +111,7 @@ function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd 
 /**
  * The queue item an ask is: a `select` question with the reserved `other` option, held by
  * no run. Its project is the run's that left it, by the rule every item uses, or, once
- * that run is gone, the item's own project key.
+ * that run is gone, the item's (`itemProject`).
  */
 export async function askQueueItem(
   store: Omit<AskItemStore, 'listOpenItemAsks'>,
@@ -113,11 +121,7 @@ export async function askQueueItem(
   const { item, priority } = await queueItemOf(store, ask.itemId);
   const run = await store.getWorkflowRun(ask.runId);
   const project =
-    run !== null
-      ? await runProject({ store }, run, codebases)
-      : item !== null && stateProjectKeySchema.safeParse(item.projectKey).success
-        ? projectRef(item.projectKey, null)
-        : null;
+    run === null ? await itemProject(store, item) : await runProject({ store }, run, codebases);
   return {
     kind: 'ask',
     ref: askItemRef(ask.id),
@@ -173,10 +177,7 @@ export async function openAskItems(
 }
 
 /** The store reads an overdue wait's queue item needs. */
-export type WaitItemStore = Pick<
-  IWorkflowStore,
-  'listOpenItemWaits' | 'getItem' | 'getItemPriority' | 'getWorkflowRun' | 'getCodebase'
->;
+export type WaitItemStore = Pick<IWorkflowStore, 'listOpenItemWaits' | LeftOnItemReads>;
 
 /**
  * The queue item a set of open waits is, held by no run, with its project found as an
@@ -191,11 +192,7 @@ export async function waitQueueItem(
   const { item, priority } = await queueItemOf(store, first.itemId);
   const run = await store.getWorkflowRun(first.runId);
   const project =
-    run !== null
-      ? await runProject({ store }, run, codebases)
-      : item !== null && stateProjectKeySchema.safeParse(item.projectKey).success
-        ? projectRef(item.projectKey, null)
-        : null;
+    run === null ? await itemProject(store, item) : await runProject({ store }, run, codebases);
   return {
     kind: 'overdue_wait',
     ref: waitItemRef(first.runId),
@@ -252,8 +249,11 @@ export type StoppedItemStore = Pick<
  * The queue item of an item `run` stopped, or null when the run has no item. Whether the run
  * is a stop is `listStoppedItemRuns`'s to decide; this only says what it holds. A failed run
  * stopped its item by failing, and a cancelled one by being cancelled or abandoned: nothing
- * moves it on by itself. A completed run's stop is what it recorded, or a bare stop when it
- * recorded none (its asks or waits closed and nothing followed). A run that failed with stop
+ * moves it on by itself. Any stop carries what its run recorded (a completed run's limit,
+ * refused starts and unread files, a cancelled or failed run's refused restart), or is a bare
+ * stop when it recorded none (its asks or waits closed and nothing followed). It offers a
+ * restart (`restartable`) when the run failed with a known outcome, or a restart of it was
+ * refused, which restarting it again answers. A run that failed with stop
  * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
  * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
  * changes the item. Each surface spells the commands that read it and start a new run on it,
@@ -270,9 +270,11 @@ export async function stoppedQueueItem(
 ): Promise<StoppedQueueItem | null> {
   if (run.item_id === null && !isOutcomeUnknownRun(run)) return null;
   const failed = run.status === 'failed';
-  const stopped: ItemStopped = (failed ? undefined : readItemStopped(run.metadata)) ?? {
-    summary: null,
-  };
+  const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
+  const failure = failed ? failedStop(run, failedEvents, unknownOutcomes) : undefined;
+  const restartable =
+    (failure !== undefined && failure.outcomeUnknown === undefined) ||
+    (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await runCodebase(store, run, codebases);
   const cause = stopCause(stopped);
@@ -289,8 +291,9 @@ export async function stoppedQueueItem(
     // Its summary, and the limit, refused starts and unread files it recorded, when set.
     ...stopped,
     ...(cause === undefined ? {} : { cause }),
-    ...(failed ? { failed: failedStop(run, failedEvents, unknownOutcomes) } : {}),
+    ...(failure === undefined ? {} : { failed: failure }),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
+    ...(restartable ? { restartable: true as const } : {}),
   };
 }
 
@@ -310,8 +313,7 @@ async function runCodebase(
  * Why a failed run failed, as `workflow get` says it: the first failed node's error from the
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
- * A launch failure's error can carry setup output and local paths, and attention reaches
- * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error. A run
+ * A launch failure reads as `launchFailureReason` says; `workflow get` keeps the full error. A run
  * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
  * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
  * record cannot be read, that is the error, whatever failed first: the terminal record may
@@ -323,7 +325,8 @@ function failedStop(
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
 ): NonNullable<StoppedQueueItem['failed']> {
-  if (isLaunchFailure(run)) return { error: LAUNCH_FAILED_REASON };
+  const launch = launchFailureReason(readRunStopReason(run.metadata), run.metadata.error);
+  if (launch !== undefined) return { error: launch };
   let record: TerminalRecord | null = null;
   try {
     record = getTerminalRecord('failed', events);
@@ -425,24 +428,21 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 }
 
 /**
- * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
- * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
- * reads it: only a failure counts ahead of the wait. A refused start on the item is held by
- * the same rule (`refusalStanding`), so a stop still naming one never waits here. An item with parts goes on in them, and
- * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
- * or incomplete hand-off); one that names one is still listed there.
+ * Whether `run` stops an item whose work goes on in its parts, so it is not listed: a quiet
+ * stop (completed or cancelled, naming no refused start, limit or incomplete hand-off); a
+ * failure or a stop that names one is still listed. Standing rests an item with parts exactly
+ * when this list holds no stop for it (`itemStanding`). An item it depends on is the store's
+ * to read (`listStoppedItemRuns`), by the rule a refused start is held by.
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;
   const itemId = run.item_id;
-  const links = await store.listItemLinks(itemId, { active: true });
-  if (waitsOn(await readDependsOn(store, itemId, links)).length > 0) return true;
   const stopped = readItemStopped(run.metadata);
   return (
     stopped?.limit === undefined &&
     stopped?.refused === undefined &&
     stopped?.handOffIncomplete === undefined &&
-    links.some(link => isPartLink(link, itemId))
+    (await store.listItemLinks(itemId, { active: true })).some(link => isPartLink(link, itemId))
   );
 }
 
@@ -518,7 +518,7 @@ export type PreparingItemStore = Pick<
  * `AttentionQueueSource.itemsWithoutRun`. A preparer is gone only when it ran on this host
  * and no process with its pid and instance exists (`isOwnerProvablyGone`); one with no
  * record, or on another host, is unknown and never listed. A binding that left `preparing`
- * or changed owner after the list was read is not listed: its preparer finished.
+ * or changed owner since is not listed: its preparer finished. One that does not read is, with why.
  */
 export async function preparationLostItems(
   store: PreparingItemStore,
@@ -528,12 +528,12 @@ export async function preparationLostItems(
   const items: PreparationLostQueueItem[] = [];
   for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
-    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = start;
-    const binding = (await store.getStartReceipt(receiptId))?.bindings.find(
-      found => found.bindingId === bindingId
-    );
-    if (binding?.status !== 'preparing' || binding.ownerId !== ownerId) continue;
-    const { codebase } = start;
+    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId, codebase } = start;
+    const receipt = await store.getStartReceipt(receiptId);
+    const unread = receipt?.damagedBindings.find(found => found.bindingId === bindingId)?.error;
+    const binding = receipt?.bindings.find(found => found.bindingId === bindingId);
+    if (unread === undefined && (binding?.status !== 'preparing' || binding.ownerId !== ownerId))
+      continue;
     items.push({
       kind: 'preparation_lost',
       ref: preparingItemRef(receiptId, bindingId),
@@ -546,7 +546,7 @@ export async function preparationLostItems(
       revision: 1,
       labels: {},
       pausedAt: start.claimedAt,
-      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId },
+      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId, unread },
     });
   }
   return items;
@@ -555,7 +555,7 @@ export async function preparationLostItems(
 /** The store reads an unreadable queued request's queue item needs. */
 export type UnreadableStartItemStore = Pick<
   IWorkflowStore,
-  'listUnreadableQueuedStarts' | 'getItem' | 'getItemPriority'
+  'listUnreadableQueuedStarts' | 'getItem' | 'getItemPriority' | 'getProjectByKey'
 >;
 
 /**
@@ -576,7 +576,7 @@ export async function unreadableStartItems(
     items.push({
       kind: 'unreadable_start',
       ref: unreadableStartRef(start.requestId),
-      project: item === null ? null : projectRef(item.projectKey, null),
+      project: await itemProject(store, item),
       ...(item === null ? {} : { item }),
       priority,
       revision: 1,
@@ -599,7 +599,7 @@ export async function unreadableStartItems(
 /** The store reads a usage-limited start's queue item needs. */
 export type UsageLimitedStartItemStore = Pick<
   IWorkflowStore,
-  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase'
+  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase' | 'getProjectByKey'
 >;
 
 /**
@@ -620,7 +620,7 @@ export async function usageLimitedStartItems(
       ref: usageLimitedStartRef(start.requestId),
       project:
         item !== null
-          ? projectRef(item.projectKey, null)
+          ? await itemProject(store, item)
           : codebase === null
             ? null
             : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
@@ -647,8 +647,8 @@ export async function usageLimitedStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that still stop it, as queue
- * items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
+ * The refused starts listed on their own item (`RefusedStart`) that still stop it, or per
+ * binding when they name no item, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
  * that holds on the item included; nothing here changes them.
  */
 export async function refusedStartItems(
@@ -687,15 +687,22 @@ export async function refusedStartItems(
   return items;
 }
 
-/** The command that installs the install's wake watcher job. */
-export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule install';
+// Owned by `./wake-schedule-commands`; named here beside the waker list it heads.
+export { WAKE_SCHEDULE_INSTALL_COMMAND };
 
 /**
  * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
- * scheduler, which runs on the database store only (the server refuses `store: files`).
+ * scheduler, which runs on the database store only (the server refuses `store: files`). The
+ * one list every surface names a waker from: the `no_waker` item's `wakeWith`, and an
+ * answer's or signal's `not_scheduled` continuation. Asked by a server running with
+ * `--no-wake` (`noWakeServer`), it leaves `archon serve` out: that server is the install's
+ * server, and it is the one that wakes no runs.
  */
-function wakerCommands(kind: WorkflowStoreKind): string[] {
-  return kind === 'files'
+export function wakerCommands(
+  kind: WorkflowStoreKind,
+  { noWakeServer = false }: { noWakeServer?: boolean } = {}
+): string[] {
+  return kind === 'files' || noWakeServer
     ? [WAKE_SCHEDULE_INSTALL_COMMAND]
     : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
 }
@@ -733,14 +740,40 @@ export function unreadTriggerFilesItems(
   ];
 }
 
+/**
+ * The install's event files that need its operator (`eventSourceReports` in core), as its one
+ * queue item, for `AttentionQueueSource.itemsWithoutRun`; none when there are none. Like the
+ * trigger files' item it records no time.
+ */
+export function eventSourcesItems(
+  files: readonly TriggerFileReport[]
+): Extract<AttentionQueueItem, { kind: 'event_sources' }>[] {
+  if (files.length === 0) return [];
+  return [
+    {
+      kind: 'event_sources',
+      ref: EVENT_SOURCES_REF,
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      files: [...files],
+    },
+  ];
+}
+
 /** What a host supplies for the `no_waker` item. */
 export interface NoWakerSource {
   /** Undefined while a waker may still pass, which lists nothing. */
   absence(now: Date): Promise<WakerAbsence | undefined>;
   /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
   due(now: Date): Promise<WorkflowRun[]>;
-  /** The store this install runs, which decides the commands that start a waker. */
-  storeKind(): Promise<WorkflowStoreKind>;
+  /**
+   * The commands that start a waker, as this host names them (`wakerCommands` for its store
+   * and host). Read only once no waker passes.
+   */
+  wakeWith(): Promise<string[]>;
 }
 
 /** The install's due continuations no waker passes, as one queue item. */
@@ -779,7 +812,7 @@ export async function noWakerItems(
       pausedAt: null,
       continuations,
       lastPass: absent.lastPass,
-      wakeWith: wakerCommands(await source.storeKind()),
+      wakeWith: await source.wakeWith(),
     },
   ];
 }

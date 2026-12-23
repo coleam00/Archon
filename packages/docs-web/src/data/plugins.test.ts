@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
 import { discoverPlugins } from './plugins';
-import { commit, fixtureResponse, searchItems } from '../../tests/github-fixture.mjs';
+import {
+  commit,
+  fixtureFetchResponse,
+  fixtureResponse,
+  officialOnlyRepositories,
+  searchItems,
+} from '../../tests/github-fixture.mjs';
 
 function fixture() {
   const requests: string[] = [];
@@ -13,7 +19,7 @@ function fixture() {
       fetch: async (url: string, init?: RequestInit) => {
         requests.push(url);
         expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
-        return Response.json(fixtureResponse(url));
+        return fixtureFetchResponse(url);
       },
       log: (message: string) => {
         messages.push(message);
@@ -138,6 +144,23 @@ for (const condition of ['incomplete search', 'search limit', 'truncated tree', 
   });
 }
 
+test('a refused request without a token names GITHUB_TOKEN', async () => {
+  for (const status of [403, 429]) {
+    await expect(
+      discoverPlugins({ token: '', fetch: async () => new Response('', { status }) })
+    ).rejects.toThrow(`HTTP ${status}. GITHUB_TOKEN is not set`);
+  }
+});
+
+test('a refused request with a token reports only the status', async () => {
+  const error = await discoverPlugins({
+    token: 'fixture-token',
+    fetch: async () => new Response('', { status: 403 }),
+  }).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toMatch(/HTTP 403$/);
+});
+
 for (const [field, value] of [
   ['stargazers_count', undefined],
   ['stargazers_count', null],
@@ -237,3 +260,78 @@ test('catalog accepts a chat manifest and supplies its install command', async (
     installCommand: 'archon plugin add test-author/archived-forge',
   });
 });
+
+test('official plugins are marked, and listed from a repository without the topic', async () => {
+  const { options, messages } = fixture();
+  const plugins = await discoverPlugins({
+    ...options,
+    officialPlugins: [
+      'Test-Author/Test-Pack/packs/second',
+      'test-author/official-pack/packs/second',
+      'test-author/gone',
+    ],
+  });
+  expect(plugins.filter(plugin => plugin.official).map(plugin => plugin.id)).toEqual([
+    'test-author/official-pack/packs/second',
+    'test-author/test-pack/packs/second',
+  ]);
+  // The untagged repository did not ask to be listed: its other plugin stays out.
+  expect(plugins.map(plugin => plugin.id)).not.toContain('test-author/official-pack');
+  expect(plugins.find(plugin => plugin.id === 'test-author/official-pack/packs/second')).toMatchObject({
+    stars: 99,
+    installCommand: 'archon plugin add test-author/official-pack/packs/second',
+  });
+  expect(plugins.find(plugin => plugin.id === 'test-author/test-pack')?.official).toBe(false);
+  expect(messages).toContain(
+    '[plugins] Official plugin test-author/gone is not listed: no public repository holds a valid manifest at that id'
+  );
+});
+
+test('a README is the one in the plugin folder, not in a folder that differs by case', async () => {
+  const { options } = fixture();
+  const file = (path: string) => ({ path, type: 'blob', mode: '100644', sha: 'root' });
+  const plugins = await discoverPlugins({
+    ...options,
+    fetch: async (url, init) =>
+      url.includes('/git/trees/')
+        ? Response.json({
+            truncated: false,
+            tree: [file('Tool/README.md'), file('tool/archon-plugin.json'), file('tool/readme.md')],
+          })
+        : options.fetch(url, init),
+  });
+  expect(plugins.length).toBeGreaterThan(0);
+  for (const plugin of plugins) expect(plugin.readmeUrl).toEndWith('/tool/readme.md');
+});
+
+test('an official id matches its folder by exact case', async () => {
+  const { options } = fixture();
+  const plugins = await discoverPlugins({
+    ...options,
+    officialPlugins: ['test-author/test-pack/packs/Second', 'Test-Author/Official-Pack/packs/Second'],
+  });
+  expect(plugins.filter(plugin => plugin.official)).toEqual([]);
+  expect(plugins.some(plugin => plugin.id.startsWith('test-author/official-pack'))).toBe(false);
+});
+
+for (const [condition, answer] of [
+  ['private', () => Response.json({ ...officialOnlyRepositories['test-author/official-pack'], private: true })],
+  ['renamed', () => new Response('{}', { status: 301 })],
+] as const) {
+  test(`an official plugin in a ${condition} repository is left out and the build goes on`, async () => {
+    const { options, messages } = fixture();
+    const plugins = await discoverPlugins({
+      ...options,
+      officialPlugins: ['test-author/official-pack'],
+      fetch: async (url, init) => {
+        if (!url.endsWith('/repos/test-author/official-pack')) return options.fetch(url, init);
+        // With 'error', fetch itself rejects on the redirect GitHub sends for a rename.
+        expect(init?.redirect).toBe('manual');
+        return answer();
+      },
+    });
+    expect(plugins).toHaveLength(4);
+    expect(plugins.some(plugin => plugin.official)).toBe(false);
+    expect(messages.some(message => message.includes('test-author/official-pack is not listed'))).toBe(true);
+  });
+}

@@ -5,12 +5,25 @@ import { createHash } from 'node:crypto';
 import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
-import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
+import type {
+  DbNotificationListener,
+  IDatabase,
+  LostTableRepair,
+  QueryResult,
+  SqlDialect,
+  TransactionOptions,
+} from './types';
+import { transactionNotes } from './transaction-notes';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from './types';
 import { POSTGRES_ATTENTION_SEQUENCE_SQL } from './attention-sequence-sql';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { getSchemaSQL } from '../bundled-schema';
+import {
+  EngineTablesLostError,
+  POSTGRES_PRESENT_TABLES_SQL,
+  postgresTables,
+} from '../postgres-tables';
 import { APP_VERSION } from '../schema-version';
 import { sqlState } from '../sql-state';
 import { PENDING_ADOPTION_SQL } from '../credential-adoption';
@@ -59,11 +72,24 @@ function schemaFingerprint(schemaSql: string): string {
     .digest('hex');
 }
 
+/** The tables of `$1` the store lacks, sorted. */
+const MISSING_TABLES_SQL = `ARRAY(
+  SELECT unnest($1::text[]) EXCEPT ${POSTGRES_PRESENT_TABLES_SQL} ORDER BY 1)`;
+
 /**
- * True only when this build's fingerprint is recorded, the recorded applied build is
- * this build, and no data repair in the bundled schema has work left: legacy provider
- * ids an older build wrote, per-user credentials not yet adopted as named ones, or an
- * event-sequence head behind the events. The
+ * Whether this build's schema was completed on the store, and which of its tables are missing.
+ * Reads only the version table and the catalog, so any other table may be missing.
+ */
+const SCHEMA_COMPLETION_SQL = `
+SELECT EXISTS (SELECT 1 FROM remote_agent_schema_version
+               WHERE id = 1 AND schema_fingerprint = $2) AS completed,
+  ${MISSING_TABLES_SQL} AS missing`;
+
+/**
+ * For a store that completed this build's schema and has every table: true only when the
+ * recorded applied build is this build, and no data repair in the bundled schema has work
+ * left: legacy provider ids an older build wrote, per-user credentials not yet adopted as
+ * named ones, or an event-sequence head behind the events. The
  * app_version check catches an older released build that converged since and may have
  * replaced functions this build defines. It cannot catch a source checkout that
  * predates this fingerprint: every checkout stamps 'dev' and that one leaves the
@@ -73,18 +99,105 @@ function schemaFingerprint(schemaSql: string): string {
  */
 const SCHEMA_CURRENT_SQL = `
 SELECT
-  EXISTS (SELECT 1 FROM remote_agent_schema_version
-          WHERE id = 1 AND schema_fingerprint = $1 AND app_version = $2)
-  AND NOT EXISTS (SELECT 1 FROM remote_agent_user_provider_keys WHERE provider = ANY($3))
+  EXISTS (SELECT 1 FROM remote_agent_schema_version WHERE id = 1 AND app_version = $1)
+  AND NOT EXISTS (SELECT 1 FROM remote_agent_user_provider_keys WHERE provider = ANY($2))
   AND NOT EXISTS (${PENDING_ADOPTION_SQL})
   AND EXISTS (SELECT 1 FROM remote_agent_workflow_event_sequence
               WHERE id = 1 AND value >= (SELECT COALESCE(MAX(event_order), 0)
                                          FROM remote_agent_workflow_events))
   AS current`;
 
+/**
+ * What an open finds. `current` runs no DDL; `behind` converges. `tables_lost`: this build's
+ * schema was completed here, so a missing table was dropped or lost with its rows. An open
+ * does not converge it: the new table would be empty and would hide the loss from every
+ * process nobody reads (the wake job, `--json`). `recreateMissingTables` is the way back.
+ */
+type SchemaState =
+  | { kind: 'current' }
+  | { kind: 'behind' }
+  | { kind: 'tables_lost'; tables: string[] };
+
 /** SQLSTATEs Postgres asks the client to retry: deadlock victim, serialization failure. */
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
 const RETRY_ATTEMPTS = 4;
+
+/**
+ * A transaction open this long, or held up this long by its own process, is logged
+ * (`transactionClock`).
+ */
+const SLOW_TRANSACTION_MS = 1000;
+
+/** How often an open transaction's clock checks that this process's event loop is running. */
+const LOOP_PROBE_MS = 100;
+
+/**
+ * Where an open transaction's time goes, measured two ways that the process holds it up:
+ * - `longestGapMs`: the longest time between one statement's result and the next statement
+ *   being sent, while the process did other work between them.
+ * - `eventLoopDelayMs`: the longest time the event loop ran late while the transaction was open,
+ *   from a timer the clock keeps until `times`. A blocked loop also delays reading a result that
+ *   is already waiting on the socket, which the server shows as `idle in transaction` and the
+ *   gap alone would book as server time.
+ * Server time, lock waits and the network are in neither. No SQL text or parameters are kept.
+ */
+function transactionClock() {
+  const began = performance.now();
+  let statements = 0;
+  let idleSince = began;
+  let longestGapMs = 0;
+  let lastTick = began;
+  let eventLoopDelayMs = 0;
+  const lateness = (): number => performance.now() - lastTick - LOOP_PROBE_MS;
+  const probe = setInterval(() => {
+    eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
+    lastTick = performance.now();
+  }, LOOP_PROBE_MS);
+  probe.unref();
+  return {
+    sending(): void {
+      longestGapMs = Math.max(longestGapMs, performance.now() - idleSince);
+    },
+    received(): void {
+      statements += 1;
+      idleSince = performance.now();
+    },
+    /** Stops the clock; called once, when the transaction has ended. */
+    times(): {
+      statements: number;
+      totalMs: number;
+      longestGapMs: number;
+      eventLoopDelayMs: number;
+    } {
+      clearInterval(probe);
+      // A delay still running when the transaction ended has not reached the timer yet.
+      eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
+      return {
+        statements,
+        totalMs: Math.round(performance.now() - began),
+        longestGapMs: Math.round(longestGapMs),
+        eventLoopDelayMs: Math.round(eventLoopDelayMs),
+      };
+    },
+  };
+}
+
+/**
+ * A transaction its own process held up for `SLOW_TRANSACTION_MS` or more, between two
+ * statements or by a late event loop, is a warning, with its name and the advisory locks it held
+ * (`transactionNotes`): those locks waited on this process. One that was only open that long,
+ * with its time in the server, lock waits or the network, is logged at debug.
+ */
+function logSlowTransaction(
+  times: ReturnType<ReturnType<typeof transactionClock>['times']>,
+  notes: ReturnType<typeof transactionNotes> | undefined
+): void {
+  if (times.totalMs < SLOW_TRANSACTION_MS) return;
+  const fields = { ...(notes ?? { advisoryLocks: [] }), ...times };
+  if (Math.max(times.longestGapMs, times.eventLoopDelayMs) >= SLOW_TRANSACTION_MS)
+    getLog().warn(fields, 'db.postgres_transaction_stalled');
+  else getLog().debug(fields, 'db.postgres_transaction_slow');
+}
 
 function isRetryable(error: unknown): error is { code: string } {
   const code = (error as { code?: unknown } | null)?.code;
@@ -118,19 +231,21 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export class PostgresAdapter implements IDatabase, DbNotificationListener {
+export class PostgresAdapter implements IDatabase, DbNotificationListener, LostTableRepair {
   private pool: Pool;
   // Schema convergence runs once on construction; every query() and
   // withTransaction() awaits this promise so the first DB op cannot race init.
   // After init resolves, the await is a no-op.
   private readonly schemaInitPromise: Promise<void>;
+  /** The engine tables this open found lost; empty once they are recreated. */
+  private lostTables: readonly string[] = [];
   readonly dialect = 'postgres' as const;
   readonly sql: SqlDialect = postgresDialect;
 
   /**
    * With `readOnly`, every transaction on the pool is read-only, so the server refuses a
    * write, and the schema is checked instead of converged: a database not at this build's
-   * schema is refused.
+   * schema is refused. Neither open recreates a table the database lost (`SchemaState`).
    */
   constructor(connectionString: string, { readOnly = false }: { readOnly?: boolean } = {}) {
     this.pool = new Pool({
@@ -154,22 +269,25 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     this.schemaInitPromise = readOnly ? this.checkSchema() : this.initSchema();
   }
 
-  private async checkSchema(): Promise<void> {
+  /** `work` in one transaction that holds the schema lock, so no two processes converge at once. */
+  private async underSchemaLock<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      // The advisory lock waits out a boot converging the schema, as initSchemaOnce does.
+      // Key 1796 is arbitrary: it only has to be the same in every process. Take no relation
+      // locks before it: fingerprint reads otherwise lock version then events, opposite to the
+      // bundled DDL's lock order.
       await client.query(SCHEMA_LOCK_SQL);
-      const current = await this.schemaIsCurrent(client, schemaFingerprint(getSchemaSQL()));
+      const result = await work(client);
       await client.query('COMMIT');
-      if (!current) throw new DatabaseSchemaNotCurrentError('named by DATABASE_URL');
+      return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((rollbackError: unknown) => {
         getLog().error(
           {
             err: rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError)),
           },
-          'db.postgres_schema_check_rollback_failed'
+          'db.postgres_schema_rollback_failed'
         );
       });
       throw error;
@@ -178,11 +296,22 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     }
   }
 
+  private async checkSchema(): Promise<void> {
+    const state = await this.underSchemaLock(client => this.schemaState(client));
+    if (state.kind === 'behind') throw new DatabaseSchemaNotCurrentError('named by DATABASE_URL');
+    this.recordLostTables(state);
+  }
+
   private async initSchema(): Promise<void> {
-    const sql = getSchemaSQL();
-    const fingerprint = schemaFingerprint(sql);
     try {
-      await this.initSchemaOnce(sql, fingerprint);
+      const state = await this.underSchemaLock(async client => {
+        const found = await this.schemaState(client);
+        if (found.kind === 'behind') await this.converge(client);
+        return found;
+      });
+      this.recordLostTables(state);
+      if (state.kind === 'current') getLog().debug('db.postgres_schema_current');
+      if (state.kind === 'behind') getLog().info('db.postgres_schema_init_completed');
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       getLog().fatal({ err }, 'db.postgres_schema_init_failed');
@@ -190,58 +319,71 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     }
   }
 
-  private async initSchemaOnce(sql: string, fingerprint: string): Promise<void> {
-    let client: PoolClient | undefined;
-    try {
-      client = await this.pool.connect();
-      // Advisory lock serializes schema convergence across concurrent boots
-      // (e.g. two app containers starting at once against a fresh DB).
-      // Key 1796 is arbitrary — just needs to be stable across processes.
-      await client.query('BEGIN');
-      await client.query(SCHEMA_LOCK_SQL);
-      // Take no relation locks before the advisory lock: fingerprint reads otherwise
-      // lock version then events, opposite to the bundled DDL's lock order.
-      if (await this.schemaIsCurrent(client, fingerprint)) {
-        await client.query('COMMIT');
-        getLog().debug('db.postgres_schema_current');
-        return;
-      }
-      // Probe before applying: afterwards every table exists, and a database that
-      // predates schema-version tracking is indistinguishable from a fresh one.
-      const probe = await client.query<{ exists: boolean; version_exists: boolean }>(
-        `SELECT to_regclass('remote_agent_codebases') IS NOT NULL AS exists,
-                to_regclass('remote_agent_schema_version') IS NOT NULL AS version_exists`
-      );
-      const preExisting = probe.rows[0]?.exists ?? false;
-      if (probe.rows[0]?.version_exists) {
-        // Readers can hold version while requesting events. Take version's DDL
-        // lock first, before the bundled SQL can exclusively lock events.
-        await client.query('LOCK TABLE remote_agent_schema_version IN ACCESS EXCLUSIVE MODE');
-      }
-      // The SQL is fully idempotent (CREATE TABLE IF NOT EXISTS,
-      // ADD COLUMN IF NOT EXISTS, CREATE INDEX IF NOT EXISTS).
-      await client.query(sql);
-      await this.completeSchema(client, preExisting, fingerprint);
-      await client.query('COMMIT');
-      getLog().info('db.postgres_schema_init_completed');
-    } catch (e) {
-      if (client) {
-        try {
-          await client.query('ROLLBACK');
-        } catch (rollbackError) {
-          getLog().error(
-            {
-              err:
-                rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError)),
-            },
-            'db.postgres_schema_init_rollback_failed'
-          );
-        }
-      }
-      throw e;
-    } finally {
-      client?.release();
+  /** The store still opens, so what does not need a lost table works, doctor and the repair too. */
+  private recordLostTables(state: SchemaState): void {
+    if (state.kind !== 'tables_lost') return;
+    this.lostTables = state.tables;
+    getLog().warn({ tables: state.tables }, 'db.postgres_tables_lost');
+  }
+
+  /** Apply the bundled schema and record this build as its author. */
+  private async converge(client: PoolClient): Promise<void> {
+    // Probe before applying: afterwards every table exists, and a database that
+    // predates schema-version tracking is indistinguishable from a fresh one.
+    const probe = await client.query<{ exists: boolean; version_exists: boolean }>(
+      `SELECT to_regclass('remote_agent_codebases') IS NOT NULL AS exists,
+              to_regclass('remote_agent_schema_version') IS NOT NULL AS version_exists`
+    );
+    const preExisting = probe.rows[0]?.exists ?? false;
+    if (probe.rows[0]?.version_exists) {
+      // Readers can hold version while requesting events. Take version's DDL
+      // lock first, before the bundled SQL can exclusively lock events.
+      await client.query('LOCK TABLE remote_agent_schema_version IN ACCESS EXCLUSIVE MODE');
     }
+    // The SQL is fully idempotent (CREATE TABLE IF NOT EXISTS,
+    // ADD COLUMN IF NOT EXISTS, CREATE INDEX IF NOT EXISTS).
+    const sql = getSchemaSQL();
+    await client.query(sql);
+    await this.completeSchema(client, preExisting, schemaFingerprint(sql));
+  }
+
+  async recreateMissingTables(): Promise<string[]> {
+    await this.schemaInitPromise;
+    const recreated = await retryConflicts(
+      () =>
+        this.underSchemaLock(async client => {
+          const missing = await this.missingTables(client);
+          if (missing.length === 0) return missing;
+          // The bundled SQL fills some new tables from older ones, as an upgrade needs. It
+          // reads this, for the transaction, to leave a table that was lost empty.
+          await client.query("SELECT set_config('archon.lost_tables', $1, true)", [
+            missing.join(','),
+          ]);
+          await this.converge(client);
+          const remaining = await this.missingTables(client);
+          if (remaining.length > 0)
+            throw new Error(`Schema setup did not create: ${remaining.join(', ')}`);
+          return missing;
+        }),
+      'db.postgres_recreate_tables_retry'
+    );
+    this.lostTables = [];
+    return recreated;
+  }
+
+  private async missingTables(client: PoolClient): Promise<string[]> {
+    const { rows } = await client.query<{ missing: string[] }>(
+      `SELECT ${MISSING_TABLES_SQL} AS missing`,
+      [postgresTables()]
+    );
+    return rows[0].missing;
+  }
+
+  /** `error`, or what it means when it is a missing relation in a store that lost tables. */
+  private explained(error: unknown): unknown {
+    return this.lostTables.length > 0 && sqlState(error) === '42P01'
+      ? new EngineTablesLostError(this.lostTables, { cause: error })
+      : error;
   }
 
   private async recoverSavepoint(
@@ -261,23 +403,36 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     }
   }
 
-  private async schemaIsCurrent(client: PoolClient, fingerprint: string): Promise<boolean> {
+  private async schemaState(client: PoolClient): Promise<SchemaState> {
     await client.query(`SAVEPOINT ${SCHEMA_CURRENT_SAVEPOINT}`);
     try {
-      const result = await client.query<{ current: boolean }>(SCHEMA_CURRENT_SQL, [
-        fingerprint,
-        APP_VERSION,
-        Object.keys(LEGACY_VENDOR_ALIASES),
-      ]);
+      const state = await this.readSchemaState(client);
       await client.query(`RELEASE SAVEPOINT ${SCHEMA_CURRENT_SAVEPOINT}`);
-      return result.rows[0]?.current === true;
+      return state;
     } catch (error) {
       await this.recoverSavepoint(client, SCHEMA_CURRENT_SAVEPOINT, error);
-      // Fresh and older databases can lack the fingerprint's tables or column.
-      const code = (error as { code?: unknown } | null)?.code;
-      if (code === '42P01' || code === '42703') return false;
+      // Fresh and older databases can lack the fingerprint's table or column.
+      const code = sqlState(error);
+      if (code === '42P01' || code === '42703') return { kind: 'behind' };
       throw error;
     }
+  }
+
+  private async readSchemaState(client: PoolClient): Promise<SchemaState> {
+    const completion = await client.query<{ completed: boolean; missing: string[] }>(
+      SCHEMA_COMPLETION_SQL,
+      [postgresTables(), schemaFingerprint(getSchemaSQL())]
+    );
+    const [found] = completion.rows;
+    if (!found?.completed) return { kind: 'behind' };
+    // Before the next query, which reads tables that may be the lost ones: its 42P01 would
+    // read as `behind` and recreate them.
+    if (found.missing.length > 0) return { kind: 'tables_lost', tables: found.missing };
+    const repairs = await client.query<{ current: boolean }>(SCHEMA_CURRENT_SQL, [
+      APP_VERSION,
+      Object.keys(LEGACY_VENDOR_ALIASES),
+    ]);
+    return { kind: repairs.rows[0]?.current === true ? 'current' : 'behind' };
   }
 
   /**
@@ -340,7 +495,9 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     const result = await retryConflicts(
       () => this.pool.query(sql, params),
       'db.postgres_query_retry'
-    );
+    ).catch((error: unknown) => {
+      throw this.explained(error);
+    });
     return {
       rows: result.rows as T[],
       rowCount: result.rowCount ?? 0,
@@ -348,40 +505,54 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
   }
 
   async withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    options: TransactionOptions = {}
   ): Promise<T> {
     await this.schemaInitPromise;
-    return retryConflicts(() => this.transactionOnce(fn), 'db.postgres_transaction_retry');
+    return retryConflicts(() => this.transactionOnce(fn, options), 'db.postgres_transaction_retry');
   }
 
   private async transactionOnce<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    { readOnly = false }: TransactionOptions
   ): Promise<T> {
     const client = await this.pool.connect();
     // Remembered even when the callback catches or wraps it: the transaction is
     // aborted either way, and only the conflict itself tells the caller to rerun it.
     let conflict: unknown;
+    const clock = transactionClock();
+    // Every statement of the transaction, BEGIN to COMMIT or ROLLBACK, goes through here.
+    const send = async (sql: string, params?: unknown[]) => {
+      clock.sending();
+      const result = await client.query(sql, params);
+      clock.received();
+      return result;
+    };
+    let txQuery: (<U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) | undefined;
     try {
-      await client.query('BEGIN');
-      const txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
+      // REPEATABLE READ pins one snapshot for the whole block, where READ COMMITTED takes one
+      // per statement; READ ONLY makes the server refuse a write. Reads take no lock a writer
+      // or an advisory-lock holder makes them wait on.
+      await send(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
+      txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
         try {
-          const result = await client.query(sql, params);
+          const result = await send(sql, params);
           return {
             rows: result.rows as U[],
             rowCount: result.rowCount ?? 0,
           };
         } catch (e) {
           if (isRetryable(e)) conflict = e;
-          throw e;
+          throw this.explained(e);
         }
       };
       const result = await fn(txQuery);
       if (conflict) throw conflict;
-      await client.query('COMMIT');
+      await send('COMMIT');
       return result;
     } catch (e) {
       try {
-        await client.query('ROLLBACK');
+        await send('ROLLBACK');
       } catch (rollbackError) {
         const connectionReset =
           rollbackError instanceof Error &&
@@ -395,6 +566,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       throw conflict ?? e;
     } finally {
       client.release();
+      logSlowTransaction(clock.times(), txQuery && transactionNotes(txQuery));
     }
   }
 
@@ -464,6 +636,10 @@ export const postgresDialect: SqlDialect = {
 
   now(): string {
     return 'NOW()';
+  },
+
+  timestamp(at: Date): string {
+    return at.toISOString();
   },
 
   jsonMerge(column: string, paramIndex: number): string {

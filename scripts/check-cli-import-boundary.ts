@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -89,6 +89,7 @@ const GITHUB_SOURCE_PLUGIN_FILES = new Set(
   [
     'source-plugin',
     'source-config',
+    'binding-reads',
     'normalize-event',
     'observed-events',
     'actor',
@@ -103,14 +104,17 @@ function forbiddenBundleInput(input: string): boolean {
   if (internal?.startsWith('packages/adapters/')) {
     // Declarations, platform policies and the GitHub source plugin's config schema that
     // `pack bindings` checks an event binding against, the item tracker, which a CLI
-    // process runs before it exits, and the forge reader `workflow wake` hands a source
-    // that observes waits, and the source plugins Archon carries (`archon:github`,
-    // `archon:standard-webhooks`), which `workflow wake` loads. None of them is server or
-    // chat code.
+    // process runs before it exits, the forge reader `workflow wake` hands a source that
+    // observes waits, the forge host, through which `item order` reads the URL it is given,
+    // the project forge access `doctor` reads where a project's repository is now through,
+    // and the source plugins Archon carries (`archon:github`, `archon:standard-webhooks`),
+    // which `workflow wake` loads. None of them is server or chat code.
     return (
       internal !== 'packages/adapters/src/platform-policies.ts' &&
       !GITHUB_SOURCE_PLUGIN_FILES.has(internal) &&
       internal !== 'packages/adapters/src/forge/source-forge-reader.ts' &&
+      internal !== 'packages/adapters/src/forge-host.ts' &&
+      internal !== 'packages/adapters/src/project-forge-access.ts' &&
       !internal.startsWith('packages/adapters/src/sources/') &&
       !internal.startsWith('packages/adapters/src/item-tracker/') &&
       !internal.endsWith('/policy.ts')
@@ -268,23 +272,30 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
   try {
     const probe = join(scratch, 'probe.ts');
     writeFileSync(probe, MODULE_LOAD_PROBE);
-    for (const argv of NO_OPERATION_INVOCATIONS) {
-      const out = join(scratch, 'loaded.json');
-      spawnSync(process.execPath, ['--preload', probe, CLI_ENTRY, ...argv], {
+    for (const [index, argv] of NO_OPERATION_INVOCATIONS.entries()) {
+      // A trace path of its own, absent before the spawn: no invocation can read another's trace.
+      const out = join(scratch, `loaded-${index}.json`);
+      const result = spawnSync(process.execPath, ['--preload', probe, CLI_ENTRY, ...argv], {
         cwd: scratch,
         // A scratch home, and no inherited Archon or GitHub configuration.
         env: { PATH: process.env.PATH, HOME: scratch, ARCHON_HOME: scratch, PROBE_OUT: out },
         encoding: 'utf8',
         timeout: 60000,
       });
+      const command = `archon ${argv.join(' ')}`;
+      // The exit status is not asserted: `version --json=oops` exits 1 by design, and
+      // `process.exit` still runs the probe's exit handler, so that trace is the whole run. A
+      // spawn error, a timeout or other signal, or a child that wrote no trace leaves none.
+      if (result.error || result.signal || !existsSync(out)) {
+        throw new Error(
+          `${command} was not observed (status ${result.status}, signal ${result.signal}):\n${result.stderr}`,
+          { cause: result.error }
+        );
+      }
       const loaded = (JSON.parse(readFileSync(out, 'utf8')) as string[])
         .map(repositoryInput)
         .filter((input): input is string => input !== undefined && implementations.has(input));
-      assert.deepEqual(
-        loaded,
-        [],
-        `archon ${argv.join(' ')} loads an operator operation's implementation`
-      );
+      assert.deepEqual(loaded, [], `${command} loads an operator operation's implementation`);
     }
   } finally {
     await removeTempTree(scratch);

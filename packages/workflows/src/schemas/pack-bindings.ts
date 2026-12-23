@@ -4,8 +4,8 @@
  *
  * A declaration starts nothing. `archon pack bindings` turns it into binding files for one
  * repository, written to `--out`. The operator registers every file; a run-ended or
- * asks-settled file is registered by copying it into the triggers directory, where it is
- * active at once. The declaration holds what the pack knows (the workflow, what starts
+ * asks-settled file, and a fire-only one with `order`, is registered by copying it into the
+ * triggers directory, where it is active at once. The declaration holds what the pack knows (the workflow, what starts
  * it, how starts may overlap, its inputs, the item a start is on); the operator supplies
  * what only the install knows (the repository, the host, the run-as user, the checkout).
  */
@@ -16,6 +16,7 @@ import {
   endedItemKeySourceSchema,
   linkedEntrySourceSchema,
 } from './binding-input-source';
+import { orderEntrySchema, refineOrder } from './order-entry';
 import {
   asksSettledTriggerSchema,
   bindingWakeSchema,
@@ -216,8 +217,8 @@ export const packAsksSettledBindingSchema = z
   .refine(checkoutTakesDefaultIsolation.check, checkoutTakesDefaultIsolation.message);
 
 /**
- * A binding no clock, no event, no ended run and no settled asks start: only
- * `archon trigger fire` does, from a run or an operator. It is its own strict shape, so a
+ * A binding no clock, no event, no ended run and no settled asks start: only a fire does
+ * (`archon trigger fire`, or `archon item order` with `order`), from a run or an operator. It is its own strict shape, so a
  * `schedule:`, `event:`, `run_ended:` or `asks_settled:` key that is present but invalid
  * is refused by its own schema and never read as fire-only.
  */
@@ -226,8 +227,11 @@ export const packFireBindingSchema = z
     ...bindingShape,
     /** `field` is a key of the fire's `--inputs`, the only event a fire has. */
     item: itemMappingSchema.optional(),
+    /** An operator orders an item through this binding (`order-entry`); needs `item`. */
+    order: orderEntrySchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(refineOrder);
 
 export type PackTimerBinding = z.infer<typeof packTimerBindingSchema>;
 export type PackEventBinding = z.infer<typeof packEventBindingSchema>;
@@ -259,6 +263,16 @@ export type PackBindingKind = KindedPackBinding['kind'];
  */
 export function runEndedOutcomes({ outcome }: PackRunEndedBinding['run_ended']): string[] {
   return typeof outcome === 'string' ? [outcome] : outcome;
+}
+
+/**
+ * The options an asks-settled binding starts on, in declared order: one trigger file and one
+ * graph arrow each; `[undefined]` when it names none.
+ */
+export function asksSettledOptions({
+  option,
+}: PackAsksSettledBinding['asks_settled']): (string | undefined)[] {
+  return option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
 }
 
 /** The one place a binding's kind is read off its shape. */

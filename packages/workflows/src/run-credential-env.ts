@@ -3,6 +3,7 @@ import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import {
   GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_PORT_ENV,
   ghTokenKeysForHost,
 } from '@archon/paths/github-token-env';
@@ -10,6 +11,7 @@ import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote'
 import { delimiter, join } from 'path';
 import { removeArtifactFile } from './artifact-writes';
 import {
+  type GitHubAppInstallations,
   LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
   type WorkflowDeps,
   type WorkflowEnvironment,
@@ -20,14 +22,12 @@ import {
   credentialRefusal,
   effectiveDbCredentialValues,
   StoredCredentialDeliveryError,
-  type InconclusiveCredentialCheck,
   type PreparedRunAiConfiguration,
 } from './run-preflight';
 import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-token-policy';
 import {
   type GitHubTokenProject,
   formatGitCredential,
-  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
   hashGitCredentialSecret,
   newGitCredential,
@@ -77,12 +77,10 @@ function githubAppRepository(
   return { owner, repo };
 }
 
-type GithubApp = NonNullable<WorkflowDeps['githubApp']>;
-
 export type WorkflowGithubDeps = Pick<
   WorkflowDeps,
-  'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
-> & { githubApp?: GithubApp; store: Pick<WorkflowDeps['store'], 'getCodebase'> };
+  'githubApp' | 'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
+> & { store: Pick<WorkflowDeps['store'], 'getCodebase'> };
 
 type WorkflowGithubCodebaseRecord = NonNullable<
   Awaited<ReturnType<WorkflowGithubDeps['store']['getCodebase']>>
@@ -91,7 +89,10 @@ type WorkflowGithubCodebaseRecord = NonNullable<
 /** A codebase id, or the record fields that name its GitHub project (`githubAppProject`). */
 type WorkflowGithubCodebase =
   | string
-  | Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>;
+  | Pick<
+      WorkflowGithubCodebaseRecord,
+      'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+    >;
 
 /**
  * What an App-mode env gets for the GitHub host when the resolver selects no helper chain
@@ -110,13 +111,14 @@ export async function resolveWorkflowGithubEnvironment(
   environment: WorkflowEnvironment,
   options: { unselectedGitHubGit: UnselectedGitHubGit }
 ): Promise<WorkflowEnvironment> {
+  const app = deps.githubApp?.();
   // Only App mode reads the codebase: the App token and Archon's helper need it.
-  const record = !deps.githubApp
+  const record = !app
     ? undefined
     : typeof codebase === 'string'
       ? ((await deps.store.getCodebase(codebase)) ?? undefined)
       : codebase;
-  const installation = await resolveAppInstallationForWorkflow(deps, record);
+  const installation = await resolveAppInstallationForWorkflow(app, record);
   const bot: Record<string, string> = installation ? appTokenEnv(installation) : {};
   const { env: user, protectedKeys: userProtectedKeys } = await resolveUserGithubEnvForWorkflow(
     deps,
@@ -130,7 +132,7 @@ export async function resolveWorkflowGithubEnvironment(
       ? resolveGithubCliShimEnv(installation, environment.envVars?.PATH)
       : {};
   const helper = botIdentity
-    ? archonHelperEnv(deps, record, installation, environment.envVars, options.unselectedGitHubGit)
+    ? archonHelperEnv(app, record, installation, environment.envVars, options.unselectedGitHubGit)
     : {};
   return {
     ...environment,
@@ -159,13 +161,12 @@ export async function resolveWorkflowGithubEnvironment(
  * process of the user can read it.
  */
 function archonHelperEnv(
-  deps: WorkflowGithubDeps,
+  app: GitHubAppInstallations | undefined,
   record: Exclude<WorkflowGithubCodebase, string> | undefined,
   installation: AppInstallation | undefined,
   envVars: Record<string, string> | undefined,
   unselected: UnselectedGitHubGit
 ): Record<string, string> {
-  const app = deps.githubApp;
   if (!app) return {};
   const selected =
     installation !== undefined ||
@@ -178,7 +179,7 @@ interface AppInstallation {
   token: string;
   repo: string;
   remote: string;
-  app: GithubApp;
+  app: GitHubAppInstallations;
   github: GitHubHost;
 }
 
@@ -202,7 +203,10 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
  * so they agree on a run's project.
  */
 export function githubAppProject(
-  codebase: Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>,
+  codebase: Pick<
+    WorkflowGithubCodebaseRecord,
+    'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+  >,
   github: GitHubHost = resolveGitHubHost()
 ): GitHubTokenProject | null {
   // The folder key is the project's storage key, so config and storage name it alike.
@@ -215,10 +219,9 @@ export function githubAppProject(
 }
 
 async function resolveAppInstallationForWorkflow(
-  deps: WorkflowGithubDeps,
+  app: GitHubAppInstallations | undefined,
   record: Exclude<WorkflowGithubCodebase, string> | undefined
 ): Promise<AppInstallation | undefined> {
-  const app = deps.githubApp;
   if (!record?.repository_url || !app) return undefined;
   const github = resolveGitHubHost();
   const parsed = githubAppRepository(record.repository_url, github);
@@ -407,7 +410,9 @@ const NO_DELIVERY: RunCredentialDelivery = { providers: {}, protectedValues: [] 
  * The no-key path leaves the config byte-for-byte unchanged.
  *
  * A credential check that could not decide does not stop the run; it is recorded as a
- * `credential_check_inconclusive` event carrying the check's evidence. Each invocation (start
+ * `credential_check_inconclusive` event carrying the check's evidence. A model listing that
+ * could not be read, so efforts went unchecked, is recorded as `model_effort_check_inconclusive`.
+ * Each invocation (start
  * and every resume) records which credential every provider spends as a
  * `run_credential_sources` event, once delivery succeeds.
  */
@@ -426,7 +431,9 @@ export async function layerRunCredentials(
     })
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
-  const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;
+  const gitCredential = deps.githubApp?.()
+    ? await bindRunGitCredential(deps, run.runId)
+    : undefined;
   if (gitCredential !== undefined) {
     config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential };
     protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
@@ -434,13 +441,20 @@ export async function layerRunCredentials(
 
   const { providers, protectedValues } = await withArtifactWrites(async () => {
     await clearManagedProviderCredentialFiles(run.artifactsDir);
-    const inconclusive = await assertRunCredentials(deps, prepared, {
+    const notes = await assertRunCredentials(deps, prepared, {
       cwd: run.cwd,
       execContext: dispatch.execution.execContext,
     });
     const delivered = await deliverRunProviderCredentials(deps, prepared);
     // Recorded only once delivery succeeds: the event tells the operator the run started.
-    for (const check of inconclusive) await recordInconclusiveCheck(deps, run.runId, check);
+    for (const check of notes.credentials) {
+      await recordPreflightNote(deps, run.runId, 'credential_check_inconclusive', { ...check });
+    }
+    for (const listing of notes.modelListings) {
+      await recordPreflightNote(deps, run.runId, 'model_effort_check_inconclusive', {
+        ...listing,
+      });
+    }
     // Unlike the inconclusive check, this write is not best-effort: a failure propagates
     // through the run's failure boundary, so no node runs without a record of which
     // credential it spends.
@@ -484,20 +498,18 @@ async function bindRunGitCredential(deps: WorkflowDeps, runId: string): Promise<
   return formatGitCredential(credential);
 }
 
-async function recordInconclusiveCheck(
+/** Best-effort: the run started either way, and the warning is in the log too. */
+async function recordPreflightNote(
   deps: WorkflowDeps,
   runId: string,
-  check: InconclusiveCredentialCheck
+  eventType: 'credential_check_inconclusive' | 'model_effort_check_inconclusive',
+  data: Record<string, unknown>
 ): Promise<void> {
   try {
-    await deps.store.createWorkflowEvent({
-      workflow_run_id: runId,
-      event_type: 'credential_check_inconclusive',
-      data: { ...check },
-    });
+    await deps.store.createWorkflowEvent({ workflow_run_id: runId, event_type: eventType, data });
   } catch (err) {
     getLog().error(
-      { err: err as Error, workflowRunId: runId, eventType: 'credential_check_inconclusive' },
+      { err: err as Error, workflowRunId: runId, eventType },
       'workflow_event_persist_failed'
     );
   }

@@ -4,13 +4,17 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { asksSettledBindingCheck } from './asks-settled';
-import { selectStartedWorkflow } from './binding-workflow';
+import {
+  resolveBindingInputs,
+  selectStartedWorkflow,
+  startedWorkflowInputProblems,
+} from './binding-workflow';
 import { runEndedBindingCheck } from './run-ended-checks';
+import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 
 const track = trackTempRoots();
 
@@ -94,7 +98,6 @@ describe('trigger check refuses what a fire refuses', () => {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => null,
   };
 
@@ -110,7 +113,7 @@ describe('trigger check refuses what a fire refuses', () => {
       const source = join(root, 'source');
       const workflowsDir = join(source, '.archon', 'workflows');
       await mkdir(workflowsDir, { recursive: true });
-      const discovered = await discoverWorkflowsWithConfig(source, deps.loadConfig, deps.providers);
+      const discovered = await discoverWorkflowsWithConfig(source, deps.loadConfig);
       const bundled = discovered.workflows.find(found => found.source === 'bundled');
       if (!bundled) throw new Error('expected a bundled workflow to shadow');
       if (state === 'cannot load')
@@ -250,4 +253,25 @@ describe('trigger check refuses what a fire refuses', () => {
     await writeFile(join(workflowsDir, 'plan.yaml'), asking(''));
     expect(await check('one-more-round')).toEqual([]);
   });
+});
+
+test('CHECK-12 INTEG-3 rejects trigger binding and fire for a session-input block', () => {
+  const { workflow } = makeTestWorkflowWithSource(
+    {
+      name: 'review-cycle',
+      inputs: { implementor: { session: true } },
+    },
+    'project'
+  );
+  const invocation = () =>
+    resolveBindingInputs(
+      { launch: { inputs: { implementor: 'audit' } }, eventInputs: {} },
+      workflow
+    );
+  const error = /session input 'implementor'.*must be included/;
+  expect(invocation).toThrow(WorkflowInputContractError);
+  expect(invocation).toThrow(error);
+  expect(startedWorkflowInputProblems({ workflow }, undefined, 'at-fire')).toEqual([
+    expect.stringMatching(error),
+  ]);
 });

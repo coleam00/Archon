@@ -9,6 +9,7 @@ import {
   captureArchonStarted,
   captureArchonActive,
   captureChatTurn,
+  capturePluginInstalled,
   captureWorkflowNoMatch,
   captureCodebaseRegistered,
   captureWorkflowTerminal,
@@ -44,10 +45,13 @@ function restoreEnv(saved: Record<string, string | undefined>): void {
   }
 }
 
+const TEST_FLUSH_TIMEOUT_MS = 10000;
+
 describe('first-run notice (via captureWorkflowInvoked)', () => {
   let saved: Record<string, string | undefined>;
   let tmpHome: string;
   let originalIsTTY: boolean | undefined;
+  let restoreFetch: () => void;
   const stampPath = (): string => join(tmpHome, NOTICE_STAMP_FILENAME);
 
   beforeEach(() => {
@@ -60,14 +64,26 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
     delete process.env.CI;
     delete process.env.POSTHOG_API_KEY;
     originalIsTTY = process.stderr.isTTY;
+    const fetchImpl = Object.assign(
+      (): Promise<Response> => Promise.resolve(new Response('{"status":"ok"}', { status: 200 })),
+      { preconnect: (): void => undefined }
+    );
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(fetchImpl);
+    restoreFetch = () => fetchSpy.mockRestore();
     resetTelemetryForTests();
   });
 
   afterEach(async () => {
-    Object.defineProperty(process.stderr, 'isTTY', { value: originalIsTTY, configurable: true });
-    restoreEnv(saved);
-    resetTelemetryForTests();
-    await removeTempTree(tmpHome);
+    try {
+      // Discarding the singleton alone leaves its SDK flush timer alive.
+      await shutdownTelemetry(TEST_FLUSH_TIMEOUT_MS);
+    } finally {
+      restoreFetch();
+      Object.defineProperty(process.stderr, 'isTTY', { value: originalIsTTY, configurable: true });
+      restoreEnv(saved);
+      resetTelemetryForTests();
+      await removeTempTree(tmpHome);
+    }
   });
 
   function setTTY(value: boolean): void {
@@ -93,19 +109,20 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
     writeSpy.mockRestore();
   });
 
-  test('renews the notice for v7 installs and honors the v8 stamp across processes', () => {
-    writeFileSync(join(tmpHome, 'telemetry-notice-shown-v7'), 'old');
+  test('renews the notice for v8 installs and honors the v9 stamp across processes', async () => {
+    writeFileSync(join(tmpHome, 'telemetry-notice-shown-v8'), 'old');
     setTTY(true);
     const writeSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
     captureWorkflowInvoked({ runId: 'run-1', isChild: false, workflowName: 'w' });
     expect(writeSpy).toHaveBeenCalledTimes(1);
     expect(String(writeSpy.mock.calls[0]?.[0])).toContain(
-      'Archon collects anonymous usage telemetry — now also cache-read/cache-write\n' +
-        'token counts for direct chat turns, plus whether cache totals are partial\n' +
-        '(numbers only, never message content).'
+      'Archon collects anonymous usage telemetry — now also which plugin you install\n' +
+        'with `archon plugin add` or `update`: its public GitHub id (owner/repo/path) and\n' +
+        'kind, so the plugin marketplace can count installs.'
     );
     const notice = String(writeSpy.mock.calls[0]?.[0]).replace(/\s+/g, ' ');
     for (const disclosure of [
+      'cache-read and cache-write token counts for direct chat turns, plus whether cache totals are partial (numbers only, never message content)',
       'the shape of each workflow (node-type counts, depth, fan-out, how many commands it uses, a prompt-size bucket)',
       "for a copy of a bundled workflow, which bundled one it came from — never your own workflow's name, description or text",
       'an anonymous per-run reference (a hash, never the run id), cancelled runs',
@@ -114,14 +131,16 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
       'aggregate usage totals (token counts, cost, durations, loop iterations)',
       'approval decisions (approved/rejected only), deployment shape, a categorical failure class',
       'workflow name, run outcome, OS/arch, and version',
-      'Still no code, prompts, file paths, IP, or personal data',
+      "A plugin id starts with its publisher's GitHub name, which is yours if you install a plugin you published",
+      'Still no code, prompts, file paths, or IP',
       'see README "Telemetry"',
       'Opt out anytime: DO_NOT_TRACK=1 or ARCHON_TELEMETRY_DISABLED=1',
     ]) {
       expect(notice).toContain(disclosure);
     }
-    expect(NOTICE_STAMP_FILENAME).toBe('telemetry-notice-shown-v8');
+    expect(NOTICE_STAMP_FILENAME).toBe('telemetry-notice-shown-v9');
     expect(existsSync(stampPath())).toBe(true);
+    await shutdownTelemetry(TEST_FLUSH_TIMEOUT_MS);
     resetTelemetryForTests();
     captureWorkflowInvoked({ runId: 'run-2', isChild: false, workflowName: 'w' });
     expect(writeSpy).toHaveBeenCalledTimes(1);
@@ -184,8 +203,6 @@ interface WireEvent {
   event: string;
   properties: Record<string, unknown>;
 }
-
-const TEST_FLUSH_TIMEOUT_MS = 10000;
 
 async function captureTelemetry(capture: () => void): Promise<WireEvent[]> {
   delete process.env.ARCHON_TELEMETRY_DISABLED;
@@ -292,6 +309,43 @@ describe('new capture functions are fire-and-forget no-throw', () => {
     }
   });
 
+  test('exit flush returns at the 75 ms deadline against stalled ingestion and aborts its fetch', async () => {
+    delete process.env.ARCHON_TELEMETRY_DISABLED;
+    delete process.env.DO_NOT_TRACK;
+    delete process.env.CI;
+    delete process.env.POSTHOG_API_KEY;
+    const sent = Promise.withResolvers<AbortSignal | undefined>();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+      Object.assign(
+        (_url: Parameters<typeof fetch>[0], options?: Parameters<typeof fetch>[1]) => {
+          sent.resolve(options?.signal ?? undefined);
+          return Promise.withResolvers<Response>().promise;
+        },
+        { preconnect: (): void => undefined }
+      )
+    );
+    jest.useFakeTimers();
+    try {
+      captureArchonStarted({ surface: 'cli' });
+      let returned = false;
+      void shutdownTelemetry().then(() => {
+        returned = true;
+      });
+      // The SDK arms its deadline before it sends, so the clock starts before this fetch.
+      const signal = await sent.promise;
+      jest.advanceTimersByTime(74);
+      await setImmediate();
+      expect(returned).toBe(false);
+      jest.advanceTimersByTime(1);
+      await setImmediate();
+      expect(returned).toBe(true);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+      fetchSpy.mockRestore();
+    }
+  });
+
   test('archon_started is sent once per surface per UTC day', async () => {
     const events = await captureTelemetry(() => {
       captureArchonStarted({ surface: 'cli' });
@@ -321,6 +375,45 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       $ip: '',
       schema_version: TELEMETRY_SCHEMA_VERSION,
       transport: 'cli',
+    });
+  });
+
+  test('installing a plugin reports its public id, kind and action, and nothing else', async () => {
+    const events = await captureTelemetry(() => {
+      capturePluginInstalled({
+        pluginId: 'acme/tools/packs/review',
+        kind: 'workflow-pack',
+        action: 'add',
+      });
+      // Not a plugin id: nothing is sent, so free text can never ride this event.
+      capturePluginInstalled({ pluginId: '/Users/me/secret plugin', kind: 'forge', action: 'add' });
+      capturePluginInstalled({ pluginId: 'acme/tools/../../me', kind: 'forge', action: 'add' });
+    });
+    const installed = events.filter(event => event.event === 'plugin_installed');
+    expect(installed).toHaveLength(1);
+    const {
+      os,
+      arch,
+      archon_version,
+      is_binary,
+      install_channel,
+      git_commit,
+      runtime_version,
+      is_ci,
+      is_tty,
+      ...own
+    } = installed[0]?.properties ?? {};
+    expect(
+      Object.keys(own)
+        .filter(key => !key.startsWith('$'))
+        .sort()
+    ).toEqual(['action', 'plugin_id', 'plugin_kind', 'schema_version']);
+    expect(own).toMatchObject({
+      $process_person_profile: false,
+      $ip: '',
+      plugin_id: 'acme/tools/packs/review',
+      plugin_kind: 'workflow-pack',
+      action: 'add',
     });
   });
 

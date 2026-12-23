@@ -5,7 +5,8 @@ import type { ExecNode } from '../../../schemas';
 import { writeInvocationListings } from '../../../invocation-listings';
 import { currentAdoptedRunDir, substituteWorkflowVariables } from '../../../workflow-variables';
 import { type RunLayersContext } from '../../run-context';
-import { nodeTemplateReferences, buildNodeShellEnvironment } from '../../references';
+import { nodeTemplateReferences } from '../../references';
+import { buildNodeShellEnvironment } from '../../../env-delivery';
 import { runAndRecordExec, startExecNode } from './exec-run';
 
 /**
@@ -44,8 +45,9 @@ export async function executeBashNode(
 
   // Archon-managed env only — runSubprocess adds the host env for host runs and
   // delivers ONLY this bag into the container (host process.env never crosses).
-  const subprocessEnv: NodeJS.ProcessEnv = buildNodeShellEnvironment(
+  const subprocessEnv: NodeJS.ProcessEnv = await buildNodeShellEnvironment(
     node,
+    { text: node.script, label: 'bash', runtime: 'sh' },
     ctx,
     ctx.config.envVars,
     {

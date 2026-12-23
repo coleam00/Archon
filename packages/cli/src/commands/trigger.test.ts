@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import { fireItemKey } from './trigger';
+import { fireItemKey } from '@archon/core/workflows/fire-binding';
+import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
+import {
+  resourceStartBindingIntentSchema,
+  triggerConfigSchema,
+} from '@archon/workflows/schemas/resource-start';
+import { refusedBindingsOf } from './trigger';
 
 const binding = {
   bindingId: 'proof',
@@ -39,5 +44,47 @@ describe('the item a fire starts on', () => {
     await expect(
       fireItemKey({ ...fire, inherited, config: mapped, eventInputs: { other: 1 } })
     ).rejects.toThrow();
+  });
+});
+
+describe('the refused bindings trigger list offers a retry for', () => {
+  const refused = (receiptId: string, retriedBy: string | null): StartBindingInspection => ({
+    receiptId,
+    bindingId: 'b-1',
+    bindingRevision: 'rev',
+    hostId: 'host',
+    status: 'rejected',
+    ownerId: null,
+    error: 'launch_preparation_failed',
+    forgeRefusal: null,
+    intent: resourceStartBindingIntentSchema.parse({
+      bindingId: 'b-1',
+      bindingRevision: 'rev',
+      hostId: 'host',
+      runAsUserId: 'user',
+      resource: 'repo',
+      overlap: 'queue',
+      launch: { cwd: '/p', workflowName: 'review', inputs: {}, isolation: { kind: 'default' } },
+    }),
+    refusal: { reason: 'workflow_unknown' },
+    requestStatus: null,
+    disposition: null,
+    retriedBy,
+  });
+
+  test('offers no retry on a refusal a retry already took on, and names that retry', () => {
+    expect(refusedBindingsOf('r-1', [refused('r-1', 'r-2')])).toMatchObject([
+      { bindingId: 'b-1', retry: null, retriedBy: 'r-2' },
+    ]);
+  });
+
+  test('offers the retry on the newest refusal in the chain', () => {
+    expect(refusedBindingsOf('r-2', [refused('r-2', null)])).toMatchObject([
+      {
+        bindingId: 'b-1',
+        retry: 'archon trigger retry --receipt r-2 --binding b-1',
+        retriedBy: null,
+      },
+    ]);
   });
 });

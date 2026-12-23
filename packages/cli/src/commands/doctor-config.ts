@@ -103,19 +103,41 @@ export function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
 }
 
 /**
- * Name the target repo env keys this process stripped at boot. This is where an operator
- * reads what the env-leak guard does; commands stay silent about it.
+ * Name the target repo env keys this process stripped at boot, and the install-only and
+ * telemetry keys those files name, which Archon leaves to the operator. This is where an operator reads
+ * what the env-leak guard does; commands stay silent about it.
  */
-export function checkCwdEnvIsolation({ cwd, files, keys }: CwdEnvStrip): CheckResult {
+export function checkCwdEnvIsolation({
+  cwd,
+  files,
+  keys,
+  installKeys,
+  telemetryKeys,
+}: CwdEnvStrip): CheckResult {
   const label = 'Target repo .env';
-  if (keys.length === 0) return { label, status: 'skip', message: `no .env keys in ${cwd}` };
+  if (files.length === 0) {
+    return { label, status: 'skip', message: `no .env keys in ${cwd}` };
+  }
   const paths = files.map(file => join(cwd, file)).join(', ');
-  const count = keys.length === 1 ? '1 key' : `${keys.length} keys`;
-  return {
-    label,
-    status: 'pass',
-    message:
+  const sentences: string[] = [];
+  if (keys.length > 0) {
+    const count = keys.length === 1 ? '1 key' : `${keys.length} keys`;
+    sentences.push(
       `${count} from ${paths} ${keys.length === 1 ? 'is' : 'are'} kept out of runs, so the ` +
-      `target repo's secrets cannot reach Archon's processes: ${keys.join(', ')}`,
-  };
+        `target repo's secrets cannot reach Archon's processes: ${keys.join(', ')}`
+    );
+  }
+  if (installKeys.length > 0) {
+    sentences.push(
+      `${installKeys.join(', ')} named in ${paths} only the install env sets; ` +
+        "Archon never loads the repo's value"
+    );
+  }
+  if (telemetryKeys.length > 0) {
+    sentences.push(
+      `${telemetryKeys.join(', ')} named in ${paths} cannot turn telemetry on or choose where ` +
+        'it goes; set your own in ~/.archon/.env'
+    );
+  }
+  return { label, status: 'pass', message: sentences.join('. ') };
 }

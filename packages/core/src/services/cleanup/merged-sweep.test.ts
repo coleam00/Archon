@@ -7,6 +7,7 @@ import { cleanupMergedWorktrees } from './merged-sweep';
 import type { CleanupOperationResult } from './reports';
 import { NO_MERGE_REMOTE_REASON } from './merge-verdict';
 import {
+  mockChooseRemote,
   NO_PR,
   daysAgo,
   sweptWorktreeEnv,
@@ -15,10 +16,9 @@ import {
   prAt,
   worktreeEnv,
   makeEnvironmentWithAge,
-  mockHasUncommittedChanges,
+  mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
-  mockGetDefaultRemote,
   mockIsBranchMerged,
   mockIsPatchEquivalent,
   mockLocalBranchExists,
@@ -30,6 +30,7 @@ import {
   mockLiveRunOwner,
   mockGetById,
   mockLoadRepoConfig,
+  mockInspectRemoteBranch,
   mockLogger,
   mergedSweepFinds,
   resetCleanupMocks,
@@ -75,7 +76,6 @@ describe('cleanupMergedWorktrees', () => {
           worktreeRemoved: true,
           directoryClean: true,
           branchDeleted: null,
-          remoteBranchDeleted: null,
           warnings: [],
           [failure]: false,
         });
@@ -180,10 +180,25 @@ describe('cleanupMergedWorktrees', () => {
       '/workspace/repo/worktrees/merged-branch',
       expect.objectContaining({ branchName: 'merged-branch' })
     );
-    expect(mockDestroy).not.toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ deleteRemoteBranch: true })
-    );
+    expect(result.warnings).toEqual([]);
+    expect(result.notes).toEqual([]);
+  });
+
+  test('notes a removed branch that is still on the remote, without warning', async () => {
+    mergedSweepFinds(worktreeEnv('pushed-branch'));
+    mockGetPrState.mockResolvedValue(prAt('MERGED'));
+    mockInspectRemoteBranch.mockResolvedValue({ status: 'available', exists: true });
+
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+
+    expect(result.removed).toEqual(['pushed-branch']);
+    expect(result.warnings).toEqual([]);
+    expect(result.notes).toEqual([
+      {
+        branchName: 'pushed-branch',
+        message: expect.stringContaining("'origin/pushed-branch' kept"),
+      },
+    ]);
   });
 
   test('threads worktree.remote from repo config to PR lookup', async () => {
@@ -206,7 +221,7 @@ describe('cleanupMergedWorktrees', () => {
     mergedSweepFinds(worktreeEnv('dirty-branch'));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
     mockWorktreeExists.mockResolvedValue(true);
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 
@@ -390,10 +405,13 @@ describe('cleanupMergedWorktrees', () => {
 
   test.each(
     (['manual', 'scheduled'] as const).flatMap(sweep =>
-      ([null, 'upstream'] as const).map(detected => ({ sweep, detected }))
+      ([{ kind: 'none' }, { kind: 'remote', name: 'upstream' }] as const).map(detected => ({
+        sweep,
+        detected,
+      }))
     )
   )(
-    '$sweep cleanup keeps a worktree without judging it when no origin or worktree.remote exists (detected: $detected)',
+    '$sweep cleanup keeps a worktree without judging it when no origin or worktree.remote exists (detected: $detected.kind)',
     async ({ sweep, detected }) => {
       mergedSweepFinds(
         worktreeEnv('local-only'),
@@ -402,7 +420,7 @@ describe('cleanupMergedWorktrees', () => {
       scheduledSweepFinds(sweptWorktreeEnv('local-only', { created_at: daysAgo(30) }));
       mockWorktreeExists.mockResolvedValue(true);
       mockIsBranchMerged.mockResolvedValue(true);
-      mockGetDefaultRemote.mockResolvedValue(detected);
+      mockChooseRemote.mockResolvedValue(detected);
       const result =
         sweep === 'manual'
           ? await sweepMerged('codebase-1', '/workspace/repo')
@@ -418,11 +436,12 @@ describe('cleanupMergedWorktrees', () => {
 
   test('a project with only containers sweeps nothing and asks Git nothing', async () => {
     mergedSweepFinds(worktreeEnv('folder', { id: 'env-folder', provider: 'container' }));
-    mockGetDefaultRemote.mockRejectedValue(new Error('not a git repository'));
+    mockChooseRemote.mockRejectedValue(new Error('not a git repository'));
     expect(await sweepMerged('codebase-1', '/workspace/folder')).toEqual({
       errors: [],
       removed: [],
       warnings: [],
+      notes: [],
       skipped: [],
       releasedFailedRuns: [],
     });

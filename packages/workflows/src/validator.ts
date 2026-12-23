@@ -25,17 +25,12 @@ import {
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
-import type { DagNode, IncludeDirective } from './schemas';
-import { isExecNode, isIncludeDirective } from './schemas';
+import type { DagNode, ResolvedWorkflow } from './schemas';
+import { isExecNode, isLoopGroupNode } from './schemas';
 import type { ScriptRuntime } from './script-runtime';
 import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
-import type {
-  NodeInvocation,
-  NodeValidation,
-  ResourceValidation,
-  ValidatedWorkflow,
-} from './validator/context';
+import type { NodeInvocation, NodeValidation, ResourceValidation } from './validator/context';
 import { validateMcp } from './validator/mcp';
 import {
   buildValidationAiProfile,
@@ -66,11 +61,11 @@ export { discoverAvailableScripts, validateScript } from './validator/scripts';
  * Validate a workflow's external resource references (Level 3).
  *
  * Checks that command files, MCP configs, and skill directories actually exist.
- * Takes a workflow as discovery returns it: parsed (Levels 1-2), its own scope collapsed
- * onto its nodes and its includes expanded, which is the graph the run executes.
+ * Takes the `ResolvedWorkflow` discovery returns: parsed (Levels 1-2), its own scope
+ * collapsed onto its nodes and its includes expanded, which is the graph the run executes.
  */
 export async function validateWorkflowResources(
-  workflow: ValidatedWorkflow,
+  workflow: ResolvedWorkflow,
   cwd: string,
   providers: ProviderRegistry,
   config?: ValidationConfig,
@@ -101,9 +96,6 @@ export async function validateWorkflowResources(
   const invocations = resolveInvocations(validation, workflow);
 
   for (const node of allNodes(workflow.nodes)) {
-    // Discovery has expanded every include (include-expander.ts); the node schema still
-    // admits a directive, and this narrows it away. A directive has no resources of its own.
-    if (isIncludeDirective(node)) continue;
     await validateNodeResources(
       validation,
       nodeValidation(validation, node, invocations.get(node))
@@ -129,32 +121,29 @@ export async function validateWorkflowResources(
  * fan-out bodies. The node's declared `runtime` is what runs, for a named script too: a
  * file that disagrees with it is a `runtime_mismatch` error at validation and at run start.
  */
-export function scriptRuntimesOf(workflow: ValidatedWorkflow): ReadonlySet<ScriptRuntime> {
+export function scriptRuntimesOf(workflow: ResolvedWorkflow): ReadonlySet<ScriptRuntime> {
   const runtimes = new Set<ScriptRuntime>();
   for (const node of [...allNodes(workflow.nodes), ...composedBodyNodes(workflow.nodes)]) {
-    if (isIncludeDirective(node) || !isExecNode(node) || node.runtime === 'sh') continue;
+    if (!isExecNode(node) || node.runtime === 'sh') continue;
     runtimes.add(node.runtime);
   }
   return runtimes;
 }
 
 /** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */
-function composedBodyNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+function composedBodyNodes(nodes: readonly DagNode[]): DagNode[] {
   return allNodes(nodes).flatMap(node => {
     const body = readComposedFanOutBody(node);
     if (body === undefined) return [];
-    return [
-      ...allNodes(body).filter((n): n is DagNode => !isIncludeDirective(n)),
-      ...composedBodyNodes(body),
-    ];
+    return [...allNodes(body), ...composedBodyNodes(body)];
   });
 }
 
 /** Top-level nodes and every loop_group body, in authored order. */
-function allNodes(nodes: readonly (DagNode | IncludeDirective)[]): (DagNode | IncludeDirective)[] {
+function allNodes(nodes: readonly DagNode[]): DagNode[] {
   return nodes.flatMap(node => [
     node,
-    ...(node.kind === 'loop_group' ? allNodes(node.loop_group.nodes) : []),
+    ...(isLoopGroupNode(node) ? allNodes(node.loop_group.nodes) : []),
   ]);
 }
 
@@ -168,6 +157,7 @@ function unsetModelScope(): WorkflowModelScope {
     provider: undefined,
     model: undefined,
     preset: undefined,
+    presetRef: undefined,
     tier: undefined,
     effort: undefined,
     providerOrigin: 'unset',
@@ -185,7 +175,7 @@ function recordedModelRefError(error: unknown): boolean {
 /** The workflow-level scope the run starts from; a broken model ref is already an issue. */
 function workflowModelScope(
   validation: ResourceValidation,
-  workflow: ValidatedWorkflow,
+  workflow: ResolvedWorkflow,
   models: Readonly<Record<string, string | undefined>>
 ): WorkflowModelScope {
   const assistant = validation.config?.assistant ?? validation.defaultProvider;
@@ -210,7 +200,7 @@ function workflowModelScope(
  */
 function resolveInvocations(
   validation: ResourceValidation,
-  workflow: ValidatedWorkflow
+  workflow: ResolvedWorkflow
 ): Map<DagNode, NodeInvocation> {
   const models = assistantModelDefaults({ assistants: validation.config?.assistants ?? {} });
   const scope = workflowModelScope(validation, workflow, models);

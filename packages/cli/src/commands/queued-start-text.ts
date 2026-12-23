@@ -1,0 +1,122 @@
+/**
+ * How the CLI describes one queued start: a run id whose run does not exist yet. `workflow
+ * restart`, `workflow run` and the by-id reads (`run-target`) all read it here, so they say the
+ * same. What holds the resource and which holds stand are read now; the blocker the request recorded when
+ * it queued is never refreshed, so it is only what the start queued behind. The text names what
+ * it finds and never concludes that nothing keeps the start: only admission decides that.
+ */
+import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
+import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
+import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { withdrawHoldCommand } from './hold-operation-text';
+
+/** The store reads that find a queued start and what it waits for. */
+export type QueuedStartRead =
+  | 'getResourceStartRequest'
+  | 'listResourceSlots'
+  | 'listHeldStarts'
+  | 'listHolds';
+
+export interface QueuedStart {
+  request: ResourceStartRequestInspection;
+  /** Null when the store lists no such slot, as for the engine's own `start:` slots. */
+  slot: ResourceSlotInspection | null;
+  /** The holds that keep it out of every drain while they stand; empty when none does. */
+  holds: readonly Hold[];
+  /**
+   * The run holds on a full slot's holders and on the run it queued behind: each keeps what
+   * that run occupied, its slots and checkout, after the run ended.
+   */
+  runHolds: readonly Hold[];
+}
+
+/** The queued start `request` with its resource's slot and its holds, as admission sees them now. */
+export async function readQueuedStart(
+  store: Pick<IWorkflowStore, Exclude<QueuedStartRead, 'getResourceStartRequest'>>,
+  request: ResourceStartRequestInspection
+): Promise<QueuedStart> {
+  const [slot = null] = await store.listResourceSlots({ resources: [request.resource] });
+  const held = (await store.listHeldStarts()).find(
+    start => start.kind === 'queued' && start.requestId === request.id
+  );
+  const runs = [...fullSlotRuns(slot), request.blocker?.id];
+  const runHolds = (await store.listHolds()).holds.filter(
+    ({ target }) => target.scope === 'run' && runs.includes(target.runId)
+  );
+  return { request, slot, holds: held?.holds ?? [], runHolds };
+}
+
+const named = (id: string, workflow: string | null): string =>
+  workflow === null ? id : `${id} (${workflow})`;
+
+/** The runs that fill a slot; none while the resource has room, when no holder is in the way. */
+const fullSlotRuns = (slot: ResourceSlotInspection | null): string[] =>
+  slot === null || slot.holders.length < slot.limit ? [] : slot.holders.map(({ runId }) => runId);
+
+function fullSlotLines({ slot }: QueuedStart): string[] {
+  if (slot === null || fullSlotRuns(slot).length === 0) return [];
+  return [
+    `Waiting for resource '${slot.resource}': ${String(slot.holders.length)} of ${String(slot.limit)} held by`,
+    ...slot.holders.map(holder => `  run ${named(holder.runId, holder.workflowName)}`),
+  ];
+}
+
+/**
+ * What it queued behind, unless the full slot's holders already name it: a run that holds its
+ * checkout or item or fills the run limit, or a start ahead. An ended run is named too: whether
+ * it still keeps anything is admission's to decide (`holdsCheckout`), not this text's.
+ */
+function queuedBehindLines({ request, slot }: QueuedStart): string[] {
+  const { blocker, blockerRunStatus } = request;
+  if (blocker === null || fullSlotRuns(slot).includes(blocker.id)) return [];
+  if (blocker.kind === 'request') return [`It queued behind queued start ${blocker.id}.`];
+  const status = blockerRunStatus === null ? '' : `, which is ${blockerRunStatus}`;
+  return [`It queued behind run ${blocker.id}${status}.`];
+}
+
+const holdLine = (held: string, hold: Hold): string =>
+  `${held} ${describeHold(hold)}. Withdraw only this hold with: ${withdrawHoldCommand(hold)}`;
+
+export function queuedStartLines(queued: QueuedStart): string[] {
+  const { request, holds, runHolds } = queued;
+  return [
+    `Workflow run ${named(request.id, request.launch.run.workflow_name)} is queued and has not started.`,
+    ...fullSlotLines(queued),
+    ...queuedBehindLines(queued),
+    ...runHolds.map(hold => holdLine('A run named above still occupies what it held, under', hold)),
+    ...holds.map(hold => holdLine('Held by', hold)),
+    `A drain of host ${request.hostId} starts it once nothing keeps it. Something not named here, such as a provider's usage limit, can keep it too.`,
+    `Withdraw this start: ${withdrawCommand(request.id)}`,
+  ];
+}
+
+/** The queued start as `workflow get --json` prints it. */
+export function queuedStartJson({ request, slot, holds, runHolds }: QueuedStart) {
+  return {
+    id: request.id,
+    status: 'queued' as const,
+    workflow_name: request.launch.run.workflow_name,
+    codebase_id: request.launch.run.codebase_id,
+    host_id: request.hostId,
+    resource: request.resource,
+    slot:
+      slot === null
+        ? null
+        : {
+            limit: slot.limit,
+            source: slot.source,
+            holders: slot.holders.map(holder => ({
+              run_id: holder.runId,
+              workflow_name: holder.workflowName,
+            })),
+          },
+    blocker:
+      request.blocker === null
+        ? null
+        : { ...request.blocker, run_status: request.blockerRunStatus },
+    holds,
+    run_holds: runHolds,
+  };
+}

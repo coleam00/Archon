@@ -49,15 +49,21 @@ packages/cli/
 │   refuseCheckoutInstallKeys(): from source, exit 1 if a .env*   │
 │   at the Archon checkout root names an install-only key.        │
 │   stripCwdEnv(): deletes Bun-auto-loaded <cwd>/.env* keys from  │
-│   process.env + CLAUDE_CODE_* session markers. Silent;          │
+│   process.env + CLAUDE_CODE_* session markers, but never the    │
+│   install-only keys. A telemetry value goes only when it may    │
+│   come from those files, there or in a directory above, and     │
+│   does not opt out; losing one turns telemetry off.             │
 │   loadArchonEnv logs env.cwd_keys_stripped at debug.            │
+│   refuseAutoloadedInstallKeys(): exit 1 if Bun autoloaded       │
+│   <cwd>/.env* naming an install-only key (no --no-env-file).    │
 └─────────────────────────────────┬───────────────────────────────┘
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │ loadCliEnv(cwd) — wraps loadArchonEnv with identity protection  │
 │   1. ~/.archon/.env        (home scope)                         │
-│   2. <cwd>/.archon/.env    (repo scope, exceptions below)       │
+│   2. <cwd>/.archon/.env    (repo scope, exceptions below;       │
+│      may turn telemetry off, never on or elsewhere)             │
 │   Emits one [archon] loaded N keys from <path> line per file    │
 │   when N > 0 and ARCHON_VERBOSE_BOOT=1 or LOG_LEVEL=debug/trace.│
 └─────────────────────────────────┬───────────────────────────────┘
@@ -116,8 +122,8 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
                                │
                                ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│ @archon/workflows/workflow-discovery                              │
-│ discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry)    │
+│ @archon/workflows/workflow-discovery                             │
+│ discoverWorkflowsWithConfig(cwd, loadConfig)                     │
 │ - Loads bundled defaults                                         │
 │ - Searches .archon/workflows/ recursively                        │
 │ - Merges (repo overrides defaults by name)                       │
@@ -382,8 +388,8 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
    the claim on the registration row itself. A start that names a branch (`--branch`, or a
    trigger or API launch with a branch) refuses before it creates a run when the lease says
    the worktree is promised to another start (a start handed it, or open asks or waits),
-   even when a run also holds it. Remote branches are retained with a warning because ownership
-   cannot be proved after retirement.
+   even when a run also holds it. Remote branches are never deleted because ownership cannot be
+   proved after retirement; completion and merged cleanup note one still on the remote.
 
 Manual `includeClosed` also authorizes closed PRs whose head covers every local tip,
 with a `pr-closed` verdict and `PR closed` release reason. Scheduled cleanup does not
@@ -426,7 +432,7 @@ Implements `IPlatformAdapter` for terminal output.
 
 | Function | Package | Location | Purpose |
 |----------|---------|----------|---------|
-| `discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry)` | `@archon/workflows/workflow-discovery` | `workflows/src/workflow-discovery.ts` | Find and parse workflow YAML |
+| `discoverWorkflowsWithConfig(cwd, loadConfig)` | `@archon/workflows/workflow-discovery` | `workflows/src/workflow-discovery.ts` | Find and parse workflow YAML |
 | `executeWorkflow(...)` | `@archon/workflows/executor` | `workflows/src/executor.ts` | Run workflow steps |
 | `getIsolationProvider()` | `@archon/isolation` | `isolation/src/factory.ts` | Get WorktreeProvider singleton |
 | `conversationDb.*` | `@archon/core` | `core/src/db/conversations.ts` | Conversation CRUD |

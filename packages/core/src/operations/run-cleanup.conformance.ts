@@ -15,7 +15,7 @@ const DAYS = 3650;
 
 export function runCleanupConformance(host: ConformanceHost): void {
   describe('run cleanup operations', () => {
-    /** An ended run started long before `DAYS` ago. */
+    /** A run that ended long before `DAYS` ago. */
     async function oldEndedRun(): Promise<string> {
       const run = await host.store.createWorkflowRun({
         workflow_name: 'cleanup-old',
@@ -28,7 +28,7 @@ export function runCleanupConformance(host: ConformanceHost): void {
       const old =
         getDatabaseType() === 'sqlite' ? '2000-01-01 00:00:00.000' : '2000-01-01T00:00:00.000Z';
       await pool.query(
-        'UPDATE remote_agent_workflow_runs SET started_at = $2, active_phase_started_at = NULL WHERE id = $1',
+        'UPDATE remote_agent_workflow_runs SET started_at = $2, active_phase_started_at = NULL, completed_at = $2 WHERE id = $1',
         [run.id, old]
       );
       return run.id;

@@ -1,8 +1,8 @@
 /**
- * The GitHub source plugin's configuration schema, apart from the plugin so that a reader
- * that must not bundle the plugin (the CLI's `pack bindings`) checks a binding against the
- * plugin's own schema rather than a copy of it. It also reads the pull request a
- * `checkout: pr-head` binding starts on, beside the rules for that field.
+ * The GitHub source plugin's configuration and its one check of a binding, apart from the
+ * plugin so that a reader that must not bundle the plugin (the CLI's `pack bindings`) checks a
+ * binding by the plugin's own rules rather than a copy of them. It also reads the pull request
+ * a `checkout: pr-head` binding starts on, beside the rules for that field.
  */
 import { isAbsolute } from 'node:path';
 import { z } from '@hono/zod-openapi';
@@ -23,13 +23,17 @@ import {
   itemMappingSchema,
   resourceStartBindingIntentSchema,
 } from '@archon/workflows/schemas/resource-start';
+import { eventDerivedIntentMask } from '@archon/workflows/schemas/event-derived-intent';
+import type {
+  BindingProblem,
+  ConfiguredBinding,
+  SplitSourceConfig,
+} from '@archon/workflows/webhook-source-plugin';
 
 export const githubSourceBindingSchema = resourceStartBindingIntentSchema
   .omit({
     bindingRevision: true,
-    eventInputs: true,
-    checkoutFrom: true,
-    checkoutPr: true,
+    ...eventDerivedIntentMask,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.
@@ -46,7 +50,8 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
      * when set. An event that names its subject (an issue or pull request) matches only a
      * wait on the item `item` maps it to, or, with no `item`, only a wait that names the same
      * subject, on whichever item it is: a commit does not name a pull request. A check event
-     * names no single subject, so it matches on `about` alone. `inputs` maps inputs from the
+     * names no single subject, so it matches only a wait that names none. Whatever the event, a
+     * remote of the launch checkout must point at its repository. `inputs` maps inputs from the
      * run that left the met wait (`{ input }`) and the item's answers (`{ item: answers }`),
      * and `checkout: waiting-run` starts the stage in the checkout that run recorded; the
      * engine reads both when it matches the wait.
@@ -71,7 +76,7 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
     checkout: z.literal('pr-head').optional(),
   });
 
-type GitHubSourceBindingConfig = z.infer<typeof githubSourceBindingSchema>;
+export type GitHubSourceBinding = z.infer<typeof githubSourceBindingSchema>;
 
 /** True when every event `selector` matches is about a pull request. */
 function selectsOnlyPullRequests(selector: ForgeEventSelector): boolean {
@@ -90,7 +95,7 @@ function selectsOnlyPullRequests(selector: ForgeEventSelector): boolean {
 }
 
 /** Why a binding's `checkout: pr-head` cannot start on a pull request's head. */
-function prHeadProblems(binding: GitHubSourceBindingConfig): { path: string[]; message: string }[] {
+function prHeadProblems(binding: GitHubSourceBinding): { path: string[]; message: string }[] {
   if (binding.checkout === undefined) return [];
   const problems: { path: string[]; message: string }[] = [];
   if (!selectsOnlyPullRequests(binding.selector))
@@ -113,7 +118,7 @@ function prHeadProblems(binding: GitHubSourceBindingConfig): { path: string[]; m
  * there is none. A binding without `checkout` starts on none.
  */
 export function prHeadCheckout(
-  checkout: GitHubSourceBindingConfig['checkout'],
+  checkout: GitHubSourceBinding['checkout'],
   event: ForgeEvent
 ): { checkoutPr?: PrRef } | { reason: string } {
   if (checkout === undefined) return {};
@@ -130,15 +135,8 @@ export function prHeadCheckout(
   return { checkoutPr: { repo: { host, path }, number } };
 }
 
-/** Why a binding cannot be read, by path within it: its `wake` and `checkout`. */
-function bindingProblems(
-  binding: GitHubSourceBindingConfig
-): { path: string[]; message: string }[] {
-  return [...wakeProblems(binding), ...prHeadProblems(binding)];
-}
-
 /** Why a binding's `wake` cannot be read against its selector, by path within the binding. */
-function wakeProblems(binding: GitHubSourceBindingConfig): { path: string[]; message: string }[] {
+function wakeProblems(binding: GitHubSourceBinding): { path: string[]; message: string }[] {
   const { wake, selector } = binding;
   if (wake === undefined) return [];
   const problems: { path: string[]; message: string }[] = [];
@@ -172,48 +170,145 @@ export const githubWebhookSourceConfigSchema = z
     /** Unset for a source that only observes waits: it then receives no webhook. */
     webhookSecretEnv: z.string().min(1).optional(),
     host: z.literal('github.com'),
-    bindings: z.array(githubSourceBindingSchema),
   })
-  .strict()
-  .superRefine((config, context) => {
-    const seen = new Set<string>();
-    const mappingSchema = createForgeBindingSchema(jsonValueSchema);
-    for (const [index, binding] of config.bindings.entries()) {
-      if (seen.has(binding.bindingId))
-        context.addIssue({
-          code: 'custom',
-          path: ['bindings', index, 'bindingId'],
-          message: 'Duplicate binding ID',
-        });
-      seen.add(binding.bindingId);
-      const mapping = mappingSchema.safeParse({
-        selector: binding.selector,
-        inputs: binding.inputMapping,
-      });
-      if (!mapping.success)
-        for (const issue of mapping.error.issues)
-          context.addIssue({
-            code: 'custom',
-            path: ['bindings', index, ...issue.path],
-            message: issue.message,
-          });
-      if (binding.item && !isForgeEventFieldAvailable(binding.selector.kind, binding.item.field))
-        context.addIssue({
-          code: 'custom',
-          path: ['bindings', index, 'item', 'field'],
-          message: `${binding.item.field} is unavailable for ${binding.selector.kind}`,
-        });
-      for (const problem of bindingProblems(binding))
-        context.addIssue({
-          code: 'custom',
-          path: ['bindings', index, ...problem.path],
-          message: problem.message,
-        });
-      if (!isAbsolute(binding.launch.cwd))
-        context.addIssue({
-          code: 'custom',
-          path: ['bindings', index, 'launch', 'cwd'],
-          message: 'Expected an absolute execution path',
-        });
-    }
+  .strict();
+
+const mappingSchema = createForgeBindingSchema(jsonValueSchema);
+
+/** Why a binding of the right shape cannot be read, by path within it. */
+function bindingProblems(binding: GitHubSourceBinding): { path: PropertyKey[]; message: string }[] {
+  const mapping = mappingSchema.safeParse({
+    selector: binding.selector,
+    inputs: binding.inputMapping,
   });
+  return [
+    ...(mapping.success ? [] : mapping.error.issues),
+    ...(binding.item && !isForgeEventFieldAvailable(binding.selector.kind, binding.item.field)
+      ? [
+          {
+            path: ['item', 'field'],
+            message: `${binding.item.field} is unavailable for ${binding.selector.kind}`,
+          },
+        ]
+      : []),
+    ...wakeProblems(binding),
+    ...prHeadProblems(binding),
+    ...(isAbsolute(binding.launch.cwd)
+      ? []
+      : [{ path: ['launch', 'cwd'], message: 'Expected an absolute execution path' }]),
+  ];
+}
+
+const problemAt = (
+  root: string,
+  path: readonly PropertyKey[],
+  message: string
+): BindingProblem => ({
+  path: [root, ...path].map(String).join('.'),
+  message,
+});
+
+/**
+ * `binding` with what the user chose applied: `label` takes the place of its `label.name`
+ * predicates, and `labellers` is ANDed after its own predicates, so a pack's own limit still
+ * holds. The labellers come last: `splitSourceConfig` lifts them from there, and the
+ * binding's revision hashes the predicates in order.
+ */
+function withSettings(
+  binding: GitHubSourceBinding,
+  { label, labellers }: NonNullable<ConfiguredBinding['settings']>
+): GitHubSourceBinding {
+  const own = binding.selector.predicates ?? [];
+  const named =
+    label === undefined
+      ? own
+      : [
+          { field: 'label.name' as const, equals: label },
+          ...own.filter(predicate => predicate.field !== 'label.name'),
+        ];
+  return {
+    ...binding,
+    selector: {
+      ...binding.selector,
+      predicates: [
+        ...named,
+        ...(labellers === undefined
+          ? []
+          : [{ field: 'label.actor.login' as const, in: labellers }]),
+      ],
+    },
+  };
+}
+
+/**
+ * One configured binding as the plugin runs it, its settings applied, or every problem that
+ * refuses it. Each binding is checked alone, so a broken one stops no other.
+ */
+export function githubSourceBinding({
+  binding: raw,
+  settings,
+}: ConfiguredBinding): { binding: GitHubSourceBinding } | { refused: BindingProblem[] } {
+  const parsed = githubSourceBindingSchema.safeParse(raw);
+  if (!parsed.success)
+    return {
+      refused: parsed.error.issues.map(issue => problemAt('binding', issue.path, issue.message)),
+    };
+  const chosen = Object.entries(settings ?? {}).flatMap(([name, value]) =>
+    value === undefined ? [] : [name]
+  );
+  if (chosen.length > 0 && parsed.data.selector.kind !== 'label.changed')
+    return {
+      refused: chosen.map(name =>
+        problemAt('settings', [name], `a ${parsed.data.selector.kind} binding has no label to set`)
+      ),
+    };
+  // Parsed again, so a set binding has the key order, and so the revision, of a written one.
+  const effective =
+    settings === undefined || chosen.length === 0
+      ? parsed
+      : githubSourceBindingSchema.safeParse(withSettings(parsed.data, settings));
+  const problems = effective.success ? bindingProblems(effective.data) : effective.error.issues;
+  if (!effective.success || problems.length > 0)
+    return { refused: problems.map(({ path, message }) => problemAt('binding', path, message)) };
+  return { binding: effective.data };
+}
+
+const heldBindingsSchema = z.looseObject({
+  bindings: z.array(z.looseObject({ bindingId: z.string().min(1) })),
+});
+const labellersPredicateSchema = z
+  .object({
+    field: z.literal('label.actor.login'),
+    in: z.array(z.string().min(1)).min(1),
+  })
+  .strict();
+
+/**
+ * A config that held its bindings as the config and the bindings now passed apart. A last
+ * `label.actor.login` predicate that lists logins is what `pack bindings --labellers` wrote,
+ * so it becomes the binding's `labellers` setting; applied again it gives the same binding.
+ */
+export const splitSourceConfig: SplitSourceConfig = raw => {
+  const { bindings, ...config } = heldBindingsSchema.parse(raw);
+  return {
+    config,
+    bindings: bindings.map(binding => {
+      const selector = z
+        .looseObject({ kind: z.literal('label.changed'), predicates: z.array(z.unknown()).min(1) })
+        .safeParse(binding.selector);
+      const last = selector.success
+        ? labellersPredicateSchema.safeParse(selector.data.predicates.at(-1))
+        : undefined;
+      if (!selector.success || !last?.success) return { binding };
+      const { predicates, ...rest } = selector.data;
+      const own = predicates.slice(0, -1);
+      return {
+        binding: {
+          ...binding,
+          selector: { ...rest, ...(own.length > 0 ? { predicates: own } : {}) },
+        },
+        settings: { labellers: last.data.in },
+      };
+    }),
+  };
+};

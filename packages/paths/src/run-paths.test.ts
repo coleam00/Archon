@@ -32,7 +32,7 @@ describe('run-paths', () => {
       expect(
         resolveRunStorageRoot(
           { output_root: root },
-          { kind: 'repo', name: 'acme/renamed', default_cwd: '/repos/renamed' }
+          { kind: 'repo', name: 'acme/renamed', default_cwd: '/repos/renamed', storage_key: null }
         )
       ).toBe(root);
     });
@@ -41,7 +41,7 @@ describe('run-paths', () => {
       expect(
         resolveRunStorageRoot(
           { output_root: '/previous/archon/home/workspaces/_local/workspace' },
-          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/workspace' }
+          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/workspace', storage_key: null }
         )
       ).toBe(join(CUSTOM_HOME, 'workspaces', '_local', 'workspace'));
     });

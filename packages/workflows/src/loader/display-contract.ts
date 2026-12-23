@@ -6,7 +6,7 @@
  * the step ids a reader records (`<include>__<node>`) exist only after includes expand, so
  * while any include is still a directive the step check waits for the flattened workflow.
  */
-import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
+import type { AuthoredNode, WorkflowDefinition } from '../schemas';
 import type { WorkflowDisplay } from '../schemas/display';
 import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
 import { declaredOutcome, outcomeValues } from '../completed-outcome';
@@ -16,7 +16,7 @@ type DisplayWorkflow = Pick<
   WorkflowDefinition,
   'name' | 'returns' | 'result' | 'observes' | 'display'
 > & {
-  readonly nodes: readonly (DagNode | IncludeDirective)[];
+  readonly nodes: readonly AuthoredNode[];
 };
 
 /**
@@ -24,10 +24,7 @@ type DisplayWorkflow = Pick<
  * `loopBodyStepNamePrefix`, as the pack graph serves them (`pack-graph-nodes.ts`). Undefined
  * while an include is still a directive (a fan-out include stays one node, so it counts).
  */
-export function recordedStepIds(
-  nodes: readonly (DagNode | IncludeDirective)[],
-  prefix = ''
-): string[] | undefined {
+export function recordedStepIds(nodes: readonly AuthoredNode[], prefix = ''): string[] | undefined {
   const ids: string[] = [];
   for (const node of nodes) {
     if (isIncludeDirective(node) && !isComposeFanOutNode(node)) return undefined;

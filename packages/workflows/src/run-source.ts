@@ -3,6 +3,7 @@ import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import { randomUUID } from 'crypto';
 import { readdir, rm, stat } from 'fs/promises';
+import { restoreWrite } from '@archon/paths/writable-tree';
 import { join } from 'path';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { releaseUnreadableRunSource } from './source-release';
@@ -47,6 +48,7 @@ import { STAGED_SOURCE_TTL_MS } from './staged-source-ttl';
 // Re-exported so callers driving the capture-first sequence need only this module.
 
 export {
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   capturedSourceRoots,
@@ -115,9 +117,12 @@ async function sweepStaleStagedSources(): Promise<void> {
       const path = join(stagingRoot, entry.name);
       const info = await stat(path).catch(() => null);
       if (!info || info.mtimeMs >= cutoff) continue;
-      await rm(path, { recursive: true, force: true }).catch(() => {
-        /* another process may be reclaiming the same entry — losing that race is fine */
-      });
+      // A publication that crashed after sealing its staging left it read-only.
+      await restoreWrite(path)
+        .then(() => rm(path, { recursive: true, force: true }))
+        .catch(() => {
+          /* another process may be reclaiming the same entry — losing that race is fine */
+        });
       getLog().debug({ path }, 'workflow.source_staging_reclaimed');
     }
   } catch {
@@ -230,13 +235,9 @@ export async function resolveContinuationWorkflow(
   // Admission judged this run when it started. A command file emptied since then fails
   // its node, not the whole graph; callers continuing a pre-capture run from live source
   // pass the same option.
-  const { workflows, errors } = await discoverWorkflowsWithConfig(
-    cwd,
-    deps.loadConfig,
-    deps.providers,
-    roots,
-    { admittedRun: true }
-  );
+  const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, roots, {
+    admittedRun: true,
+  });
   const workflow = workflows.find(entry => entry.workflow.name === run.workflow_name)?.workflow;
   if (!workflow) {
     const readErrors = errors.filter(error => error.errorType === 'read_error');
@@ -559,6 +560,18 @@ async function failRunOnSource(run: SourceRun, message: string): Promise<RunPhas
   };
 }
 
+/**
+ * The error recorded on a run that failed because its captured source at `root` is missing or
+ * altered: by the executor, or by a resume's admission that found it gone.
+ */
+export function capturedSourceFailureMessage(root: string, error: Error): string {
+  return (
+    `This run's captured workflow source at ${root} is missing or altered ` +
+    `(${error.message}). The run cannot be resumed against different source; ` +
+    'start a fresh run to execute the current workflow.'
+  );
+}
+
 async function restoreRecordedSource(
   run: SourceRun,
   recordedSource: WorkflowSourceMetadata
@@ -576,9 +589,7 @@ async function restoreRecordedSource(
       return await releaseUnreadableSource(run, recordedSource, error);
     return await failRunOnSource(
       run,
-      `This run's captured workflow source at ${recordedSource.root} is missing or altered ` +
-        `(${(error as Error).message}). The run cannot be resumed against different source; ` +
-        'start a fresh run to execute the current workflow.'
+      capturedSourceFailureMessage(recordedSource.root, error as Error)
     );
   }
   getLog().debug(

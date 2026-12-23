@@ -5,7 +5,6 @@
  * it set its removal claim keeps the checkout and stays running.
  */
 import { expect, mock, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   existsSync,
   mkdirSync,
@@ -17,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const envs = { ...(await import('@archon/core/db/isolation-environments')) };
 let beforeClaim: (() => Promise<void>) | undefined;
@@ -88,8 +88,7 @@ async function failOnBranch(home: string, repo: string, branch: string): Promise
 
 /** Backdate the run, its environment and any conversation past the stale window. */
 function ageEverything(home: string): { runId: string; workingPath: string } {
-  const db = new Database(join(home, 'archon.db'));
-  try {
+  return writeArchonDb(home, db => {
     const old = "datetime('now', '-3 days')";
     db.run(`UPDATE remote_agent_isolation_environments SET created_at = ${old}`);
     db.run(`UPDATE remote_agent_conversations SET last_activity_at = ${old}`);
@@ -108,14 +107,11 @@ function ageEverything(home: string): { runId: string; workingPath: string } {
       .get();
     expect(run?.status).toBe('failed');
     return { runId: run!.id, workingPath: env!.working_path };
-  } finally {
-    db.close();
-  }
+  });
 }
 
 function readState(home: string): { runStatus?: string; envStatus?: string } {
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
+  return readArchonDb(home, db => {
     return {
       runStatus: db
         .query<{ status: string }, []>('SELECT status FROM remote_agent_workflow_runs')
@@ -124,9 +120,7 @@ function readState(home: string): { runStatus?: string; envStatus?: string } {
         .query<{ status: string }, []>('SELECT status FROM remote_agent_isolation_environments')
         .get()?.status,
     };
-  } finally {
-    db.close();
-  }
+  });
 }
 
 /** The stale cleanup by one day, as the operation runs it, in `home`. */
