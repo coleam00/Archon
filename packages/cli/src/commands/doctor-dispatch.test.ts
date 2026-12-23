@@ -1,7 +1,8 @@
 import { expect, mock, spyOn, test } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
@@ -32,6 +33,7 @@ mock.module('@archon/core/db/codebases', () => ({
   getCodebase: async () => null,
 }));
 const { doctorCommand } = await import('./doctor');
+const { runDoctor } = await import('../routes/commands');
 const nativeEnv = process.env;
 
 test('normal doctor dispatch renders registered diagnostics and fails on their failure', async () => {
@@ -100,6 +102,76 @@ test('normal doctor dispatch renders registered diagnostics and fails on their f
     Object.assign(process.env, savedEnv);
     process.chdir(savedCwd);
     await removeTempTree(root);
+  }
+});
+
+test('archon doctor --cwd reports what doctor run inside the directory reports', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-doctor-cwd-')));
+  const [shell, home, project] = [
+    join(root, 'work/shell'),
+    join(root, 'work/home'),
+    join(root, 'project'),
+  ];
+  const doctor = (cwd: string, archonHome: string, ...args: string[]) => {
+    const { exitCode, stdout } = Bun.spawnSync([...archonCliInvocation(), 'doctor', ...args], {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        SYSTEMROOT: process.env.SYSTEMROOT,
+        HOME: root,
+        USERPROFILE: root,
+        ARCHON_HOME: archonHome,
+        ARCHON_TELEMETRY_DISABLED: '1',
+        // The project's `.env` names it, so doctor must use SQLite instead of this address.
+        DATABASE_URL: 'postgres://127.0.0.1:1/exported',
+      },
+    });
+    return { exitCode, report: stdout.toString() };
+  };
+  try {
+    mkdirSync(join(shell, '.archon'), { recursive: true });
+    // Startup loads it before doctor starts again in the project, which must not inherit it.
+    writeFileSync(join(shell, '.archon/.env'), 'ARCHON_PUBLIC_URL=not-a-url\n');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'config.yaml'), 'forge: not-a-map\n');
+    mkdirSync(join(project, '.archon/workflows'), { recursive: true });
+    writeFileSync(join(project, '.env'), 'DATABASE_URL=postgres://127.0.0.1:1/project\n');
+    writeFileSync(
+      join(project, '.archon/config.yaml'),
+      'defaults:\n  loadDefaultWorkflows: false\n'
+    );
+    writeFileSync(
+      join(project, '.archon/workflows/probe.yaml'),
+      'name: probe\ndescription: Doctor fixture\nnodes:\n  - id: ok\n    bash: "true"\n'
+    );
+    const inside = doctor(project, home);
+    expect(inside.exitCode).toBe(1);
+    expect(inside.report).toContain(`1 key from ${join(project, '.env')} is kept out of runs`);
+    expect(inside.report).toContain('✓ Database: reachable (sqlite)');
+    expect(inside.report).toContain('✓ Workflow files: 1 workflow(s) load');
+    expect(inside.report).toContain('✗ Forge config: ');
+    // A relative home stays the one the shell named.
+    expect(doctor(shell, '../home', '--cwd', project)).toEqual({
+      exitCode: inside.exitCode,
+      report: `Checking ${project}. Run any command suggested below from there.\n\n${inside.report}`,
+    });
+  } finally {
+    await removeTempTree(root);
+  }
+}, 60_000);
+
+test('doctor --cwd refuses a directory that does not exist before any check', async () => {
+  const missing = join(tmpdir(), 'archon-doctor-missing', 'nowhere');
+  const output = spyOn(console, 'log').mockImplementation(() => {});
+  const errors = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const ctx = { cwd: missing, values: {}, inheritedEnv: {} } as Parameters<typeof runDoctor>[0];
+    expect(await runDoctor(ctx)).toBe(1);
+    expect(errors.mock.calls).toEqual([[`Error: Not an existing directory: ${missing}`]]);
+    expect(output).not.toHaveBeenCalled();
+  } finally {
+    output.mockRestore();
+    errors.mockRestore();
   }
 });
 
