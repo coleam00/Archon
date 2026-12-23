@@ -48,6 +48,7 @@ export async function listRuns(
  * `archon workflow attention --project` lists for it, selected by the server's queue rule.
  */
 export async function listRunsNeedingAttention(project?: string): Promise<RunsAttention> {
+  const askedAt = performance.now();
   const res = await requestJson('/api/runs/attention', 'get', { query: { project } });
   if (!('runs' in res)) throw new Error('Attention endpoint returned counts instead of runs');
   // A sub-run's row names no item; the queue gives it its root run's.
@@ -59,6 +60,7 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
   const stuck = toStuckRuns(res.items);
   const isStuck = new Set(stuck.map(run => run.runId));
   return {
+    askedAt,
     // A run nothing can read or continue has a row too, and is drawn from its entry instead.
     runs: res.runs
       .filter(raw => !isStuck.has(raw.id))
