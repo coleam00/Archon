@@ -34,6 +34,7 @@ import { stepRun } from './item-step';
 import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow } from './workflow-run-shared';
+import { mergeMetadata } from './metadata-merge';
 import { sqlInList } from './sql-in-list';
 import { lockConversationOwnership } from './conversation-ownership';
 import { assertPublicConversation } from './workflow-origin-anchor';
@@ -80,12 +81,14 @@ export async function setToolCallAttention(
       snapshot
     );
     if (!combined) return false;
-    await query(
+    await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id: runId },
       `UPDATE remote_agent_workflow_runs SET metadata = ${dialect.jsonMerge('metadata', 2)} WHERE id = $1`,
       [
         runId,
         JSON.stringify({ [TOOL_CALL_ATTENTION_METADATA_KEY]: combined.length ? combined : null }),
-      ]
+      ],
+      { query }
     );
     await insertWorkflowEvent(query, {
       workflow_run_id: runId,
@@ -160,10 +163,11 @@ export async function updateWorkflowRun(
   const idParam = `$${values.length}`;
 
   try {
-    const result = await pool.query(
-      `UPDATE remote_agent_workflow_runs SET ${setClauses.join(', ')} WHERE id = ${idParam}`,
-      values
-    );
+    const sql = `UPDATE remote_agent_workflow_runs SET ${setClauses.join(', ')} WHERE id = ${idParam}`;
+    const result =
+      updates.metadata === undefined
+        ? await pool.query(sql, values)
+        : await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, sql, values);
     if (result.rowCount === 0) {
       getLog().warn({ workflowRunId: id }, 'db.workflow_run_update_no_match');
       throw new Error(`Workflow run not found (id: ${id})`);
@@ -233,7 +237,8 @@ async function mergeRunMetadataIfStatus(
   metadata: WorkflowRun['metadata']
 ): Promise<boolean> {
   validateWorkflowWaitMetadata(metadata);
-  const result = await pool.query(
+  const result = await mergeMetadata(
+    { table: 'remote_agent_workflow_runs', id },
     `UPDATE remote_agent_workflow_runs
      SET metadata = ${getDialect().jsonMerge('metadata', 2)}
      WHERE id = $1 AND status = $3`,
@@ -257,7 +262,8 @@ export async function claimWriteback(id: string): Promise<{ claimed: boolean }> 
   const dialect = getDialect();
   const extract = getDialect().jsonText('metadata', 'writeback_apply_claimed');
   try {
-    const result = await pool.query(
+    const result = await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id },
       `UPDATE remote_agent_workflow_runs
        SET metadata = ${dialect.jsonMerge('metadata', 2)}
        WHERE id = $1 AND (${extract} IS NULL)`,
@@ -282,7 +288,8 @@ export async function claimWriteback(id: string): Promise<{ claimed: boolean }> 
  */
 export async function releaseWritebackClaim(id: string): Promise<void> {
   const dialect = getDialect();
-  await pool.query(
+  await mergeMetadata(
+    { table: 'remote_agent_workflow_runs', id },
     `UPDATE remote_agent_workflow_runs
      SET metadata = ${dialect.jsonMerge('metadata', 2)}
      WHERE id = $1`,

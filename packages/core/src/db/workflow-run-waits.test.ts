@@ -192,6 +192,9 @@ describe('durable workflow waits', () => {
   });
 
   test('defers an unresolvable continuation without changing lifecycle status', async () => {
+    mockQuery.mockResolvedValueOnce(
+      createQueryResult([{ id: 'workflow-run-123', metadata: {} }], 1)
+    );
     mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
     await deferWorkflowContinuation('workflow-run-123', '2026-08-25T10:01:00.000Z', {
@@ -201,7 +204,7 @@ describe('durable workflow waits', () => {
       resumeAt: wait.resumeAt,
     });
 
-    const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+    const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
     expect(query).toContain("status = 'paused'");
     expect(query).toContain("status = 'failed'");
     expect(query).not.toContain('SET status =');
@@ -222,6 +225,9 @@ describe('durable workflow waits', () => {
   });
 
   test('keys quota backoff to the exact attempt cursor', async () => {
+    mockQuery.mockResolvedValueOnce(
+      createQueryResult([{ id: 'workflow-run-123', metadata: {} }], 1)
+    );
     mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
     await deferWorkflowContinuation('workflow-run-123', '2026-08-25T10:01:00.000Z', {
@@ -230,7 +236,7 @@ describe('durable workflow waits', () => {
       resumeAt: '2026-08-25T10:00:00.000Z',
     });
 
-    const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+    const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
     expect(query).toContain("CAST(metadata->'scheduled_resume'->>'attempt' AS INTEGER) = $5");
     expect(params.slice(2)).toEqual(['2026-08-25T10:00:00.000Z', null, 2, null, null, null, null]);
   });
