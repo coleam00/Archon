@@ -1,6 +1,6 @@
 ---
 import MarketplaceShell from '../../components/MarketplaceShell.astro';
-import { kindLabel, nextStep, OFFICIAL_NOTICE } from '../../data/plugin-labels';
+import { installsLabel, kindLabel, nextStep, OFFICIAL_NOTICE } from '../../data/plugin-labels';
 import { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
 import { getPluginIndex, type ListedPlugin } from '../../data/plugins';
 export async function getStaticPaths() {
@@ -49,6 +49,9 @@ const report = `https://github.com/coleam00/Archon/issues/new?${new URLSearchPar
     <h2 class="shelf-title">Details</h2>
     <dl class="facts">
       <dt>Source</dt><dd><a href={plugin.sourceUrl}>{plugin.id}</a></dd>
+      {plugin.installs && (
+        <Fragment><dt>Installs</dt><dd>{installsLabel(plugin.installs)} in the past year <span class="fineprint">Archon installs that ran <code>archon plugin add</code> for it and send <a href="/reference/configuration/#telemetry">anonymous telemetry</a></span></dd></Fragment>
+      )}
       <dt>Repository stars</dt><dd>{plugin.stars}</dd>
       <dt>Repository last push</dt><dd><time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></dd>
       <dt>Latest repository tag</dt><dd>{plugin.latestTag ?? 'No tags published'}</dd>
