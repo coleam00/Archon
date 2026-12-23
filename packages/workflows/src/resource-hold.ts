@@ -23,7 +23,6 @@ import type {
 } from './schemas';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
-  DEFAULT_RESOURCE_CAPACITY,
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
@@ -316,7 +315,7 @@ export async function holdWorkflowResource(
   noWait: boolean
 ): Promise<WorkflowExecutionResult | undefined> {
   if (workflow.resource === undefined) return undefined;
-  const { name: resource, capacity = DEFAULT_RESOURCE_CAPACITY } = workflow.resource;
+  const { name: resource, capacity } = workflow.resource;
   const refuse = (error: string): Promise<WorkflowExecutionResult> =>
     refuseStart(deps, platform, conversationId, workflowRun, error);
   try {

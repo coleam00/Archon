@@ -1,13 +1,13 @@
 /** What attention says of the install's event files (`eventSourceReports`), with no plugin loaded. */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { writeEventFiles } from './event-files.test-fixture';
 import { createEventSet } from './event-set';
-import { eventWatcherRecorder } from './event-watchers';
+import { eventWatcherRecorder, eventWatchersPath, readEventWatchers } from './event-watchers';
 import { eventSourceReports } from './events-read';
 import { oldSourcesNotices } from './old-event-sources';
 import { wakeLastPassPath, writeWakeLastPass } from './wake-last-pass';
@@ -26,6 +26,7 @@ afterEach(() => {
 
 const PLUGIN = `export default ({ bindings }) => ({
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  observe: async () => ({ acceptances: [], unserved: [], failed: [] }),
   bindings: bindings.map(({ binding: { bindingId, bad } }) => bad
     ? { bindingId, refused: [{ path: 'binding.bad', message: 'is not allowed' }] }
     : { bindingId, event: 'e', workflow: 'w', cwd: '/p', delivered: true, reads: [], unserved: 'delivered' }),
@@ -38,6 +39,20 @@ async function binding(): Promise<string> {
     { sourceInstanceId: 's', module, config: {}, bindings: [{ binding: { bindingId: 'one' } }] },
   ]);
   return files.one ?? '';
+}
+
+/** One pass of a wake that then ends, as `archon workflow wake` makes. */
+async function wakeOnce(): Promise<void> {
+  const wake = eventWatcherRecorder('once', []);
+  await wake.pass(await createEventSet({ host: 'wake', bundled: {} }).refresh(), []);
+  await wake.stop();
+}
+
+/** Rewrites a JSON file with `changes` over what it held; returns how to put it back. */
+async function rewrite(file: string, changes: object): Promise<() => Promise<void>> {
+  const before = await readFile(file, 'utf8');
+  await writeFile(file, JSON.stringify({ ...JSON.parse(before), ...changes }));
+  return () => writeFile(file, before);
 }
 
 test('names a file that does not read, and one only a running watcher found its plugin refuses', async () => {
@@ -89,9 +104,7 @@ test("a one-shot wake's fault on a binding holds until its file or its source's 
     { sourceInstanceId: 's', module, config: {}, bindings: [{ binding: { bindingId: 'label' } }] },
     { sourceInstanceId: 'other', module, config: {}, observe },
   ]);
-  const wake = eventWatcherRecorder('once', []);
-  await wake.pass(await createEventSet({ host: 'wake', bundled: {} }).refresh(), []);
-  await wake.stop();
+  await wakeOnce();
   const held = [{ file: label, reason: expect.stringContaining('must observe as well') }];
   expect(await eventSourceReports({})).toMatchObject(held);
 
@@ -109,6 +122,49 @@ test("a one-shot wake's fault on a binding holds until its file or its source's 
   await restore();
 
   await change('s', document => JSON.stringify({ ...document, observe }));
+  expect(await eventSourceReports({})).toEqual([]);
+});
+
+test("a plugin's refusal of a binding holds through a source edit its plugin is not made from", async () => {
+  const file = await binding();
+  const source = join(home, 'events', 'sources', 's.json');
+  await rewrite(source, { observe: { everySeconds: 60 } });
+  await rewrite(file, { binding: { bindingId: 'one', bad: true } });
+  await wakeOnce();
+  const held = [{ file, reason: expect.stringContaining('binding.bad: is not allowed') }];
+  expect(await eventSourceReports({})).toMatchObject(held);
+
+  await rewrite(source, { observe: { everySeconds: 300 } });
+  expect(await eventSourceReports({})).toMatchObject(held);
+
+  // The plugin is chosen by `module` and handed `config`, so either may be the repair.
+  for (const changes of [{ config: { changed: true } }, { module: join(home, 'other.ts') }]) {
+    const restore = await rewrite(source, changes);
+    expect(await eventSourceReports({})).toEqual([]);
+    await restore();
+    expect(await eventSourceReports({})).toMatchObject(held);
+  }
+
+  const restore = await rewrite(file, { binding: { bindingId: 'one' } });
+  expect(await eventSourceReports({})).toEqual([]);
+  await restore();
+
+  // An older binary's record does not say what the fault rests on: the whole source file, then.
+  const [record] = await readEventWatchers(eventWatchersPath());
+  if (record === undefined) throw new Error('the wake left no record');
+  const { path, watcher } = record;
+  const files = watcher.files.map(({ faultRestsOn: _restsOn, ...seen }) => seen);
+  await writeFile(path, JSON.stringify({ ...watcher, files }));
+  expect(await eventSourceReports({})).toEqual([]);
+});
+
+test('deleting one of two files with the same id ends the recorded fault of the other', async () => {
+  const file = await binding();
+  const copy = join(dirname(file), 'copy.json');
+  await writeFile(copy, await readFile(file, 'utf8'));
+  await wakeOnce();
+  expect(await eventSourceReports({})).toHaveLength(2);
+  await rm(copy);
   expect(await eventSourceReports({})).toEqual([]);
 });
 

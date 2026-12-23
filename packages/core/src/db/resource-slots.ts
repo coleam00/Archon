@@ -269,6 +269,19 @@ export function configuredAdmissionCapacity(
   return admissionCapacity(config.resourceCapacities().get(resource), recorded).limit;
 }
 
+/**
+ * The capacity a hand start is checked against: `configuredAdmissionCapacity` of the number it
+ * declares, else of the one its slot `recorded`. A hand start never records its own number.
+ */
+export function handStartCapacity(
+  config: AdmissionConfig,
+  start: { resource: string; capacity?: number },
+  recorded: number
+): number {
+  const capacity = recordedResourceCapacity(recorded, start.capacity);
+  return configuredAdmissionCapacity(config, start.resource, capacity);
+}
+
 /** `lockResourceSlot`, returning the capacity admission uses now (`configuredAdmissionCapacity`). */
 export async function lockResourceSlotForAdmission(
   query: TransactionQuery,
@@ -477,17 +490,19 @@ export async function removeResourceSlotHolder(
  */
 export async function pendingRunSlotFull(input: {
   resource: string;
-  capacity: number;
+  capacity?: number;
   runId: string;
 }): Promise<boolean> {
-  const run = await getDatabase().query<{ status: string }>(
+  const query: TransactionQuery = (sql, params) => getDatabase().query(sql, params);
+  const run = await query<{ status: string }>(
     'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
     [input.runId]
   );
   if (run.rows[0]?.status !== 'pending') return false;
+  const recorded = await recordedSlotCapacity(query, input.resource);
   return (
     (await countLiveSlotHolders(input.resource)) >=
-    configuredAdmissionCapacity(await loadAdmissionConfig(), input.resource, input.capacity)
+    handStartCapacity(await loadAdmissionConfig(), input, recorded)
   );
 }
 

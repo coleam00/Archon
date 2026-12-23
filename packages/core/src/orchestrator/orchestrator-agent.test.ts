@@ -318,7 +318,7 @@ describe('provider cwd resolution', () => {
         mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([broken]));
         const platform = {
           ...makePlatform(),
-          capabilities: { messagePersistence: 'core' } as const,
+          capabilities: { messagePersistence: 'core', publicThreads: true } as const,
         };
         await handleMessage(platform, 'conv-1', 'hello', {
           operatorDeps: unusedOperatorDeps,
@@ -328,6 +328,7 @@ describe('provider cwd resolution', () => {
         expect(mockSendQuery).not.toHaveBeenCalled();
         const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
         expect(sent).toContain('archon project move --project broken');
+        expect(sent).not.toContain('code/broken');
         expect(sent).toContain('/setproject');
         expect(mockAddMessage).not.toHaveBeenCalled();
       }
@@ -1059,6 +1060,30 @@ describe("a member's turn credential", () => {
     });
     expect(platform.sendMessage.mock.calls.at(-1)?.[1]).toContain('provider failed mid-turn');
     expect(mockRevokeTurnCredential).toHaveBeenCalledWith('turn-credential-1');
+  });
+
+  test('refuses, saying so in public too, when the provider cannot be given it', async () => {
+    const { getProviderCapabilities } = await import('@archon/providers');
+    const caps = getProviderCapabilities as ReturnType<typeof mock>;
+    caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, envInjection: false });
+    mockLogger.error.mockClear();
+    try {
+      await handleMessage(makePlatform(), 'conv-1', 'cancel that run', {
+        operatorDeps: memberInstall('member'),
+        actor: member,
+      });
+    } finally {
+      caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
+    }
+    expect(mockSendQuery).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.objectContaining({
+          publicMessage: expect.stringContaining('Ask an admin to choose an assistant'),
+        }),
+      }),
+      'orchestrator_message_failed'
+    );
   });
 
   test('is not minted for the operator, nor on an install without distinct users', async () => {

@@ -40,7 +40,7 @@ mock.module('./connection', () => ({
 
 import {
   createCodebase,
-  removeUnregisteredCheckout,
+  withRegistrationLock,
   getCodebase,
   updateCodebaseCommands,
   getCodebaseCommands,
@@ -54,6 +54,7 @@ import {
   InvalidCodebaseDefaultCwdError,
   listCodebaseRegistrations,
 } from './codebases';
+import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 
 describe('codebases', () => {
   beforeEach(() => {
@@ -94,7 +95,7 @@ describe('codebases', () => {
 
     const readers = [
       () => getCodebase('id'),
-      () => findCodebaseByRepoUrl('url'),
+      () => findCodebaseByRepoUrl('https://github.com/user/repo'),
       () => findCodebaseByDefaultCwd('projects/repo'),
     ];
     for (const [index, read] of readers.entries()) {
@@ -190,7 +191,7 @@ describe('codebases', () => {
         await rm(detached, { recursive: true });
       });
 
-      await removeUnregisteredCheckout(checkout, remove);
+      await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
 
       expect(registrationLock?.[0]).toContain('pg_advisory_xact_lock');
       expect(mockQuery.mock.calls[0]).toEqual(registrationLock);
@@ -209,7 +210,7 @@ describe('codebases', () => {
       await rm(detached, { recursive: true });
     });
 
-    await removeUnregisteredCheckout(checkout, remove);
+    await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
 
     expect(remove).toHaveBeenCalledTimes(1);
     await expect(access(checkout)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -224,7 +225,9 @@ describe('codebases', () => {
       await rm(detached, { recursive: true });
     });
 
-    await expect(removeUnregisteredCheckout(checkout, remove)).rejects.toBe(transactionFailure);
+    await expect(
+      removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove)
+    ).rejects.toBe(transactionFailure);
 
     expect(remove).toHaveBeenCalledTimes(1);
     expect(await readdir(root)).toEqual([]);
@@ -237,9 +240,13 @@ describe('codebases', () => {
     transactionFailure = new Error('commit failed');
     const removeFailure = new Error('rm failed');
 
-    const failure = await removeUnregisteredCheckout(checkout, async () => {
-      throw removeFailure;
-    }).catch((error: unknown) => error);
+    const failure = await removeCheckoutUnlessRegistered(
+      { withRegistrationLock },
+      checkout,
+      async () => {
+        throw removeFailure;
+      }
+    ).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(AggregateError);
     expect((failure as AggregateError).errors).toEqual([transactionFailure, removeFailure]);
@@ -417,16 +424,10 @@ describe('codebases', () => {
       const result = await findCodebaseByRepoUrl('https://github.com/user/repo');
 
       expect(result).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM remote_agent_codebases WHERE repository_url = $1',
-        ['https://github.com/user/repo']
-      );
     });
 
     test('returns null when not found', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
       const result = await findCodebaseByRepoUrl('https://github.com/other/repo');
 

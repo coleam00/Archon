@@ -82,15 +82,15 @@ const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
   Promise.resolve([])
 );
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
-const mockRemoveUnregisteredCheckout = mock<typeof CodebaseDb.removeUnregisteredCheckout>(
-  (path, remove) => remove(path)
+const mockWithRegistrationLock = mock<typeof CodebaseDb.withRegistrationLock>(async work =>
+  work(await mockListCodebaseClaims())
 );
 const mockCreateProjectSourceSymlink = mock((): Promise<void> => Promise.resolve());
 const mockEnsureProjectStructure = mock((): Promise<void> => Promise.resolve());
 
 mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
-  removeUnregisteredCheckout: mockRemoveUnregisteredCheckout,
+  withRegistrationLock: mockWithRegistrationLock,
   getCodebaseCommands: mockGetCodebaseCommands,
   updateCodebaseCommands: mockUpdateCodebaseCommands,
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
@@ -233,7 +233,7 @@ function clearMocks(): void {
   mockFindCodebaseByDefaultCwd.mockReset();
   mockUpdateCodebase.mockReset();
   mockCreateProjectSourceSymlink.mockClear();
-  mockRemoveUnregisteredCheckout.mockClear();
+  mockWithRegistrationLock.mockClear();
   mockEnsureProjectStructure.mockClear();
   mockFindCommandFiles.mockReset();
   mockLogger.info.mockClear();
@@ -244,7 +244,10 @@ function clearMocks(): void {
   // Restore sensible defaults after reset (mockReset removes all implementations)
   mockGetCodebaseCommands.mockResolvedValue({});
   mockUpdateCodebaseCommands.mockResolvedValue(undefined);
-  mockFindCodebaseByRepoUrl.mockResolvedValue(null);
+  // As both stores answer it, from the rows the claims mock lists.
+  mockFindCodebaseByRepoUrl.mockImplementation(async url =>
+    registrationRemote.findRemoteOwner(await mockListCodebaseClaims(), url, {})
+  );
   mockFindCodebaseByDefaultCwd.mockResolvedValue(null);
   mockUpdateCodebase.mockResolvedValue(undefined);
   mockFindCommandFiles.mockResolvedValue([]);
@@ -1231,9 +1234,6 @@ describe('cloneRepository', () => {
       const registrationError = new Error('Project owner at /existing/checkout; use worktrees');
       const cleanupError = new Error('permission denied');
       failAfterPlacing(registrationError);
-      mockRemoveUnregisteredCheckout.mockImplementationOnce((path, remove) =>
-        remove(`${path}.removing`)
-      );
       spyFsRm.mockRejectedValueOnce(cleanupError);
 
       const error = await cloneRepository('https://github.com/owner/repo').catch(
@@ -1245,8 +1245,8 @@ describe('cloneRepository', () => {
         cleanupError,
       ]);
       expect(error instanceof Error && error.cause).toBe(registrationError);
-      expect(error instanceof Error && error.message).toContain(
-        'Checkout cleanup failed at /home/test/.archon/workspaces/owner/repo/source.removing:'
+      expect(error instanceof Error && error.message).toMatch(
+        /Checkout cleanup failed at .*[\\/]owner[\\/]repo[\\/]\.source\.removing-[^:]+:/
       );
     });
 
@@ -1254,8 +1254,8 @@ describe('cloneRepository', () => {
       const registrationError = new Error('registration failed');
       const lockError = new Error('lock release failed');
       failAfterPlacing(registrationError);
-      mockRemoveUnregisteredCheckout.mockImplementationOnce(async (path, remove) => {
-        await remove(`${path}.removing`);
+      mockWithRegistrationLock.mockImplementationOnce(async work => {
+        await work([]);
         throw lockError;
       });
 
@@ -1266,7 +1266,7 @@ describe('cloneRepository', () => {
         registrationError,
         lockError,
       ]);
-      expect(error instanceof Error && error.message).not.toContain('.removing');
+      expect(error instanceof Error && error.message).not.toContain('.removing-');
     });
 
     test("a failed clone registers nothing and touches no project's checkout", async () => {
@@ -1281,7 +1281,7 @@ describe('cloneRepository', () => {
       expect(spyFsRm.mock.calls.map((call: unknown[]) => call[0])).toEqual([
         getGitCloneCall()?.[1],
       ]);
-      expect(mockRemoveUnregisteredCheckout).not.toHaveBeenCalled();
+      expect(mockWithRegistrationLock).not.toHaveBeenCalled();
       expect(mockCreateCodebase).not.toHaveBeenCalled();
     });
 

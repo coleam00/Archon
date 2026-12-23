@@ -32,20 +32,9 @@ export function operatorBase(
 }
 
 /**
- * An item's landing branch a run takes as its base, with the env that reads the remote as the
- * run's own user. The landing check and the worktree cut share that env, and it is resolved
- * only when one of them reads the remote. It holds a token, so it stays in memory: never on
- * the stored lane, never in a log.
- */
-export interface LaneLanding {
-  branch: BranchName;
-  remoteEnv: () => Promise<NodeJS.ProcessEnv>;
-}
-
-/**
  * The prepared lane, and the base the run takes. A landing branch that wins is returned as
  * `landing`, and the lane then carries no base of its own: isolation cuts an item's branch
- * differently from an operator's `--base` (`WorktreeLanding`), so it must know which it got.
+ * differently from an operator's `--base` (`landing` on the request), so it must know which it got.
  * `baseOverride` names the base either way, for `$BASE_BRANCH` and `definitionsStartCommit`.
  *
  * Preparation records the landing branch it read from the remote (`landing` on a worktree
@@ -56,18 +45,28 @@ export interface LaneLanding {
  * The second case is then refused by `definitionsStartCommit` rather than run on
  * definitions read from another branch. A missing branch, or an in-place or container start
  * on an item that has one, refuses the start here.
+ *
+ * `remoteEnv` reads the remote as the run's own user, for every remote read before the first
+ * node: the landing check, `definitionsStartCommit` and the worktree cut. It is resolved at
+ * most once: when one of the first two reads the remote, or when a worktree is about to be
+ * cut. It can hold a token, so it stays in memory: never on the stored lane, never in a log.
  */
 export async function landingLane(
   host: WorkflowHost,
   codebase: Codebase,
   run: Pick<WorkflowRun, 'item_id' | 'user_id' | 'metadata'>,
   prepared: Lane
-): Promise<{ lane: Lane; baseOverride?: string; landing?: LaneLanding }> {
-  const explicit = operatorBase(readResourceStartOrigin(run.metadata)?.bindingId, prepared);
-  if (explicit) return { lane: prepared, baseOverride: explicit };
+): Promise<{
+  lane: Lane;
+  baseOverride?: string;
+  landing: BranchName | undefined;
+  remoteEnv: () => Promise<NodeJS.ProcessEnv>;
+}> {
   let userEnv: Promise<NodeJS.ProcessEnv> | undefined;
   const remoteEnv = () =>
     (userEnv ??= remoteReadEnv(host.deps, codebase, run.user_id ?? undefined));
+  const explicit = operatorBase(readResourceStartOrigin(run.metadata)?.bindingId, prepared);
+  if (explicit) return { lane: prepared, baseOverride: explicit, landing: undefined, remoteEnv };
   let landing: string | undefined;
   if (run.item_id) {
     const item = await host.deps.store.getItem(run.item_id);
@@ -81,15 +80,15 @@ export async function landingLane(
     });
     landing = base?.branch;
   }
-  if (prepared.kind !== 'worktree') return { lane: prepared };
+  if (prepared.kind !== 'worktree') return { lane: prepared, landing: undefined, remoteEnv };
   const { baseOverride, ...lane } = prepared;
-  if (landing)
-    return {
-      lane,
-      baseOverride: landing,
-      landing: { branch: toBranchName(landing), remoteEnv },
-    };
-  return { lane: prepared, ...(baseOverride ? { baseOverride } : {}) };
+  if (landing) return { lane, baseOverride: landing, landing: toBranchName(landing), remoteEnv };
+  return {
+    lane: prepared,
+    ...(baseOverride ? { baseOverride } : {}),
+    landing: undefined,
+    remoteEnv,
+  };
 }
 
 /** A worktree lane with the landing branch preparation read, which `landingLane` takes. */

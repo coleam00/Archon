@@ -41,6 +41,7 @@ import { getLog } from './agent-log';
 import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
+import { PublicMessageError } from '../utils/public-message';
 
 export function applyPresetToRequestOptions(
   provider: string,
@@ -468,10 +469,10 @@ function withTurnCredentialEnv(
   turnCredential: string | undefined
 ): void {
   if (turnCredential === undefined) return;
-  if (!caps.envInjection)
-    throw new Error(
-      `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`
-    );
+  if (!caps.envInjection) {
+    const refusal = `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`;
+    throw new PublicMessageError(refusal, { publicMessage: refusal });
+  }
   requestOptions.env = { ...(requestOptions.env ?? {}), [TURN_CREDENTIAL_ENV]: turnCredential };
 }
 

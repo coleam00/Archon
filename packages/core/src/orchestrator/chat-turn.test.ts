@@ -301,6 +301,34 @@ describe('stale session ID clearing on error_during_execution', () => {
     }
   );
 
+  test('a failed result on public threads leaves the evidence to the log', async () => {
+    mockSendQuery.mockImplementationOnce(async function* () {
+      yield {
+        type: 'result',
+        isError: true,
+        failure: { class: 'misconfigured', evidence: 'cannot run /srv/bin/claude' },
+      };
+    });
+    mockTransitionSession.mockResolvedValueOnce(
+      makeSession({ id: 'session-1', assistant_session_id: null })
+    );
+    const platform = {
+      ...makePlatform(),
+      capabilities: { messagePersistence: 'adapter', publicThreads: true } as const,
+    };
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual([
+      expect.stringContaining('The AI provider is not set up correctly. Fix its configuration'),
+    ]);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ evidence: 'cannot run /srv/bin/claude' }),
+      'ai_result_error'
+    );
+  });
+
   // A provider names its session before its result, so a turn stopped before any result
   // still leaves the conversation resumable.
   async function announcedTurn(

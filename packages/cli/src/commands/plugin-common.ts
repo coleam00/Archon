@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { isPluginId, type PluginManifest } from '@archon/plugin-manifest';
+import type { InstallKind } from '@archon/paths/install-kind';
 import type { BrokenReceipt } from '@archon/plugin-manifest/store';
 
 export interface PluginEnvironment {
@@ -14,6 +15,8 @@ export interface PluginEnvironment {
   /** Replaced only by tests, which serve a GitHub fixture from local HTTP and a file URL. */
   githubUrl?: string;
   rawUrl?: string;
+  /** Replaced only by tests; the running install's own kind otherwise. */
+  installKind?: InstallKind;
 }
 
 /** What `archon plugin` needs beyond an install. */
@@ -49,6 +52,18 @@ export async function pathExists(path: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
+}
+
+/** An update never changes what kind of plugin an id is. */
+export function assertSameKind(
+  id: string,
+  installed: PluginManifest['kind'],
+  resolved: PluginManifest['kind']
+): void {
+  if (installed === resolved) return;
+  throw new Error(
+    `${id} is now a ${resolved} plugin, not ${installed}. Remove it, then install it again.`
+  );
 }
 
 export function assertCompatible(

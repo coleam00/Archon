@@ -205,7 +205,7 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'runCancel',
-      "Stop a pending or running run (stops an owning process first; a queued one before it starts)\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Cancel a pending run before it starts, or a running or paused one while a process executes it\nA run no process executes is refused, unchanged; the refusal says what ends it\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
       'runAbandon',

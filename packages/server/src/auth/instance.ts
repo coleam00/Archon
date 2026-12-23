@@ -25,6 +25,7 @@ import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError } from '
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { endRevokedOAuthGrants } from '@archon/core/db/oauth-grants';
+import { onDroppedConnection } from '@archon/core/db/postgres-pool';
 import { createLogger } from '@archon/paths';
 import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled, parseAllowedEmails, isEmailAllowed, getSignupMode } from './config';
@@ -317,6 +318,9 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // Dedicated small pool; Better Auth requires a real pg.Pool. Retained at module
   // scope so closeAuth() can end it on shutdown.
   authPool = new Pool({ connectionString, max: 5 });
+  onDroppedConnection(authPool, err => {
+    log.error({ err }, 'web_auth.postgres_pool_connection_failed');
+  });
 
   const auth = betterAuth({
     database: authPool,

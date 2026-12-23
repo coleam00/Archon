@@ -46,7 +46,6 @@ import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
-import type { LaneLanding } from './resource-start-landing';
 import {
   createRegisteredWorktree,
   type RegisteredWorktree,
@@ -309,11 +308,14 @@ type StartCommit = { commit: string; branch: BranchName };
  */
 type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead' | 'landing'>;
 
+/** Reads the remote as the run's user (`landingLane`). Required, so no lane reads as the host. */
+type RemoteEnv = () => Promise<NodeJS.ProcessEnv>;
+
 function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  cut: LaneCut,
+  cut: LaneCut & Pick<TaskIsolationRequest, 'remoteEnv'>,
   configRoot: string
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
@@ -348,19 +350,22 @@ async function worktreeLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
-  cut: Omit<LaneCut, 'landing'>,
-  landing: LaneLanding | undefined,
+  cut: LaneCut,
+  remoteEnv: RemoteEnv,
   configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const adopted = await adoptBranchWorktree(host, lane, codebase);
   if (adopted) return adopted;
-  // Resolved here, not before: a reused checkout reads no remote, and resolving can fail.
-  const landingCut = landing && {
-    landing: { branch: landing.branch, remoteEnv: await landing.remoteEnv() },
-  };
   const created = await createRegisteredWorktree(host.records.isolation, {
-    request: worktreeLaneRequest(lane, codebase, identifier, { ...cut, ...landingCut }, configRoot),
+    request: worktreeLaneRequest(
+      lane,
+      codebase,
+      identifier,
+      // Resolved here, not before: a reused checkout reads no remote, and resolving can fail.
+      { ...cut, remoteEnv: await remoteEnv() },
+      configRoot
+    ),
     setupExecutor,
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
@@ -416,6 +421,7 @@ async function continueLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
+  remoteEnv: RemoteEnv,
   configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
@@ -462,6 +468,7 @@ async function continueLane(
       project: codebase,
       canonicalRepoPath: toRepoPath(codebase.default_cwd),
       configRoot,
+      remoteEnv: await remoteEnv(),
       description: `Resource start: continue run ${handoff.runId}`,
     },
     setupExecutor,
@@ -577,7 +584,8 @@ export async function executionLane(
      * The item's landing branch when it is the run's base (`landingLane`). Required, because
      * `lane` then names no base: a caller that left it out would cut from the default one.
      */
-    landing: LaneLanding | undefined;
+    landing: BranchName | undefined;
+    remoteEnv: RemoteEnv;
     codebase: Codebase;
     /** The prepared cwd, where an in-place run works. */
     cwd: string;
@@ -585,13 +593,22 @@ export async function executionLane(
     setupExecutor: WorktreeSetupExecutor;
   }
 ): Promise<ExecutionLane> {
-  const { run, lane, codebase, platformType, setupExecutor } = input;
+  const { run, lane, codebase, platformType, setupExecutor, remoteEnv } = input;
   const userId = run.user_id ?? undefined;
   const handoff = readCheckoutHandoff(run);
   if (handoff) await assertAskingWorktree(host, run);
   const configRoot = runProjectConfigRoot(run.metadata, codebase.default_cwd);
   if (handoff?.lane === 'continue')
-    return continueLane(host, handoff, codebase, platformType, userId, setupExecutor, configRoot);
+    return continueLane(
+      host,
+      handoff,
+      codebase,
+      platformType,
+      userId,
+      setupExecutor,
+      remoteEnv,
+      configRoot
+    );
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
   if (lane.kind === 'container') return containerLane(host, run, codebase);
@@ -611,8 +628,8 @@ export async function executionLane(
     platformType,
     userId,
     setupExecutor,
-    cut,
-    input.landing,
+    { ...cut, landing: input.landing },
+    remoteEnv,
     configRoot
   );
 }

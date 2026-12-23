@@ -87,7 +87,9 @@ async function captureSource(
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
   if (plan.kind === 'directory')
     return read({ sourceRoot: plan.root, definitions: plan.definitions });
-  const input = { ...plan.input, remoteEnv: await runAsEnv() };
+  // Resolved before the read: an identity the fire cannot get fails it, with no fallback.
+  await runAsEnv();
+  const input = { ...plan.input, remoteEnv: runAsEnv };
   return readBindingDefinitions(
     intent.launch,
     () =>
@@ -162,11 +164,13 @@ export async function bindingItem(
  * propose against one branch with the definitions of another. That base is resolved as
  * worktree creation resolves it, so an item that lost its landing branch while it waited
  * (an inherited `part_of` link ended) is compared with the project default, not waved on.
+ * With no base named, that reads the remote's default branch, as the run's user (`remoteEnv`).
  */
 export async function definitionsStartCommit(
   run: Pick<WorkflowRun, 'id' | 'metadata'>,
   codebase: Pick<Codebase, 'default_cwd' | 'default_branch'>,
-  baseOverride: string | undefined
+  baseOverride: string | undefined,
+  remoteEnv: () => Promise<NodeJS.ProcessEnv>
 ): Promise<{ commit: string; branch: BranchName } | undefined> {
   const state = readWorkflowSourceState(run.metadata);
   const definitions = state.kind === 'recorded' ? state.record.definitions : undefined;
@@ -175,6 +179,7 @@ export async function definitionsStartCommit(
     checkout: codebase.default_cwd,
     baseOverride,
     defaultBranch: codebase.default_branch?.trim() || undefined,
+    remoteEnv,
   });
   if (branch !== definitions.branch)
     throw new Error(

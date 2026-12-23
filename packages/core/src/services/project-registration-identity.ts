@@ -13,6 +13,7 @@ import {
 } from '@archon/paths';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
+import type { IWorkflowHostStore } from '../workflows/host-store';
 
 export type ProjectIdentity = Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'storage_key'> &
   Partial<Pick<Codebase, 'repository_url'>>;
@@ -44,27 +45,22 @@ async function isCheckoutRegistered(
 type RegisteredProjects = readonly Pick<ProjectIdentity, 'kind' | 'name' | 'default_cwd'>[];
 
 /**
- * `locked` holds the registration lock and calls `detachIfUnregistered` once it may read the
- * registrations; an unregistered checkout moves to a hidden sibling no registration names.
- * `remove` deletes the moved checkout after `locked` settles, also when `locked` rejects after
- * the move: moving it back could replace a checkout registered at `path` once the lock is gone.
+ * Under the registration lock, move a checkout no project claims to a hidden sibling no
+ * registration names; a claimed one stays and `remove` is not called. `remove` deletes the moved
+ * checkout after the lock is released, also when the locked step rejects after the move: moving
+ * it back could replace a checkout registered at `path` once the lock is gone.
  */
 export async function removeCheckoutUnlessRegistered(
+  codebases: Pick<IWorkflowHostStore['codebases'], 'withRegistrationLock'>,
   path: string,
-  remove: (detached: string) => Promise<void>,
-  locked: (
-    detachIfUnregistered: (readRegistered: () => Promise<RegisteredProjects>) => Promise<void>
-  ) => Promise<unknown>
+  remove: (detached: string) => Promise<void>
 ): Promise<void> {
   let detached: string | undefined;
   try {
-    await locked(async readRegistered => {
-      // PostgreSQL reruns this callback after a deadlock or serialization failure
-      // (`retryConflicts`); the checkout must move only once.
+    await codebases.withRegistrationLock(async registered => {
+      // PostgreSQL can run this again; the checkout must move only once.
       if (detached) return;
-      if (!(await isCheckoutRegistered(path, await readRegistered()))) {
-        detached = await detachCheckout(path);
-      }
+      if (!(await isCheckoutRegistered(path, registered))) detached = await detachCheckout(path);
     });
   } catch (error) {
     if (!detached) throw error;
@@ -210,16 +206,21 @@ async function localRemoteIdentity(path: string): Promise<string> {
 }
 
 /**
+ * Other addresses of a forge host: `host[:port]` to the host it is, as the forge's plugin
+ * declares them. `installRemoteAliases` answers this install's.
+ */
+export type RemoteAliases = Readonly<Record<string, string>>;
+
+/**
  * Compare transport spellings without conflating servers (a non-default port is
  * another server) or case-sensitive repo paths. A remote the parser cannot read
  * equals only its own spelling, hashed because it may embed a credential. A server that
- * is a key of `remoteAliases` (`host[:port]`, as a forge plugin declares them) is the host
- * it maps to.
+ * is a key of `remoteAliases` is the host it maps to.
  */
 export async function remoteIdentity(
   url: string,
-  cwd = process.cwd(),
-  remoteAliases: Readonly<Record<string, string>> = {}
+  remoteAliases: RemoteAliases,
+  cwd = process.cwd()
 ): Promise<string> {
   url = resolveRegistrationUrl(url, cwd);
   if (isAbsolute(url)) return localRemoteIdentity(url);

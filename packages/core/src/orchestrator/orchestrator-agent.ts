@@ -19,6 +19,7 @@ import * as sessionDb from '../db/sessions';
 import { mintTurnCredential, revokeTurnCredential } from '../db/operator-tokens';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
+import { replyText } from '../utils/public-message';
 import { toError } from '../utils/error';
 import { parseSlashCommand } from '../utils/command-args';
 import { adminMay } from '../operations/run-authorization';
@@ -110,7 +111,7 @@ export async function handleMessage(
         args: invoked.args,
         parentConversationId,
       });
-      await platform.sendMessage(conversationId, result.message);
+      await platform.sendMessage(conversationId, replyText(platform, result));
       return 'answered';
     }
 
@@ -489,7 +490,7 @@ async function handleDeterministicCommand(
 
   const result = await commandHandler.handleCommand(conversation, message, actor, platform);
   if (result.workflow === undefined) {
-    await platform.sendMessage(conversationId, result.message);
+    await platform.sendMessage(conversationId, replyText(platform, result));
     return true;
   }
   // No line of our own before the start: the table's answer is the first word on it.
@@ -531,10 +532,14 @@ async function refuseMissingCwdOverride(
         },
         'orchestrator.conversation_cwd_missing'
       );
+      const gone = "This conversation's working directory no longer exists";
+      const remedy = 'Run `/setproject <name>` to rebind this conversation to a project.';
       await platform.sendMessage(
         conversationId,
-        `This conversation's working directory no longer exists:\n\`${conversation.cwd}\`\n\n` +
-          'Run `/setproject <name>` to rebind this conversation to a project.'
+        replyText(platform, {
+          message: `${gone}:\n\`${conversation.cwd}\`\n\n${remedy}`,
+          publicMessage: `${gone}.\n\n${remedy}`,
+        })
       );
       return true;
     }
@@ -592,7 +597,10 @@ async function refuseUnusableProjectDirectory(
       { conversationId, codebaseId: scoped.id, cwd: scoped.default_cwd },
       'orchestrator.codebase_cwd_not_absolute'
     );
-    await platform.sendMessage(conversationId, `${problem.message}\n\n${switchProject}`);
+    await platform.sendMessage(
+      conversationId,
+      `${replyText(platform, problem)}\n\n${switchProject}`
+    );
     return true;
   }
   if (conversation.cwd === null && !existsSync(scoped.default_cwd)) {
@@ -600,14 +608,19 @@ async function refuseUnusableProjectDirectory(
       { conversationId, codebaseId: scoped.id, cwd: scoped.default_cwd },
       'orchestrator.codebase_cwd_missing'
     );
+    const gone = "This conversation's project directory no longer exists";
+    const remedy =
+      `The project "${scoped.name}" is still registered, but its folder is gone — ` +
+      'deleted, moved, or on a volume that is no longer mounted.\n\n' +
+      // By id: the row is already known, and a name another project shares is refused.
+      `- Move it to the new location: ${moveProjectRemedy(scoped.id, '<new-path>')}\n` +
+      switchProject;
     await platform.sendMessage(
       conversationId,
-      `This conversation's project directory no longer exists:\n\`${scoped.default_cwd}\`\n\n` +
-        `The project "${scoped.name}" is still registered, but its folder is gone — ` +
-        'deleted, moved, or on a volume that is no longer mounted.\n\n' +
-        // By id: the row is already known, and a name another project shares is refused.
-        `- Move it to the new location: ${moveProjectRemedy(scoped.id, '<new-path>')}\n` +
-        switchProject
+      replyText(platform, {
+        message: `${gone}:\n\`${scoped.default_cwd}\`\n\n${remedy}`,
+        publicMessage: `${gone}.\n\n${remedy}`,
+      })
     );
     return true;
   }

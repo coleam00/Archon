@@ -1,11 +1,8 @@
 import { expect, test } from 'bun:test';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
-  getProjectByKey: async () => null,
-};
+const store = operationTextStore();
 const hold = {
   id: 'install',
   target: { scope: 'install' as const },

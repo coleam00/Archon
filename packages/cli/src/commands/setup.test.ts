@@ -728,7 +728,7 @@ describe('setup model preferences', () => {
         },
       });
       expect(note).toHaveBeenCalledWith(
-        expect.stringContaining('AI: Claude (global auth), Pi'),
+        expect.stringContaining('AI: Claude, Pi'),
         'Configuration Complete'
       );
     } finally {

@@ -723,7 +723,6 @@ export function createWorkflowDeps(
 ): Omit<WorkflowDeps, 'loadConfig'> & {
   loadConfig: typeof loadMergedConfig;
 } {
-  const provider = registeredGitHubAppAuthProvider;
   const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
@@ -757,17 +756,17 @@ export function createWorkflowDeps(
     // Outside the database-only block: a file store's native runs still list with the
     // install's own login.
     listRunModels,
-    // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
-    // undefined → engine falls back to env inheritance, preserving legacy
-    // behaviour for solo installs.
-    githubApp: provider
-      ? {
-          resolveInstallationToken: (owner, repo): Promise<string> =>
-            provider.getInstallationToken(owner, repo),
-          installCliShim: installGitHubCliShim,
-          installCredentialHelper: installCredentialHelperScript,
-        }
-      : undefined,
+    // A function, not a getter: hosts spread these deps, which would freeze a getter's value.
+    githubApp: () => {
+      const provider = registeredGitHubAppAuthProvider;
+      if (!provider) return undefined;
+      return {
+        resolveInstallationToken: (owner, repo): Promise<string> =>
+          provider.getInstallationToken(owner, repo),
+        installCliShim: installGitHubCliShim,
+        installCredentialHelper: installCredentialHelperScript,
+      };
+    },
     // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.

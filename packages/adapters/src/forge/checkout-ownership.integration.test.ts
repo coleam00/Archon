@@ -6,13 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProjectSourcePath, resolveRunStorageRoot } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { codebaseRowSchema } from '@archon/core/schemas/codebase';
+import { type Codebase, codebaseRowSchema } from '@archon/core/schemas/codebase';
 import { createGitHubAppAuthProvider } from '@archon/core';
 import * as git from '@archon/git';
 
 const codebases = await import('@archon/core/db/codebases');
 const findCodebase = spyOn(codebases, 'findCodebaseByRepoUrl');
 const updateCodebase = spyOn(codebases, 'updateCodebase').mockResolvedValue(undefined);
+// Every clone here fails before placement, so the lock guards only the storage directories. The
+// real one would open a database inside a test's temporary home.
+spyOn(codebases, 'withRegistrationLock').mockImplementation(async work => work([]));
 
 const { getOrCreateCodebaseForRepo: routeGitHub } = await import('./github/registration');
 const { ensureRepoReady: prepareGitHub } = await import('./github/repository-readiness');
@@ -23,7 +26,23 @@ const forges = [
     route: () => routeGitHub('https://github.com', 'acme', 'api'),
   },
 ];
-type ProjectCheckout = { name: string; default_cwd: string; storage_key: string | null };
+
+function projectRow(name: string, default_cwd: string): Codebase {
+  return codebaseRowSchema.parse({
+    id: 'a5fc48f1-0c23-4e61-b5f6-eb3b0c6682fd',
+    name,
+    default_cwd,
+    storage_key: null,
+    repository_url: 'https://github.com/acme/api',
+    commands: {},
+    kind: 'repo',
+    default_branch: null,
+    ai_assistant_type: null,
+    created_at: new Date(),
+    updated_at: new Date(),
+  });
+}
+
 const trackRoot = trackTempRoots();
 afterEach(() => {
   findCodebase.mockReset();
@@ -263,7 +282,7 @@ test('GitHub retries preparation after token failure leaves an empty managed sou
 const readiness = [
   {
     name: 'GitHub',
-    prepare: (codebase: ProjectCheckout, shouldSync = false) =>
+    prepare: (codebase: Codebase, shouldSync = false) =>
       prepareGitHub(
         'https://github.com',
         { kind: 'pat' },
@@ -288,20 +307,19 @@ test.each(readiness)(
       error: { code: 'not_a_repo', path: 'acme/api' },
     });
     try {
-      // A custom name at the webhook repository's source; an allocated name at its own source.
-      for (const [name, repo] of Object.entries({ 'local-api': 'api', 'acme/api-2': 'api-2' })) {
-        const codebase = {
-          name,
-          default_cwd: getProjectSourcePath('acme', repo),
-          storage_key: null,
-        };
-        clone.mockClear();
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          await mkdir(codebase.default_cwd, { recursive: true });
-          await expect(prepare(codebase)).rejects.toThrow('not found');
-          expect(clone).toHaveBeenCalledTimes(attempt);
-        }
+      const allocated = projectRow('acme/api-2', getProjectSourcePath('acme', 'api-2'));
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await mkdir(allocated.default_cwd, { recursive: true });
+        await expect(prepare(allocated)).rejects.toThrow('not found');
+        expect(clone).toHaveBeenCalledTimes(attempt);
       }
+      // The webhook repository's source/ is not this project's own storage, so nothing says
+      // Archon manages it for this project.
+      clone.mockClear();
+      const customName = projectRow('local-api', getProjectSourcePath('acme', 'api'));
+      await mkdir(customName.default_cwd, { recursive: true });
+      await expect(prepare(customName)).rejects.toThrow('checkout is missing');
+      expect(clone).not.toHaveBeenCalled();
     } finally {
       clone.mockRestore();
       if (previousHome === undefined) delete process.env.ARCHON_HOME;
@@ -326,7 +344,7 @@ test.each(readiness)(
     });
     const sync = spyOn(git, 'syncRepository').mockResolvedValue({ ok: true, value: undefined });
     try {
-      await prepare({ name: 'acme/api', default_cwd: subdirectory, storage_key: null }, true);
+      await prepare(projectRow('acme/api', subdirectory), true);
       expect(clone).not.toHaveBeenCalled();
       expect(sync).toHaveBeenCalledWith(subdirectory, 'main');
     } finally {

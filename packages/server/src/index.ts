@@ -61,6 +61,8 @@ import {
 import { oldSourcesNotices, oldSourcesPath } from '@archon/core/workflows/old-event-sources';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { sourceBells } from '@archon/core/db/source-bells';
+import { setRemoteAliasSource } from '@archon/core/services/remote-aliases';
+import { pluginRemoteAliases } from '@archon/adapters/forge-host';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
@@ -115,6 +117,7 @@ import {
 } from '@archon/paths/server-discovery';
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
+import { serverForgeOptions } from './services/forge-options';
 import { serverOperatorDeps } from './services/operator-deps';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { registerServerRoutes } from './server-routes';
@@ -163,6 +166,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     : await loadConfiguredChatPlugins(getArchonConfigPath(), installedChat);
   const knownChat = [...installedChat, ...configuredChat];
   setPlatformPolicies(platformPolicies(defaultPlatformPolicies, knownChat));
+  setRemoteAliasSource(pluginRemoteAliases(serverForgeOptions.plugins));
   // Cleanup needs the installed plugins' policies even when this server hosts no chat.
   const chatPlugins = opts.skipPlatformAdapters ? [] : knownChat;
   getLog().info('server_starting');
@@ -213,17 +217,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   };
   // Under `--no-wake` this server continues no due run.
   const wakes = !opts.noWake;
+  // Fail fast on a misconfigured web-auth secret before serving anything: when
+  // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
+  // signing key. No-op when web auth is disabled.
+  assertWebAuthAtBoot();
+  assertPublicUrlAtBoot();
+  // Before the trigger host exists: its timer can drain a start at once, and in App mode a
+  // run without the credential source is refused.
+  const githubAppAuthProvider = startGitHubAppAuth();
   // A drained start streams on the platform of the conversation it names (`startDelivery`).
   const resourceStarts = await createResourceStarts(registry.workflowPlatforms);
-  // App credentials are a server credential, not part of the webhook adapter: they feed
-  // the git credential source and project registration clones with or without WEBHOOK_SECRET. Incomplete
-  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
-  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
-  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
-    getLog().warn(
-      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
-    );
-  }
 
   // One set of operator deps for the HTTP API and every chat surface this server hosts. A run
   // resumes on whichever platform it came from, read from the registry when it resumes.
@@ -255,15 +258,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
   else adapters = await startPlatformAdapters(adapterContext, githubAppAuthProvider);
-
-  // Fail fast on a misconfigured web-auth secret before binding a socket: when
-  // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
-  // signing key. No-op when web auth is disabled.
-  assertWebAuthAtBoot();
-  assertPublicUrlAtBoot();
-  // In App mode, runs and the server's own git get their tokens from a loopback-only
-  // source, never from the public listener below.
-  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider, createWorkflowStore());
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const bind = resolveBindHost();
@@ -340,12 +334,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   getLog().info({ activePlatforms: registry.activePlatforms, port }, 'server_ready');
 
-  // Non-blocking: warn at startup if gh CLI auth is unavailable
   // Non-blocking: discover each project's workflows once, so the first board is not the one
   // that pays for it. It never throws.
   void api.warmPackDiscovery();
 
-  checkGhAuth().catch((err: unknown) => {
+  // Non-blocking: report at startup if this machine has no gh login.
+  checkGhAuth(githubAppAuthProvider).catch((err: unknown) => {
     getLog().debug({ err }, 'gh_auth.check_unexpected_error');
   });
 }
@@ -557,6 +551,25 @@ function observeWhenRung(observer: ItemWaitObserver, observe: () => void): void 
   }, 1_000).unref();
 }
 
+/**
+ * App credentials are a server credential, not part of the webhook adapter: they feed the
+ * git credential source and project registration clones with or without WEBHOOK_SECRET.
+ * Incomplete App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
+ */
+function startGitHubAppAuth(): ReturnType<typeof initializeWorkflowGitHubAppAuth> {
+  const provider = initializeWorkflowGitHubAppAuth();
+  if (!provider) return null;
+  if (!isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+  // In App mode, runs and the server's own git get their tokens from a loopback-only
+  // source, never from the public listener.
+  startGitCredentialSource(provider, createWorkflowStore());
+  return provider;
+}
+
 async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   webhookSources: WebhookSourcePluginHost;
   triggerHost: InstallTriggerHost;
@@ -747,15 +760,25 @@ async function stopServices({
 }
 
 /**
- * Run `gh auth status` and warn if it fails.
- * Helps diagnose expired tokens or missing auth before workflows fail.
+ * Run `gh auth status` and report a missing host login before the work that needs it fails.
+ * In App mode the login is optional, and the report must not suggest GH_TOKEN: a token beside
+ * the App credentials fails the next boot (see `startGitHubAppAuth`).
  */
-async function checkGhAuth(): Promise<void> {
+async function checkGhAuth(githubAppAuth: ReturnType<typeof startGitHubAppAuth>): Promise<void> {
   const { execFileAsync } = await import('@archon/git');
   try {
     await execFileAsync('gh', ['auth', 'status'], { timeout: 10_000 });
     getLog().info('gh_auth.status_ok');
   } catch {
+    if (githubAppAuth) {
+      getLog().info(
+        'gh_auth.host_login_unavailable — `gh auth status` failed on this machine. Runs on ' +
+          'repositories the GitHub App serves do not use its gh login. Merged-worktree cleanup, ' +
+          'event sources, the item tracker, and runs of projects with no repository on the ' +
+          'GitHub host can use it. Run `gh auth login` if you need one of these.'
+      );
+      return;
+    }
     getLog().warn(
       'gh_auth.status_failed — gh CLI is not authenticated. Workflows using gh commands may fail. ' +
         'Run `gh auth login` or set GH_TOKEN in .env to fix this.'

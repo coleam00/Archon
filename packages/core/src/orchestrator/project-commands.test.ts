@@ -20,6 +20,7 @@ import {
   mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockListCodebaseClaims,
+  mockLogger,
   mockSelectConversationProject,
   mockUpdateConversation,
   operator,
@@ -32,6 +33,17 @@ import * as isolationEnvUsers from '../db/isolation-env-users';
 import * as userDb from '../db/users';
 import type { UserRole } from '../schemas/user';
 import type { RunActor } from '../operations/run-authorization';
+import type { IPlatformAdapter } from '../types';
+import { PROJECT_REMOVAL_REFUSAL_CASES } from '../test/project-removal-refusals';
+
+/** A platform whose threads anyone may read. */
+function makePublicPlatform() {
+  const platform = makePlatform();
+  return {
+    ...platform,
+    capabilities: { ...platform.capabilities, publicThreads: true as const },
+  };
+}
 
 // Project deletion reads the project's live runs; these projects have none.
 spyOn(isolationEnvUsers, 'readLiveProjectRuns').mockResolvedValue([]);
@@ -294,8 +306,11 @@ describe('handleMessage — project references on /setproject and /remove-projec
     mockDeleteCodebase.mockClear();
   });
 
-  async function send(command: string, args: string[]): Promise<string> {
-    const platform = makePlatform();
+  async function send(
+    command: string,
+    args: string[],
+    platform: IPlatformAdapter = makePlatform()
+  ): Promise<string> {
     await handleMessage(platform, 'conv-1', `/${command} ${args.join(' ')}`, {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
@@ -332,9 +347,28 @@ describe('handleMessage — project references on /setproject and /remove-projec
   test('/setproject refuses a project whose stored path is not absolute with its repair, and still selects another', async () => {
     const broken = { ...makeNamedCodebase('broken'), default_cwd: 'code/broken' };
     mockListCodebaseClaims.mockResolvedValue([acmeWeb, broken]);
-    expect(await send('setproject', ['broken'])).toContain('archon project move --project broken');
+    const refused = await send('setproject', ['broken']);
+    expect(refused).toContain('archon project move --project broken');
+    expect(refused).toContain('code/broken');
+    const shared = await send('setproject', ['broken'], makePublicPlatform());
+    expect(shared).toContain('archon project move --project broken');
+    expect(shared).not.toContain('code/broken');
     nothingChanged();
     expect(await send('setproject', ['acme/web'])).toContain('Project set to **acme/web**');
+  });
+
+  test.each(surfaces)('/%s: public threads get no project path', async (command, args) => {
+    mockListCodebaseClaims.mockResolvedValue([acmeWeb, twin]);
+    expect(await send(command, args('acme/web'))).toContain('  - id-twin (/repos/twin)');
+    const shared = await send(command, args('acme/web'), makePublicPlatform());
+    expect(shared).toContain('  - id-twin\n');
+    expect(shared).toContain('<id>');
+    expect(shared).not.toContain('/repos');
+
+    expect(await send(command, args('id-twin'))).toContain('/repos/twin');
+    const done = await send(command, args('id-twin'), makePublicPlatform());
+    expect(done).toContain('acme/web');
+    expect(done).not.toContain('/repos');
   });
 
   test('an id resolves on each command', async () => {
@@ -532,6 +566,30 @@ describe('handleMessage — project removal', () => {
     expect(messages).toContain('container-one');
     expect(messages).toContain('archon isolation cleanup --days 0');
     expect(messages).not.toContain('removed.');
+  });
+
+  test('a refused removal gives public threads only what the refusal marks public, and logs it', async () => {
+    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
+    const reply = async (refusal: Error): Promise<string> => {
+      mockDeleteCodebase.mockRejectedValueOnce(refusal);
+      mockLogger.warn.mockClear();
+      const platform = makePublicPlatform();
+      await handleMessage(platform, 'conv-1', '/remove-project my-app', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ err: refusal }),
+        'project.remove_refused'
+      );
+      return String(platform.sendMessage.mock.calls[0]?.[1]);
+    };
+    expect(await reply(PROJECT_REMOVAL_REFUSAL_CASES.workspace_retained())).toBe(
+      '⚠️ Removing project "my-app" did not finish. The server log has the details.'
+    );
+    expect(await reply(PROJECT_REMOVAL_REFUSAL_CASES.checkouts_held())).toContain(
+      'Wait for that work to finish or release it, then try again.'
+    );
   });
 
   test('remove-project rethrows an unexpected error instead of replying with it', async () => {

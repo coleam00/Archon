@@ -78,7 +78,8 @@ function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: stri
 /**
  * The user's stored AI preferences are needed and cannot be used. Continuing without them
  * would run a model or provider the user did not choose. The message carries no stored
- * provider or model, so it is shown as is; `cause` is logged, so it must not carry one either.
+ * provider or model and no server path, so it is shown whole, also on public threads; `cause`
+ * is logged, so it must not carry a stored value either.
  */
 export class UserAiPrefsError extends Error {
   readonly problem: string;

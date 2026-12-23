@@ -358,7 +358,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_items`** - The durable thing runs are about
   - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon item title-set` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
   - Holds no status, stage or config. Where an item stands is derived from its runs
-  - Written the first time a start, run, ruling or link names the key in a project. The engine gives `key` no meaning and never parses it
+  - Written the first time a start, run, ruling or link names the key in a project; a start names it when it is accepted, before it is prepared, or when it is prepared if its checkout gave no project before. The engine gives `key` no meaning and never parses it
 
 - **`remote_agent_item_rulings`** - Rulings on an item: decisions recorded without a question, and their withdrawals
   - Append-only: a row is a ruling (`text` set) or the withdrawal of one (`withdraws` names it); no row is updated, and no column records where the item stands

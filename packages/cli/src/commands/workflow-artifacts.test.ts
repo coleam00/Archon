@@ -9,6 +9,8 @@ import {
 } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import { queuedStartLines } from './queued-start-text';
 import { workflowArtifactsCommand } from './workflow-artifacts';
 
 const RUN_ID = 'run-artifacts';
@@ -144,6 +146,17 @@ describe('workflowArtifactsCommand', () => {
       if (!error.startsWith('Usage')) expect(out.runId).toBe(args[0]);
       expect(out.error).toContain(error);
     }
+  });
+
+  it('says a queued start is queued rather than missing', async () => {
+    const { host } = queueStart(hostFor(outputRoot));
+    const { id } = QUEUED_START.request;
+    expect(await workflowArtifactsCommand(host, [id], { json: true })).toBe(1);
+    expect(stdoutJson()).toEqual({
+      ok: false,
+      runId: id,
+      error: queuedStartLines(QUEUED_START).join('\n'),
+    });
   });
 
   it('reports a failed codebase lookup as one --json failure carrying the run id', async () => {

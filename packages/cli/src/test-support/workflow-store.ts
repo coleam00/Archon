@@ -38,7 +38,7 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
       findCodebaseByRepoUrl: async url =>
         [...codebases.values()].find(row => row.repository_url === url) ?? null,
-      removeUnregisteredCheckout: unsupported,
+      withRegistrationLock: work => work([...codebases.values()]),
       createCodebase: async (
         input
       ): ReturnType<IWorkflowHostStore['codebases']['createCodebase']> => {

@@ -1,11 +1,8 @@
 import { expect, test } from 'bun:test';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
-  getProjectByKey: async () => null,
-};
+const store = operationTextStore();
 const merge = {
   change: 'https://example.test/pull/1',
   commit: null,

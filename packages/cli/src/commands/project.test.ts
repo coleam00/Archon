@@ -22,12 +22,9 @@ import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal
 import { captureCli } from '../test-support/command';
 import { projectCommand, projectConfigCommand } from './project';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const NO_STORE = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
-  getProjectByKey: async () => null,
-};
+const NO_STORE = operationTextStore();
 
 function codebase(overrides: Partial<Codebase> & Pick<Codebase, 'id' | 'name' | 'kind'>): Codebase {
   return {

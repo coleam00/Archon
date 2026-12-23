@@ -19,6 +19,7 @@ import { workflowArtifactsCommand } from './workflow-artifacts';
 import { resolveAttentionRunId } from './workflow-attention';
 import { executeResumedRun } from './workflow-run-owned';
 import { commandHostOf } from '../utils/command-host';
+import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
 
 describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
   const FULL_ID = '0b1ee8da-1111-2222-3333-444455556666';
@@ -161,6 +162,55 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       find.mockRestore();
       scopeSpy.mockRestore();
     }
+  });
+
+  describe('a queued start read in a chat project', () => {
+    const { id } = QUEUED_START.request;
+    let scopeSpy: ReturnType<typeof spyOn<typeof chatScope, 'readChatProjectScope'>>;
+
+    beforeEach(async () => {
+      scopeSpy = spyOn(chatScope, 'readChatProjectScope');
+      const workflowDb = await import('@archon/core/db/workflows');
+      (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValue([]);
+    });
+    afterEach(() => {
+      scopeSpy.mockRestore();
+    });
+
+    /** Everything `workflow get` gave: its exit code, or what it threw, and its output. */
+    async function read(host: ReturnType<typeof createTestWorkflowHost>, json: boolean) {
+      consoleSpy.mockClear();
+      stdoutSpy.mockClear();
+      const end = await workflowGetCommand(host, id, json, undefined, '/repo').catch(String);
+      const [document] = stdoutSpy.mock.calls;
+      return { end, text: consoleSpy.mock.calls, json: document?.[0] };
+    }
+
+    it.each([false, true])(
+      'gives its own project what it gives without a scope (json=%s)',
+      async json => {
+        const { host } = queueStart(createTestWorkflowHost());
+        scopeSpy.mockReturnValue(undefined);
+        const unscoped = await read(host, json);
+        expect(unscoped.end).toBe(0);
+        scopeSpy.mockReturnValue('project');
+        expect(await read(host, json)).toEqual(unscoped);
+      }
+    );
+
+    it.each(['queued', 'withdrawn'] as const)(
+      'refuses the %s start of another project as an unknown id',
+      async status => {
+        const { host, listResourceSlots } = queueStart(createTestWorkflowHost(), { status });
+        scopeSpy.mockReturnValue('other-project');
+        for (const json of [false, true]) {
+          const unknown = await read(createTestWorkflowHost(), json);
+          expect(JSON.stringify(unknown)).toContain(`No workflow run '${id}' in this project.`);
+          expect(await read(host, json)).toEqual(unknown);
+        }
+        expect(listResourceSlots).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it('resolves a unique short prefix to the full run id (get)', async () => {
