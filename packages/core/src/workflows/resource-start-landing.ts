@@ -48,8 +48,8 @@ export function operatorBase(
  *
  * `remoteEnv` reads the remote as the run's own user, for every remote read before the first
  * node: the landing check, `definitionsStartCommit` and the worktree cut. It is resolved at
- * most once, and only when one of them reads the remote. It can hold a token, so it stays in
- * memory: never on the stored lane, never in a log.
+ * most once: when one of the first two reads the remote, or when a worktree is about to be
+ * cut. It can hold a token, so it stays in memory: never on the stored lane, never in a log.
  */
 export async function landingLane(
   host: WorkflowHost,

@@ -809,7 +809,11 @@ describe("a queued start's worktree base", () => {
     await expect(definitionsStartCommit(run, codebase, undefined, env)).rejects.toThrow(
       "from origin/release, but now starts on base 'dev'"
     );
-    expect((await definitionsStartCommit(run, codebase, 'release', env))?.commit).toBe(
+    // A named base reads no remote, so an identity that cannot be resolved does not stop it.
+    const unresolvable = async (): Promise<NodeJS.ProcessEnv> => {
+      throw new Error('the App is not installed');
+    };
+    expect((await definitionsStartCommit(run, codebase, 'release', unresolvable))?.commit).toBe(
       'c'.repeat(40)
     );
   }, 30_000);

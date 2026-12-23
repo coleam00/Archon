@@ -87,7 +87,9 @@ async function captureSource(
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
   if (plan.kind === 'directory')
     return read({ sourceRoot: plan.root, definitions: plan.definitions });
-  const input = { ...plan.input, remoteEnv: await runAsEnv() };
+  // Resolved before the read: an identity the fire cannot get fails it, with no fallback.
+  await runAsEnv();
+  const input = { ...plan.input, remoteEnv: runAsEnv };
   return readBindingDefinitions(
     intent.launch,
     () =>
@@ -177,7 +179,7 @@ export async function definitionsStartCommit(
     checkout: codebase.default_cwd,
     baseOverride,
     defaultBranch: codebase.default_branch?.trim() || undefined,
-    remoteEnv: await remoteEnv(),
+    remoteEnv,
   });
   if (branch !== definitions.branch)
     throw new Error(
