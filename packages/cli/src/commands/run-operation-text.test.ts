@@ -96,6 +96,7 @@ async function queuedTexts({ request, slot, holds, runHolds }: QueuedStart): Pro
           requestId: newRunId,
           blocker: { kind: 'run' as const, id: 'holder' },
         },
+        withdrawn: false,
       },
     ],
   };

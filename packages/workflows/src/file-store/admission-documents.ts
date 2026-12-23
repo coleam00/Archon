@@ -84,6 +84,8 @@ export const bindingSchema = startBindingInspectionSchema.extend({
   startOverrides: startOverridesSchema.nullable().default(null),
   /** Why a rejected preparation refused it (`rejectedPreparationRefusal`); an older binary drops it. */
   refusal: storedBindingRefusalSchema.optional(),
+  /** When an operator withdrew it unprepared; an older binary drops it and reads `complete`. */
+  withdrawnAt: z.string().optional(),
 });
 export const receiptFieldsSchema = sourceReceiptInputSchema.strip();
 export const receiptSchema = sourceReceiptInputSchema.loose().extend({

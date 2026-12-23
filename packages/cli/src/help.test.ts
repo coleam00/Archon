@@ -281,7 +281,7 @@ describe('the refusal of an order for an item in work', () => {
     [
       'an unprepared start',
       { read: null, waiting: 'receipt-1' },
-      ['archon trigger inspect receipt-1', end],
+      ['archon trigger inspect receipt-1', 'archon trigger withdraw --request receipt-1', end],
       false,
     ],
     [

@@ -16,15 +16,7 @@ import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normal
 import { getLog } from './workflow-run-shared';
 import { WorkflowStatusReadError, readWorkflowRunStatus } from './workflow-run-status';
 import { sqlInList } from './sql-in-list';
-
-/**
- * PostgreSQL refuses text that is not a uuid where its uuid `id` column is compared, with
- * SQLSTATE 22P02 (invalid_text_representation). In a lookup whose only input is the id, that
- * means no run has the id, as SQLite answers it; any other failure still throws.
- */
-function isNotAUuid(error: unknown): boolean {
-  return (error as { code?: unknown }).code === '22P02';
-}
+import { isNotAUuid } from './not-a-uuid';
 
 export async function getWorkflowRun(id: string): Promise<WorkflowRun | null> {
   try {

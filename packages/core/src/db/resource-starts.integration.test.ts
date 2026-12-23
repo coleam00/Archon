@@ -867,7 +867,9 @@ describe('durable resource starts', () => {
 
     const writer = await holdSqliteWriterLock();
     try {
-      expect((await withdrawQueuedResourceStart(queuedId))?.launch?.run.id).toBe(queuedId);
+      expect(await withdrawQueuedResourceStart(queuedId)).toMatchObject({
+        launch: { run: { id: queuedId } },
+      });
     } finally {
       expect(await writer.exited).toBe(0);
     }

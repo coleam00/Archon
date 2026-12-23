@@ -583,24 +583,6 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
   }));
 }
 
-export async function withdrawQueuedResourceStart(
-  id: string
-): Promise<{ launch: PreparedWorkflowLaunch | null } | null> {
-  return getDatabase().withTransaction(async query => {
-    const selected = await query<{ launch: unknown }>(
-      `SELECT launch FROM remote_agent_resource_start_requests WHERE id = $1 AND status = 'queued'${getDialect().rowLock()}`,
-      [id]
-    );
-    if (!selected.rows[0]) return null;
-    const updated = await query(
-      "UPDATE remote_agent_resource_start_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'queued'",
-      [id]
-    );
-    if (updated.rowCount !== 1) return null;
-    return { launch: readableLaunch(selected.rows[0].launch) };
-  });
-}
-
 export async function claimStartBindingPreparation(input: {
   receiptId: string;
   bindingId: string;

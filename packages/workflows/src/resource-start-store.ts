@@ -1,6 +1,8 @@
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
 export type * from './store/hand-off';
+import type { IStartWithdrawalStore } from './store/start-withdrawal';
+export * from './store/start-withdrawal';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
@@ -137,6 +139,8 @@ export const DIRECT_START_HOST_ID = 'direct-start';
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
   requestStatus: ResourceStartRequestInspection['status'] | null;
   disposition: ResourceStartDisposition | null;
+  /** The start was withdrawn before it ran (`startWithdrawn`). */
+  withdrawn: boolean;
   /** Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`). */
   refusal?: BindingRefusal;
   /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
@@ -571,6 +575,7 @@ export type PendingStartBindingInspection = StartBindingInspection | DamagedStar
 
 export interface IResourceStartStore
   extends IHandOffStore,
+    IStartWithdrawalStore,
     IStartGrantStore,
     IStartAcceptanceStore {
   /** Every hold and allow set. A store without holds reports none. */
@@ -710,14 +715,6 @@ export interface IResourceStartStore
   readItemStartLimits(itemId: string): Promise<ItemStartLimits>;
   /** The starts on item `itemId` whose status is `queued`, in queue order. */
   listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]>;
-  /**
-   * Withdraw a queued request: the launch it held, `launch: null` when its stored launch does
-   * not read (it is withdrawn all the same, so it no longer holds the queue behind it), or
-   * null when the request is not queued.
-   */
-  withdrawQueuedResourceStart(
-    id: string
-  ): Promise<{ launch: PreparedWorkflowLaunch | null } | null>;
   /**
    * Every queued start a provider's usage limit holds now (`UsageLimitedStart`), as the next
    * drain decides it: none while the install hold is set, since the drain admits nothing then.

@@ -432,6 +432,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `event_input_names` lists which of the intent's inputs came from the source event; preparation passes those only to a workflow that declares them
   - `start_limit` holds the binding's start limit (JSON) and `grants_limit` the name of the limit it grants; kept beside the intent, which older binaries parse strictly. A start refused at its limit is `rejected` with the reason in `preparation_error`
   - `runs_seen_recorded` is set by the write that records a refusal once it has copied the runs the refusal saw into `remote_agent_refused_start_runs`; null on any other row, and on a refusal an older binary recorded, which no upgrade fills in
+  - `withdrawn_at` is when an operator withdrew the start before it was prepared (`archon trigger withdraw`); its preparation status is `complete` then, which no binary prepares. Null on any other row: a start withdrawn from the queue is recorded on its request
 
 - **`remote_agent_resource_slots`** - Keyed resource capacity
   - Stores capacity per `resource_key` for workflow and provider-attempt admission

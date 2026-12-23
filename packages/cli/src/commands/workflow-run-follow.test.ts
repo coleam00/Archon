@@ -309,9 +309,30 @@ test('says a start no drain prepared keeps waiting when Ctrl-C stops the follow'
   expect(await interruptWaitingStart(pending, null, 'getStartReceipt')).toEqual({
     code: 130,
     lines: [
-      'Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect receipt-1',
+      'Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect receipt-1, or withdraw it with: archon trigger withdraw --request receipt-1',
     ],
   });
+});
+
+test('a follow of a start withdrawn before it was prepared ends and says so', async () => {
+  const receipt = {
+    damagedBindings: [],
+    bindings: [{ status: 'complete', disposition: null, withdrawn: true }],
+  };
+  const host = {
+    deps: { store: { getStartReceipt: async () => receipt } },
+  } as unknown as WorkflowHost;
+  const start: RunStarted = {
+    receiptId: 'receipt-1',
+    workflowName: 'slotted',
+    status: 'pending',
+    runId: null,
+    start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+  };
+  expect(await followStartedRun(host, start, home)).toBe(1);
+  expect(stderr.mock.calls.map((call: unknown[]) => String(call[0]))).toEqual([
+    'Error: The start receipt-1 was withdrawn before it ran.',
+  ]);
 });
 
 const POLL_MS = 500;

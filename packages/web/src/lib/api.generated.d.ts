@@ -3246,7 +3246,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw an untouched queued start request, so it no longer holds the queue behind it, and remove the source its launch captured */
+    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue, whose captured source is removed */
     post: {
       parameters: {
         query?: never;
@@ -3269,7 +3269,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerWithdrawResult'];
           };
         };
-        /** @description The request does not name one queued request */
+        /** @description The request does not name one start */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3278,7 +3278,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator side or an admin may withdraw a queued start */
+        /** @description Only the operator side or an admin may withdraw a start */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3287,7 +3287,16 @@ export interface paths {
             'application/json': components['schemas']['TriggerWithdrawRefusalError'];
           };
         };
-        /** @description No untouched queued request has this id */
+        /** @description No start receipt and no start request has this id, or the receipt has no such binding */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description The start was admitted, skipped, refused or already withdrawn, is being prepared, or does not read */
         409: {
           headers: {
             [name: string]: unknown;
@@ -13187,6 +13196,7 @@ export interface components {
                         };
                   }
                 | unknown;
+              withdrawn: boolean;
             }[];
             unread?: string;
           }[];
@@ -13351,6 +13361,7 @@ export interface components {
                     };
               }
             | unknown;
+          withdrawn: boolean;
         }[];
         unread?: string;
       }[];
@@ -13914,6 +13925,7 @@ export interface components {
                         };
                   }
                 | unknown;
+              withdrawn: boolean;
             }[];
             unread?: string;
           };
@@ -14045,6 +14057,7 @@ export interface components {
                               };
                         }
                       | unknown;
+                    withdrawn: boolean;
                   }[];
                   unread?: string;
                 }[];
@@ -14239,6 +14252,12 @@ export interface components {
           /** @enum {string} */
           source: 'left';
           problem: string;
+        }
+      | {
+          receiptId: string;
+          bindingId: string;
+          /** @enum {string} */
+          source: 'not_captured';
         };
     TriggerWithdrawRefusalError: {
       error: string;
@@ -14247,8 +14266,30 @@ export interface components {
     TriggerWithdrawRefusal:
       | {
           /** @enum {string} */
+          code: 'unknown_start';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_queued';
           message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'preparing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_required';
+          message: string;
+          bindings: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
         }
       | {
           /** @enum {string} */
@@ -14261,8 +14302,10 @@ export interface components {
           message: string;
         };
     TriggerWithdrawInput: {
-      /** @description The queued request, as `trigger inspect` names it */
+      /** @description The start to withdraw: the receipt a start returns, or the queued request `trigger inspect` names */
       request: string;
+      /** @description The binding whose start to withdraw; needed only when a receipt has several that can be */
+      binding?: string;
     };
     TriggerRecoverPreparationResult: {
       receiptId: string;
@@ -15524,6 +15567,7 @@ export interface components {
                       };
                 }
               | unknown;
+            withdrawn: boolean;
           }[];
           unread?: string;
         };
@@ -15825,6 +15869,7 @@ export interface components {
                     };
               }
             | unknown;
+          withdrawn: boolean;
         }[];
         unread?: string;
       };
@@ -16773,6 +16818,7 @@ export interface components {
                     };
               }
             | unknown;
+          withdrawn: boolean;
         }[];
         unread?: string;
       };
@@ -20287,6 +20333,12 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
+      withdrawn: {
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        receivedAt: string;
+      }[];
       holds: {
         id: string;
         target:
@@ -21208,6 +21260,12 @@ export interface components {
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
+      }[];
+      withdrawn: {
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        receivedAt: string;
       }[];
       holds: {
         id: string;

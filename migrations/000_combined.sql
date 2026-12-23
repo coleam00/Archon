@@ -1033,6 +1033,9 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_o
 -- The pull request a `checkout: pr-head` binding starts on, kept beside `intent` for the
 -- same reason.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS checkout_pr TEXT;
+-- When an operator withdrew a start nobody had prepared (`trigger withdraw`). Its
+-- preparation_status is 'complete' then, the one status no binary claims, refuses or retries.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -1791,6 +1794,10 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
 CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
   ON remote_agent_start_receipt_bindings(((checkout_from::jsonb)->>'runId'))
   WHERE (checkout_from::jsonb)->>'runId' IS NOT NULL;
+-- The starts withdrawn before they were prepared (an item's withdrawn starts): few, so the
+-- rows are the index.
+CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn
+  ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL;
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id

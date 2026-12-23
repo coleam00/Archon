@@ -31,6 +31,7 @@ export interface InMemoryStore extends IWorkflowStore {}
 
 export class InMemoryStore {
   listSkippedItemStarts: IWorkflowStore['listSkippedItemStarts'] = async () => [];
+  listWithdrawnItemStarts: IWorkflowStore['listWithdrawnItemStarts'] = async () => [];
   listUnfinishedRuns: IWorkflowStore['listUnfinishedRuns'] = async () => [];
   releasePausedRunSlot: IWorkflowStore['releasePausedRunSlot'] = async () => ({
     released: false,

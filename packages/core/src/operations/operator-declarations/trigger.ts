@@ -52,15 +52,22 @@ export const triggerDeclarations = declareOperations({
           kind: 'string',
           value: '<request-id>',
           required: true,
-          description: 'The queued request, as `trigger inspect` or attention names it',
+          description:
+            'The start to withdraw: the receipt `workflow run` prints, or the queued request `trigger inspect` or attention names',
+        },
+        binding: {
+          kind: 'string',
+          value: '<binding-id>',
+          description:
+            'The binding whose start to withdraw; required when a receipt has several that can be',
         },
       },
     },
     http: {
       method: 'post',
       summary:
-        'Withdraw an untouched queued start request, so it no longer holds the queue behind it, and remove the source its launch captured',
-      failure: 'Failed to withdraw the queued start',
+        'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue, whose captured source is removed',
+      failure: 'Failed to withdraw the start',
     },
   },
   triggerRecoverPreparation: {
