@@ -404,11 +404,10 @@ above).
    a refusal: read the file first, and use it only when you want the pack's
    file in its place. A pack's own files written by an engine older than this
    release have no `pack` field either; this release's apply rewrites them
-   without `--force` when their binding matches the pack's, so a refusal of a
-   "no pack provenance" file you never edited means the engine is older than
-   this release: update it first. The `--dry-run` preview lists each such file
-   the apply will rewrite, and each one it refuses with the fields whose values
-   differ from the pack's. New timers are not scheduled unless you add
+   without `--force` when their content matches the pack's. A refusal names the
+   fields that differ: a hand edit, or something the pack changed since. The
+   `--dry-run` preview lists each such file the apply will rewrite, and each one
+   it refuses with those fields. New timers are not scheduled unless you add
    `--schedule`; the apply prints the command for each. See
    [apply a pack's bindings](/reference/cli/#apply-a-packs-bindings) for every
    rule.

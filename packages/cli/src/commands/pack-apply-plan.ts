@@ -4,9 +4,9 @@
  *
  * A file belongs to the apply only by its `pack` provenance (key and repository), never by its
  * name. One without provenance was written by hand: no apply removes it, and one where the pack
- * writes refuses the apply unless `--force` takes it over. The exception is an event file whose
- * binding equals the pack's, such as one written before files carried `pack` or carried over by
- * `event move`: it is rewritten with provenance. A file of the pack's that someone edited is
+ * writes refuses the apply unless `--force` takes it over. The exception is a file whose
+ * generated part equals the pack's, such as one written before files carried `pack` or carried
+ * over by `event move`: it is rewritten with provenance. A file of the pack's that someone edited is
  * kept and reported, also with `--force`, and holds nothing else back.
  */
 import { readdir } from 'node:fs/promises';
@@ -186,14 +186,12 @@ function fileAction(
 
 /**
  * What the apply does with a file without provenance where the pack writes. Only the content
- * tells the pack's own event binding from a hand-written one; the name never does.
+ * tells the pack's own file from a hand-written one; the name never does.
  */
 function withoutProvenance(item: DesiredFile, present: RegisteredFile, force: boolean): FileAction {
   const part = generatedPart(item.document, item.kind);
   const fields =
-    item.kind === 'event' && isRecord(part) && isRecord(present.part)
-      ? differingFields(present.part, part)
-      : undefined;
+    isRecord(part) && isRecord(present.part) ? differingFields(present.part, part) : undefined;
   if (fields?.length === 0) return { action: 'rewrite' };
   if (force) return { action: 'takeOver' };
   return {

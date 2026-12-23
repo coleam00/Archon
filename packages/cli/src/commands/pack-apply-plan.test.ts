@@ -118,18 +118,44 @@ describe('planApply', () => {
       expect(forced.takeOver.map(item => item.name)).toEqual(['e.json']);
       expect(forced.refused).toEqual([]);
     });
+  });
 
-    it("counts a hand-written file at a trigger config's path as written by hand", () => {
-      const config = { sourceInstanceId: 'archon', binding, pack: own('opened') };
-      const { pack: _, ...hand } = config;
-      const plan = planApply(
-        [desired('t.json', config)],
-        [registered('t.json', hand)],
+  describe('a trigger file in the format before pack', () => {
+    const launch = { workflowName: 'build', inputs: {} };
+    const triggers: [string, Record<string, unknown>][] = [
+      ['run-ended', { on: { runEnded: { workflowName: 'plan', inputs: { issue: 'a' } } } }],
+      ['asks-settled', { on: { asksSettled: { workflowName: 'ask', settled: 'answered' } } }],
+      ['timer', { schedule: { intervalSeconds: 600, runAtLoad: false } }],
+    ];
+    const run = (old: Record<string, unknown>, now: Record<string, unknown>, force: boolean) => {
+      const config = { version: 1, sourceInstanceId: 'archon', binding: { launch } };
+      return planApply(
+        [desired('t.json', { ...config, ...now, pack: own('t') })],
+        [registered('t.json', { ...config, ...old })],
         scope,
-        false
+        force
       );
-      expect(plan.rewrite).toEqual([]);
-      expect(plan.refused).toEqual([expect.stringContaining('counts as written by hand')]);
+    };
+
+    it.each(triggers)("%s: is rewritten without --force when it equals the pack's", (_, on) => {
+      for (const force of [false, true]) {
+        const plan = run(on, on, force);
+        expect(plan.rewrite.map(item => item.name)).toEqual(['t.json']);
+        expect(plan.takeOver).toEqual([]);
+        expect(plan.refused).toEqual([]);
+      }
+    });
+
+    it('is refused when it differs, naming the fields, and taken over only with --force', () => {
+      const edited = { on: { runEnded: { workflowName: 'plan', inputs: { plan: 'b' } } } };
+      const refused = run(edited, triggers[0][1], false);
+      expect(refused.rewrite).toEqual([]);
+      expect(refused.refused).toEqual([
+        expect.stringContaining('in on.runEnded.inputs.issue, on.runEnded.inputs.plan.'),
+      ]);
+      const forced = run(edited, triggers[0][1], true);
+      expect(forced.takeOver.map(item => item.name)).toEqual(['t.json']);
+      expect(forced.refused).toEqual([]);
     });
   });
 
