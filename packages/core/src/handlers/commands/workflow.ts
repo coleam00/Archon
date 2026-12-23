@@ -14,7 +14,7 @@ import * as codebaseDb from '../../db/codebases';
 import type { CommandReply, CommandResult, Conversation } from '../../types';
 import { getLog } from './log';
 import { REMOVED_WORKFLOW_SUBCOMMANDS, findRemoved, removedCommandReply } from './removed';
-import { failureReply } from '../../utils/public-message';
+import { failureReply, publicFailureLine } from '../../utils/public-message';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 
 /** One `/workflow <subcommand>` invocation: its arguments and who sent it from where. */
@@ -79,11 +79,13 @@ function usageLine(surface: WorkflowCommandSurface, subcommand: WorkflowSubcomma
 }
 
 function publicLoadErrorLabel(error: WorkflowLoadError): string {
-  return isAbsolute(error.filename) ? (error.workflowName ?? basename(error.filename)) : error.filename;
+  return isAbsolute(error.filename)
+    ? (error.workflowName ?? basename(error.filename))
+    : error.filename;
 }
 
 function publicLoadErrorText(error: WorkflowLoadError): string {
-  return error.publicError ?? 'Could not load this workflow. The server log has the details.';
+  return error.publicError ?? publicFailureLine('Could not load this workflow.');
 }
 
 function hasDuplicateScriptCause(error: unknown): boolean {
@@ -339,10 +341,11 @@ export async function startWorkflow(
         'cmd.workflow_run_load_error'
       );
       const advice = loadErrorAdvice(loadError);
+      const label = publicLoadErrorLabel(loadError);
       return {
         success: false,
         message: `Workflow \`${workflowName}\` failed to load: ${loadError.error}\n\n${advice}`,
-        publicMessage: `Workflow \`${workflowName}\` failed to load: ${publicLoadErrorText(loadError)}\n\n${advice}`,
+        publicMessage: `Workflow \`${workflowName}\` (\`${label}\`) failed to load: ${publicLoadErrorText(loadError)}\n\n${advice}`,
       };
     }
     getLog().warn(

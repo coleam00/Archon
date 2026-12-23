@@ -40,6 +40,7 @@ import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
+import { isPublicThreadSurface, publicFailureLine } from '../deps';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
 import { randomUUID } from 'node:crypto';
@@ -357,7 +358,10 @@ async function failAtCompletion(
       );
     }
   );
-  await safeSendMessage(platform, conversationId, `\u274c ${failMsg}`, {
+  const shown = isPublicThreadSurface(platform)
+    ? publicFailureLine(`DAG workflow '${workflow.name}' failed.`)
+    : `\u274c ${failMsg}`;
+  await safeSendMessage(platform, conversationId, shown, {
     workflowId: workflowRun.id,
   });
   await failRun(deps, workflowRun, workflow.name, failMsg, exitReason, site, {
@@ -398,7 +402,13 @@ async function failOnNodeOutcome(
       );
     }
   );
-  await safeSendMessage(platform, conversationId, `\u274c ${failMsg}`, {
+  const publicFailMsg = noneCompleted
+    ? noSuccessfulNodesMessage(workflow.name, nodeOutputs, nodeCounts.skipped)
+    : `DAG workflow '${workflow.name}' completed with failures: ${failedNodeSummary(nodeOutputs)}.`;
+  const shown = isPublicThreadSurface(platform)
+    ? publicFailureLine(publicFailMsg)
+    : `\u274c ${failMsg}`;
+  await safeSendMessage(platform, conversationId, shown, {
     workflowId: workflowRun.id,
   });
   const changeSize = await measureFailedChangeSize(workflowRun, ctx, ctx.execContext);
@@ -435,6 +445,13 @@ function kindSuffix(output: NodeOutput): string {
   return output.state === 'failed' && output.failureKind !== undefined
     ? ` (${output.failureKind})`
     : '';
+}
+
+function failedNodeSummary(nodeOutputs: ReadonlyMap<string, NodeOutput>): string {
+  return [...nodeOutputs.entries()]
+    .filter(([, o]) => o.state === 'failed')
+    .map(([id, o]) => `'${id}'${kindSuffix(o)}`)
+    .join(', ');
 }
 
 function partialFailureMessage(

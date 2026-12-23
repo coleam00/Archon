@@ -129,8 +129,7 @@ export async function handleStatusCommand(
 
   // Add worktree breakdown if codebase is configured. Folder projects run in
   // place and have no worktrees — skip the breakdown entirely.
-  const worktrees =
-    codebase && codebase.kind !== 'folder' ? await worktreeSection(codebase) : '';
+  const worktrees = codebase && codebase.kind !== 'folder' ? await worktreeSection(codebase) : '';
 
   return {
     success: true,

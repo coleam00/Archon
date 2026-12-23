@@ -2,7 +2,7 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
 import type { RunStartRefusal, RunStarted } from '../../operations/run-start-operation';
-import { replyText, type ReplyText } from '../../utils/public-message';
+import { publicFailureLine, replyText, type ReplyText } from '../../utils/public-message';
 import { getLog } from '../agent-log';
 import { chatWriters } from '../chat-writers';
 import { inputsHeldBackByResume, sendRunStartNotices } from './gates';
@@ -48,7 +48,7 @@ export async function dispatchWorkflowRequest(target: DispatchTarget): Promise<v
  * Start a fresh run through the operator table's `runStart`, for this conversation, as this
  * message's actor. The table's drain validates the inputs, checks the forge and credentials,
  * picks the checkout (the conversation's, when it has one) and admits, queues or refuses the
- * start; a refusal is sent as the table words it (`refusalText`).
+ * start; a refusal is sent via `refusalReply` (with public-safe text on public threads).
  */
 async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promise<void> {
   const { platform, conversationId, conversation, codebase, options } = scope;
@@ -111,38 +111,44 @@ function refusalReply(workflowName: string, refusal: RunStartRefusal): ReplyText
           `The start of **${workflowName}** was refused: ${refusal.reason}\n` +
           `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
         publicMessage:
-          `The start of **${workflowName}** was refused. The server log has the details.\n` +
+          `${publicFailureLine(`The start of **${workflowName}** was refused.`)}\n` +
           `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
       };
     case 'missing_inputs': {
       const names = refusal.inputs.map(name => `'${name}'`).join(', ');
-      const advice =
-        `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
-        '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was ' +
-        `incurred. ${inspect(refusal.receiptId)}`;
       return {
-        message: `${refusal.message}\n${advice}`,
-        publicMessage: `The start of **${workflowName}** is missing required input(s): ${names}.\n${advice}`,
+        message:
+          `${refusal.message}\n` +
+          `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
+          '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was ' +
+          `incurred. ${inspect(refusal.receiptId)}`,
       };
     }
     case 'unknown_workflow':
       return {
         message: `${refusal.message} ${inspect(refusal.receiptId)}`,
         publicMessage:
-          `Workflow **${workflowName}** could not be found or loaded. The server log has the details. ` +
+          `${publicFailureLine(`Workflow **${workflowName}** could not be found or loaded.`)} ` +
           inspect(refusal.receiptId),
       };
     case 'start_unreadable':
       return {
         message: refusal.message,
         publicMessage:
-          `The start of **${workflowName}** is recorded as receipt \`${refusal.receiptId}\`, but it could not be read, so nothing runs it. ` +
-          `Repair the recorded start rather than starting it again. The server log has the details. ${inspect(refusal.receiptId)}`,
+          `${publicFailureLine(`The start of **${workflowName}** is recorded as receipt \`${refusal.receiptId}\`, but it could not be read, so nothing runs it. Repair the recorded start rather than starting it again.`)} ` +
+          inspect(refusal.receiptId),
+      };
+    case 'not_permitted':
+      return { message: refusal.message };
+    case 'continuation_refused':
+      return {
+        message: refusal.message,
+        publicMessage: publicFailureLine(`Cannot continue the prior run of **${workflowName}**.`),
       };
     default:
       return {
         message: refusal.message,
-        publicMessage: `The start of **${workflowName}** was refused. The server log has the details.`,
+        publicMessage: publicFailureLine(`The start of **${workflowName}** was refused.`),
       };
   }
 }

@@ -1,6 +1,7 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
+import { basename, isAbsolute } from 'node:path';
 import type { AuthoredNode, WorkflowDefinition, WorkflowLoadError } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
@@ -167,6 +168,7 @@ function parseWorkflowDocument(
       filename,
       ...(workflowName !== undefined ? { workflowName } : {}),
       error,
+      publicError: error,
       errorType: 'validation_error',
       ...(problems !== undefined ? { problems } : {}),
     },
@@ -430,10 +432,14 @@ function yamlParseFailure(filename: string, content: string, err: Error): ParseR
   getLog().debug({ filename, line: location?.line, col: location?.col }, 'workflow_parse_failed');
   // The two parsers can disagree. Bun decides whether a file loads, so when `yaml` accepts
   // what Bun rejected, report Bun's error without inventing a position.
+  const label = isAbsolute(filename) ? basename(filename) : filename;
   const error = location
     ? `${filename}:${location.line}:${location.col}: YAML syntax error: ${location.reason}\n  ${location.sourceLine}\n  ${' '.repeat(location.col - 1)}^`
     : `${filename}: YAML syntax error: ${err.message}`;
-  return { workflow: null, error: { filename, error, errorType: 'parse_error' } };
+  const publicError = location
+    ? `${label}:${location.line}:${location.col}: YAML syntax error: ${location.reason}`
+    : `${label}: YAML syntax error: ${err.message}`;
+  return { workflow: null, error: { filename, error, publicError, errorType: 'parse_error' } };
 }
 
 /**
