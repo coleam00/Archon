@@ -507,6 +507,8 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         };
         expect(await store.claimStartBindingPreparation(identity)).toBe(true);
         const prepared = launch();
+        const { receiptId, bindingId } = identity;
+        prepared.run.metadata = { resource_start: { receiptId, bindingId } };
         const result = await store.completeStartBindingPreparation({
           ...identity,
           launch: prepared,
@@ -531,6 +533,11 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       expect((await store.getResourceStartRequest(second.prepared.run.id))?.status).toBe(
         'withdrawn'
       );
+      // Its id still names the start, by the receipt and binding it was prepared for.
+      expect(await store.withdrawQueuedResourceStart(second.prepared.run.id)).toEqual({
+        status: 'withdrawn',
+        origin: { receiptId: second.identity.receiptId, bindingId: binding.bindingId },
+      });
       expect(
         await store.listPendingStartBindings({
           hostId: 'host',

@@ -12,7 +12,11 @@ import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
+import {
+  RESOURCE_START_METADATA_KEY,
+  type PreparedWorkflowLaunch,
+  type ResourceStartRunMetadata,
+} from '@archon/workflows/schemas/resource-start';
 import type { TriggerRetryRefusal } from './trigger-operations';
 import { getDatabase } from '../db/connection';
 
@@ -211,7 +215,9 @@ export function triggerConformance(host: ConformanceHost): void {
     });
 
     /** A launch on the install's project whose captured source is a real directory. */
-    async function launchWithSource(): Promise<{ launch: PreparedWorkflowLaunch; root: string }> {
+    async function launchWithSource(
+      origin?: ResourceStartRunMetadata
+    ): Promise<{ launch: PreparedWorkflowLaunch; root: string }> {
       const id = crypto.randomUUID();
       const root = join(host.home, 'sources', id);
       await mkdir(root, { recursive: true });
@@ -224,6 +230,7 @@ export function triggerConformance(host: ConformanceHost): void {
           codebase_id: host.codebaseId,
           user_message: '',
           metadata: {
+            ...(origin === undefined ? {} : { [RESOURCE_START_METADATA_KEY]: origin }),
             workflow_source: {
               version: 1,
               root,
@@ -491,25 +498,46 @@ export function triggerConformance(host: ConformanceHost): void {
       ]);
     });
 
-    test('withdraw by its receipt takes a start that has queued off its queue', async () => {
+    /** A start of binding `build` that queued behind a run holding its slot. */
+    async function queuedStart() {
       const receiptId = await waitingStarts('build');
-      const [holder, queued] = [await launchWithSource(), await launchWithSource()];
+      const start = { receiptId, bindingId: 'build' };
+      const [holder, queued] = [await launchWithSource(), await launchWithSource(start)];
       const slot = { resource: `withdraw-${receiptId}`, capacity: 1, hostId: 'withdraw-host' };
       await host.store.admitResourceStart({ ...slot, overlap: 'queue', launch: holder.launch });
-      const identity = { receiptId, bindingId: 'build', ownerId: 'owner' };
+      const identity = { ...start, ownerId: 'owner' };
       expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
       expect(
         await host.store.completeStartBindingPreparation({ ...identity, launch: queued.launch })
       ).toMatchObject({ status: 'queued' });
-      const requestId = queued.launch.run.id;
-      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+      return { start, requestId: queued.launch.run.id, root: queued.root };
+    }
+
+    test('withdraw by its receipt takes a start that has queued off its queue', async () => {
+      const { start, requestId, root } = await queuedStart();
+      expect(await call('triggerWithdraw', { request: start.receiptId })).toEqual({
         ok: true,
         result: { requestId, source: 'released' },
       });
-      expect(existsSync(queued.root)).toBe(false);
-      expect((await host.store.getStartReceipt(receiptId))?.bindings).toMatchObject([
+      expect(existsSync(root)).toBe(false);
+      expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
         { requestStatus: 'withdrawn', withdrawn: true },
       ]);
+    });
+
+    test('withdraw by its request takes a start a drain sent back to preparation, which still waits', async () => {
+      const { start, requestId } = await queuedStart();
+      expect(
+        await host.store.returnQueuedStartToPreparation({ ...start, requestId })
+      ).not.toBeNull();
+      expect(await call('triggerWithdraw', { request: requestId })).toEqual({
+        ok: true,
+        result: { ...start, source: 'not_captured' },
+      });
+      expect((await host.store.getStartReceipt(start.receiptId))?.bindings).toMatchObject([
+        { status: 'complete', withdrawn: true },
+      ]);
+      await withdrawRefused({ request: requestId }, 'not_queued', {}, 'was already withdrawn');
     });
 
     test('recover-preparation resets only with yes and the recorded owner', async () => {

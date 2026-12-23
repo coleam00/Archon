@@ -39,11 +39,24 @@ export async function withdrawStart(
   const queued = await withdrawQueuedStart(store, id);
   if (queued !== null) {
     if ('source' in queued) return { requestId: id, ...queued };
+    // A drain may have taken the start back to preparation, which leaves its request withdrawn:
+    // its receipt says whether it still waits.
+    if (queued.status === 'withdrawn' && queued.origin !== null)
+      return withdrawFromReceipt(store, queued.origin.receiptId, queued.origin.bindingId);
     return {
       code: 'not_queued',
       message: `Start request ${id} cannot be withdrawn: it was ${queued.status === 'withdrawn' ? 'already withdrawn' : queued.status}. ${readIt(id)}`,
     };
   }
+  return withdrawFromReceipt(store, id, bindingId);
+}
+
+/** Withdraw the start of receipt `id`, unprepared or queued. */
+async function withdrawFromReceipt(
+  store: WithdrawStartStore,
+  id: string,
+  bindingId: string | undefined
+): Promise<Withdrawn | NotWithdrawn> {
   const start = await startOf(store, id, bindingId);
   if ('code' in start) return start;
   const withdrawn = await withdrawBinding(store, start);

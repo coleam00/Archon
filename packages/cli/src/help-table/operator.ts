@@ -363,7 +363,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'triggerWithdraw',
-      'Withdraw an untouched queued start and release its captured source'
+      'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue'
     ),
     operationEntry(
       'triggerRecoverPreparation',

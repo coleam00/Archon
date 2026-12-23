@@ -10,7 +10,10 @@ import type {
   ResourceStartRequestInspection,
 } from '@archon/workflows/resource-start-store';
 import type { WithdrawnItemStart } from '@archon/workflows/schemas/item-held-start';
-import { CLAIMABLE_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
+import {
+  CLAIMABLE_START_BINDING_STATUSES,
+  readResourceStartOrigin,
+} from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
 import { getItem } from './items';
@@ -32,9 +35,13 @@ async function withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal
         status: ResourceStartRequestInspection['status'];
       }>('SELECT launch, status FROM remote_agent_resource_start_requests WHERE id = $1', [id]);
       if (!rows[0]) return null;
+      const launch = readableLaunch(rows[0].launch);
       return updated.rowCount === 1
-        ? { launch: readableLaunch(rows[0].launch) }
-        : { status: rows[0].status };
+        ? { launch }
+        : {
+            status: rows[0].status,
+            origin: readResourceStartOrigin(launch?.run.metadata) ?? null,
+          };
     });
   } catch (error) {
     if (isNotAUuid(error)) return null;

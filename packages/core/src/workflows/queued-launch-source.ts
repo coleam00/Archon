@@ -37,7 +37,7 @@ export type WithdrawnSource =
 
 /**
  * Take queued request `requestId` off its queue and release the source its launch captured.
- * A request that is not queued is left alone and its status returned; null when no request has
+ * A request that is not queued is left alone and what it is returned; null when no request has
  * the id. The request is withdrawn before its source is touched, so a failed release is a
  * result, never a throw: the queue behind it has already moved on.
  */
