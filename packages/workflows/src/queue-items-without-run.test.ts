@@ -491,6 +491,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       listItemLinks: async () => [],
       getItemMerge: async () => null,
       listItemStarts: async () => [],
+      openRestarts: async () => new Map(),
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
     return item;

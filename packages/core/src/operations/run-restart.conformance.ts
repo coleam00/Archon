@@ -10,12 +10,12 @@
  * against real git by the CLI's `workflow-restart.integration.spec.ts`.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RunActionForbiddenError } from './run-authorization';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
-import type { RunRestartRefusal } from './run-restart-operation';
+import type { RunRestarted, RunRestartRefusal } from './run-restart-operation';
 
 const PROBE = (name: string) => `name: ${name}
 description: restart probe
@@ -136,7 +136,8 @@ export function runRestartConformance(host: ConformanceHost): void {
     const restarted = (
       runId: string,
       workflowName: string,
-      status: 'admitted' | 'queued' = 'admitted'
+      status: 'admitted' | 'queued' = 'admitted',
+      alreadyRequested = false
     ): SurfaceOutcome => ({
       ok: true,
       result: {
@@ -148,6 +149,7 @@ export function runRestartConformance(host: ConformanceHost): void {
             status,
             newRunId: expect.any(String),
             start: expect.objectContaining({ outcome: 'matched' }),
+            alreadyRequested,
           },
         ],
       },
@@ -251,6 +253,70 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect((await admitted(outcome)).status).toBe('admitted');
     });
 
+    /** The one run `outcome` says was restarted, or a failure. */
+    const restartOf = (outcome: SurfaceOutcome) => {
+      const [run] = outcome.ok ? (outcome.result as { runs: RunRestarted[] }).runs : [];
+      if (run === undefined) throw new Error(`The restart was refused: ${JSON.stringify(outcome)}`);
+      return run;
+    };
+
+    const queuedOn = async (resource: string) =>
+      (await host.store.listResourceSlots({ resources: [resource] }))[0]?.queued.map(
+        ({ requestId }) => requestId
+      );
+
+    test('a second restart answers with the first while it is queued and while its run is live, and one after a withdrawal starts anew', async () => {
+      const failed = await failedRun();
+      const holder = await holdSlot(failed, 1);
+      const first = restartOf(await call('runRestart', { run: failed.runId }));
+      const again = await call('runRestart', { run: failed.runId });
+      expect(again).toEqual(restarted(failed.runId, failed.workflow, 'queued', true));
+      expect(restartOf(again)).toMatchObject({
+        newRunId: first.newRunId,
+        receiptId: first.receiptId,
+      });
+      expect(await queuedOn(failed.workflow)).toEqual([first.newRunId ?? '']);
+
+      expect(await call('triggerWithdraw', { request: first.newRunId ?? '' })).toMatchObject({
+        ok: true,
+      });
+      const outcome = await call('runRestart', { run: failed.runId });
+      expect(outcome).toEqual(restarted(failed.runId, failed.workflow, 'queued'));
+      const second = restartOf(outcome);
+      expect(second.newRunId).not.toBe(first.newRunId);
+      expect(await queuedOn(failed.workflow)).toEqual([second.newRunId ?? '']);
+
+      await host.store.cancelWorkflowRun(holder);
+      await host.deps.drainQueuedStarts();
+      const live = await call('runRestart', { run: failed.runId });
+      expect(live).toEqual(restarted(failed.runId, failed.workflow, 'admitted', true));
+      expect(restartOf(live)).toMatchObject({
+        newRunId: second.newRunId,
+        receiptId: second.receiptId,
+      });
+      expect(await queuedOn(failed.workflow)).toEqual([]);
+
+      // Its run ended, so the run can be restarted again.
+      expect((await admitted(live)).status).toBe('admitted');
+      const last = await call('runRestart', { run: failed.runId });
+      expect(last).toEqual(restarted(failed.runId, failed.workflow));
+      await admitted(last);
+    });
+
+    test('retrying a refused restart while a later one is open starts nothing', async () => {
+      const failed = await failedRun();
+      const definition = join(failed.source, '.archon', 'workflows', `${failed.workflow}.yaml`);
+      await rm(definition);
+      const { receiptId } = refusedRestart(await call('runRestart', { run: failed.runId }));
+      await writeFile(definition, PROBE(failed.workflow));
+      const outcome = await call('runRestart', { run: failed.runId });
+      expect(await call('triggerRetry', { receipt: receiptId })).toMatchObject({
+        ok: true,
+        result: { receiptId: restartOf(outcome).receiptId, retries: receiptId, replay: true },
+      });
+      await admitted(outcome);
+    });
+
     test("a run's recorded config is replayed on its restart", async () => {
       const { sealWorkflowRunConfig } = await import('../config/run-config');
       const failed = await failedRun({
@@ -270,18 +336,31 @@ export function runRestartConformance(host: ConformanceHost): void {
       });
     });
 
-    test("an item's stopped run is restarted by its item, and is no longer stopped once replaced", async () => {
+    test("an item's stopped run is restarted by its item, and again answers with that restart until its run ends", async () => {
       const item = newItem();
       const failed = await failedRun({ item });
-      const first = await call('runRestart', { project: 'restart-conformance', item });
-      expect(first).toEqual(restarted(failed.runId, failed.workflow));
-      // The new run replaces it, so the item has no stopped run left.
-      const none = await call('runRestart', { project: 'restart-conformance', item });
+      const holder = await holdSlot(failed, 1);
+      const byItem = () => call('runRestart', { project: 'restart-conformance', item });
+      const first = await byItem();
+      expect(first).toEqual(restarted(failed.runId, failed.workflow, 'queued'));
+      const { newRunId, receiptId } = restartOf(first);
+      // Attention holds the stop back while the restart waits, and the new run then replaces it.
+      const queued = await byItem();
+      expect(queued).toEqual(restarted(failed.runId, failed.workflow, 'queued', true));
+      expect(restartOf(queued)).toMatchObject({ newRunId, receiptId });
+      await host.store.cancelWorkflowRun(holder);
+      await host.deps.drainQueuedStarts();
+      const live = await byItem();
+      expect(live).toEqual(restarted(failed.runId, failed.workflow, 'admitted', true));
+      expect(restartOf(live)).toMatchObject({ newRunId, receiptId });
+      // The restart ended without an item's stop: nothing is left to restart by item.
+      await host.store.claimPendingWorkflowRun(newRunId ?? '');
+      await host.store.completeWorkflowRun(newRunId ?? '', { duration_ms: 1 });
+      const none = await byItem();
       expect(none).toEqual(refused('no_run', { runs: expect.any(Array) }));
       expect(none.ok ? '' : none.refusal.message).toStartWith(
         `No run on item '${item}' is listed in attention as stopped, so there is nothing on it to act on.`
       );
-      await admitted(first);
     });
 
     test('an item with two stops listed is refused several_runs, without offering all', async () => {

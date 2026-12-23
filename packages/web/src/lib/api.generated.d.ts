@@ -12556,6 +12556,12 @@ export interface components {
       /** @enum {string} */
       restart: 'record' | 'binding';
       resumable: boolean;
+      openRestart?: {
+        /** @enum {string} */
+        status: 'admitted' | 'queued' | 'pending';
+        runId: string | null;
+        receiptId: string;
+      };
     };
     /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding. */
     AttentionQueueRefusedStartItem: {
@@ -15571,6 +15577,7 @@ export interface components {
           }[];
           unread?: string;
         };
+        alreadyRequested: boolean;
       }[];
     };
     RunRestartRefusalError: {

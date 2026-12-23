@@ -315,6 +315,7 @@ function runFailed(
     failedIn: { runId, workflow },
     resumable,
     restart,
+    openRestart: undefined,
   };
 }
 
@@ -409,6 +410,63 @@ test("a failed run prints the server's lines, links the run and offers what the 
   }
   expect(buttons(resumable)).toEqual(['Resume', 'Restart', 'Abandon']);
   expect(buttons(retired)).toEqual(['Abandon']);
+});
+
+test('a failed run whose restart is queued says so on a fresh page, and offers Restart again once it is withdrawn', async () => {
+  // As the attention endpoint sends it, so the page reads the restart from the response alone.
+  const queued = 'a restart of it is queued as queued-1: archon workflow get queued-1';
+  const offered = 'to clear this, start it again from its record';
+  const item = (openRestart?: object) => ({
+    kind: 'run_failed',
+    ref: 'run-failed:run-6',
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    failedIn: { runId: 'run-6', workflow: 'inspect' },
+    failed: { error: 'boom' },
+    restart: 'record',
+    resumable: true,
+    ...(openRestart === undefined ? {} : { openRestart }),
+  });
+  const listed = (entry: ReturnType<typeof item>, line: string) => ({
+    runs: [],
+    items: [entry],
+    answerRefusals: {},
+    lines: { [entry.ref]: [line] },
+  });
+  let response = listed(
+    item({ receiptId: 'receipt-1', status: 'queued', runId: 'queued-1' }),
+    queued
+  );
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) =>
+      Response.json(String(input).startsWith('/api/runs/attention') ? response : {}),
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', []);
+    const reread = () =>
+      act(async () => {
+        invalidate(K.projectAttention('web'));
+        await new Promise(resolve => setTimeout(resolve, 10));
+      });
+    const buttons = () =>
+      [...root.querySelectorAll('[data-attention-entry="run-failed:run-6"] button')].map(
+        button => button.textContent
+      );
+    await reread();
+    expect(entryLines(root, 'run-failed:run-6')).toEqual([queued]);
+    expect(buttons()).toEqual(['Abandon']);
+    response = listed(item(), offered);
+    await reread();
+    expect(entryLines(root, 'run-failed:run-6')).toEqual([offered]);
+    expect(buttons()).toEqual(['Resume', 'Restart', 'Abandon']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
@@ -727,8 +785,6 @@ test("the Stopped card's Restart starts the run again from its record and links 
     expect(
       [...(card?.querySelectorAll('a') ?? [])].map(link => link.getAttribute('href'))
     ).toContain('/console/r/run-new-1');
-    // One restart per card: a second click would start a second run.
-    expect(restartButton(root)).toBeUndefined();
     // The card is still listed, so the page does not show its result a second time.
     expect(root.querySelector('[data-action-result]')).toBeNull();
   } finally {
@@ -749,8 +805,9 @@ test("the Stopped card's Restart says a queued start is queued, and links no run
     expect(card?.textContent).not.toContain('Restarted as');
     // No run has the id yet, so its page would not load.
     expect(card?.querySelector('a[href*="queued-1"]')).toBeNull();
-    // One restart per card: a second click would queue a second run.
-    expect(restartButton(root)).toBeUndefined();
+    // Still offered: the server answers a second click with this restart, and once it is
+    // withdrawn the card can restart the run again.
+    expect(restartButton(root)).toBeDefined();
   } finally {
     server.restore();
   }

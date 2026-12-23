@@ -17,7 +17,10 @@ import {
   type OrderSubject,
   type ResolvedSubject,
 } from '@archon/workflows/schemas/order-entry';
-import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
+import {
+  ItemStartsMovedError,
+  startStandingSchema,
+} from '@archon/workflows/schemas/start-acceptance';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import { z } from 'zod';
@@ -42,7 +45,6 @@ import {
   readStartBack,
   type RefusedStart,
   startStandingOf,
-  startStandingSchema,
   startUnreadableRefusalSchema,
 } from './start-read-back';
 

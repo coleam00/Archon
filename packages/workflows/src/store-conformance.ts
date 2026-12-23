@@ -21,6 +21,7 @@ import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './store-co
 import { describeGatesAndTerminalsConformance } from './store-conformance/gates-and-terminals';
 import { describeListingConformance } from './store-conformance/listing';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
+import { describeOpenRestartConformance } from './store-conformance/open-restarts';
 import { describePausesAndWaitsConformance } from './store-conformance/pauses-and-waits';
 import { describeResumeReductionConformance } from './store-conformance/resume-reduction';
 import { describeRunHoldConformance } from './store-conformance/run-holds';
@@ -77,6 +78,7 @@ export function describeWorkflowStoreConformance(
     describeRunHoldConformance(current);
     describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
+    describeOpenRestartConformance(current);
     describeEventFeedConformance(current);
     describePausesAndWaitsConformance(current);
     describeSourceReleaseConformance(() => harness.store);
