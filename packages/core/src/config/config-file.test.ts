@@ -32,6 +32,30 @@ describe('config file schema', () => {
     mockLogger.warn.mockClear();
   });
 
+  test.each([
+    ['a schema refusal', 'workflows:\n  toolCallAttentionMs: x\n', 'workflows.toolCallAttentionMs'],
+    ['a retired setting', 'workflows:\n  quotaMaxAttempts: 2\n', 'workflows.quotaMaxAttempts'],
+    ['a provider default', 'assistants:\n  claude:\n    effort: 7\n', 'assistants.claude.effort'],
+    ['invalid YAML', 'assistant: "codex\n', 'is not valid YAML'],
+    ['a list at the top', '- a\n', 'is not a map of settings'],
+  ])(
+    "%s is public for the repository's file, without its path, and never for the operator's",
+    async (_problem, yaml, reason) => {
+      files(yaml, yaml);
+      const repo = (await loadRepoConfig('/srv/repo').catch(err => err)) as InvalidConfigError;
+      expect(repo.message).toContain(join('/srv/repo', '.archon', 'config.yaml'));
+      expect(repo.publicMessage).toContain("'.archon/config.yaml'");
+      expect(repo.publicMessage).toContain(reason);
+      expect(repo.publicMessage).toMatch(/[^.]\.$/);
+      expect(repo.publicMessage).not.toContain('srv');
+      expect(repo.summary).not.toContain('config.yaml');
+
+      const global = (await loadGlobalConfig(true).catch(err => err)) as InvalidConfigError;
+      expect(global.message).toContain(reason);
+      expect(global.publicMessage).toBeUndefined();
+    }
+  );
+
   test('an unknown key loads, with a warning naming it, logged once per process', async () => {
     files('unknownTopLevelKey: 1\nconcurrency:\n  maxConversationz: 3\n');
     await loadGlobalConfig(true);

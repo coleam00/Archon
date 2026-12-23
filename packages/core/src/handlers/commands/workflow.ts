@@ -12,6 +12,7 @@ import * as codebaseDb from '../../db/codebases';
 import type { CommandReply, CommandResult, Conversation } from '../../types';
 import { getLog } from './log';
 import { REMOVED_WORKFLOW_SUBCOMMANDS, findRemoved, removedCommandReply } from './removed';
+import { failureReply } from '../../utils/public-message';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 
 /** One `/workflow <subcommand>` invocation: its arguments and who sent it from where. */
@@ -119,10 +120,7 @@ async function listWorkflows(conversation: Conversation): Promise<CommandReply> 
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, cwd: workflowCwd }, 'cmd.workflow_list_failed');
-    return {
-      success: false,
-      message: `Failed to load workflows: ${err.message}`,
-    };
+    return { success: false, ...failureReply(err, 'Failed to load workflows') };
   }
 
   if (workflowEntries.length === 0 && errors.length === 0) {
@@ -179,10 +177,7 @@ async function reloadWorkflows(conversation: Conversation): Promise<CommandReply
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, cwd: workflowCwd }, 'cmd.workflow_reload_failed');
-    return {
-      success: false,
-      message: `Failed to reload workflows: ${err.message}`,
-    };
+    return { success: false, ...failureReply(err, 'Failed to reload workflows') };
   }
 }
 
@@ -260,10 +255,7 @@ export async function startWorkflow(
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, cwd: workflowCwd }, 'cmd.workflow_discovery_failed');
-    return {
-      success: false,
-      message: `Failed to load workflows: ${err.message}`,
-    };
+    return { success: false, ...failureReply(err, 'Failed to load workflows') };
   }
 
   const workflows = workflowEntries.map(ws => ws.workflow);

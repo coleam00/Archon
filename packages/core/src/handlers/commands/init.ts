@@ -3,6 +3,7 @@ import { join } from 'path';
 import type { CommandReply, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { REGISTER_PROJECT_HINT } from '../../orchestrator/project-commands';
+import { failureReply } from '../../utils/public-message';
 import { getLog } from './log';
 
 /**
@@ -85,6 +86,6 @@ Commands are auto-discovered from .archon/commands/ — no registration needed.`
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, command: 'init' }, 'cmd.init_failed');
-    return { success: false, message: `Failed to initialize: ${err.message}` };
+    return { success: false, ...failureReply(err, 'Failed to initialize') };
   }
 }

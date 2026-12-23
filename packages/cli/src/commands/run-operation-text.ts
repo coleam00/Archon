@@ -93,7 +93,7 @@ function abandonedLines(run: RunAbandoned): string[] {
       ? [`Abandoned workflow run: ${run.runId}`]
       : [`Retried the worktree release of cancelled workflow run: ${run.runId}`]),
     `Workflow: ${run.workflowName}`,
-    ...describeReleasedWorktrees(run.releasedWorktrees),
+    ...describeReleasedWorktrees(run.releasedWorktrees).map(line => line.message),
     ...(run.restartCommand
       ? [`Start it again from its record, without its completed nodes, with: ${run.restartCommand}`]
       : []),
