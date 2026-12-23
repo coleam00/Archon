@@ -58,6 +58,7 @@ test('a ruling names the project by its current name, and its command by id', as
   const result = { ruling, item, unreached: [start] };
   const text = await RULING_OPERATION_TEXT.rulingRecord.text(result, store);
   expect(text).toContain('recorded on item issue-1 of project acme/renamed.');
+  expect(text).toContain('`archon trigger withdraw --request receipt-1 --binding build` stops it');
   expect(text).toContain('`archon hold set --project cb-1 --item issue-1`');
   const unregistered = { ...store, getProjectByKey: async () => null };
   const removed = await RULING_OPERATION_TEXT.rulingRecord.text(result, unregistered);

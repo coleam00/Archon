@@ -867,7 +867,9 @@ describe('durable resource starts', () => {
 
     const writer = await holdSqliteWriterLock();
     try {
-      expect((await withdrawQueuedResourceStart(queuedId))?.launch?.run.id).toBe(queuedId);
+      expect(await withdrawQueuedResourceStart(queuedId)).toMatchObject({
+        launch: { run: { id: queuedId } },
+      });
     } finally {
       expect(await writer.exited).toBe(0);
     }
@@ -1831,9 +1833,8 @@ for (const damage of ['missing', 'queued', 'skipped', 'withdrawn'] as const) {
 for (const damagedLaunch of ['{', '{}', 'mismatched-id']) {
   test(`SQL host drains valid predecessors before queued damage: ${damagedLaunch}`, async () => {
     const { createSqlWorkflowHost } = await import('../workflows/sql-host');
-    const { drainResourceStartHost, ResourceStartDrainError } = await import(
-      '../workflows/resource-start-host'
-    );
+    const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+    const { ResourceStartDrainError } = await import('../workflows/resource-start-drain-error');
     const host = createSqlWorkflowHost();
     const queue: string[] = [];
     const holders: string[] = [];
@@ -1893,9 +1894,8 @@ for (const damagedLaunch of ['{', '{}', 'mismatched-id']) {
 for (const damagedLaunch of ['{', '{}', 'mismatched-id']) {
   test(`SQL host drains independent resources after queued launch corruption: ${damagedLaunch}`, async () => {
     const { createSqlWorkflowHost } = await import('../workflows/sql-host');
-    const { drainResourceStartHost, ResourceStartDrainError } = await import(
-      '../workflows/resource-start-host'
-    );
+    const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+    const { ResourceStartDrainError } = await import('../workflows/resource-start-drain-error');
     const host = createSqlWorkflowHost();
     const queued: string[] = [];
     for (const resource of ['a', 'z']) {
@@ -2035,7 +2035,7 @@ async function acceptPagesOfPendingBindings(
 }
 
 async function expectAllBindingsPrepared(error: unknown): Promise<void> {
-  const { ResourceStartDrainError } = await import('../workflows/resource-start-host');
+  const { ResourceStartDrainError } = await import('../workflows/resource-start-drain-error');
   if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
   expect(error.failures).toHaveLength(201);
   expect(

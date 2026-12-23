@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { releaseEndedRun } from '@archon/workflows/run-scratch';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
   ExecutionOwnerRecord,
@@ -12,8 +12,9 @@ import {
   type ReleasedWorktree,
   type RunWorktreeRelease,
 } from '../../services/cleanup/run-worktree';
+import { joinReplies, PublicMessageError, type ReplyText } from '../../utils/public-message';
 import type { RunActor } from '../run-authorization';
-import { getLog, releaseRunResources, type OperationContext } from './context';
+import { getLog, type OperationContext } from './context';
 import { executorRefusal, isCancellableRun, probeRunExecutor } from './run-executor-probe';
 import {
   abandonObstacle,
@@ -33,15 +34,16 @@ import {
 } from './teardown';
 
 /** Report each removed worktree with the branch that keeps its committed work. */
-export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] = []): string[] {
-  return released.map(
-    worktree =>
-      `Removed worktree ${worktree.path} with any uncommitted changes; ${
-        worktree.branchDeleted
-          ? `branch ${worktree.branch} had no commits and was deleted`
-          : `branch ${worktree.branch} is kept`
-      }.`
-  );
+export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] = []): ReplyText[] {
+  return released.map(({ path, branch, branchDeleted }) => {
+    const rest = `with any uncommitted changes; ${
+      branchDeleted ? `branch ${branch} had no commits and was deleted` : `branch ${branch} is kept`
+    }.`;
+    return {
+      message: `Removed worktree ${path} ${rest}`,
+      publicMessage: `Removed a worktree ${rest}`,
+    };
+  });
 }
 
 /**
@@ -54,16 +56,18 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
  *   not be asked, or could not be stopped; or, for `/reset` only, a run it
  *   would cancel has a pending or running sub-run, or its sub-runs could not all be read.
  *
- * The message states the reason and what the operator can do; surfaces show it as is.
+ * The message states the reason and what the operator can do; private surfaces show it as is.
+ * The refusals `/reset` can give also say what may be shown in public.
  */
 export type AbandonRefusal = 'not_running' | 'not_stopped';
 
-export class AbandonRefusedError extends Error {
+export class AbandonRefusedError extends PublicMessageError {
   constructor(
     readonly reason: AbandonRefusal,
-    message: string
+    message: string,
+    publicMessage?: string
   ) {
-    super(message);
+    super(message, { publicMessage });
     this.name = 'AbandonRefusedError';
   }
 }
@@ -132,10 +136,7 @@ export async function abandonWorkflow(
   const { owner } = tree;
   const result = await recordAbandonment(ctx, run, tree);
   const { warnings, releasedWorktrees } = await releaseAbandonedWorktrees(ctx, run, result, tree);
-  if (result.cancelled) {
-    await releaseRunScratch(ctx.store, run);
-    warnings.push(...(await releaseRunResources(ctx, run.id)));
-  }
+  if (result.cancelled) warnings.push(...(await releaseEndedRun(ctx, run.id)));
   return {
     run,
     cancelled: result.cancelled,
@@ -389,8 +390,7 @@ export async function abandonResumableRunsForConversation(
       const release = await releaseRunWorktree(ctx, run);
       cleanupWarnings.push(...release.warnings);
       if (release.released) releasedWorktrees.push(release.released);
-      await releaseRunScratch(ctx.store, run);
-      cleanupWarnings.push(...(await releaseRunResources(ctx, run.id)));
+      cleanupWarnings.push(...(await releaseEndedRun(ctx, run.id)));
     }
     const blocked = await findParentBlockedOn(ctx, run);
     if (blockedParentRunId === null) blockedParentRunId = blocked;
@@ -409,8 +409,19 @@ export async function abandonResumableRunsForConversation(
   };
 }
 
-const RESET_REFUSED =
-  'Reset refused; no run was changed and the session and workspace binding were kept.';
+const RUNS_CHANGED =
+  "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset.";
+
+/** The refusal of a whole reset, with why for each run it judged. */
+function resetRefused(refusals: readonly ReplyText[]): AbandonRefusedError {
+  const { message, publicMessage } = joinReplies([
+    {
+      message: 'Reset refused; no run was changed and the session and workspace binding were kept.',
+    },
+    ...refusals,
+  ]);
+  return new AbandonRefusedError('not_stopped', message, publicMessage);
+}
 
 /**
  * Refuse the whole reset, naming each sub-run, while a run it would cancel has a pending or
@@ -418,12 +429,15 @@ const RESET_REFUSED =
  * advises abandoning the run only when abandon would take it now (`abandonObstacle`).
  */
 async function assertNoLiveDescendant(ctx: OperationContext, runs: WorkflowRun[]): Promise<void> {
-  const refusals: string[] = [];
+  const refusals: ReplyText[] = [];
   const named = new Set<string>();
   for (const run of runs) {
     const tree = await collectRunTree(ctx, run);
     if (tree.unread[0] !== undefined) {
-      refusals.push(unreadSubruns(run, tree.unread[0]).message);
+      refusals.push({
+        message: unreadSubruns(run, tree.unread[0]).message,
+        publicMessage: `The sub-runs of run ${tree.unread[0].runId} could not be read, so a process may still execute one. Try again once the run store can read them.`,
+      });
       continue;
     }
     const live = tree.runs.filter(
@@ -432,27 +446,32 @@ async function assertNoLiveDescendant(ctx: OperationContext, runs: WorkflowRun[]
     if (live.length === 0) continue;
     for (const { id } of live) named.add(id);
     const obstacle = await abandonObstacle(ctx, run);
-    refusals.push(
+    const running =
       `Run ${run.id} (${run.status}) has ${live.map(row => `sub-run ${row.id} still ${row.status}`).join(', ')}; ` +
-        'reset never stops a running run. ' +
-        (obstacle === undefined
-          ? `Abandon run ${run.id} with runAbandon (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\`) to stop its whole tree, or wait for its sub-runs to end, then retry /reset.`
-          : `${obstacle} Then retry /reset.`)
+      'reset never stops a running run. ';
+    refusals.push(
+      obstacle === undefined
+        ? {
+            message: `${running}Abandon run ${run.id} with runAbandon (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\`) to stop its whole tree, or wait for its sub-runs to end, then retry /reset.`,
+          }
+        : {
+            message: `${running}${obstacle} Then retry /reset.`,
+            // The obstacle can repeat the words of a failed read.
+            publicMessage: `${running}Wait for its sub-runs to end, then retry /reset.`,
+          }
     );
   }
-  if (refusals.length > 0)
-    throw new AbandonRefusedError('not_stopped', `${RESET_REFUSED} ${refusals.join(' ')}`);
+  if (refusals.length > 0) throw resetRefused(refusals);
 }
 
 /** Refuse the whole reset, naming each run, while any run's executor answers or cannot be asked. */
 async function assertNoExecutorAnswers(ctx: OperationContext, runs: WorkflowRun[]): Promise<void> {
-  const refusals: string[] = [];
+  const refusals: ReplyText[] = [];
   for (const run of runs) {
     const executor = await probeRunExecutor(ctx, run);
-    if (executor.kind !== 'absent') refusals.push(executorRefusal(run, executor));
+    if (executor.kind !== 'absent') refusals.push({ message: executorRefusal(run, executor) });
   }
-  if (refusals.length > 0)
-    throw new AbandonRefusedError('not_stopped', `${RESET_REFUSED} ${refusals.join(' ')}`);
+  if (refusals.length > 0) throw resetRefused(refusals);
 }
 
 /**
@@ -465,10 +484,7 @@ function assertSnapshotProbed(probed: WorkflowRun[], locked: WorkflowRun[]): voi
     locked.length !== probed.length ||
     locked.some(run => probedStatus.get(run.id) !== run.status)
   )
-    throw new AbandonRefusedError(
-      'not_running',
-      "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset."
-    );
+    throw new AbandonRefusedError('not_running', RUNS_CHANGED, RUNS_CHANGED);
 }
 
 async function checkBatchWorktreeOwners(

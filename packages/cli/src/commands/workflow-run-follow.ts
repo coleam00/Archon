@@ -105,7 +105,7 @@ async function queuedAdmission(
 
 /**
  * Where a start no drain has prepared stands: admitted, queued (its request id), refused,
- * unreadable, which no drain prepares, or undefined while it waits for a drain.
+ * withdrawn, unreadable, which no drain prepares, or undefined while it waits for a drain.
  */
 async function receiptAdmission(host: Follow, receiptId: string): Promise<Standing | undefined> {
   const receipt = await host.deps.store.getStartReceipt(receiptId);
@@ -114,6 +114,7 @@ async function receiptAdmission(host: Follow, receiptId: string): Promise<Standi
   const binding = receipt?.bindings[0];
   if (binding?.status === 'rejected')
     return { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` };
+  if (binding?.withdrawn) return { ended: `The start ${receiptId} was withdrawn before it ran.` };
   const disposition = binding?.disposition;
   if (disposition?.status === 'admitted') return { runId: disposition.runId };
   if (disposition?.status === 'queued') return { queued: disposition.requestId };
@@ -311,7 +312,7 @@ export async function followStartedRun(
     const standing = await awaitStart(host, start, controller.signal);
     if (standing === undefined) {
       console.error(
-        `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}`
+        `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
       );
       return INTERRUPTED_EXIT;
     }

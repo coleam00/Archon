@@ -27,6 +27,7 @@ import {
   heldStartsOn,
   heldStartUnplacedSchema,
   itemHeldStartSchema,
+  itemWithdrawnStartSchema,
   itemPreparingStartSchema,
   preparingStartsOn,
   unplacedHeldStarts,
@@ -215,11 +216,6 @@ export const itemSkippedStartSchema = z.object({
 });
 export type ItemSkippedStart = z.infer<typeof itemSkippedStartSchema>;
 
-/**
- * A link seen from the item read: `outgoing` when this item is the link's `from` (it
- * depends on, is part of, or is a duplicate of `other`), `incoming` when `other` points at
- * this item. An ended link stays, with `ended` set; a link is active while `ended` is null.
- */
 /** An open wait on the item, as the item read lists it. */
 export const itemOpenWaitSchema = z.object({
   event: z.string(),
@@ -238,7 +234,8 @@ export const itemOpenWaitSchema = z.object({
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
  * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * --request <requestId>` withdraws one. `skipped` are its refused starts. `holds` are the holds that keep a
+ * --request <requestId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
+ * its starts withdrawn before they ran, which do not count toward `standing`. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
  * not yet prepared into `queued` or a run: kept by those holds, else waiting for their host's next
@@ -277,6 +274,7 @@ export const windowItemSchema = z.object({
   runs: z.array(windowItemRunSchema),
   queued: z.array(itemQueuedStartSchema),
   skipped: z.array(itemSkippedStartSchema),
+  withdrawn: z.array(itemWithdrawnStartSchema),
   holds: z.array(holdSchema),
   held: z.array(itemHeldStartSchema),
   preparing: z.array(itemPreparingStartSchema),
@@ -346,6 +344,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'getResourceStartRequest'
       | 'listQueuedItemStarts'
       | 'listSkippedItemStarts'
+      | 'listWithdrawnItemStarts'
       | 'readItemStartLimits'
       | 'listHolds'
       | 'holdsKeeping'
@@ -776,6 +775,7 @@ export async function placeItem(
       ),
       queued,
       skipped,
+      withdrawn: await source.store.listWithdrawnItemStarts(found.item.id),
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },
       startLimits: await withLimitBindings(startLimits.limits, source.limitBindings),
       answers,

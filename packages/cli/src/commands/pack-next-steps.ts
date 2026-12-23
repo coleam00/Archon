@@ -3,7 +3,7 @@
  * kind: `trigger add` for a file the engine reads from the triggers directory (`registeredAs`)
  * and `trigger schedule install` for a timer unless `--apply` did, `trigger fire` to check a
  * timer or start a fire-only file, `item order` for one that takes orders, and `event add` for
- * an event binding.
+ * an event binding unless `--apply` registered it.
  */
 import { shellWord } from '@archon/paths/shell-word';
 import type { PackBindingKind } from '@archon/workflows/schemas/pack-bindings';
@@ -15,15 +15,13 @@ export interface Generated {
   id: string;
   kind: PackBindingKind;
   path: string;
-  document: unknown;
+  document: Record<string, unknown>;
   /** The outcome a run-ended file starts on; one file per outcome. */
   outcome?: string;
   /** The option an asks-settled file starts on; one file per option, when it names any. */
   option?: string;
   /** Set when a fire-only file takes orders (`order` in the pack's binding). */
   order?: true;
-  /** The logins `--labellers` limited this label binding to, when it did. */
-  labellers?: string[];
 }
 
 /**
@@ -65,6 +63,23 @@ function fireSteps(fires: readonly Generated[], applied: boolean): string[] {
       `  archon trigger fire --binding ${shellWord(fire.path)}`,
     ]),
     `${applied ? 'Each is registered' : '`trigger add` registers one'}, so \`archon event list\` shows the command that fires it.`,
+  ];
+}
+
+/** How the event bindings are registered, unless an apply did, and what uses them. */
+function eventSteps(events: readonly Generated[], target: Target, applied: boolean): string[] {
+  if (events.length === 0) return [];
+  const host = `A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it).`;
+  if (applied)
+    return [
+      '',
+      `Event bindings. A running server or \`archon workflow wake --watch\` uses them on its next pass, and its reads need a GitHub credential. ${host} What is there when a binding is first read, such as a label already on an issue, starts nothing. Check that a watcher runs them with:`,
+      '  archon trigger check',
+    ];
+  return [
+    '',
+    `Event bindings. \`--apply\` registers the pack's whole set on an install that has none of it, keeps to those it has afterwards, and adds the event source they need. To register one by hand, add it to an event source the install has (\`archon event list\` shows them). A running watcher uses it on its next pass; reading needs a GitHub credential and a source that observes (\`archon event source set <id> --every 180\`). ${host}`,
+    ...events.map(event => `  archon event add ${shellWord(event.path)}`),
   ];
 }
 
@@ -123,12 +138,6 @@ export function nextSteps(
       applied
     )
   );
-  if (events.length > 0) {
-    lines.push(
-      '',
-      `Event bindings. Add each to the install's event source (\`archon event list\` shows it). A running watcher uses it on its next pass; reading needs a GitHub credential and a source that observes (\`archon event source set <id> --every 180\`). A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
-    );
-    for (const event of events) lines.push(`  archon event add ${shellWord(event.path)}`);
-  }
+  lines.push(...eventSteps(events, target, applied));
   return lines;
 }

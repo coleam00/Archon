@@ -4,7 +4,7 @@
  * event/property inventory.
  */
 import { createHash } from 'crypto';
-import { resolveInstallKind, type InstallKind } from './install-kind';
+import { isReleaseBinary, resolveInstallKind, type InstallKind } from './install-kind';
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundled-build';
 import { isPluginId } from './plugin-id';
 import { readSourceCommit } from './source-commit';
@@ -38,7 +38,7 @@ export type InstallChannel = 'binary' | 'docker' | 'source';
  * @internal exported for tests
  */
 export function resolveInstallChannel(kind: InstallKind = resolveInstallKind()): InstallChannel {
-  return kind === 'homebrew' || kind === 'quick-installer' ? 'binary' : kind;
+  return isReleaseBinary(kind) ? 'binary' : kind;
 }
 
 /**

@@ -14,6 +14,7 @@ import { FileStoreUnsupportedError } from './errors';
 import { ENGINE_RESOURCE_PREFIXES } from '../schemas/resource-name';
 import {
   preparedWorkflowLaunchSchema,
+  readResourceStartOrigin,
   type ResourceStartDisposition,
 } from '../schemas/resource-start';
 import { drainableStarts, drainDecision, usageLimitedStarts } from '../host-start-decision';
@@ -281,6 +282,7 @@ export function createFileAdmissionStore(
       }),
     // No start names an item here (`FileStoreUnsupportedError('items')`).
     listSkippedItemStarts: async () => [],
+    listWithdrawnItemStarts: async () => [],
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     getResourceStartRequest: id =>
       query(async tx => {
@@ -335,7 +337,12 @@ export function createFileAdmissionStore(
     withdrawQueuedResourceStart: id =>
       write(async tx => {
         const row = await tx.request(id);
-        if (row?.status !== 'queued') return null;
+        if (!row) return null;
+        if (row.status !== 'queued')
+          return {
+            status: row.status,
+            origin: readResourceStartOrigin(row.launch.run.metadata) ?? null,
+          };
         row.status = 'withdrawn';
         tx.documents[pathFor('requests', id)] = row;
         const resource = await tx.slot(row.resource);

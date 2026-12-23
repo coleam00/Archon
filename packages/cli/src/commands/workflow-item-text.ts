@@ -255,7 +255,7 @@ function preparingLines(start: ItemPreparingStart): string[] {
 
 /**
  * The item's starts with no run: those waiting to start, unprepared ones first, then those
- * being prepared, then any that were refused.
+ * being prepared, then any that were refused or withdrawn.
  */
 function startSectionLines(read: WindowItem, served: ReadonlySet<string>): string[] {
   const lines = ['', 'Waiting to start:'];
@@ -286,15 +286,22 @@ function startSectionLines(read: WindowItem, served: ReadonlySet<string>): strin
   )
     lines.push('  none');
   for (const start of read.queued) lines.push(...queuedLines(start, read.runLimit, served, held));
-  if (read.skipped.length > 0) {
-    lines.push('', 'Refused starts:');
-    for (const start of read.skipped) lines.push(...skippedLines(start));
-  }
-  if (read.startLimits.length > 0) {
-    lines.push('', 'Start limits:');
-    for (const limit of read.startLimits) lines.push(startLimitLine(limit));
-  }
+  lines.push(
+    ...optionalSection('Refused starts:', read.skipped.flatMap(skippedLines)),
+    ...optionalSection('Withdrawn starts:', read.withdrawn.map(withdrawnLine)),
+    ...optionalSection('Start limits:', read.startLimits.map(startLimitLine))
+  );
   return lines;
+}
+
+/** A section printed only when it has lines. */
+function optionalSection(title: string, lines: string[]): string[] {
+  return lines.length === 0 ? [] : ['', title, ...lines];
+}
+
+/** A start withdrawn before it ran. */
+function withdrawnLine(start: WindowItem['withdrawn'][number]): string {
+  return `  receipt ${start.receiptId}  ${start.workflow ?? '(launch unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
 }
 
 /** One binding's start limit on the item; at 0 left its next start is refused. */

@@ -12,9 +12,9 @@ import {
   type RecordedHostsStore,
 } from '@archon/core/workflows/trigger-host';
 
-/** Source files to place under their own names, and names in the directory to remove. */
+/** Files to place, by name and text, and names in the directory to remove. */
 export interface TriggerFileChange {
-  place?: readonly string[];
+  place?: readonly { name: string; text: string }[];
   remove?: readonly string[];
 }
 
@@ -44,15 +44,15 @@ export async function changeTriggerFiles(
   { place = [], remove = [] }: TriggerFileChange
 ): Promise<void> {
   const directory = getTriggersPath();
-  const placed = place.map(file => ({ file, target: join(directory, basename(file)) }));
-  for (const { file } of placed)
-    if (!isTriggerFileName(basename(file)))
+  const placed = place.map(({ name, text }) => ({ name, text, target: join(directory, name) }));
+  for (const { name } of placed)
+    if (!isTriggerFileName(name))
       throw new Error(
-        `${file} does not end in .json; the engine reads only trigger files that do, so it would never apply.`
+        `${name} does not end in .json; the engine reads only trigger files that do, so it would never apply.`
       );
   if (placed.some(({ target }) => existsSync(target))) await rememberTriggerFileHosts(store);
   if (placed.length > 0) await mkdir(directory, { recursive: true });
-  for (const { file, target } of placed) await replaceFileAsync(target, await readFile(file));
+  for (const { text, target } of placed) await replaceFileAsync(target, text);
   await rememberTriggerFileHosts(store);
   // Gone already means nothing is left to remove.
   for (const name of remove) await rm(join(directory, name), { force: true });
@@ -60,8 +60,9 @@ export async function changeTriggerFiles(
 
 /** Places one trigger file under its own name (`changeTriggerFiles`) and returns where it went. */
 export async function addTriggerFile(store: RecordedHostsStore, file: string): Promise<string> {
-  await changeTriggerFiles(store, { place: [file] });
-  return join(getTriggersPath(), basename(file));
+  const name = basename(file);
+  await changeTriggerFiles(store, { place: [{ name, text: await readFile(file, 'utf8') }] });
+  return join(getTriggersPath(), name);
 }
 
 /**

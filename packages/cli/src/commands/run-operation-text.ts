@@ -93,7 +93,7 @@ function abandonedLines(run: RunAbandoned): string[] {
       ? [`Abandoned workflow run: ${run.runId}`]
       : [`Retried the worktree release of cancelled workflow run: ${run.runId}`]),
     `Workflow: ${run.workflowName}`,
-    ...describeReleasedWorktrees(run.releasedWorktrees),
+    ...describeReleasedWorktrees(run.releasedWorktrees).map(line => line.message),
     ...(run.restartCommand
       ? [`Start it again from its record, without its completed nodes, with: ${run.restartCommand}`]
       : []),
@@ -179,7 +179,7 @@ async function restartedLines(run: RunRestarted, store: OperationTextStore): Pro
       `Workflow: ${run.workflowName}`,
       `Inspect it: archon trigger inspect ${run.receiptId}`,
     ];
-  if (run.start.bindings[0]?.disposition?.status === 'queued')
+  if (run.status === 'queued')
     return [
       `Restart of workflow run ${run.runId} recorded as ${run.newRunId}`,
       ...(await queuedLines(run.newRunId, store)),

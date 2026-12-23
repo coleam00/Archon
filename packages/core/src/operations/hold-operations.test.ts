@@ -80,7 +80,7 @@ describe('who a hold records as its setter', () => {
           listHeldStarts: async () => [],
         },
       },
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
     };
   }
 
@@ -137,7 +137,11 @@ describe('a withdrawal drains the queued starts after the write', () => {
       },
       drainQueuedStarts: async () => {
         calls.push('drain');
-        return { hostIds: ['h1'], failures: [{ hostId: 'h2', error: 'the queue did not read' }] };
+        return {
+          hostIds: ['h1'],
+          refusedStarts: [],
+          failures: [{ hostId: 'h2', error: 'the queue did not read' }],
+        };
       },
     };
   }
@@ -156,6 +160,7 @@ describe('a withdrawal drains the queued starts after the write', () => {
         stillHeld: [],
         waitingHosts: ['h1', 'h2', 'h3'],
         drainedHosts: ['h1'],
+        refusedStarts: [],
         failures: [{ hostId: 'h2', error: 'the queue did not read' }],
         undrainedHosts: ['h3'],
       },

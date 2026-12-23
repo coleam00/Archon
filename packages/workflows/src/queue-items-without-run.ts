@@ -34,8 +34,9 @@ import {
   usageLimitedStartRef,
   waitItemRef,
 } from './attention-item-refs';
-import { refusalReasonText, stopCause } from './attention-text';
+import { stopCause } from './attention-text';
 import { limitFields } from './attention-queue-item';
+import { refusedStartFields } from './refused-start';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
   itemProject,
@@ -656,7 +657,7 @@ export async function refusedStartItems(
 ): Promise<RefusedStartQueueItem[]> {
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts()) {
-    const { receiptId, bindingId, hostId, workflow, itemKey, refusal, codebase } = start;
+    const { receiptId, bindingId, codebase } = start;
     items.push({
       kind: 'refused_start',
       ref: refusedStartRef(receiptId, bindingId),
@@ -669,19 +670,7 @@ export async function refusedStartItems(
       revision: 1,
       labels: {},
       pausedAt: start.refusedAt,
-      start: {
-        receiptId,
-        bindingId,
-        hostId,
-        workflow,
-        itemKey,
-        // The refusal as its row records it: its reason and the detail that goes with it.
-        ...refusal,
-        reasonText: refusalReasonText(refusal),
-        ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
-        ...(start.restartOf === null ? {} : { restartOf: start.restartOf }),
-        retryable: start.retryable,
-      },
+      start: refusedStartFields(start),
     });
   }
   return items;

@@ -22,9 +22,9 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import {
   drainResourceStartHost,
-  ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -116,11 +116,15 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
   expect(await store.drainResourceStarts({ hostId: 'host', resource: 'one' })).toEqual([
     { status: 'admitted', requestId: second.run.id, runId: second.run.id },
   ]);
-  expect((await store.withdrawQueuedResourceStart(third.run.id))?.launch?.run.id).toBe(
-    third.run.id
-  );
-  expect(await store.withdrawQueuedResourceStart(third.run.id)).toBeNull();
-  expect(await store.withdrawQueuedResourceStart(second.run.id)).toBeNull();
+  expect(await store.withdrawQueuedResourceStart(third.run.id)).toMatchObject({
+    launch: { run: { id: third.run.id } },
+  });
+  expect(await store.withdrawQueuedResourceStart(third.run.id)).toMatchObject({
+    status: 'withdrawn',
+  });
+  expect(await store.withdrawQueuedResourceStart(second.run.id)).toMatchObject({
+    status: 'admitted',
+  });
   const binding: ResourceStartBindingIntent = {
     bindingId: 'binding',
     bindingRevision: 'frozen',
@@ -1355,6 +1359,9 @@ test('preparation preserves both failures when rejection cannot be persisted', a
       caught = error;
     }
     expect(caught).toBeInstanceOf(AggregateError);
+    if (!(caught instanceof ResourceStartDrainError)) throw new Error('Expected drain failure');
+    // Its binding records no refusal, so a later drain may still prepare it.
+    expect(caught.failures[0]?.refused).toBeUndefined();
     const preparation = (caught as AggregateError).errors[0] as AggregateError;
     expect(preparation).toBeInstanceOf(AggregateError);
     expect(preparation.message).toContain('run_as_user_failed');

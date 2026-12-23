@@ -9,6 +9,13 @@ import type { CommandReply, Conversation } from '../../types';
 import * as db from '../../db/conversations';
 import * as sessionDb from '../../db/sessions';
 import { safeDeactivateSession } from '../../state/session-transitions';
+import {
+  failureReply,
+  formatPublicFailure,
+  joinReplies,
+  publicFailureLine,
+  type ReplyText,
+} from '../../utils/public-message';
 import { getLog } from './log';
 
 /**
@@ -39,20 +46,33 @@ export async function handleResetCommand(
     if (error instanceof RunActionForbiddenError) return { success: false, message: error.message };
     // Nothing changed, and the refusal says why.
     if (error instanceof AbandonRefusedError) {
-      getLog().info({ conversationId: conversation.id, reason: error.reason }, 'cmd.reset_refused');
-      return { success: false, message: error.message };
+      getLog().info(
+        { err, conversationId: conversation.id, reason: error.reason },
+        'cmd.reset_refused'
+      );
+      return {
+        success: false,
+        message: error.message,
+        publicMessage: formatPublicFailure(error, 'Reset refused; no run was changed.'),
+      };
     }
     getLog().error({ err, conversationId: conversation.id }, 'cmd.reset_abandon_failed');
-    return { success: false, message: `Could not reset conversation: ${err.message}` };
+    return { success: false, ...failureReply(err, 'Could not reset conversation') };
   }
   const session = await clearActiveSession(conversation.id);
-  const binding = await clearWorkspaceBinding(conversation.id);
-  return resetResult(abandonedRuns, session, binding);
+  const bindingError = await clearWorkspaceBinding(conversation.id);
+  if (abandonedRuns.cleanupWarnings) {
+    getLog().warn(
+      { conversationId: conversation.id, warnings: abandonedRuns.cleanupWarnings },
+      'cmd.reset_cleanup_warnings'
+    );
+  }
+  return resetResult(abandonedRuns, session, bindingError);
 }
 
 async function clearActiveSession(
   conversationId: string
-): Promise<{ hadActiveSession: boolean; error: string | null }> {
+): Promise<{ hadActiveSession: boolean; error: Error | null }> {
   let hadActiveSession = false;
   try {
     const session = await sessionDb.getActiveSession(conversationId);
@@ -63,22 +83,20 @@ async function clearActiveSession(
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, conversationId }, 'cmd.reset_clear_session_failed');
-    return { hadActiveSession, error: err.message };
+    return { hadActiveSession, error: err };
   }
   return { hadActiveSession, error: null };
 }
 
-async function clearWorkspaceBinding(
-  conversationId: string
-): Promise<{ cleared: boolean; error: string | null }> {
+async function clearWorkspaceBinding(conversationId: string): Promise<Error | null> {
   try {
     await db.updateConversation(conversationId, { cwd: null, isolation_env_id: null });
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, conversationId }, 'cmd.reset_clear_binding_failed');
-    return { cleared: false, error: err.message };
+    return err;
   }
-  return { cleared: true, error: null };
+  return null;
 }
 
 function resetResult(
@@ -88,39 +106,38 @@ function resetResult(
     releasedWorktrees,
     blockedParentRunId,
   }: AbandonConversationRunsResult,
-  session: { hadActiveSession: boolean; error: string | null },
-  binding: { cleared: boolean; error: string | null }
+  session: { hadActiveSession: boolean; error: Error | null },
+  bindingError: Error | null
 ): CommandReply {
-  const parts = [
+  const parts: ReplyText[] = [
     session.error !== null
-      ? `Could not clear the AI session: ${session.error}`
-      : session.hadActiveSession
-        ? 'Session cleared.'
-        : 'No active session.',
+      ? failureReply(session.error, 'Could not clear the AI session')
+      : { message: session.hadActiveSession ? 'Session cleared.' : 'No active session.' },
+    bindingError === null
+      ? { message: 'Cleared workspace binding (worktree + isolation env).' }
+      : failureReply(bindingError, 'Could not clear the workspace binding'),
   ];
-  parts.push(
-    binding.cleared
-      ? 'Cleared workspace binding (worktree + isolation env).'
-      : `Could not clear the workspace binding: ${binding.error ?? 'unknown error'}`
-  );
-  for (const warning of cleanupWarnings ?? []) parts.push(`⚠️ ${warning}`);
-  if (abandoned > 0) parts.push(`Abandoned ${String(abandoned)} resumable run(s).`);
+  if (cleanupWarnings?.length) {
+    parts.push({
+      message: cleanupWarnings.map(warning => `⚠️ ${warning}`).join(' '),
+      publicMessage: publicFailureLine('Some cleanup after the abandoned runs did not finish.'),
+    });
+  }
+  if (abandoned > 0) parts.push({ message: `Abandoned ${String(abandoned)} resumable run(s).` });
   parts.push(...describeReleasedWorktrees(releasedWorktrees));
   if (blockedParentRunId !== null) {
-    parts.push(
-      `⚠️ Parent run ${blockedParentRunId} was blocked on an abandoned sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`
-    );
+    parts.push({
+      message: `⚠️ Parent run ${blockedParentRunId} was blocked on an abandoned sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`,
+    });
   }
 
-  const resetComplete = session.error === null && binding.cleared && blockedParentRunId === null;
-  parts.push(
-    resetComplete
+  const resetComplete =
+    session.error === null && bindingError === null && blockedParentRunId === null;
+  parts.push({
+    message: resetComplete
       ? 'Project attachment preserved — next message starts fresh.'
-      : 'Project attachment preserved. Reset is incomplete — retry /reset before sending the next message.'
-  );
+      : 'Project attachment preserved. Reset is incomplete — retry /reset before sending the next message.',
+  });
 
-  return {
-    success: resetComplete,
-    message: parts.join(' '),
-  };
+  return { success: resetComplete, ...joinReplies(parts) };
 }

@@ -1,7 +1,7 @@
 import { isBinaryReceipt, pluginExecutableFile, type PluginReceipt } from '@archon/plugin-manifest';
 import { scanReceipts, type BrokenReceipt } from '@archon/plugin-manifest/store';
 import { parsePluginRef, resolveSource, type PluginRef } from './plugin-source';
-import { brokenReceiptNote, type PluginEnvironment } from './plugin-common';
+import { assertSameKind, brokenReceiptNote, type PluginEnvironment } from './plugin-common';
 import { canUpgradeProvider, downloadBinary, installBinaryPlugin } from './plugin-binary';
 import { installPack } from './plugin-pack';
 import { withPluginMutationLock } from './plugin-mutation-lock';
@@ -50,11 +50,7 @@ export async function installPlugin(
   assertInstallAllowed(ref, mode, previous, brokenSelf, broken);
 
   const source = await resolveSource(ref, previous?.manifest.kind, env, expectedCommit);
-  if (previous && previous.manifest.kind !== source.kind) {
-    throw new Error(
-      `${ref.id} is now a ${source.kind} plugin, not ${previous.manifest.kind}. Remove it, then install it again.`
-    );
-  }
+  if (previous) assertSameKind(ref.id, previous.manifest.kind, source.kind);
   if (source.kind !== 'workflow-pack') {
     await installBinaryPlugin(ref, source, receipts, broken, previous, env, () =>
       downloadBinary(ref, source, env)

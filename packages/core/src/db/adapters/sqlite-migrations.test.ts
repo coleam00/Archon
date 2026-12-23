@@ -13,6 +13,7 @@ import { metricRecordsSql } from '../workflow-metrics';
 import { queuedItemStartsSql, skippedItemStartsSql } from '../resource-starts';
 import { receiptBindingsSql } from '../start-receipt-reads';
 import { heldStartsQuery, preparingBindingsSql } from '../install-hold';
+import { withdrawnBindingsSql } from '../withdrawn-starts';
 import { refusedStartBindingsSql } from '../refused-starts';
 import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
 import { countedTrees, liveAdmissionRunsSql, liveItemRuns } from '../resource-slots';
@@ -719,6 +720,7 @@ describe('start ledger indexes', () => {
     expect(held).toContain('USING INDEX idx_start_binding_status_updated (preparation_status=?)');
     expect(held).toContain('USE TEMP B-TREE FOR ORDER BY');
     expect(held).not.toMatch(/^SCAN b\b/m);
+    expect(plan(withdrawnBindingsSql)).toContain('USING INDEX idx_start_binding_withdrawn');
   });
 
   test('return every ledger read in the order its statement promises', async () => {

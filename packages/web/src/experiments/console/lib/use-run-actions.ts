@@ -50,10 +50,10 @@ export interface RunActions {
   /** The last resume the server refused; `error` holds its message. */
   resumeRefused: RefusedResume | null;
   /**
-   * The restart this surface made, null before one: the run that replaces this one, to link,
-   * or `newRunId: null` while its start waits for its host to prepare it.
+   * The restart this surface made, null before one. Only an `admitted` one has a run to link:
+   * no run has a queued one's `newRunId` yet.
    */
-  restarted: { newRunId: string | null } | null;
+  restarted: skill.Restarted | null;
   call: (action: RunAction) => Promise<void>;
 }
 
@@ -110,7 +110,7 @@ export function useRunActions(run: ActionRun): RunActions {
             : 'Pause requested; the run pauses when its running nodes finish.'
         );
       if (action === 'resume') setNotice(await skill.resumeRun(run.id));
-      if (action === 'restart') setRestarted({ newRunId: await skill.restartRun(run.id) });
+      if (action === 'restart') setRestarted(await skill.restartRun(run.id));
       if (action === 'abandon') await skill.abandonRun(run.id);
       invalidate('runs');
       invalidate(K.railAttention);

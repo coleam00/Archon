@@ -190,6 +190,7 @@ function source(world: World = {}): ItemWindowSource {
             ]
           : [],
       listSkippedItemStarts: async () => [],
+      listWithdrawnItemStarts: async () => [],
       readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
       listHolds: async () => ({ holds: [], allows: [] }),
       holdsKeeping: async () => [],

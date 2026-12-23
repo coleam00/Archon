@@ -9,7 +9,8 @@ import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parse as parseDotenv } from 'dotenv';
 
-export const BOT_MENTION_QUESTION = 'Do you want to set a custom @mention name? (Default: archon)';
+/** How the @mention question opens; the current mention follows. */
+export const BOT_MENTION_QUESTION = 'The GitHub bot answers to @';
 
 export class GitHubSetupFixture {
   privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -32,7 +33,14 @@ export class GitHubSetupFixture {
   authMode!: 'app' | 'pat';
   keySource!: 'path' | 'inline';
   switchAnswer!: boolean | symbol;
-  setupMode!: 'update' | 'add' | 'fresh';
+  setupMode!: 'update' | 'add';
+  setupModeOptions!: { value: unknown; hint?: string }[];
+  /** What the operator picks at the platform question. */
+  platforms!: string[];
+  /** Answers the operator leaves out of the replace question, or a symbol to cancel it. */
+  keepSaved!: string[] | symbol;
+  /** The replace question's options, or undefined when setup did not ask it. */
+  replaceOptions!: { label?: string; hint?: string }[] | undefined;
   scope!: 'home' | 'project';
   output!: string[];
   restore!: (() => void)[];
@@ -79,6 +87,10 @@ export class GitHubSetupFixture {
       this.keySource = 'path';
       this.switchAnswer = true;
       this.setupMode = 'update';
+      this.setupModeOptions = [];
+      this.platforms = ['github'];
+      this.keepSaved = [];
+      this.replaceOptions = undefined;
       this.scope = 'home';
       this.output = [];
       this.initialAuthMode = undefined;
@@ -89,6 +101,8 @@ export class GitHubSetupFixture {
       const selection = spyOn(prompts, 'select').mockImplementation(async options => {
         if (options.message === 'GitHub authentication mode?')
           this.initialAuthMode = options.initialValue;
+        if (options.message === 'What would you like to do?')
+          this.setupModeOptions = options.options;
         const wanted =
           options.message === 'What would you like to do?'
             ? this.setupMode
@@ -102,11 +116,8 @@ export class GitHubSetupFixture {
         return chosen.value;
       });
       const input = spyOn(prompts, 'text').mockImplementation(async options => {
-        if (
-          options.message ===
-          'Enter allowed Slack user IDs (comma-separated, or leave empty for all):'
-        )
-          return 'U222';
+        this.output.push(options.message);
+        if (options.message.startsWith('Enter allowed Slack user IDs')) return 'U222';
         if (options.message === 'Enter the @mention name (without @):')
           return this.botMention ?? this.cancelled;
         if (options.message === 'GitHub App ID:') {
@@ -114,17 +125,13 @@ export class GitHubSetupFixture {
           this.inputValidation.push(error);
           return error ? this.cancelled : this.appId;
         }
-        if (
-          options.message ===
-          'Enter allowed GitHub usernames (comma-separated, or leave empty for all):'
-        )
-          return this.allowedUsers;
+        if (options.message.startsWith('Enter allowed GitHub usernames')) return this.allowedUsers;
         if (options.message === 'GitHub App private key path:') {
           const error = await options.validate?.(this.keyPath);
           this.keyValidation.push(error);
           return error ? this.cancelled : this.keyPath;
         }
-        if (options.message === 'GitHub App slug (optional):') return this.appSlug;
+        if (options.message.startsWith('GitHub App slug (optional')) return this.appSlug;
         return '';
       });
       const secret = spyOn(prompts, 'password').mockImplementation(async options => {
@@ -145,12 +152,26 @@ export class GitHubSetupFixture {
         if (options.message === 'Enter your GitHub Personal Access Token:') return this.pat;
         throw new Error(`Unexpected password: ${options.message}`);
       });
-      const confirmation = spyOn(prompts, 'confirm').mockImplementation(async options =>
-        options.message.startsWith('Replace existing GitHub authentication')
+      const confirmation = spyOn(prompts, 'confirm').mockImplementation(async options => {
+        this.output.push(options.message);
+        return options.message.startsWith('Replace existing GitHub authentication')
           ? this.switchAnswer
-          : options.message === BOT_MENTION_QUESTION && this.botMention !== undefined
-      );
-      const platforms = spyOn(prompts, 'multiselect').mockResolvedValue(['github']);
+          : options.message.startsWith(BOT_MENTION_QUESTION) && this.botMention !== undefined;
+      });
+      // clack's multiselect is generic over its option values, so the stub needs the cast.
+      const platforms = spyOn(prompts, 'multiselect').mockImplementation((async (
+        options: prompts.MultiSelectOptions<string>
+      ) => {
+        if (options.message.startsWith('Which chat adapters')) return this.platforms;
+        this.replaceOptions = options.options;
+        this.output.push(
+          options.message,
+          ...options.options.flatMap(option => [option.label ?? '', option.hint ?? ''])
+        );
+        const keep = this.keepSaved;
+        if (typeof keep === 'symbol') return keep;
+        return (options.initialValues ?? []).filter(value => !keep.includes(value));
+      }) as typeof prompts.multiselect);
       const notes = spyOn(prompts, 'note').mockImplementation(message => {
         this.output.push(message ?? '');
       });

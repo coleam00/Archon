@@ -47,6 +47,7 @@
     "./trigger-commands": "./src/trigger-commands.ts",
     "./pause-answer": "./src/pause-answer.ts",
     "./attention-item-refs": "./src/attention-item-refs.ts",
+    "./refused-start": "./src/refused-start.ts",
     "./queue-items-without-run": "./src/queue-items-without-run.ts",
     "./wake-schedule-commands": "./src/wake-schedule-commands.ts",
     "./undrained-start-items": "./src/undrained-start-items.ts",

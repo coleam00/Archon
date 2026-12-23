@@ -148,13 +148,21 @@ export async function resumeRun(id: string): Promise<string> {
   return res.runs.map(run => `Resuming workflow: ${run.workflowName}`).join('\n');
 }
 
+/** Where a restart's start stands, and the id of the run that replaces the stopped one. */
+export type Restarted = Pick<
+  components['schemas']['RunRestartResult']['runs'][0],
+  'status' | 'newRunId'
+>;
+
 /**
- * Asks the server to start a stopped run again from its record (`runRestart`); resolves to the
- * run that replaces it, or null while its start waits for its host to prepare it.
+ * Asks the server to start a stopped run again from its record (`runRestart`); resolves to where
+ * its start stands: `admitted` as the run `newRunId`, `queued` with the id its run will have, or
+ * `pending` with none until its host prepares it.
  */
-export async function restartRun(id: string): Promise<string | null> {
+export async function restartRun(id: string): Promise<Restarted> {
   const res = await requestJson('/api/run/restart', 'post', { body: { run: id } });
-  return res.runs[0]?.newRunId ?? null;
+  const { status, newRunId } = res.runs[0] ?? { status: 'pending', newRunId: null };
+  return { status, newRunId };
 }
 
 export async function abandonRun(id: string): Promise<void> {

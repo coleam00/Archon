@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { pauseAtAttention } from '../test/pause-at-attention';
-import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
+import { drainResourceStartHost } from './resource-start-host';
+import { ResourceStartDrainError } from './resource-start-drain-error';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { afterEach, expect, expectTypeOf, mock, spyOn, test } from 'bun:test';
 import type { z } from 'zod';

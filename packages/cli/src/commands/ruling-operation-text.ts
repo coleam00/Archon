@@ -21,7 +21,7 @@ function unreachedLine(start: UnreachedStart, project: string, itemKey: string):
   const workflow = start.workflow ?? 'unreadable launch';
   return start.phase === 'queued'
     ? `  ${workflow}, queued (received ${start.receivedAt}): \`${withdrawCommand(start.requestId)}\` stops it`
-    : `  ${workflow}, not yet prepared (receipt ${start.receiptId}, received ${start.receivedAt}): nothing withdraws it before it queues; \`archon hold set --project ${project} --item ${itemKey}\` keeps it from starting`;
+    : `  ${workflow}, not yet prepared (receipt ${start.receiptId}, received ${start.receivedAt}): \`${withdrawCommand(start.receiptId, start.bindingId)}\` stops it, or \`archon hold set --project ${project} --item ${itemKey}\` keeps it from starting meanwhile`;
 }
 
 /** What the ruling did (`done`) and to which item, then `none` or `lead` and a line per unreached start. */

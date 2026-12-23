@@ -281,7 +281,7 @@ describe('the refusal of an order for an item in work', () => {
     [
       'an unprepared start',
       { read: null, waiting: 'receipt-1' },
-      ['archon trigger inspect receipt-1', end],
+      ['archon trigger inspect receipt-1', 'archon trigger withdraw --request receipt-1', end],
       false,
     ],
     [
@@ -869,7 +869,7 @@ Commands:
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
-                             with --apply, also bring its triggers, files and timers in step with the pack. Needs --repo; prints each default it uses
+                             with --apply, also register them and bring its files and timers in step with the pack. Needs --repo; prints each default it uses
   chat <message>             Send a message to the orchestrator
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]
@@ -1062,6 +1062,7 @@ Commands:
   skill add [path]           Add archon-cli into .claude/skills and .agents/skills
   skill export --out <dir>   Write the archon-attention skill /mcp serves into <dir>/archon-attention/
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
+  plugin search [words]      Find plugins listed on archon.diy/plugins
   plugin add <owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
   plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch

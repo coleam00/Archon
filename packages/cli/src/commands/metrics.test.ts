@@ -381,6 +381,7 @@ test('with --project, the item metrics a pack declares are reported over the win
     getHoldingItemEnd: async () => null,
     listQueuedItemStarts: async () => [],
     listSkippedItemStarts: async () => [],
+    listWithdrawnItemStarts: async () => [],
     listHolds: async () => ({ holds: [], allows: [] }),
     holdsKeeping: async () => [],
     listHeldItemStarts: async () => [],

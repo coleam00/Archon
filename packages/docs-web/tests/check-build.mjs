@@ -103,6 +103,24 @@ for (const [value, expected] of [
 }
 assert.deepEqual(requests, []);
 
+// `archon plugin search` reads this file; the page and the file list the same plugins.
+const catalog = JSON.parse(readFileSync(new URL('catalog.json', root), 'utf8'));
+assert.equal(catalog.schemaVersion, 1);
+assert.deepEqual(catalog.plugins.map(plugin => plugin.id).sort(), [...ids].sort());
+assert.deepEqual(
+  catalog.plugins.find(plugin => plugin.id === 'test-author/archived-forge'),
+  {
+    id: 'test-author/archived-forge',
+    kind: 'forge',
+    name: 'example-forge',
+    description: 'Example forge',
+    official: false,
+    archived: true,
+    archon: null,
+    pushedAt: '2024-02-01T00:00:00Z',
+  }
+);
+
 assert.ok(!index.includes('test-author/invalid-pack'));
 assert.ok(!existsSync(new URL('test-author/invalid-pack/index.html', root)));
 assert.ok(index.includes('&lt;script&gt;'));

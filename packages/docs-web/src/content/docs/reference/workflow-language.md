@@ -3418,7 +3418,7 @@ result on its row; a resumed run keeps those values even if the project file cha
 A pack can also declare the [trigger bindings](/guides/workflow-triggers/) it recommends, in a
 top-level `bindings:` block of the same `<pack>/.pack/pack.yaml`. A declaration starts nothing
 and installs nothing. An operator turns it into binding files for one repository with
-[`archon pack bindings`](/reference/cli/#pack-bindings) and registers each file. The pack
+[`archon pack bindings`](/reference/cli/#pack-bindings), whose `--apply` registers them. The pack
 states what it knows; the command fills in the repository, the execution host, the run-as user
 and the checkout.
 

@@ -315,7 +315,7 @@ export function itemOrderConformance(host: ConformanceHost): void {
       const waiting = await fire(west.file, { ref: 'ticket-8', link: issue('west', 8) });
       expect(await order('west', 8)).toEqual(
         refused('item_open', {
-          message: expect.stringContaining(waiting),
+          message: expect.stringContaining(`archon trigger withdraw --request ${waiting}`),
           item: { projectKey: expect.any(String), key: 'ticket-8' },
           standing: { runId: null, state: 'queued', pack: null },
           receiptId: waiting,

@@ -2937,6 +2937,12 @@ declare module 'archon:script' {
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
       } | null;
     }>;
+    readonly withdrawn: ReadonlyArray<{
+      readonly receiptId: string;
+      readonly bindingId: string;
+      readonly workflow: string | null;
+      readonly receivedAt: string;
+    }>;
     readonly holds: ReadonlyArray<{
       readonly id: string;
       readonly target: {
@@ -4365,6 +4371,12 @@ declare module 'archon:script' {
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
+      }>;
+      readonly withdrawn: ReadonlyArray<{
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly workflow: string | null;
+        readonly receivedAt: string;
       }>;
       readonly holds: ReadonlyArray<{
         readonly id: string;
