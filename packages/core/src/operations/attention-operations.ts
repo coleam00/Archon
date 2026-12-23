@@ -14,7 +14,6 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
-import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   attentionLabelKeySchema,
   attentionLabelsSchema,
@@ -25,10 +24,7 @@ import {
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import {
-  bindingRefusalSchema,
-  refusedBindingRetryable,
-} from '@archon/workflows/schemas/binding-refusal';
+import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
   attentionClaimSchema,
@@ -36,6 +32,7 @@ import {
   type AttentionClaim,
 } from '@archon/workflows/schemas/attention-claim';
 import { z } from 'zod';
+import { startsOf } from './start-read-back';
 import {
   answerAttentionItem,
   labelAttentionItem,
@@ -55,6 +52,7 @@ import {
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
+import { stoppingRunRefusal } from './workflow/answer-admission';
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -181,7 +179,7 @@ async function closed(
     unchanged: false,
     settled: result.settled,
     ...(settledWithNothingStarted(result) ? { nothingStarted: true as const } : {}),
-    starts: await startsOf(deps, result.startReceipts),
+    starts: await startsOf(deps.queue.store.getStartReceipt, result.startReceipts),
   };
 }
 
@@ -224,7 +222,14 @@ export function claimHeld(ref: string, claim: AttentionClaim) {
 export function takesNoAnswerRefusal(ref: string, item: TakesNoAnswerItem) {
   return refuse({
     code: 'takes_no_answer',
-    message: `Item '${ref}' (${item.kind}) takes no answer.`,
+    message:
+      'stopRequested' in item && item.stopRequested !== undefined
+        ? stoppingRunRefusal(
+            item.run.id,
+            item.stopRequested,
+            item.kind === 'owner_lost' ? 'lost' : 'not_known_lost'
+          )
+        : `Item '${ref}' (${item.kind}) takes no answer.`,
     item,
   });
 }
@@ -291,7 +296,8 @@ export type AnswerAttentionItemInput = z.infer<typeof answerAttentionItemInputSc
  * The process that wrote it may already have prepared it, as the CLI does; a server
  * prepares only the starts on its trigger host, so a start on another host is `pending`
  * until that host drains. `unread` holds the error when the start was written but where it
- * stands could not be read back; the close stands either way.
+ * stands could not be read back, or a binding of it does not read, which is then not in
+ * `bindings` and never runs until repaired; the close stands either way.
  */
 export const attentionStartSchema = z.object({
   receiptId: z.string(),
@@ -323,46 +329,6 @@ export const attentionStartSchema = z.object({
   unread: z.string().optional(),
 });
 export type AttentionStart = z.infer<typeof attentionStartSchema>;
-
-/** Where each binding of a start stands, as its receipt reads now. */
-export function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
-  return inspected.bindings.map(binding => ({
-    bindingId: binding.bindingId,
-    hostId: binding.hostId,
-    workflow: binding.intent?.launch.workflowName ?? null,
-    status: binding.status,
-    error: binding.error,
-    retryable: refusedBindingRetryable(binding),
-    refusal: binding.refusal ?? null,
-    disposition: binding.disposition,
-  }));
-}
-
-/**
- * Each start a settlement wrote, read back once the close returned: a refused one too, so its
- * bindings say whether a retry applies.
- */
-async function startsOf(
-  deps: AttentionItemDeps,
-  receipts: readonly SourceReceiptAcceptance[]
-): Promise<AttentionStart[]> {
-  return Promise.all(
-    receipts.map(async (accepted): Promise<AttentionStart> => {
-      const start = {
-        receiptId: accepted.receipt.id,
-        outcome: accepted.outcome,
-        ...(accepted.reason === undefined ? {} : { reason: accepted.reason }),
-      };
-      try {
-        const inspected = await deps.queue.store.getStartReceipt(accepted.receipt.id);
-        if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
-        return { ...start, bindings: startBindingsOf(inspected) };
-      } catch (error) {
-        return { ...start, bindings: [], unread: (error as Error).message };
-      }
-    })
-  );
-}
 
 /**
  * What a close of an ask (or of a run's waits) did. `unchanged` when it already was so;

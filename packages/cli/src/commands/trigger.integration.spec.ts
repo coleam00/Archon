@@ -216,7 +216,7 @@ describe('trigger durable execution', () => {
     fixture.writeWorkflow('echo done');
     const runs = () =>
       readRows<{ id: string; status: string; item_key: string | null }>(
-        fixture.databasePath,
+        fixture.archonHome,
         `SELECT r.id, r.status, i.key AS item_key FROM remote_agent_workflow_runs r
            LEFT JOIN remote_agent_items i ON i.id = r.item_id ORDER BY r.started_at, r.id`
       );
@@ -510,13 +510,13 @@ describe('trigger durable execution', () => {
     writeFileSync(inputs, JSON.stringify({ key: 'issue-946', source: 'github' }));
     const runs = () =>
       readRows<{ status: string; item: string | null; metadata: string }>(
-        fixture.databasePath,
+        fixture.archonHome,
         `SELECT r.status, i.key AS item, r.metadata
            FROM remote_agent_workflow_runs r LEFT JOIN remote_agent_items i ON i.id = r.item_id
           ORDER BY r.started_at`
       );
     const receipts = () =>
-      readRows(fixture.databasePath, 'SELECT id FROM remote_agent_start_receipts').length;
+      readRows(fixture.archonHome, 'SELECT id FROM remote_agent_start_receipts').length;
 
     await inProcess(fixture.archonHome, async host => {
       const run = (requestId: string) => execute(host, fixture.hostId, requestId);
@@ -566,7 +566,7 @@ describe('trigger durable execution', () => {
     const otherConfig = await writeOtherProject(fixture.root, fixture.configPath);
     const runs = () =>
       readRows<{ workflow_name: string; status: string; item: string | null }>(
-        fixture.databasePath,
+        fixture.archonHome,
         `SELECT r.workflow_name, r.status, i.key || ' in ' || i.project_key AS item
            FROM remote_agent_workflow_runs r LEFT JOIN remote_agent_items i ON i.id = r.item_id
           ORDER BY r.workflow_name`
@@ -596,7 +596,7 @@ describe('trigger durable execution', () => {
     expect(new Set(runs().map(run => run.item)).size).toBe(2);
     expect(
       readRows<{ count: number }>(
-        fixture.databasePath,
+        fixture.archonHome,
         'SELECT COUNT(*) AS count FROM remote_agent_start_receipts'
       )
     ).toEqual([{ count: 2 }]);
@@ -613,7 +613,7 @@ describe('trigger durable execution', () => {
     });
     expect(
       readRows<{ key: string }>(
-        fixture.databasePath,
+        fixture.archonHome,
         `SELECT i.key FROM remote_agent_item_priorities p
            JOIN remote_agent_items i ON i.id = p.item_id`
       )
@@ -633,7 +633,6 @@ describe('trigger durable execution', () => {
     const gitInit = Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot });
     expect(await gitInit.exited).toBe(0);
 
-    const databasePath = join(archonHome, 'archon.db');
     const configPath = join(root, 'trigger.json');
     const runConfigPath = join(root, 'run-config.json');
     writeFileSync(
@@ -663,7 +662,7 @@ describe('trigger durable execution', () => {
     writeFileSync(configPath, JSON.stringify(config));
     const requests = () =>
       readRows<RequestRow>(
-        databasePath,
+        archonHome,
         'SELECT id,status,launch FROM remote_agent_resource_start_requests ORDER BY queue_position'
       );
 
@@ -719,10 +718,10 @@ describe('trigger durable execution', () => {
         }),
       ],
     });
-    expect(readRows(databasePath, 'SELECT id FROM remote_agent_start_receipts')).toHaveLength(2);
+    expect(readRows(archonHome, 'SELECT id FROM remote_agent_start_receipts')).toHaveLength(2);
     expect(requests()).toHaveLength(2);
     const runs = readRows<RunRow>(
-      databasePath,
+      archonHome,
       'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
     );
     expect(runs.map(run => run.status)).toEqual(['completed', 'completed']);

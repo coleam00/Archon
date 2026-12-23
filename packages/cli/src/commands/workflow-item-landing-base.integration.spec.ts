@@ -6,8 +6,14 @@
  * would. Apart from the other item commands because each start cuts a real worktree.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -19,6 +25,7 @@ import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
 import * as workflowScope from '../workflow-scope';
 import { operatorOperationCommand } from './operator-operations';
+import { readArchonDb } from '../test-support/archon-db';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -32,7 +39,7 @@ const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, proc
 let root = '';
 let projectRoot = '';
 let archonHome = '';
-let database = '';
+let projectId = '';
 
 /** One command in-process; its exit code, stdout (console and JSON lines) and stderr. */
 function invoke(command: (host: WorkflowHost) => Promise<number | void>): Promise<CommandOutput> {
@@ -61,12 +68,7 @@ function succeeded(result: CommandOutput): unknown {
 }
 
 function rows<T>(sql: string): T[] {
-  const db = new Database(database, { readonly: true });
-  try {
-    return db.query<T, []>(sql).all();
-  } finally {
-    db.close();
-  }
+  return readArchonDb(archonHome, db => db.query<T, []>(sql).all());
 }
 
 // The project is registered as `archon project add` does.
@@ -75,12 +77,12 @@ beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-item-landing-base-')));
   projectRoot = join(root, 'project');
   archonHome = join(root, 'home');
-  database = join(archonHome, 'archon.db');
   mkdirSync(join(projectRoot, '.archon', 'workflows'), { recursive: true });
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
   const registered = await invoke(async host => {
     const added = await registerLocalProject(host.records.codebases, { path: projectRoot });
     if (added.status !== 'registered') throw new Error('project add refused');
+    projectId = added.result.codebaseId;
   });
   expect(registered.exitCode, registered.stderr).toBe(0);
 });
@@ -201,11 +203,8 @@ test('a hand start on an item is cut from its landing branch unless --base names
   const refused = await start(['--item', 'lonely']);
   expect(refused.exitCode).not.toBe(0);
   expect(refused.stderr).toContain("'feat/missing' is not on remote 'origin'");
-  // Built by the same function, so a project key that needs quoting matches; the core test
-  // proves the quoting survives a shell.
-  const createCommand = landingCreateCommand(lonely.projectKey, 'lonely', 'feat/missing');
-  expect(createCommand).toContain('archon landing record --project ');
-  expect(createCommand).toContain('--item lonely --branch feat/missing --from <start-point>');
+  // It names the project by id, which no other project's name can make ambiguous.
+  const createCommand = landingCreateCommand(projectId, 'lonely', 'feat/missing');
   expect(refused.stderr).toContain(createCommand);
   expect(worktrees()).toBe(before);
   expect(readFileSync(out, 'utf8')).toBe('untouched');
@@ -248,8 +247,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
 
   // The file store cannot record a landing, so the remote is left untouched.
   const config = join(archonHome, 'config.yaml');
-  const saved = readFileSync(config, 'utf8');
-  writeFileSync(config, `${saved}\nstore: files\n`);
+  writeFileSync(config, 'store: files\n');
   try {
     succeeded(
       await invoke(host =>
@@ -266,7 +264,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
     expect(onFiles.exitCode).not.toBe(0);
     expect(`${onFiles.stdout}${onFiles.stderr}`).toContain('store: files');
   } finally {
-    writeFileSync(config, saved);
+    unlinkSync(config);
   }
   expect(remoteSha('feat/on-files')).toBe('');
 

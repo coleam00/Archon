@@ -208,8 +208,9 @@ The app converges the schema automatically on startup (see the note above for re
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
 # and every table the engine expects that is missing. A missing table fails the check
-# and is named. Starting Archon again does not recreate it; restore the database from
-# a backup.
+# and is named. On PostgreSQL, starting Archon does not recreate it: restore the database
+# from a backup, or accept that its rows are gone and run `archon home recreate-tables`,
+# which recreates it empty.
 ```
 
 ## Schema Overview
@@ -220,6 +221,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Commands stored as JSONB: `{command_name: {path, description}}`
   - Optional explicit AI assistant choice; `NULL` follows project configuration for new conversations
   - Default working directory
+  - `storage_key` is the project key, recorded at registration and kept by a rename or a move. It names the project's storage folder and scopes its items, holds, state documents and credential defaults. NULL on a project an older version registered, whose key is derived from its name and directory until it is renamed or moved
   - `kind` (`'repo'` | `'folder'`, default `'repo'`) discriminates repo projects with Archon-managed git from folder projects (which run in place without managed git machinery, whether or not the directory has git)
   - Optional explicit base branch; `NULL` resolves the remote default when needed. Existing stored values remain explicit.
 
@@ -261,7 +263,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Records step transitions, artifacts, and errors per workflow run
   - Every provider event a workflow node streams, as `provider_event` rows: the engine envelope (`attemptId`, `seq`, `observedAt`, `event`) in `data`, the node in `step_name`. The same envelope is a `provider_event` line in the run's JSONL log. `GET /api/workflows/runs/{runId}/provider-events` serves them; the run-detail route leaves them out. [Run retention](/reference/configuration/#run-file-retention) deletes the streamed text and heartbeats among them except each attempt's first event (`seq` 0), so a cursor `after` an attempt keeps its place
   - Enables workflow run detail views and debugging
-  - On PostgreSQL, `event_order` follows commit order: a row committed later always has a higher value. A deferred constraint trigger (`archon_workflow_event_order`) assigns it at commit while holding an advisory lock, so committing event writers draw values one at a time. Both SQL dialects retain the committed head in `remote_agent_workflow_event_sequence`, so event or run deletion never moves it backwards. PostgreSQL draws from its non-reusing sequence; SQLite increments the high-water row under its single writer
+  - On PostgreSQL, `event_order` follows commit order: a row committed later always has a higher value. A deferred constraint trigger (`archon_workflow_event_order`) assigns it at commit while holding an advisory lock, so committing event writers draw values one at a time. Both SQL dialects retain the committed head in `remote_agent_workflow_event_sequence`, so event or run deletion never moves it backwards. PostgreSQL draws from its non-reusing sequence, which each convergence moves past the head and the archive if it is behind, as it is after the events table was lost and recreated; SQLite increments the high-water row under its single writer
   - Within one process, a run's standalone event writes (those not part of a larger transaction) go to the database one at a time, in the order they are issued, so they commit and read back in that order. Writes for the same run from two processes (for example the CLI and the server) are not ordered against each other
   - The dashboard event poller follows the store's commit-ordered event feed (`event_order`) across all runs and is the console dashboard stream's only source: it maps each dashboard-relevant row to one frame, whichever process wrote it. The server's own workflow events wake it at once. Delivery is best effort, not an event history: a reconnecting client gets frames sent while it was away only within the stream's short replay buffer, and should refetch state after a longer gap. On PostgreSQL an `AFTER INSERT` trigger (`archon_workflow_event_notify`) calls `pg_notify('archon_dashboard_event', …)` so runs started out of process (every `archon workflow run`, which executes in a detached process) stream live to the console; on SQLite the poller picks them up within its interval. The trigger is Postgres-only and best-effort (a role without `CREATE TRIGGER` degrades to poll-only, not a boot failure).
   - A `BEFORE DELETE` trigger copies each deleted row into `remote_agent_workflow_event_archive`, which has the same columns and no run foreign keys, so cursors saved before a deletion can still read the payload. Run retention is the exception: it deletes the streamed provider events (reply and reasoning text, heartbeats) of the runs it covers, and their archive copies with them, so the space becomes reusable (see [Store event feed](#store-event-feed) for which runs). Schema apply adds any column the events table gains to the archive as well
@@ -356,7 +358,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_items`** - The durable thing runs are about
   - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon item title-set` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
   - Holds no status, stage or config. Where an item stands is derived from its runs
-  - Written the first time a start, run, ruling or link names the key in a project. The engine gives `key` no meaning and never parses it
+  - Written the first time a start, run, ruling or link names the key in a project; a start names it when it is accepted, before it is prepared, or when it is prepared if its checkout gave no project before. The engine gives `key` no meaning and never parses it
 
 - **`remote_agent_item_rulings`** - Rulings on an item: decisions recorded without a question, and their withdrawals
   - Append-only: a row is a ruling (`text` set) or the withdrawal of one (`withdraws` names it); no row is updated, and no column records where the item stands
@@ -420,6 +422,9 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Opened in the write that completes the run; `run_id` is the run that left the wait and names its set, `workflow_name` the run's workflow, `position` its place in the set, `event` and `about` what it waits for, `about_kind` the form of `about` (`commit`, the exact value an event carries, the default and what rows written before the column read as; or `branch`, when `about` is a branch name met the first time its head settles green), `subject_kind` and `subject_number` the issue or pull request it names (`pr` or `issue` and its number; NULL when it names none, and on rows written before the columns existed; `branch`, with no number, for a wait about a branch, which names no subject: an older binary ignores `about_kind` and matches `about` as text, but only ever a wait whose `subject_kind` is NULL, `pr` or `issue`, so it never meets a branch wait, and reads the unknown kind as no subject), and `deadline_at` when it falls due (`created_at` plus its `within_minutes`). A wake binding that maps no item matches a wait by its subject, and every wake compares `about` and `about_kind` together
   - A set closes once, all its rows together: `closed_as` is `met`, `replaced` or `withdrawn`, NULL while open, with `closed_at`. A met set records the receipt and binding the event started in `met_by_receipt_id` and `met_by_binding_id`, written in the transaction that records the event; a replaced one `replaced_by_run_id`
   - Nothing reads `deadline_at` but the attention queue, which lists an open set past it as overdue. `run_id` has no foreign key, as for asks
+- **`remote_agent_source_bells`** - What a webhook delivery says may have changed, for the processes that observe its source to [read now](/guides/workflow-triggers/#what-a-delivery-starts)
+  - One row per source, repository, `kind` (`commit`, `branch`, `pr`, `label` or `opened-issues`) and `name` (the commit, branch, pull request number or label, or empty for opened issues). Ringing it again writes a new `ring_id`, which is how an observer tells it from one it has heard
+  - A hint, not a record: no reader claims or deletes a row, so every observer hears each one; a delivery deletes rows rung more than 10 minutes ago, and the source's poll covers a bell nobody heard. An observer passes over a `kind` it does not know. No foreign key, and no attention trigger counts it
 
 - **`remote_agent_start_receipt_bindings`** - Per-binding preparation state for a source receipt
   - Keyed by `(receipt_id, binding_id)`; deleted with the owning receipt
@@ -438,6 +443,10 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_holds`** - Holds on one project or one item (`archon hold set --project|--item`)
   - `scope` is `project` or `item`; `project_key` names the project, and `item_id` the item for an item hold, which also covers every item `part_of` it through active links. One row per project and per item (partial unique indexes), with `set_by`, `set_at` and `reason`
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
+
+- **`remote_agent_run_holds`** - Run holds the engine sets on an ended run whose host commands it could not confirm stopped ([run holds](/reference/cli/#run-holds))
+  - One row per held run (`run_id`, deleted with the run), with `set_id`, `set_by` (`engine`), `set_at` and a `reason` naming what was not confirmed. `archon hold withdraw --run` deletes it
+  - Admission and checkout claims count a held run as occupying its resource slots and its checkout, as a live run does. Binaries older than the table do not read it: their admission frees a held run's slots, though not its checkout
 
 - **`remote_agent_hold_allows`** - Allows (`archon hold allow`): an exception for a project or item to one broader hold
   - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at` and `excepts_install_set_id`, the `set_at` and `set_id` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. An allow with an `excepts_install_set_id` matches the install hold by `set_id`; one without (an older binary wrote it, or it excepts an install hold an older binary set) matches by `set_at`. Withdrawing a hold deletes its allows in the same transaction
@@ -497,16 +506,47 @@ inserts do not. Failed tolerated migrations leave no completion stamp and are re
 the next open. Diagnostic creation and applied-build vintages keep their existing meanings.
 
 PostgreSQL takes the schema advisory lock before reading its completion fingerprint. It covers
-the bundled schema SQL, the notify trigger, and the Archon build. The database is current when that
-fingerprint is recorded, the recorded applied build is this build (an older released build
-that converged since stamps its own version), no legacy provider ids remain, and the
-event-sequence head is not behind. A current database releases the lock without DDL.
+the bundled schema SQL, the notify trigger, and the Archon build. An open finds the database in
+one of three states:
+
+- **Current.** That fingerprint is recorded, every engine table exists, the recorded applied build
+  is this build (an older released build that converged since stamps its own version), no legacy
+  provider ids remain, and the event-sequence head is not behind. The open releases the lock
+  without DDL.
+- **Tables lost.** That fingerprint is recorded but an engine table is missing, for example one
+  dropped by hand or absent after a partial restore. Its rows are gone, so the open does not
+  recreate it. It logs `db.postgres_tables_lost`, `archon doctor` fails and names the table, and
+  every query that needs the table fails with the same text. Restore the database from a
+  backup, or run [`archon home recreate-tables`](/reference/cli/#home-recreate-tables).
+- **Behind.** Anything else. The open converges.
+
+Archon cannot always tell a lost table from one an upgrade adds. The first start of a different
+build recreates a lost table without saying so. So does a start after
+`remote_agent_schema_version`, which holds the fingerprint, is itself lost, and every start of a
+role that cannot install the triggers (below). Such a start also runs the upgrade's copies from
+older tables, so these lost tables come back with rows:
+
+- **`remote_agent_credential_adoptions`**: the keys in `remote_agent_user_provider_keys` are
+  adopted again. A credential you removed can come back in `remote_agent_credentials`, and can
+  become its vendor's install default.
+- **`remote_agent_item_run_configs`**: each item gets the run config its latest run started with,
+  if that run recorded one. It may differ from the config the item carried.
+- **`remote_agent_workflow_event_sequence`** and **`remote_agent_schema_version`**: only their one
+  bookkeeping row.
+
+Every other lost table comes back empty. That includes `remote_agent_credentials` and
+`remote_agent_credential_defaults`, unless the adoption record was lost with them. New events and
+queued starts are numbered as after
+[`archon home recreate-tables`](/reference/cli/#home-recreate-tables), which copies no credentials
+or run configs. Run `archon doctor` before an upgrade.
+
 Waiting boots take no table locks before acquiring the advisory lock, then recheck the
 fingerprint, so only the first boot converges. When convergence is needed, the version table
 is locked exclusively before events DDL, preserving the version/events order of live readers.
 Core DDL, notify-trigger installation and
-fingerprint publication commit in one transaction. Missing tables or columns mean convergence
-is needed; other fingerprint-read errors abort initialization rather than trigger DDL.
+fingerprint publication commit in one transaction. A database without the version table or its
+fingerprint column is behind; other fingerprint-read errors abort initialization rather than
+trigger DDL.
 A role that cannot install the trigger keeps polling and converges on every start; a
 savepoint rolls back trigger installation and leaves the completion fingerprint unpublished.
 Only trigger-install permission errors use this polling fallback. Version-row writes,
@@ -631,7 +671,7 @@ These records stay strict, each for the invariant it protects:
 
 | Record | Why it stays strict |
 | --- | --- |
-| `remote_agent_start_receipt_bindings.intent` | The same schema validates bindings an operator writes (trigger files, source and pack bindings), where a misspelled key must fail. Shipped binaries parse the column strictly, so a newer field goes into its own column (see `storableIntent` in `packages/core/src/db/start-receipt-writes.ts`). |
+| `remote_agent_start_receipt_bindings.intent` | The same schema validates bindings an operator writes (trigger files, source and pack bindings), where a misspelled key must fail. Shipped binaries parse the column strictly, so a newer field goes into its own column (see `storableIntent` in `packages/core/src/db/start-receipt-writes.ts`). A pending binding whose row the binary cannot read is reported as damaged, naming its receipt and binding, and is not prepared; the host's other bindings still are. |
 | The binding intents in a file-store receipt (`bindings[].intent`) | The same schema and reason as the SQL intent. The file store has no separate columns, so a binary that does not know an intent field reports that binding as damaged and does not prepare it. On a file store, a new intent field needs every binary that opens the store to know it. |
 | Trigger files (`~/.archon/triggers/*.json`) | Operator-written config: a misspelled `limit` must fail, not run without a limit. |
 | An answer and its answerer (`remote_agent_item_asks.answer`, the answer in `metadata.wait`, `wait_answered` event data) | The union's variants are told apart by their keys: without strictness `{ decisions, text }` would read as `{ text }`. |

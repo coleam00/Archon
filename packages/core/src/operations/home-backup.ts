@@ -29,7 +29,6 @@ import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { readStoreId } from '@archon/paths/server-discovery';
 import {
   envFileBackupSources,
-  namedFileBackupSource,
   classifyHomeEntry,
   homeBackupSources,
   type HomeBackupSource,
@@ -42,7 +41,7 @@ import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operatio
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
-import { readWakeLastPass, wakeLastPassPath } from '../workflows/wake-last-pass';
+import { oldSourcesNotices, oldSourcesUses } from '../workflows/old-event-sources';
 
 export const BACKUP_PREFIX = 'archon-backup-';
 export const DATABASE_FILE = 'archon.db';
@@ -320,23 +319,6 @@ export async function exists(path: string): Promise<boolean> {
   );
 }
 
-/**
- * The sources file the installed wake watcher last loaded (its `--sources`), when the
- * environment does not already name that file. Undefined when no watcher recorded one.
- */
-async function watcherSourcesBackupSource(
-  home: string,
-  envFiles: readonly HomeBackupSource[]
-): Promise<HomeFileSource | undefined> {
-  const recorded = await readWakeLastPass(wakeLastPassPath());
-  const sources = recorded.kind === 'read' ? recorded.pass.sources?.trim() : undefined;
-  if (!sources) return undefined;
-  const watched = namedFileBackupSource(home, 'wake-watcher-sources', sources);
-  return envFiles.some(source => 'path' in source && source.path === watched.path)
-    ? undefined
-    : watched;
-}
-
 /** The refusal for a store a backup cannot copy or a restore replace, or undefined for SQLite. */
 export function storeRefusal(store: ArchonStoreKind) {
   if (store === 'postgresql')
@@ -439,18 +421,13 @@ async function copyFiles(
       throw new Error(`Failed to copy the file ${source.name} names (${code}).`);
     }
   }
-  // The event-sources file an installed wake watcher loads, from the record it keeps: the
-  // install may name it nowhere else. One the backup cannot copy is reported, by path.
-  const notHeld: HomeBackupManifest['notHeld'] = [];
-  const watched = await watcherSourcesBackupSource(home, envFiles);
-  if (watched !== undefined) {
-    try {
-      files.push(await copySource(watched, filesDir));
-    } catch (error) {
-      const reason = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
-      notHeld.push({ name: watched.name, path: watched.path, reason });
-    }
-  }
+  // An install that has not moved its old sources file yet: nothing in it runs, and a restore
+  // would not bring it back, so the backup says how to move it.
+  const notHeld = oldSourcesNotices(await oldSourcesUses()).map(({ file, reason, fix }) => ({
+    name: 'old-event-sources',
+    path: file,
+    reason: `${reason}. Move it: ${fix}`,
+  }));
   return { files, notHeld };
 }
 

@@ -443,7 +443,8 @@ function ownItemWrite(
   if (own === null) throw new ItemWriteError(command, null, 'no_item');
   const answer = archon(command, [
     '--project',
-    own.item.projectKey,
+    // The id: the key can also be another project's name, which is refused as ambiguous.
+    own.project?.id ?? own.item.projectKey,
     ...args(own.item.key),
     '--json',
   ]);

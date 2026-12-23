@@ -9,11 +9,11 @@
  * from a local checkout through the same operation, and `workflow dry-run` writes no run.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { readArchonDb } from '../test-support/archon-db';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const roots: string[] = [];
@@ -100,17 +100,13 @@ async function registered(s: Scratch): Promise<Scratch> {
 }
 
 function runRows(s: Scratch): { id: string; status: string }[] {
-  const database = new Database(join(s.home, 'archon.db'), { readonly: true });
-  try {
-    database.run('PRAGMA busy_timeout = 5000');
-    return database
+  return readArchonDb(s.home, database =>
+    database
       .query<{ id: string; status: string }, []>(
         'SELECT id, status FROM remote_agent_workflow_runs'
       )
-      .all();
-  } finally {
-    database.close();
-  }
+      .all()
+  );
 }
 
 async function runStatus(s: Scratch, id: string, until: (status: string) => boolean) {
@@ -180,8 +176,7 @@ test('--no-queue refuses a start its slot would queue, and leaves no queued requ
   const second = await cli(s, start('slotted', '--no-queue', '--json'));
   expect(second.exitCode).toBe(2);
   expect(JSON.parse(second.stdout)).toMatchObject({ ok: false, refusal: { code: 'refused' } });
-  const database = new Database(join(s.home, 'archon.db'), { readonly: true });
-  try {
+  readArchonDb(s.home, database => {
     const queued = database
       .query<{ n: number }, []>(
         "SELECT COUNT(*) AS n FROM remote_agent_resource_start_requests WHERE status = 'queued'"
@@ -199,9 +194,7 @@ test('--no-queue refuses a start its slot would queue, and leaves no queued requ
       ?.root as string | undefined;
     expect(sourceRoot).toBeString();
     expect(existsSync(sourceRoot as string)).toBe(false);
-  } finally {
-    database.close();
-  }
+  });
 }, 90_000);
 
 test('try starts from a local checkout that has the workflow, and refuses one that lacks it', async () => {

@@ -4,12 +4,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as paths from '@archon/paths';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { parseGitHubHost } from '@archon/git';
 import {
   type GitHubTokenProject,
-  GIT_CREDENTIAL_ENV_KEY,
   formatGitCredential,
   hashGitCredentialSecret,
   newGitCredential,
@@ -347,6 +346,7 @@ describe('startGitCredentialSource', () => {
               name: 'acme/factory',
               repository_url: 'https://github.com/acme/factory',
               default_cwd: '/tmp/factory',
+              storage_key: null,
               kind: 'repo' as const,
             }
           : null

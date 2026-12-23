@@ -2,12 +2,13 @@
  * `archon pack bindings --apply`: bring every file and timer one pack produces for one
  * repository in step with the pack.
  *
- * - The triggers directory holds exactly the pack's run-ended and asks-settled files.
+ * - The triggers directory holds exactly the pack's run-ended, asks-settled and fire-only
+ *   files (`registeredAs`).
  * - `--out` holds the pack's files of every kind and loses those of bindings it dropped.
  * - An installed timer whose binding the pack dropped is unscheduled, one whose job records
  *   another interval is rescheduled, and a new one is scheduled under `--schedule`.
- * - An event binding the pack dropped is named with where it sits in the plugin config,
- *   which Archon never writes.
+ * - An event binding the pack dropped is named with the command that removes it from the owned
+ *   event files, which an apply does not change yet.
  *
  * A file belongs to the apply only by its `pack` provenance (key and repository), never by
  * its name, and an installed timer only by the provenance of the file its job fires. A file
@@ -15,24 +16,29 @@
  * one at a path the pack writes, in the triggers directory or `--out`, refuses the apply
  * unless `--force` takes it over. The exception is the pack's own event file in the format
  * before `pack`: when its binding equals the pack's, it is rewritten in the current format.
- * Changes go through the same per-file primitives as `trigger add` (rename into place),
- * `trigger remove` (one unlink) and `trigger schedule`, adds and replaces first: a run that
- * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
- * timer's job is gone before its file.
+ * The triggers directory changes through `changeTriggerFiles`, as `trigger add` and `trigger
+ * remove` change it, and timers through the primitives of `trigger schedule`. Adds and
+ * replaces come first: a run that ends meanwhile may see an old file beside a new one, never a
+ * moment with neither, and a timer's job is gone before its file.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
-import { readSourceConfig } from '@archon/core/workflows/source-config-file';
-import { isTriggerFileName, readListedFile } from '@archon/core/workflows/trigger-files';
-import { rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
+import { replaceFileAsync } from '@archon/paths/replace-file';
+import { eventFileIds, readEventFiles } from '@archon/core/workflows/event-files';
+import {
+  getTriggersPath,
+  isTriggerFileName,
+  readListedFile,
+} from '@archon/core/workflows/trigger-files';
+import { assertKnownRunAsUser } from '@archon/core/workflows/fire-binding';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   triggerProvenanceSchema,
   type TriggerProvenance,
 } from '@archon/workflows/schemas/trigger-provenance';
-import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
+import { changeTriggerFiles } from '../triggers/add-trigger-file';
 import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
 import {
@@ -44,14 +50,8 @@ import {
   scheduleId,
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
-import {
-  assertKnownRunAsUser,
-  checkTimer,
-  installTimer,
-  replaceTimer,
-  unscheduleJob,
-} from './trigger-schedule';
-import type { Generated } from './pack-next-steps';
+import { checkTimer, installTimer, replaceTimer, unscheduleJob } from './trigger-schedule';
+import { type Generated, registeredAs } from './pack-next-steps';
 import type { PackBindingsOptions } from './pack-target';
 
 /**
@@ -256,19 +256,21 @@ export function planApply(
   return plan;
 }
 
-/** Carries out a plan without refusals: every file it writes first, then removes. */
-async function executeApply(plan: ApplyPlan, directory: string): Promise<void> {
-  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite])
-    await addTriggerFile(item.path, directory);
-  // Between the writes and the removals, every host a file names now or named until this
-  // apply is remembered, so a start a run causes on it is refused once its file is gone. The
-  // store is opened only to create a missing trigger-host.json.
-  await rememberTriggerFileHosts({
-    listQueuedStartsOffHosts: async hosts =>
-      (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
-  });
-  // Gone already means nothing is left to remove.
-  for (const file of plan.remove) await rm(file.file, { force: true });
+/** Carries out the triggers directory's plan, without refusals. */
+async function executeApply(plan: ApplyPlan): Promise<void> {
+  await changeTriggerFiles(
+    {
+      // Opened only to create a missing trigger-host.json.
+      listQueuedStartsOffHosts: async hosts =>
+        (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
+    },
+    {
+      place: [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite].map(
+        item => item.path
+      ),
+      remove: plan.remove.map(file => file.name),
+    }
+  );
 }
 
 /** An installed timer job, readable, and the file it fires. */
@@ -296,11 +298,15 @@ export interface TimerPlan {
   schedule: PackTimer[];
 }
 
-/** An event binding the pack dropped: its file in `--out`, and where the plugin config has it. */
+/**
+ * An event binding the pack dropped: its file in `--out`, the owned files that register it, and
+ * the command that removes it, or null when none does.
+ */
 export interface DroppedEvent {
   bindingId: string;
   file: string;
-  location: string;
+  registered: string[];
+  remove: string | null;
 }
 
 /**
@@ -443,8 +449,7 @@ function previousFormat(document: unknown): unknown {
 /**
  * This pack's event bindings in `--out` that the pack no longer produces, by binding id: an
  * event the update turned into a timer under the same id is still a dropped event, though
- * its path is written again. Each is named with where it sits in the sources file
- * ARCHON_WEBHOOK_SOURCES names, which Archon only reads.
+ * its path is written again.
  */
 async function droppedEvents(
   outBefore: readonly RegisteredTriggerFile[],
@@ -461,40 +466,21 @@ async function droppedEvents(
       : [];
   });
   if (dropped.length === 0) return [];
-  const sourcesPath = process.env.ARCHON_WEBHOOK_SOURCES;
-  let where: (bindingId: string) => string;
-  if (!sourcesPath) where = () => 'ARCHON_WEBHOOK_SOURCES is unset';
-  else {
-    try {
-      const { sources } = await readSourceConfig(sourcesPath);
-      where = bindingId => {
-        const places = sources.flatMap((source, i) => {
-          // Read without the plugin's schema, so a binding it would refuse is still found.
-          const bindings = (source.config as { bindings?: unknown } | null)?.bindings;
-          return (Array.isArray(bindings) ? bindings : []).flatMap((binding: unknown, j) =>
-            (binding as { bindingId?: unknown } | null)?.bindingId === bindingId
-              ? [
-                  `${sourcesPath} sources[${i}] ('${source.sourceInstanceId}') config.bindings[${j}]`,
-                ]
-              : []
-          );
-        });
-        return places.length > 0 ? places.join(', ') : `not in ${sourcesPath}`;
-      };
-    } catch (error) {
-      // Only a report of where to look: an unreadable sources file does not fail the apply,
-      // whose changes are Archon's own files and timers.
-      const message = (error as Error).message;
-      where = () => message;
-    }
-  }
-  return dropped.map(event => ({ ...event, location: where(event.bindingId) }));
+  const { bindings } = await readEventFiles();
+  return dropped.map(event => {
+    const held = bindings.filter(({ value }) => eventFileIds(value).bindingId === event.bindingId);
+    return {
+      ...event,
+      registered: held.map(({ file }) => file),
+      remove: held.length === 0 ? null : `archon event remove ${shellWord(event.bindingId)}`,
+    };
+  });
 }
 
 /**
  * Everything the apply will change, read before anything is written. The triggers directory
- * holds the run-ended and asks-settled files; `--out` holds every kind. Both follow one rule
- * (`planApply`), and a refusal in either throws, naming each and the rewrites it holds back,
+ * holds the files the engine reads there (`registeredAs`); `--out` holds every kind. Both
+ * follow one rule (`planApply`), and a refusal in either throws, naming each and the rewrites it holds back,
  * before anything is written.
  * Every timer the apply installs is checked as its install would check it, so a timer is
  * never removed for a replacement that would be refused. Without `assertKnownRunAsUser`, as
@@ -505,19 +491,20 @@ async function planPackApply(
   generated: readonly Generated[],
   scope: ApplyScope,
   options: { force: boolean; scheduleNew: boolean; runChecksSkipped: boolean },
-  directories: { triggers: string; out: string },
+  outDir: string,
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: ((config: TriggerConfig) => Promise<void>) | undefined
 ): Promise<PackApplyPlan> {
   const desired = (items: readonly Generated[]) =>
     items.map(item => desiredTriggerFile(item.path, item.document));
+  const triggersDirectory = getTriggersPath();
   const triggers = planApply(
-    desired(generated.filter(item => item.kind === 'run_ended' || item.kind === 'asks_settled')),
-    await readRegisteredTriggerFiles(directories.triggers),
+    desired(generated.filter(item => registeredAs(item) !== null)),
+    await readRegisteredTriggerFiles(triggersDirectory),
     scope,
     options.force
   );
-  const outBefore = await readRegisteredTriggerFiles(directories.out);
+  const outBefore = await readRegisteredTriggerFiles(outDir);
   const out = planApply(desired(generated), outBefore, scope, options.force);
   const refused = [...triggers.refused, ...out.refused];
   if (refused.length > 0) {
@@ -546,8 +533,8 @@ async function planPackApply(
       assertKnownRunAsUser: async () => assertKnownRunAsUser?.(timer.config),
     });
   return {
-    triggers: { directory: directories.triggers, plan: triggers },
-    out: { directory: directories.out, plan: out },
+    triggers: { directory: triggersDirectory, plan: triggers },
+    out: { directory: outDir, plan: out },
     timers,
     events: await droppedEvents(outBefore, generated, scope),
     scheduleNew: options.scheduleNew,
@@ -568,7 +555,7 @@ async function executePackApply(
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
 ): Promise<void> {
-  await executeApply(plan.triggers.plan, plan.triggers.directory);
+  await executeApply(plan.triggers.plan);
   const request = (timer: PackTimer) => ({
     ...timer,
     schedules,
@@ -598,7 +585,7 @@ export async function applyPack(
   generated: readonly Generated[],
   scope: ApplyScope,
   options: { force: boolean; scheduleNew: boolean; dryRun: boolean; runChecksSkipped: boolean },
-  directories: { triggers: string; out: string },
+  outDir: string,
   schedules: NativeScheduleOptions
 ): Promise<PackApplyPlan> {
   let host: Promise<CliReaders> | undefined;
@@ -608,7 +595,7 @@ export async function applyPack(
     generated,
     scope,
     options,
-    directories,
+    outDir,
     schedules,
     options.dryRun ? undefined : knownRunAsUser
   );
@@ -618,7 +605,7 @@ export async function applyPack(
   await checkReplacedFiles([...add, ...replace, ...takeOver], true);
   await mkdir(plan.out.directory, { recursive: true });
   for (const item of [...add, ...replace, ...takeOver, ...rewrite])
-    await writeTriggerFile(item.path, fileText(item.document));
+    await replaceFileAsync(item.path, fileText(item.document));
   await executePackApply(plan, schedules, knownRunAsUser);
   return plan;
 }
@@ -673,10 +660,11 @@ export function planLines(plan: PackApplyPlan): string[] {
         : `  new timer, not scheduled: archon trigger schedule install --config ${shellWord(configPath)}`
     ),
     ...plan.events.map(
-      event => `  event binding dropped: ${event.bindingId} (${event.file}) at ${event.location}`
+      event =>
+        `  event binding dropped: ${event.bindingId} (${event.file}); ${event.remove === null ? 'it is not registered' : `it is still registered, remove it: ${event.remove}`}`
     ),
     ...plan.unchecked.map(item => `  ${UNCHECKED_LINES[item]}`),
-    `${String(timers.unschedule.length)} to unschedule, ${String(timers.reschedule.length)} to reschedule, ${String(plan.scheduleNew ? timers.schedule.length : 0)} to schedule, ${String(plan.events.length)} event binding${plan.events.length === 1 ? '' : 's'} to delete from the plugin config.`,
+    `${String(timers.unschedule.length)} to unschedule, ${String(timers.reschedule.length)} to reschedule, ${String(plan.scheduleNew ? timers.schedule.length : 0)} to schedule, ${String(plan.events.filter(event => event.remove !== null).length)} dropped event binding(s) to remove.`,
   ];
 }
 

@@ -133,6 +133,20 @@ describe('formatWorkflowSection', () => {
       '  Inputs:\n    - base_branch (required): Branch to release from\n    - dry_run (default: false)\n    - note (optional)\n  Type:'
     );
   });
+
+  test('leaves out a block with a session input, which runs only when included', () => {
+    const section = formatWorkflowSection([
+      { name: 'implement', description: 'Implement', nodes: [] },
+      {
+        name: 'review-cycle',
+        description: 'Review cycle',
+        nodes: [],
+        inputs: { implementor: { session: true } },
+      },
+    ]);
+    expect(section).toContain('**implement**');
+    expect(section).not.toContain('review-cycle');
+  });
 });
 
 describe('buildOrchestratorSystemAppend', () => {
@@ -158,6 +172,7 @@ describe('buildOrchestratorSystemAppend', () => {
       id: 'cb-1',
       name: 'my-project',
       default_cwd: '/path/to/project',
+      storage_key: null,
       ai_assistant_type: 'claude',
       repository_url: null,
       default_branch: 'main',
@@ -341,6 +356,7 @@ test('the prompt shows a project address without its credential', () => {
     id: 'cb-1',
     name: 'app',
     default_cwd: '/app',
+    storage_key: null,
     ai_assistant_type: null,
     repository_url: 'https://user:synthetic-secret@git.example/acme/app',
     default_branch: null,
@@ -369,6 +385,7 @@ describe('workspaces root in the prompt', () => {
     id: 'cb-1',
     name: 'my-project',
     default_cwd: '/path/to/project',
+    storage_key: null,
     ai_assistant_type: 'claude',
     repository_url: null,
     default_branch: 'main',
@@ -464,7 +481,7 @@ describe('buildRunManagementSection', () => {
     }
     expect(section).toContain('--json');
     expect(section).toContain('--no-follow');
-    expect(section).toContain('has that process stopped first');
+    expect(section).toContain('its process is stopped first');
     expect(section).toContain('discard a run whose owner is gone');
   });
 

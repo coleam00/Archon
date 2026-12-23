@@ -44,6 +44,7 @@ const testFeedCursor = (position: number): WorkflowEventCursor =>
 const { createWorkflowOperations } = await import('@archon/core/operations/workflow-operations');
 const operationWorkflowDb = await import('@archon/core/db/workflows');
 const operationIsolationDb = await import('@archon/core/db/isolation-environments');
+const operationHoldsDb = await import('@archon/core/db/holds');
 const hostCodebases = await import('@archon/core/db/codebases');
 const hostUsers = await import('@archon/core/db/users');
 const hostConversations = await import('@archon/core/db/conversations');
@@ -70,6 +71,9 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         getRunAncestry: (...args) => operationWorkflowDb.getRunAncestry(...args),
         cancelWorkflowRun: (...args) => operationWorkflowDb.cancelWorkflowRun(...args),
         requestOperatorPause: (...args) => operationWorkflowDb.requestOperatorPause(...args),
+        requestRunStop: (...args) => operationWorkflowDb.requestRunStop(...args),
+        listHolds: async () => ({ holds: [], allows: [] }),
+        setRunHold: (...args) => operationHoldsDb.setRunHold(...args),
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
@@ -102,6 +106,8 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
   host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
   host.deps.store.readCheckoutRefusal = async () => undefined;
+  // No start is queued, so an id with no run names nothing (`queueStart` queues one).
+  host.deps.store.getResourceStartRequest = async () => null;
   // No database to watch: waits fall back to their own poll over the faked rows.
   host.deps.store.subscribeAttention = undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;

@@ -25,8 +25,11 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { CloneOptions } from '@archon/core/handlers/clone';
+import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
+import { resolveSubjectUrl } from '@archon/adapters/forge-host';
 import type { WebAdapter } from '../adapters/web';
 import { installHasDistinctUsers } from '../auth';
+import { serverForgeOptions } from './forge-options';
 import type { RunDeliveryPlatforms } from './run-delivery';
 import { serverContinueRun } from './workflow-resume-service';
 
@@ -104,7 +107,17 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
         distinctUsers: () => installHasDistinctUsers(),
       }
     ),
+    // An order is recorded for the host its binding names, and prepared here when this server
+    // drains that host; otherwise it reads `pending` until the host that does.
+    itemOrder: {
+      host: { deps: createWorkflowDeps(), records },
+      resolveSubject: url => resolveSubjectUrl(url, serverForgeOptions),
+      started: async () => {
+        await drainQueuedStarts();
+      },
+    },
     runTargets: { store, codebases: records.codebases },
+    events: { bundled: bundledSourcePlugins, codebases: records.codebases },
     endTurns: { store },
     nodeSessions: {
       store,

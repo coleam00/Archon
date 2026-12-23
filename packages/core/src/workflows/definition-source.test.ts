@@ -216,6 +216,20 @@ describe("a run's definitions", () => {
     expect(snapshot(checkout)).toBe(before);
   });
 
+  test('from a checkout below the repository root come from that directory of the base', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { 'pkg/.archon/workflows/build.yaml': 'name: build\nversion: pkg\n' });
+    write(checkout, 'pkg/.archon/workflows/trial.yaml', 'name: trial\n');
+
+    const { definitions, read } = await compose(join(checkout, 'pkg'));
+
+    expect(read('.archon/workflows/build.yaml')).toBe('name: build\nversion: pkg\n');
+    expect(read('.archon/workflows/trial.yaml')).toBe('name: trial\n');
+    expect(definitions.local_files).toEqual([
+      { path: '.archon/workflows/trial.yaml', change: 'added' },
+    ]);
+  });
+
   test('refuse a file changed both in the checkout and on the base, naming both sides', async () => {
     const { checkout, upstream } = project();
     land(upstream, {
@@ -791,9 +805,16 @@ describe("a queued start's worktree base", () => {
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 
-    await expect(definitionsStartCommit(run, codebase, undefined)).rejects.toThrow(
+    const env = async () => process.env;
+    await expect(definitionsStartCommit(run, codebase, undefined, env)).rejects.toThrow(
       "from origin/release, but now starts on base 'dev'"
     );
-    expect((await definitionsStartCommit(run, codebase, 'release'))?.commit).toBe('c'.repeat(40));
+    // A named base reads no remote, so an identity that cannot be resolved does not stop it.
+    const unresolvable = async (): Promise<NodeJS.ProcessEnv> => {
+      throw new Error('the App is not installed');
+    };
+    expect((await definitionsStartCommit(run, codebase, 'release', unresolvable))?.commit).toBe(
+      'c'.repeat(40)
+    );
   }, 30_000);
 });

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   type HandleRetryClock,
+  type HandleRetryOptions,
   retryWindowsHandles,
   retryWindowsHandlesSync,
 } from './windows-handles';
@@ -38,13 +39,13 @@ function busy(): Error {
 const forms = [
   {
     form: 'async',
-    run: async (attempt: () => string, clock: HandleRetryClock) =>
-      retryWindowsHandles('rename', 'document', async () => attempt(), clock),
+    run: async (attempt: () => string, options: HandleRetryOptions) =>
+      retryWindowsHandles('rename', 'document', async () => attempt(), options),
   },
   {
     form: 'sync',
-    run: async (attempt: () => string, clock: HandleRetryClock) =>
-      retryWindowsHandlesSync('rename', 'document', attempt, clock),
+    run: async (attempt: () => string, options: HandleRetryOptions) =>
+      retryWindowsHandlesSync('rename', 'document', attempt, options),
   },
 ] as const;
 
@@ -62,10 +63,13 @@ describe('retryWindowsHandles', () => {
     test(`${form}: a Windows handle error that clears before the deadline succeeds`, async () => {
       onPlatform('win32');
       let calls = 0;
-      const result = await run(() => {
-        if (++calls <= 50) throw busy();
-        return 'done';
-      }, virtualClock());
+      const result = await run(
+        () => {
+          if (++calls <= 50) throw busy();
+          return 'done';
+        },
+        { clock: virtualClock() }
+      );
       expect(result).toEqual({ value: 'done', retries: 50 });
     });
 
@@ -75,14 +79,33 @@ describe('retryWindowsHandles', () => {
       const clock = virtualClock();
       let calls = 0;
       const failure = await rejection(
-        run(() => {
-          calls++;
-          throw error;
-        }, clock)
+        run(
+          () => {
+            calls++;
+            throw error;
+          },
+          { clock }
+        )
       );
       expect(failure).toBe(error);
       expect(calls).toBe(201);
       expect(clock.now()).toBe(2000);
+    });
+
+    test(`${form}: a caller's deadline replaces the default`, async () => {
+      onPlatform('win32');
+      const error = busy();
+      const clock = virtualClock();
+      const failure = await rejection(
+        run(
+          () => {
+            throw error;
+          },
+          { deadlineMs: 500, clock }
+        )
+      );
+      expect(failure).toBe(error);
+      expect(clock.now()).toBe(500);
     });
 
     test(`${form}: off Windows a handle code is rethrown at once`, async () => {
@@ -90,10 +113,13 @@ describe('retryWindowsHandles', () => {
       const error = busy();
       let calls = 0;
       const failure = await rejection(
-        run(() => {
-          calls++;
-          throw error;
-        }, virtualClock())
+        run(
+          () => {
+            calls++;
+            throw error;
+          },
+          { clock: virtualClock() }
+        )
       );
       expect(failure).toBe(error);
       expect(calls).toBe(1);

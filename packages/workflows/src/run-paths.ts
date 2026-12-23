@@ -6,6 +6,7 @@ import type { ExecuteWorkflowOptions } from './executor';
 import { sendCriticalMessage } from './platform-messages';
 import { type RunPhase } from './executor-shared';
 import {
+  type AuthoredNode,
   CONTINUATION_MODES,
   continuationInheritsEstate,
   RUN_METADATA_KEYS,
@@ -13,8 +14,6 @@ import {
   readContinuationMode,
   readIdentityUnresolved,
   runMayPersistSessions,
-  type DagNode,
-  type IncludeDirective,
   type ResolvedWorkflow,
   type WorkflowRun,
 } from './schemas';
@@ -208,7 +207,7 @@ function composeRunPaths(
 export function resolveScopeArtifactsDir(
   workflow: {
     name: string;
-    nodes: readonly (DagNode | IncludeDirective)[];
+    nodes: readonly AuthoredNode[];
     persist_sessions?: boolean;
   },
   scopeKey: string | null | undefined,

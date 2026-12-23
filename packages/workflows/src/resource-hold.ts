@@ -7,20 +7,30 @@
  */
 import { createLogger } from '@archon/paths';
 import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './deps';
-import { checkoutInUseMessage, pausedRunActionLines } from './checkout-in-use-message';
+import {
+  checkoutInUseMessage,
+  formatRunCommand,
+  endPausedRunCommands,
+  pausedRunActionLines,
+} from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { StartBlocker } from './resource-start-store';
-import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
+import type {
+  ResolvedWorkflow,
+  WorkflowExecutionResult,
+  WorkflowRun,
+  WorkflowRunStatus,
+} from './schemas';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
-  DEFAULT_RESOURCE_CAPACITY,
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
+import { runStopRequest } from './schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
 import { StartHeldError, RunLimitError } from './store/errors';
 import { describeHolds, type Hold } from './schemas/hold';
-import { requireTerminalStatusWrite } from './terminal-status-write';
+import { requireTerminalStatusWrite, TerminalStatusWriteError } from './terminal-status-write';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -74,9 +84,9 @@ export async function checkoutHold(
   const holder = await deps.store.getWorkflowRun(holderRunId);
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = spellRunCommand(platform, 'cancel', workflowRun.id);
-  // A paused holder ends only once it is answered, so the wait says how.
+  // A paused holder ends only once it is answered, so the wait says how; one asked to stop ends itself.
   const answer =
-    holder?.status === 'paused'
+    holder?.status === 'paused' && runStopRequest(holder) === undefined
       ? ` That run is paused; to let it continue:\n${pausedRunActionLines(platform, holder)}`
       : ' ';
   return {
@@ -85,12 +95,11 @@ export async function checkoutHold(
       holder
         ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
         : `This checkout is held by run ${holderRunId}`
-    }. Start again once it ends, or stop it: \`${
-      // Cancel stops live work; a pending or paused run has none, so it is abandoned.
-      holder?.status === 'running'
-        ? spellRunCommand(platform, 'cancel', holderRunId)
-        : spellRunCommand(platform, 'abandon', holderRunId)
-    }\``,
+    }. Start again once it ends, or stop it: ${
+      holder?.status === 'paused'
+        ? endPausedRunCommands(platform, holderRunId)
+        : `\`${spellRunCommand(platform, holder?.status === 'running' ? 'cancel' : 'abandon', holderRunId)}\``
+    }`,
     ...(holder ? { message: checkoutInUseMessage(platform, holder) } : {}),
     wait: { kind: 'checkout', heldBy: holderRunId },
     log: { holderRunId },
@@ -202,8 +211,12 @@ async function resourceHold(
 }
 
 /**
- * Refuse a hand start before its claim: say why (`message`, else the `error`) and cancel its
- * pending row, recording the run that held it.
+ * Refuse a start before its claim: cancel its pending row, recording the reason and the run that
+ * held it, then say why (`message`, else the `error`). Cancel first, then tell: until the cancel
+ * commits the row can still be claimed, so "not started" is sent only once it is true. A row that
+ * left pending first belongs to whoever moved it, so nothing is sent. A cancel that fails leaves
+ * the row unconfirmed; the conversation is told the refusal was not recorded, and the marker
+ * propagates so no caller makes a compensating write on it.
  */
 export async function refuseStart(
   deps: WorkflowDeps,
@@ -214,40 +227,60 @@ export async function refuseStart(
   heldBy?: string,
   message = `❌ **Workflow not started**: ${error}`
 ): Promise<WorkflowExecutionResult> {
-  return cancelUnstarted(
-    deps,
-    platform,
-    conversationId,
-    workflowRun.id,
-    { error, message },
-    heldBy
-  );
+  const runId = workflowRun.id;
+  let cancelled: boolean;
+  try {
+    ({ cancelled } = await requireTerminalStatusWrite(
+      deps.store.cancelWorkflowRun(
+        runId,
+        {
+          cancel_reason: 'precondition_failed',
+          reason: error,
+          ...(heldBy === undefined ? {} : { held_by_run_id: heldBy }),
+        },
+        { pendingOnly: true }
+      ),
+      { workflowRunId: runId, site: 'workflow.start_refused', failure: new Error(error) }
+    ));
+  } catch (writeError) {
+    if (writeError instanceof TerminalStatusWriteError)
+      await sendCriticalMessage(
+        platform,
+        conversationId,
+        // The refusal goes on its own line: its text ends in its own punctuation.
+        `❌ **Workflow refusal not recorded**: cancelling run ${runId} failed (${reasonOf(writeError.cause)}), so it may still be pending and another process could start it.\n` +
+          `Refused because: ${error}\n` +
+          `• Inspect it: \`${formatRunCommand(platform, 'get', runId)}\`\n` +
+          `• Discard it: \`${spellRunCommand(platform, 'abandon', runId)}\``
+      );
+    throw writeError;
+  }
+  if (!cancelled) {
+    getLog().warn({ workflowRunId: runId }, 'workflow.start_refusal_lost');
+    return { success: false, workflowRunId: runId, error: 'Workflow run is no longer pending' };
+  }
+  await sendCriticalMessage(platform, conversationId, message);
+  return { success: false, workflowRunId: runId, error };
 }
 
-/** Send `message`, then cancel run `runId` while it is still pending; its result is `error`. */
-export async function cancelUnstarted(
-  deps: WorkflowDeps,
+/**
+ * Send `message` and leave run `runId` as it is; its result is `error`. For a start whose
+ * state this process cannot confirm: a claim or admission that may have committed, or a row
+ * it cannot read. A terminal write here would guess at ownership, so whoever inspects the run
+ * resolves it.
+ */
+export async function leaveStartUnresolved(
   platform: IWorkflowPlatform,
   conversationId: string,
   runId: string,
-  { error, message }: { error: string; message: string },
-  heldBy?: string
+  { error, message }: { error: string; message: string }
 ): Promise<WorkflowExecutionResult> {
   await sendCriticalMessage(platform, conversationId, message);
-  await requireTerminalStatusWrite(
-    // Unclaimed, the row may be claimed by another dispatcher while the message is sent:
-    // cancel it only while it is still pending.
-    deps.store.cancelWorkflowRun(
-      runId,
-      {
-        cancel_reason: 'precondition_failed',
-        ...(heldBy === undefined ? {} : { held_by_run_id: heldBy }),
-      },
-      { pendingOnly: true }
-    ),
-    { workflowRunId: runId, site: 'workflow.start_refused' }
-  );
   return { success: false, workflowRunId: runId, error };
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -282,10 +315,21 @@ export async function holdWorkflowResource(
   noWait: boolean
 ): Promise<WorkflowExecutionResult | undefined> {
   if (workflow.resource === undefined) return undefined;
-  const { name: resource, capacity = DEFAULT_RESOURCE_CAPACITY } = workflow.resource;
-  if (await ancestorHoldsResource(deps, workflowRun, resource)) return undefined;
+  const { name: resource, capacity } = workflow.resource;
   const refuse = (error: string): Promise<WorkflowExecutionResult> =>
     refuseStart(deps, platform, conversationId, workflowRun, error);
+  try {
+    if (await ancestorHoldsResource(deps, workflowRun, resource)) return undefined;
+  } catch (error) {
+    // Nothing is admitted for this start yet, so refusing it (a pending-only cancel) is safe.
+    getLog().error(
+      { err: error, workflowRunId: workflowRun.id, resource },
+      'workflow.resource_ancestry_read_failed'
+    );
+    return refuse(
+      `Could not check whether an ancestor of run ${workflowRun.id} holds resource '${resource}': ${reasonOf(error)}. Start it again once the run store is reachable.`
+    );
+  }
   if (!workflowRun.codebase_id) {
     return refuse(
       `Workflow '${workflow.name}' holds resource '${resource}', and a run takes a slot only in a registered project.`
@@ -325,7 +369,10 @@ export async function holdWorkflowResource(
       } catch (error) {
         if (error instanceof StartHeldError) lastHeld = heldByHolds(error.holds);
         else if (error instanceof RunLimitError) lastHeld = runLimitHold(error.runLimit);
-        else return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
+        else {
+          const ended = { platform, conversationId, workflowRun, resource, error, refuse };
+          return { done: await endResourceWait(deps, ended) };
+        }
       }
       return { held: lastHeld };
     },
@@ -334,28 +381,52 @@ export async function holdWorkflowResource(
 
 /**
  * Admission threw while the start waited. A run that is no longer pending was stopped by
- * someone else (an operator's cancel), so the wait ends quietly; any other failure
- * refuses the start, so the pending row does not outlive this process.
+ * someone else (an operator's cancel), so the wait ends quietly; a run still pending is
+ * refused, so the row does not outlive this process. When its status cannot be read, the
+ * start is left unresolved with both failures named.
  */
 async function endResourceWait(
   deps: WorkflowDeps,
-  workflowRun: WorkflowRun,
-  resource: string,
-  error: unknown,
-  refuse: (error: string) => Promise<WorkflowExecutionResult>
+  ended: {
+    platform: IWorkflowPlatform;
+    conversationId: string;
+    workflowRun: WorkflowRun;
+    resource: string;
+    error: unknown;
+    refuse: (error: string) => Promise<WorkflowExecutionResult>;
+  }
 ): Promise<WorkflowExecutionResult> {
-  const current = await deps.store.getWorkflowRun(workflowRun.id);
-  if (current?.status !== 'pending') {
+  const { platform, conversationId, workflowRun, resource, error } = ended;
+  const runId = workflowRun.id;
+  let status: WorkflowRunStatus | null;
+  try {
+    status = await deps.store.getWorkflowRunStatus(runId);
+  } catch (readError) {
+    // The logger serializes an Error only under `err`, so each failure gets its own line.
+    getLog().error(
+      { err: error, workflowRunId: runId, resource },
+      'workflow.resource_admission_failed'
+    );
+    getLog().error(
+      { err: readError, workflowRunId: runId, resource },
+      'workflow.resource_admission_status_read_failed'
+    );
+    // Admission may have committed, or an operator may have cancelled: write nothing.
+    return leaveStartUnresolved(platform, conversationId, runId, {
+      error: `Resource '${resource}' admission failed (${reasonOf(error)}), and run ${runId}'s status could not be read (${reasonOf(readError)}); inspect the run before retrying`,
+      message: `Unable to confirm the state of workflow run '${runId}': resource '${resource}' admission failed (${reasonOf(error)}), and reading the run failed (${reasonOf(readError)}). Please inspect the run before retrying.`,
+    });
+  }
+  if (status !== 'pending') {
     return {
       success: false,
-      workflowRunId: workflowRun.id,
-      error: `Run stopped while waiting for resource '${resource}' (${current?.status ?? 'missing'}).`,
+      workflowRunId: runId,
+      error: `Run stopped while waiting for resource '${resource}' (${status ?? 'missing'}).`,
     };
   }
   getLog().error(
-    { err: error, workflowRunId: workflowRun.id, resource },
+    { err: error, workflowRunId: runId, resource },
     'workflow.resource_admission_failed'
   );
-  const reason = error instanceof Error ? error.message : String(error);
-  return refuse(`Resource '${resource}' admission failed: ${reason}`);
+  return ended.refuse(`Resource '${resource}' admission failed: ${reasonOf(error)}`);
 }

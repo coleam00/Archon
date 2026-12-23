@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -1010,6 +1010,30 @@ describe("a member's turn credential", () => {
     });
     expect(platform.sendMessage.mock.calls.at(-1)?.[1]).toContain('provider failed mid-turn');
     expect(mockRevokeTurnCredential).toHaveBeenCalledWith('turn-credential-1');
+  });
+
+  test('refuses, saying so in public too, when the provider cannot be given it', async () => {
+    const { getProviderCapabilities } = await import('@archon/providers');
+    const caps = getProviderCapabilities as ReturnType<typeof mock>;
+    caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, envInjection: false });
+    mockLogger.error.mockClear();
+    try {
+      await handleMessage(makePlatform(), 'conv-1', 'cancel that run', {
+        operatorDeps: memberInstall('member'),
+        actor: member,
+      });
+    } finally {
+      caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
+    }
+    expect(mockSendQuery).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.objectContaining({
+          publicMessage: expect.stringContaining('Ask an admin to choose an assistant'),
+        }),
+      }),
+      'orchestrator_message_failed'
+    );
   });
 
   test('is not minted for the operator, nor on an install without distinct users', async () => {

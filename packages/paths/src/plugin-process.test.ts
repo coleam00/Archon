@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { execFile, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { getLogLevel, setLogLevel, setLogSink } from './logger';
 import {
   confirmProcessGroupsGone,
   inspectProcessGroups,
+  processHasExited,
   stopOwnedGroup,
   terminateTree,
 } from './plugin-process';
@@ -149,45 +150,78 @@ describe.skipIf(process.platform === 'win32')('terminateTree POSIX', () => {
 });
 
 const trackTempRoot = trackTempRoots();
+const exec = promisify(execFile);
+
+/**
+ * Run `check` while `fixtures/zombie-process-group.c` holds its exited child unreaped, then let
+ * the fixture reap it. The child leads its own group, so its PID is also that group's id.
+ */
+async function withZombie(
+  check: (zombie: number, parent: ChildProcess) => Promise<void>
+): Promise<number> {
+  const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-zombie-')));
+  const executable = join(root, 'zombie');
+  await exec('cc', [
+    '-Wall',
+    '-Wextra',
+    join(import.meta.dir, 'fixtures/zombie-process-group.c'),
+    '-o',
+    executable,
+  ]);
+  const parent = spawn(executable, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const exited = once(parent, 'exit');
+  try {
+    const [data] = await once(parent.stdout, 'data', {
+      signal: AbortSignal.timeout(DEFAULT_TEST_TIMEOUT_MS - 1000),
+    });
+    const zombie = Number(String(data).trim());
+    expect(Number.isSafeInteger(zombie) && zombie > 0).toBe(true);
+    await check(zombie, parent);
+    return zombie;
+  } finally {
+    parent.stdin.end();
+    expect(await exited).toEqual([0, null]);
+  }
+}
+
+async function groupStates(pgid: number): Promise<string[]> {
+  const { stdout } = await exec('/bin/ps', ['-A', '-o', 'pgid=,stat=']);
+  return stdout
+    .trim()
+    .split('\n')
+    .map(line => line.trim().split(/\s+/))
+    .filter(([group]) => Number(group) === pgid)
+    .map(([, state]) => state);
+}
+
 test.skipIf(process.platform !== 'darwin')(
   'stops a real unreaped zombie-only group on macOS',
   async () => {
-    const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-zombie-')));
-    const executable = join(root, 'zombie');
-    const exec = promisify(execFile);
-    await exec('cc', [
-      '-Wall',
-      '-Wextra',
-      join(import.meta.dir, 'fixtures/zombie-process-group.c'),
-      '-o',
-      executable,
-    ]);
-    const parent = spawn(executable, [], { stdio: ['pipe', 'pipe', 'pipe'] });
-    const exited = once(parent, 'exit');
-    try {
-      const [data] = await once(parent.stdout, 'data', {
-        signal: AbortSignal.timeout(DEFAULT_TEST_TIMEOUT_MS - 1000),
-      });
-      const pgid = Number(String(data).trim());
-      expect(Number.isSafeInteger(pgid) && pgid > 0).toBe(true);
-      const states = async () => {
-        const { stdout } = await exec('/bin/ps', ['-A', '-o', 'pgid=,stat=']);
-        return stdout
-          .trim()
-          .split('\n')
-          .map(line => line.trim().split(/\s+/))
-          .filter(([group]) => Number(group) === pgid)
-          .map(([, state]) => state);
-      };
-      expect(await states()).toEqual([expect.stringMatching(/^Z/)]);
+    await withZombie(async pgid => {
+      expect(await groupStates(pgid)).toEqual([expect.stringMatching(/^Z/)]);
       expect(() => process.kill(-pgid, 'SIGKILL')).toThrow(
         expect.objectContaining({ code: 'EPERM' })
       );
       await terminateTree(pgid);
-      expect(await states()).toEqual([expect.stringMatching(/^Z/)]);
-    } finally {
-      parent.stdin.end();
-      expect(await exited).toEqual([0, null]);
-    }
+      expect(await groupStates(pgid)).toEqual([expect.stringMatching(/^Z/)]);
+    });
   }
 );
+
+test.skipIf(process.platform === 'win32')(
+  'processHasExited reads an unreaped zombie as exited where kill(pid, 0) reads it as alive',
+  async () => {
+    const zombie = await withZombie(async (pid, parent) => {
+      expect(await groupStates(pid)).toEqual([expect.stringMatching(/^Z/)]);
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      expect(processHasExited(pid)).toBe(true);
+      expect(processHasExited(parent.pid as number)).toBe(false);
+    });
+    expect(processHasExited(zombie)).toBe(true);
+  }
+);
+
+test('processHasExited refuses an id that addresses a process group', () => {
+  expect(() => processHasExited(0)).toThrow('Invalid process id');
+  expect(() => processHasExited(-1)).toThrow('Invalid process id');
+});

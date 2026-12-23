@@ -247,7 +247,7 @@ const branchExists = async (name: string): Promise<boolean> =>
 const request = () => ({
   canonicalRepoPath: toRepoPath(repo),
   codebaseId,
-  codebaseName: 'test/repo',
+  project: { name: 'test/repo', storage_key: null },
   workflowType: 'task' as const,
   identifier: 'release',
 });
@@ -1566,7 +1566,7 @@ describe('releasing the worktrees of a gone repository', () => {
   beforeEach(async () => {
     // The project's worktree base lives under ARCHON_HOME: a scratch home in the fixture.
     process.env.ARCHON_HOME = join(root, 'home');
-    worktreeBase = getWorktreeBase(toRepoPath(repo), 'test/repo').base;
+    worktreeBase = getWorktreeBase(toRepoPath(repo), { name: 'test/repo', storage_key: null }).base;
     await mkdir(worktreeBase, { recursive: true });
   });
   afterEach(() => {
@@ -2478,7 +2478,9 @@ describe('a checkout someone holds is never removed', () => {
 
   test("chat /remove-project removes the project's worktrees from disk", async () => {
     const { handleRemoveProject } = await import('../../orchestrator/project-commands');
-    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
+    const { message: reply } = await handleRemoveProject('/remove-project test/repo', {
+      kind: 'operator',
+    });
     expect(reply).toContain('removed');
     expect(existsSync(env.working_path)).toBe(false);
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
@@ -2530,7 +2532,9 @@ describe('a checkout someone holds is never removed', () => {
     const { handleRemoveProject } = await import('../../orchestrator/project-commands');
     const { restore } = await asManagedClone();
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
+      const { message: reply } = await handleRemoveProject('/remove-project test/repo', {
+        kind: 'operator',
+      });
       expect(reply).toContain('removed');
     } finally {
       restore();
@@ -2545,7 +2549,9 @@ describe('a checkout someone holds is never removed', () => {
     const { clone, restore } = await asManagedClone();
     const holder = await seedRunAt(clone, 'running');
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
+      const { message: reply } = await handleRemoveProject('/remove-project test/repo', {
+        kind: 'operator',
+      });
       expect(reply).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
     } finally {
       restore();
@@ -2661,7 +2667,9 @@ describe('a checkout someone holds is never removed', () => {
   test('chat /remove-project refuses while a run holds one of its worktrees', async () => {
     const { handleRemoveProject } = await import('../../orchestrator/project-commands');
     const holder = await seedRunAt(env.working_path, 'running');
-    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
+    const { message: reply } = await handleRemoveProject('/remove-project test/repo', {
+      kind: 'operator',
+    });
     expect(reply).toContain(`run ${holder.slice(0, 8)} is running`);
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');

@@ -12,6 +12,7 @@ import {
 } from '@archon/forge/operations';
 import type { PrRef, RepoRef } from '@archon/forge';
 import {
+  currentRepositoryPath,
   GitHubError,
   githubRequest,
   location,
@@ -80,6 +81,14 @@ export function prRecord(repo: RepoRef, pull: Pull): ForgePrRecord {
 }
 
 /**
+ * The commit a pull request merged as, or null until GitHub shows it merged with one. Before
+ * the merge GitHub's `merge_commit_sha` names a test merge, not a landing.
+ */
+export function mergeCommit(pull: Pull): string | null {
+  return pull.merged ? (pull.merge_commit_sha ?? null) : null;
+}
+
+/**
  * Repository identity, compared the way GitHub registers it.
  *
  * GitHub echoes `owner/name` in its canonically-registered case whatever case a
@@ -95,9 +104,8 @@ function sameRepo(left: RepoRef, right: RepoRef): boolean {
 
 /** Prove a fork head repository exists and is the one that was named. */
 async function verifyRepository(fetchImpl: Fetch, token: string, repo: RepoRef): Promise<void> {
-  const { root, path } = location(repo);
-  const observed = repoSchema.parse(await githubRequest(fetchImpl, token, `${root}/repos/${path}`));
-  if (observed.full_name.toLowerCase() !== repo.path.toLowerCase()) {
+  const observed = await currentRepositoryPath(fetchImpl, token, repo);
+  if (observed.toLowerCase() !== repo.path.toLowerCase()) {
     throw new GitHubError(
       {
         kind: 'invalid_response',
@@ -390,8 +398,7 @@ export async function handleGithubPrView(
               merged_at: pull.merged_at,
               closed_at: pull.closed_at,
             },
-            // Before the merge GitHub's `merge_commit_sha` names a test merge, not a landing.
-            merge_commit: pull.merged ? (pull.merge_commit_sha ?? null) : null,
+            merge_commit: mergeCommit(pull),
           }
         : null,
     },

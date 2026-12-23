@@ -1,11 +1,12 @@
 // @archon-test-windows
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { execFileAsync, resolveBashPath } from './exec';
+import { GitFailure } from './errors';
+import { execFileAsync, execFileBytes, resolveBashPath } from './exec';
 
 const trackTempRoot = trackTempRoots();
 
@@ -158,5 +159,32 @@ describe('execFileAsync git failures', () => {
     } finally {
       delete process.env.ORDER_TEST_TOKEN;
     }
+  });
+});
+
+describe('execFileBytes', () => {
+  it('returns git output byte for byte, and a failure with stderr as text', async () => {
+    const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-git-bytes-')));
+    await execFileAsync('git', ['init', '-q', repo]);
+    // Bytes that are not valid UTF-8: a text decode would replace them.
+    const bytes = Buffer.from([0xff, 0xfe, 0x00, 0x80, 0x0a, 0xc3]);
+    writeFileSync(join(repo, 'blob.bin'), bytes);
+    const { stdout: oid } = await execFileAsync('git', [
+      '-C',
+      repo,
+      'hash-object',
+      '-w',
+      'blob.bin',
+    ]);
+    const { stdout } = await execFileBytes('git', ['-C', repo, 'cat-file', 'blob', oid.trim()]);
+    expect(stdout.equals(bytes)).toBe(true);
+
+    const failure = await execFileBytes('git', ['-C', repo, 'cat-file', 'blob', 'nope']).catch(
+      (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(GitFailure);
+    expect((failure as GitFailure).code).toBe(128);
+    expect(typeof (failure as GitFailure).stderr).toBe('string');
+    expect((failure as GitFailure).message).toContain('nope');
   });
 });

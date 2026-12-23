@@ -69,9 +69,10 @@ export interface LayeredDefinitionsInput {
    * The environment the base's remote reads (default-branch detection and the fetch)
    * authenticate with; this process's env when unset. A binding start sets it to its
    * run-as user's GitHub environment, so they never borrow the caller's credential, nor
-   * its scrub. Local reads stay on this process's env.
+   * its scrub. Local reads stay on this process's env. Called only when the remote is read,
+   * since resolving that environment can fail.
    */
-  remoteEnv?: NodeJS.ProcessEnv;
+  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
 }
 
 export interface ComposedDefinitions {
@@ -108,8 +109,12 @@ export async function withLayeredDefinitions<T>(
   input: LayeredDefinitionsInput,
   use: (composed: ComposedDefinitions) => Promise<T>
 ): Promise<T> {
-  const top = (await git(input.checkout, ['rev-parse', '--show-toplevel'])).trim();
-  const prefix = (await git(input.checkout, ['rev-parse', '--show-prefix'])).trim();
+  // One line each; the prefix line is empty at the top of the repository.
+  const [top = '', prefix = ''] = (
+    await git(input.checkout, ['rev-parse', '--show-toplevel', '--show-prefix'])
+  )
+    .split('\n')
+    .map(line => line.trim());
   const { remote, branch, commit } = await fetchBase(input);
   const head = await readHead(top, input.checkout);
   const ref = baseRefName({ remote, branch });
@@ -132,12 +137,23 @@ export async function withLayeredDefinitions<T>(
     const root = join(tree, prefix);
     const paths = definitionPaths(prefix, [localFolder, await readCommandFolder(root)]);
     // One enumeration for every layer: each view resolves links and submodules alike.
-    const base = await readView(() => commitView(top, commit, paths));
+    // A commit's tree never changes, so each distinct commit is read once: the checkout
+    // usually sits on the base commit or its merge base. No view is mutated after reading.
+    const commitViews = new Map<string, Promise<DefinitionView>>();
+    const viewAt = (at: string): Promise<DefinitionView> => {
+      let view = commitViews.get(at);
+      if (view === undefined) {
+        view = readView(() => commitView(top, at, paths));
+        commitViews.set(at, view);
+      }
+      return view;
+    };
+    const base = await viewAt(commit);
     const worktree = await readView(() => worktreeView(top, paths));
-    const committed = await readView(() => commitView(top, head, paths));
+    const committed = await viewAt(head);
     const local = changedPaths(committed, worktree);
     if (local.length > 0) {
-      const mergeBaseView = await readView(() => commitView(top, mergeBase, paths));
+      const mergeBaseView = await viewAt(mergeBase);
       refuseConflicts(
         input.checkout,
         local,
@@ -193,7 +209,11 @@ export async function resolveDefinitionsBase(
       remote: base.remote,
       branch:
         base.branch ??
-        (await getDefaultBranch(toRepoPath(input.checkout), base.remote, input.remoteEnv)),
+        (await getDefaultBranch(
+          toRepoPath(input.checkout),
+          base.remote,
+          await input.remoteEnv?.()
+        )),
       ...(base.source === undefined ? {} : { source: base.source }),
     };
   } catch (error) {
@@ -270,7 +290,7 @@ async function fetchBase(
     if (remote !== undefined)
       await fetchBranch(repo, remote, toBranchName(branch), {
         timeout: FETCH_TIMEOUT_MS,
-        env: input.remoteEnv,
+        env: await input.remoteEnv?.(),
       });
     const local = remote === undefined ? `refs/heads/${ref}` : `refs/remotes/${ref}`;
     const commit = (

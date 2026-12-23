@@ -1,9 +1,10 @@
 /**
  * How a hosted MCP client gets a client id Archon accepts: by Client ID Metadata Document (an
  * https client id whose document the server fetches and validates) or by dynamic client
- * registration, how registration is rate limited per client address, and how DCR clients are
- * removed: when unused for the idle period, and the oldest never-used ones above the cap. Served by a real Better Auth instance with
- * buildAuth's own options and a memory adapter in place of PostgreSQL, as in
+ * registration, which auth methods registration accepts, how it is rate limited per client
+ * address, and how DCR clients are removed: when unused for the idle period, and the oldest
+ * never-used ones above the cap. Served by a real Better Auth instance with buildAuth's own
+ * options and a memory adapter in place of PostgreSQL, as in
  * mcp-oauth-tokens.conformance.test.ts. The CIMD transport is replaced by a fixture map, so no
  * request leaves the process; mcp-oauth-cimd-transport.test.ts covers the real transport.
  */
@@ -271,42 +272,58 @@ describe('a client id that is an https URL is resolved by its metadata document'
 });
 
 describe('dynamic client registration', () => {
-  test('a public client registers, signs a person in and exchanges its code for tokens', async () => {
-    const redirectUri = 'https://dcr.example/callback';
-    const res = await register();
-    expect(res.status).toBe(201);
-    const client = (await res.json()) as Record<string, unknown>;
-    const clientId = String(client.client_id);
-    expect(() => new URL(clientId)).toThrow();
-    expect(client).not.toHaveProperty('client_secret');
-    expect(clientRow(clientId)?.clientDiscoveryId ?? null).toBeNull();
+  test.each(['none', 'client_secret_basic', 'client_secret_post'])(
+    'a %s client registers, signs a person in and exchanges its code for tokens',
+    async method => {
+      const redirectUri = 'https://dcr.example/callback';
+      const res = await register({ ...DCR_BODY, token_endpoint_auth_method: method });
+      expect(res.status).toBe(201);
+      const client = (await res.json()) as Record<string, unknown>;
+      const clientId = String(client.client_id);
+      expect(() => new URL(clientId)).toThrow();
+      expect(client.token_endpoint_auth_method).toBe(method);
+      expect('client_secret' in client).toBe(method !== 'none');
+      const secret = String(client.client_secret);
+      const row = clientRow(clientId);
+      expect(row?.clientDiscoveryId ?? null).toBeNull();
+      // The secret is shown once, in this answer; the store never holds it readable.
+      expect(JSON.stringify(row)).not.toContain(secret);
 
-    const cookie = await signIn('dcr@example.test');
-    const { verifier, challenge } = await pkce();
-    const consent = (await authorize(clientId, redirectUri, { cookie, challenge })).location;
-    if (consent?.pathname !== '/oauth/consent') throw new Error('not sent to consent');
-    const accepted = await fetch_(`${ISSUER}/oauth2/consent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      body: JSON.stringify({ accept: true, oauth_query: consent.search.slice(1) }),
-    });
-    const code = new URL(((await accepted.json()) as { url: string }).url).searchParams.get('code');
-    const tokens = await fetch_(`${ISSUER}/oauth2/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: clientId,
-        code: code ?? '',
-        code_verifier: verifier,
-        redirect_uri: redirectUri,
-        resource: RESOURCE,
-      }),
-    });
-    expect(tokens.status).toBe(200);
-    const body = (await tokens.json()) as Record<string, unknown>;
-    expect(String(body.access_token)).toStartWith('archon_at_');
-  });
+      const cookie = await signIn(`dcr-${method}@example.test`);
+      const { verifier, challenge } = await pkce();
+      const consent = (await authorize(clientId, redirectUri, { cookie, challenge })).location;
+      if (consent?.pathname !== '/oauth/consent') throw new Error('not sent to consent');
+      const accepted = await fetch_(`${ISSUER}/oauth2/consent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ accept: true, oauth_query: consent.search.slice(1) }),
+      });
+      const code = new URL(((await accepted.json()) as { url: string }).url).searchParams.get(
+        'code'
+      );
+      const tokens = await fetch_(`${ISSUER}/oauth2/token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          ...(method === 'client_secret_basic'
+            ? { Authorization: `Basic ${btoa(`${clientId}:${secret}`)}` }
+            : {}),
+        },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          ...(method === 'client_secret_post' ? { client_secret: secret } : {}),
+          code: code ?? '',
+          code_verifier: verifier,
+          redirect_uri: redirectUri,
+          resource: RESOURCE,
+        }),
+      });
+      expect(tokens.status).toBe(200);
+      const body = (await tokens.json()) as Record<string, unknown>;
+      expect(String(body.access_token)).toStartWith('archon_at_');
+    }
+  );
 
   test('a plain-http redirect on a non-loopback host is refused', async () => {
     const res = await register({
@@ -314,6 +331,83 @@ describe('dynamic client registration', () => {
       token_endpoint_auth_method: 'none',
     });
     expect(res.status).toBe(400);
+  });
+
+  test.each(['http://127.0.0.1:5000/cb', 'http://localhost:5000/cb', 'http://[::1]:5000/cb'])(
+    'a client that names no application type can register %s and start a login',
+    async redirectUri => {
+      const res = await register({ ...DCR_BODY, redirect_uris: [redirectUri] });
+      expect(res.status).toBe(201);
+      const client = (await res.json()) as Record<string, unknown>;
+      expect(client.application_type).toBe('native');
+      const { location } = await authorize(String(client.client_id), redirectUri);
+      expect(location?.pathname).toBe('/login');
+    }
+  );
+
+  test('a client that names no application type and has only https redirects registers as web', async () => {
+    const res = await register();
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ application_type: 'web' });
+  });
+
+  test.each([
+    [
+      'a loopback redirect of a client that says it is web',
+      { application_type: 'web', redirect_uris: ['http://127.0.0.1:5000/cb'] },
+    ],
+    [
+      'a remote plain-http redirect beside a loopback one',
+      { redirect_uris: ['http://127.0.0.1:5000/cb', 'http://dcr.example/cb'] },
+    ],
+  ])('%s is refused', async (_, fields) => {
+    const res = await register({ ...DCR_BODY, ...fields });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'invalid_redirect_uri' });
+  });
+
+  test('a registration that names no auth method gets an advertised one, without a secret', async () => {
+    const { token_endpoint_auth_method: _, ...unnamed } = DCR_BODY;
+    const res = await register(unnamed);
+    expect(res.status).toBe(201);
+    const client = (await res.json()) as Record<string, unknown>;
+    const served = await fetch_(`${PUBLIC}/.well-known/oauth-authorization-server/api/auth`);
+    const metadata = (await served.json()) as { token_endpoint_auth_methods_supported: unknown[] };
+    expect(metadata.token_endpoint_auth_methods_supported).toContain(
+      client.token_endpoint_auth_method
+    );
+    expect(client).not.toHaveProperty('client_secret');
+    // The rest of the request reaches the provider as sent.
+    expect(client).toMatchObject({
+      redirect_uris: unnamed.redirect_uris,
+      grant_types: unnamed.grant_types,
+    });
+  });
+
+  test('a registration that asks for a method outside the list is refused and stores nothing', async () => {
+    const before = await dcrCount();
+    const res = await register({ ...DCR_BODY, token_endpoint_auth_method: 'client_secret_jwt' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'invalid_client_metadata' });
+    expect(await dcrCount()).toBe(before);
+  });
+
+  test('a private_key_jwt client registers with its public key and gets no secret', async () => {
+    const { publicKey } = await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      true,
+      ['sign', 'verify']
+    );
+    const { kty, crv, x, y } = await crypto.subtle.exportKey('jwk', publicKey);
+    const res = await register({
+      ...DCR_BODY,
+      token_endpoint_auth_method: 'private_key_jwt',
+      jwks: { keys: [{ kty, crv, x, y, kid: 'key-1', alg: 'ES256', use: 'sig' }] },
+    });
+    expect(res.status).toBe(201);
+    const client = (await res.json()) as Record<string, unknown>;
+    expect(client.token_endpoint_auth_method).toBe('private_key_jwt');
+    expect(client).not.toHaveProperty('client_secret');
   });
 });
 

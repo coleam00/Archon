@@ -6,7 +6,7 @@ import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { NodeEventWriteError, recordNodeState } from '../../../node-event-write';
 import type { DagNode, LoopGroupNode, NodeOutput } from '../../../schemas';
 import { nodeInvocationKey } from '../../../node-record-reader';
-import { loopBodyStepNamePrefix, resolvedBodyNodes } from '../../../graph-plan';
+import { loopBodyStepNamePrefix } from '../../../graph-plan';
 import { type ModelAliasPreset, type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
@@ -161,6 +161,7 @@ async function recordGroupResult(
       costPartial: result.costPartial,
       tokens: result.tokens,
       tokensUnknown: result.tokensUnknown,
+      sessionExports: result.sessionExports,
       diagnostics: {
         loopIterations: result.loopIterations,
         ...(result.maxIterations !== undefined ? { maxIterations: result.maxIterations } : {}),
@@ -200,7 +201,7 @@ async function executeLoopGroupBody(
   workflowPreset: ModelAliasPreset | undefined
 ): Promise<LoopGroupBodyResult> {
   const { workflowRun } = ctx;
-  const bodyNodes = resolvedBodyNodes(node.loop_group);
+  const bodyNodes = node.loop_group.nodes;
   const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
   const stepName = ctx.stepNamePrefix + node.id;
   const run: LoopGroupRun = {
@@ -228,13 +229,17 @@ async function executeLoopGroupBody(
   };
   const result = await runGroupBody(run);
   if (result.state !== 'completed') return result;
-  const dropped = await publishGroupExports(
+  const { dropped, carried } = await publishGroupExports(
     run.ctx,
     run.node,
     run.resume.bodySessionCursors,
     run.execution.invocation.id
   );
-  return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
+  return {
+    ...result,
+    ...(dropped.length > 0 ? { sessionDroppedBranches: dropped } : {}),
+    ...(carried !== undefined ? { sessionExports: carried } : {}),
+  };
 }
 
 async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {

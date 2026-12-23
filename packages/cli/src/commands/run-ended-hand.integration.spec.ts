@@ -5,14 +5,13 @@
  * hands off run in this process.
  */
 import { describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -26,6 +25,7 @@ import {
   STAGE_A,
   STAGE_B,
 } from '../test-support/run-ended-fixture';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
@@ -218,9 +218,7 @@ bindings:
     fixture.bind('build-after-plan', RUN_ENDED);
     // More older pending bindings on the binding's host than one page of the host-wide
     // list holds; the ending process must still find the start its own end wrote.
-    const database = new Database(join(fixture.archonHome, 'archon.db'));
-    try {
-      database.run('PRAGMA busy_timeout = 5000');
+    writeArchonDb(fixture.archonHome, database => {
       for (let index = 0; index < 101; index++) {
         const receiptId = crypto.randomUUID();
         database.run(
@@ -232,9 +230,7 @@ bindings:
           [receiptId, HOST]
         );
       }
-    } finally {
-      database.close();
-    }
+    });
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
     await fixture.settle();
     expect(completedRuns(fixture, 2).map(run => run.workflow_name)).toEqual(['stage-a', 'stage-b']);

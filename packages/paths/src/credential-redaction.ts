@@ -8,6 +8,7 @@
  * - in text Archon shows or logs, it is the value of a secret-named key in this process's
  *   env, read at redaction time, so an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN,
  *   GITEA_TOKEN, ...) is covered from the moment it is in the env, whichever code loaded it.
+ *   A workflow input (`INPUTS_*`) is not secret-named, whatever its name ends in.
  *
  * Child output Archon parses (a forge plugin's reply) goes through `redactKnownSecrets`, which
  * leaves out the env scan: there a false positive corrupts the data rather than a display.
@@ -21,6 +22,13 @@ import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remo
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
 const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL']);
+
+/**
+ * The env-key prefix a workflow input is delivered under. It lives here because the redactor
+ * must recognise it, and `@archon/workflows` can import from this package, not the reverse.
+ */
+export const INPUT_ENV_PREFIX = 'INPUTS_';
+
 const REDACTED = '[REDACTED]';
 
 /**
@@ -48,16 +56,23 @@ export function registerSecret(value: string): void {
   if (value.length >= MIN_PROCESS_SECRET_LENGTH) registeredSecrets.add(value);
 }
 
+/**
+ * Workflow inputs skip the name rule: they are run parameters, stored in plain text in the
+ * run's metadata and substituted into prompts, so masking one hides evidence and protects
+ * nothing. A real secret is masked by where it comes from, also under an input's key.
+ */
 function isCredentialEnvKey(key: string, protectedEnvKeys: ReadonlySet<string>): boolean {
   return (
-    protectedEnvKeys.has(key) || CREDENTIAL_ENV_KEYS.has(key) || CREDENTIAL_ENV_KEY_SUFFIX.test(key)
+    protectedEnvKeys.has(key) ||
+    CREDENTIAL_ENV_KEYS.has(key) ||
+    (!key.startsWith(INPUT_ENV_PREFIX) && CREDENTIAL_ENV_KEY_SUFFIX.test(key))
   );
 }
 
 /**
- * The credential values in `env`: secret-named keys, `DATABASE_URL`, and any key in
- * `protectedEnvKeys`, plus `protectedCredentialValues` the caller knows by provenance.
- * Longest first, so a value that contains another is replaced whole.
+ * The credential values in `env`: secret-named keys (never a workflow input's `INPUTS_*`),
+ * `DATABASE_URL`, and any key in `protectedEnvKeys`, plus `protectedCredentialValues` the
+ * caller knows by provenance. Longest first, so a value that contains another is replaced whole.
  */
 export function collectCredentialValues(
   env: Readonly<Record<string, string | undefined>>,
@@ -139,8 +154,7 @@ export function redactCredentialValues(
  * installation token, each also in its JSON-escaped form. Unlike `redactCredentialValues` it
  * does not scan this process's env: a false positive here corrupts data, and a child that
  * never received this process's env cannot hold its values, so masking them would only
- * rewrite unrelated text, such as a branch name that contains a workflow input's value
- * (`INPUTS_KEY`).
+ * rewrite unrelated text, such as a branch name that contains the value of `SORT_KEY=main`.
  */
 export function redactKnownSecrets(input: string, values: readonly string[] = []): string {
   return replaceSecrets(input, longestFirst(knownSecrets(values)));

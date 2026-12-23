@@ -1,23 +1,24 @@
 /**
  * Typed errors for the GitHub App auth module.
  *
- * AppNotInstalledError carries owner/repo so adapter code can surface a clean
- * user message via classifyAndFormatError. AppPrivateKeyError messages never
+ * AppNotInstalledError's message is also its public one: it names only the owner,
+ * the repository and the install link. AppPrivateKeyError messages never
  * repeat configured values, which may be key material.
  */
+import { PublicMessageError } from '../utils/public-message';
 
-export class AppNotInstalledError extends Error {
+export class AppNotInstalledError extends PublicMessageError {
   constructor(
     public readonly owner: string,
     public readonly repo: string,
     public readonly appSlug?: string
   ) {
     const installLink = appSlug ? ` (https://github.com/apps/${appSlug}/installations/new)` : '';
-    super(
+    const message =
       `The Archon GitHub App is not installed on "${owner}". ` +
-        `Install it on the ${owner} account${installLink} ` +
-        `to grant Archon access to ${owner}/${repo}.`
-    );
+      `Install it on the ${owner} account${installLink} ` +
+      `to grant Archon access to ${owner}/${repo}.`;
+    super(message, { publicMessage: message });
     this.name = 'AppNotInstalledError';
   }
 }

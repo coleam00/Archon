@@ -9,8 +9,8 @@ export const stateHelp: HelpGroup = {
       scopedFlags: [
         { spec: '--install', description: 'Use install scope instead of a project' },
         {
-          spec: '--project <key>',
-          description: 'Outside a run: the project key (owner/repo) instead of the cwd project',
+          spec: '--project <id|name|key>',
+          description: 'Outside a run: this project instead of the cwd project',
         },
       ],
     },

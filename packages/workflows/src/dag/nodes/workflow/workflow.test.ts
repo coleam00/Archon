@@ -310,6 +310,48 @@ describe('executeDagWorkflow -- workflow: node', () => {
     }
   );
 
+  // A resuming parent reads only the child's row, where a refused child recorded why.
+  it.each([
+    ['names the reason a refused child recorded', { error: 'Item is held' }, ': Item is held'],
+    ['is the bare sentence for a child that recorded none', {}, ''],
+  ])('a re-entered cancelled child %s', async (_case, recorded, suffix) => {
+    await writeBlock(
+      'name: child-workflow\ndescription: child\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: "echo done"',
+      'child-workflow'
+    );
+    const store = createMockStore();
+    store.findChildRuns.mockResolvedValue([
+      makeWorkflowRun('refused-child', {
+        status: 'cancelled',
+        metadata: { parent_node_id: 'sub', ...recorded },
+      }),
+    ]);
+    const runChildWorkflow = mock<RunChildWorkflowFn>(async () => {
+      throw new Error('Settled child must not be run again');
+    });
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('refused-child-reentry'),
+        workflow: {
+          name: 'parent',
+          nodes: [{ id: 'sub', kind: 'workflow', workflow: 'child-workflow' }],
+        },
+        runChildWorkflow,
+      })
+    );
+    expect(runChildWorkflow).not.toHaveBeenCalled();
+    expect(eventsOf(store)).toContainEqual({
+      event_type: 'node_failed',
+      step_name: 'sub',
+      data: expect.objectContaining({
+        failure_kind: 'cancelled',
+        error: `Sub-run 'child-workflow' was cancelled${suffix}`,
+      }),
+    });
+  });
+
   it('retains cancelled child uncertainty alongside valid sibling usage on re-entry', async () => {
     await writeBlock(
       'name: child-workflow\ndescription: child\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: "echo done"',

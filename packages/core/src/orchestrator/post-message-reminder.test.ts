@@ -8,6 +8,7 @@ const mockCountCommitsAhead = mock(() => Promise.resolve(0));
 const mockHasUncommittedChanges = mock(() => Promise.resolve(false));
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   getCurrentBranch: mockGetCurrentBranch,
@@ -36,6 +37,7 @@ function makeManagedCodebase(overrides: Partial<Codebase> = {}): Codebase {
     id: 'cb-1',
     name: 'owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     repository_url: null,
     default_branch: 'main',
     ai_assistant_type: 'claude',

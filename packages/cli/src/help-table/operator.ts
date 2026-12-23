@@ -56,6 +56,16 @@ export const operatorHelp: HelpGroup = {
       spec: 'trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>',
       description: 'Start configured workflows and inspect durable resource admission',
     },
+    {
+      command: 'event',
+      spec: 'event <list|add|set|remove|source|move>',
+      description:
+        'List and change the event sources and bindings that start work;\na running watcher takes a change on its next pass',
+    },
+    operationEntry(
+      'eventList',
+      "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its fire-only bindings with their command; and the watchers"
+    ),
     operationEntry(
       'holdSet',
       'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue'
@@ -66,9 +76,12 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'holdWithdraw',
-      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nthen drain, so what it kept starts'
+      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nor the hold on an ended --run whose commands were not confirmed stopped,\nthen drain, so what it kept starts'
     ),
-    operationEntry('holdList', 'List every hold and every allow through one'),
+    operationEntry(
+      'holdList',
+      'List every hold, every allow through one, and the holds on ended runs'
+    ),
     operationEntry(
       'credentialUse',
       'Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor'
@@ -146,7 +159,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--apply',
           description:
-            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended and asks-settled files for --repo, remove its dropped files from --out, unschedule its dropped timers and reschedule changed ones, and name dropped event bindings; a hand-written file or timer is never touched",
+            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended, asks-settled and fire-only files for --repo, remove its dropped files from --out, unschedule its dropped timers and reschedule changed ones, and name dropped event bindings; a hand-written file or timer is never touched",
         },
         {
           spec: '--schedule',
@@ -195,6 +208,80 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'role',
       spec: `user role <id> <${userRoleSchema.options.join('|')}>`,
       description: 'Set a user role using the full user id',
+    },
+    {
+      command: 'event',
+      subcommand: 'add',
+      spec: 'event add <file> [--source <id>] [--label <name>] [--labellers <login,...>]',
+      description:
+        'Register an event binding file, such as one pack bindings wrote; one already registered\ntakes the new binding and keeps its settings',
+      scopedFlags: [
+        { spec: '--source <id>', description: 'The event source it belongs to, when several are' },
+        { spec: '--label <name>', description: 'Start on this label instead of its own' },
+        {
+          spec: '--labellers <login,...>',
+          description: 'Only these forge logins start it by adding its label',
+        },
+      ],
+    },
+    {
+      command: 'event',
+      subcommand: 'set',
+      spec: 'event set <binding-id> [--source <id>] [--label <name> | --no-label] [--labellers <login,...> | --no-labellers]',
+      description: "Change a registered binding's settings",
+      scopedFlags: [
+        { spec: '--source <id>', description: 'The source of the binding, when two share its id' },
+        { spec: '--label <name>', description: 'Start on this label instead of its own' },
+        {
+          spec: '--labellers <login,...>',
+          description: 'Only these forge logins start it by adding its label',
+        },
+        { spec: '--no-label', description: 'Start on its own label again' },
+        { spec: '--no-labellers', description: 'Drop the limit on who starts it' },
+      ],
+    },
+    {
+      command: 'event',
+      subcommand: 'remove',
+      spec: 'event remove <binding-id> [--source <id>]',
+      description: 'Remove an event binding; work it already started keeps running',
+      scopedFlags: [
+        { spec: '--source <id>', description: 'The source of the binding, when two share its id' },
+      ],
+    },
+    {
+      command: 'event',
+      subcommand: 'source add',
+      spec: 'event source add <file>',
+      description: 'Add an event source from its file',
+    },
+    {
+      command: 'event',
+      subcommand: 'source set',
+      spec: 'event source set <id> [--every <seconds> | --no-observe] [--config <file>]',
+      description: 'Change how often an event source is polled, or its config',
+      scopedFlags: [
+        { spec: '--every <seconds>', description: 'Poll it this often (at least 15)' },
+        { spec: '--no-observe', description: 'Do not poll it: only its deliveries start work' },
+        { spec: '--config <file>', description: "The source plugin's config, as JSON" },
+      ],
+    },
+    {
+      command: 'event',
+      subcommand: 'source remove',
+      spec: 'event source remove <id>',
+      description: 'Remove an event source with no bindings left',
+    },
+    {
+      command: 'event',
+      subcommand: 'move',
+      spec: 'event move [--from <file>] [--dry-run]',
+      description:
+        'Move the sources file ARCHON_WEBHOOK_SOURCES names into the files Archon owns, once,\nand stop the install naming it',
+      scopedFlags: [
+        { spec: '--from <file>', description: 'The file to move, when the install names several' },
+        { spec: '--dry-run', description: 'Print what would move and change nothing' },
+      ],
     },
     {
       command: 'trigger',

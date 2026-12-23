@@ -12,6 +12,7 @@ import {
 } from '../schemas/resource-start';
 import { storedBindingRefusalSchema } from '../schemas/binding-refusal';
 import { startOverridesSchema } from '../schemas/start-overrides';
+import type { StartReceiptInspection } from '../resource-start-store';
 
 export const slotMembershipSchema = z.object({
   holders: z.array(
@@ -92,6 +93,43 @@ export const receiptSchema = sourceReceiptInputSchema.loose().extend({
   bindings: z.array(bindingSchema),
   createdAt: z.string(),
 });
+/**
+ * A stored receipt document as read: its own fields strictly, each binding only as far as its
+ * id. `readReceiptDocument` decodes each binding on its own, as the SQL store reads each row.
+ */
+export const storedReceiptSchema = receiptSchema.extend({
+  bindings: z.array(z.looseObject({ bindingId: z.string() })),
+});
+export type StoredReceipt = z.infer<typeof storedReceiptSchema>;
+export interface ReceiptDocument {
+  /**
+   * The document to write back: readable bindings are the very objects in `receipt.bindings`,
+   * so a change through them lands here; a damaged binding stays as stored, so writing a
+   * sibling never drops it.
+   */
+  document: StoredReceipt;
+  /** The receipt with only its readable bindings. */
+  receipt: Receipt;
+  damaged: StartReceiptInspection['damagedBindings'];
+}
+/** Read a receipt document; throws only when its own fields or a binding id do not read. */
+export function readReceiptDocument(raw: unknown, path: string): ReceiptDocument {
+  const document = storedReceiptSchema.parse(raw);
+  const bindings: Binding[] = [];
+  const damaged: StartReceiptInspection['damagedBindings'] = [];
+  document.bindings.forEach((stored, index) => {
+    const parsed = bindingSchema.safeParse(stored);
+    if (parsed.success) {
+      document.bindings[index] = parsed.data;
+      bindings.push(parsed.data);
+    } else
+      damaged.push({
+        bindingId: stored.bindingId,
+        error: `Unreadable start binding '${stored.bindingId}' of receipt '${document.id}': ${z.prettifyError(parsed.error)}; repair or remove that binding in '${path}' under the store directory`,
+      });
+  });
+  return { document, receipt: { ...document, bindings }, damaged };
+}
 export type Request = z.infer<typeof requestSchema>;
 export const pathFor = (kind: string, key: string): string =>
   `resource/${kind}/${createHash('sha256').update(key).digest('hex')}.json`;

@@ -3,7 +3,7 @@
  * bodies its fan-out includes reach (`pack-graph.ts` serves both).
  */
 import { readComposedMeta } from './compiled-command';
-import { loopBodyStepNamePrefix, resolvedBodyNodes } from './graph-plan';
+import { loopBodyStepNamePrefix } from './graph-plan';
 import { z } from 'zod';
 import type { PackGraph, Stage } from './pack-graph';
 import { nodeDisplaySchema } from './schemas/display';
@@ -58,7 +58,7 @@ export function stageNodes(stage: Pick<Stage, 'nodes'>, group: string | null = n
       ...(node.display === undefined ? {} : { display: node.display }),
     };
     return isLoopGroupNode(node)
-      ? [graphNode, ...stageNodes({ nodes: resolvedBodyNodes(node.loop_group) }, id)]
+      ? [graphNode, ...stageNodes({ nodes: node.loop_group.nodes }, id)]
       : [graphNode];
   });
 }

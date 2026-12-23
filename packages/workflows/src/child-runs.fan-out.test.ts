@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import {
   makeProvider,
+  goneOwner,
   makeDeps,
   makePlatform,
   makeFanResolver,
@@ -837,9 +838,10 @@ nodes:
       user_message: 'from the 1:1 era',
       parent_run_id: parentRun.id,
       working_path: join(cwd, 'legacy'),
-      metadata: { parent_node_id: 'work' }, // no child_index
+      // No child_index, and the process that ran it has exited.
+      metadata: { parent_node_id: 'work', execution_owner: goneOwner() },
     });
-    await store.updateWorkflowRun(legacy.id, { status: 'running' });
+    await store.updateWorkflowRun(legacy.id, { status: 'paused' });
 
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
     const r = await executeWorkflow(
@@ -1511,6 +1513,7 @@ nodes:
         cwd,
         envId: 'test-child',
         branchName: 'test-child',
+        creationWarnings: [],
         baseBranch: 'child-release',
       };
     });
@@ -1634,8 +1637,6 @@ nodes:
     );
     try {
       const store = new InMemoryStore();
-      const failing: Pick<IWorkflowStore, 'failWorkflowRun'> = store;
-      const fail = spyOn(failing, 'failWorkflowRun');
       const deps = makeDeps(store);
       const parent = await discover('fan-alldone');
       const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
@@ -1646,12 +1647,9 @@ nodes:
       expect(runs.find(r => r.workflow_name === 'fan-alldone')?.status).toBe('completed');
       const children = runs.filter(r => r.workflow_name === 'fan-child-cond');
       expect(children.map(r => r.status).sort()).toEqual(['completed', 'failed']);
-      // The engine failed the child with the stop reason attention lists it by (this test
-      // store keeps no stop reason; the store conformance suite proves the stores do).
+      // The engine failed the child with the stop reason attention lists it by.
       const failed = children.find(r => r.status === 'failed');
-      expect(
-        fail.mock.calls.filter(([id]) => id === failed?.id).map(([, , o]) => o?.exitReason)
-      ).toEqual(['outcome_unknown']);
+      expect(failed?.metadata.stop_reason).toEqual({ reason: 'outcome_unknown' });
     } finally {
       spy.mockRestore();
     }

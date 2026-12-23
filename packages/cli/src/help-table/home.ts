@@ -25,6 +25,10 @@ export const homeHelp: HelpGroup = {
       'backupCompact',
       'Shrink the SQLite database file, with the server and every waker stopped'
     ),
+    operationEntry(
+      'databaseRecreateTables',
+      'Recreate the engine tables a PostgreSQL database has lost, empty; their rows come back only from a backup'
+    ),
     {
       command: 'home',
       subcommand: 'backup-schedule',

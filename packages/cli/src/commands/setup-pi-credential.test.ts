@@ -54,11 +54,6 @@ describe('reconcilePiCredential', () => {
     piLogin: true,
     defaultAssistant: 'pi',
   });
-  const pasted = (key: string): SetupConfig['ai'] => ({
-    ...login(),
-    piLogin: false,
-    piApiKey: key,
-  });
   it('asks nothing when no key is set anywhere', async () => {
     expect(await reconcilePiCredential(login(), target(), {})).toEqual([]);
   });
@@ -153,23 +148,6 @@ describe('reconcilePiCredential', () => {
   it('does not count an empty value as a key', async () => {
     writeFileSync(join(home, '.env'), 'XAI_API_KEY=\n');
     expect(await reconcilePiCredential(login(), target(), { XAI_API_KEY: '  ' })).toEqual([]);
-  });
-
-  it('replaces a different saved key with the pasted one when the user agrees', async () => {
-    writeFileSync(join(home, '.env'), 'XAI_API_KEY=old\n');
-    confirm.mockResolvedValueOnce(true);
-    expect(await reconcilePiCredential(pasted('new'), target(), {})).toEqual(['XAI_API_KEY']);
-  });
-
-  it('keeps the saved key when the user declines to replace it', async () => {
-    writeFileSync(join(home, '.env'), 'XAI_API_KEY=old\n');
-    confirm.mockResolvedValueOnce(false);
-    expect(await reconcilePiCredential(pasted('new'), target(), {})).toEqual([]);
-  });
-
-  it('does not ask when the pasted key matches the saved one', async () => {
-    writeFileSync(join(home, '.env'), 'XAI_API_KEY=same\n');
-    expect(await reconcilePiCredential(pasted('same'), target(), {})).toEqual([]);
   });
 
   // A vendor can accept several names for its key, and the Pi provider takes the first

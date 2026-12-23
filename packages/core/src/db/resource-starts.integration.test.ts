@@ -36,6 +36,8 @@ import {
   WorkflowResourceBusyError,
 } from './workflows';
 import { getItemRuns } from './items';
+import { acceptStartReceipt as acceptReceiptIn } from './start-receipt-writes';
+import { CheckoutCodebaseAmbiguousError } from '../services/codebase-checkout-resolver';
 import { shippedIntentSchema } from './shipped-intent.test-fixture';
 
 let root = '';
@@ -582,6 +584,55 @@ describe('durable resource starts', () => {
     ).toHaveLength(2);
   });
 
+  test('a start whose checkout matches several projects is accepted without its item; with priority it is not', async () => {
+    const start = (id: string, priority?: true): SourceReceiptAcceptance => ({
+      receipt: {
+        id,
+        sourceInstanceId: 'ambiguous',
+        deliveryId: null,
+        contentDigest: id,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+        itemKey: 'ambiguous-1',
+        ...(priority && { priority }),
+      },
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'binding',
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: 'operator',
+          resource: 'ambiguous',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: root,
+            workflowName: 'test',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+      ],
+    });
+    const ambiguous = async (cwd: string): Promise<string> => {
+      throw new CheckoutCodebaseAmbiguousError(cwd, join(cwd, '.git'), 'a, b');
+    };
+    const ordinary = crypto.randomUUID();
+    expect(await acceptReceiptIn(start(ordinary), ambiguous)).toEqual({
+      receiptId: ordinary,
+      replay: false,
+    });
+    const items = await getDatabase().query('SELECT key FROM remote_agent_items');
+    expect(items.rows).toEqual([]);
+    const urgent = crypto.randomUUID();
+    await expect(acceptReceiptIn(start(urgent, true), ambiguous)).rejects.toBeInstanceOf(
+      CheckoutCodebaseAmbiguousError
+    );
+    expect(await getStartReceipt(urgent)).toBeNull();
+  });
+
   test('a binding with event inputs and a checkout hand-off stays readable by the v0.11.1 intent schema', async () => {
     const pr = { repo: { host: 'github.com', path: 'acme/orders' }, number: 7 };
     const receiptId = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
@@ -752,7 +803,10 @@ describe('durable resource starts', () => {
     ).toMatchObject({ status: 'admitted' });
 
     writeStored("'$.hostId', 42");
-    await expect(getStartReceipt(receiptId)).rejects.toThrow();
+    expect(await getStartReceipt(receiptId)).toMatchObject({
+      bindings: [],
+      damagedBindings: [{ bindingId: 'binding', error: expect.stringContaining('hostId') }],
+    });
   });
 
   test('preparation completion and admission share one commit', async () => {
@@ -1193,7 +1247,7 @@ describe('durable resource starts', () => {
     const decide = async (resource: string, count: number, capacity?: number) => {
       const statuses: string[] = [];
       for (let index = 0; index < count; index++) {
-        // Parsed as a binding's intent is, so an omitted capacity takes the schema default.
+        // Parsed as a binding's intent is, so an omitted capacity stays undeclared.
         const decision = await admitResourceStart(
           resourceStartIntentSchema.parse({
             resource,
@@ -1280,6 +1334,26 @@ describe('resource slot holders', () => {
     expect(
       await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
     ).toBeNull();
+  });
+
+  test('a waiting hand start that declares no capacity reads the recorded one', async () => {
+    const store = createWorkflowStore();
+    const waiting = await store.createWorkflowRun({
+      id: crypto.randomUUID(),
+      workflow_name: 'test',
+      user_message: '',
+    });
+    const full = () => store.pendingRunSlotFull({ resource: 'pool', runId: waiting.id });
+    for (const expected of [false, true]) {
+      await admitResourceStart({
+        resource: 'pool',
+        capacity: 2,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: launch(crypto.randomUUID()),
+      });
+      expect(await full()).toBe(expected);
+    }
   });
 
   // Waiting hand starts are not queued among themselves: the first check after a slot frees takes it.

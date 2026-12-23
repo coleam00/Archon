@@ -6,6 +6,7 @@ import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
 import { userRoleSchema, type User, type UserRole } from '../schemas/user';
 import { toError } from '../utils/error';
+import { PublicMessageError } from '../utils/public-message';
 import { installOperatorName } from './operator-identity';
 
 /**
@@ -52,8 +53,8 @@ export const userLookupBatchOutcomeSchema = z.discriminatedUnion('outcome', [
 ]);
 export type UserLookupBatchOutcome = z.infer<typeof userLookupBatchOutcomeSchema>;
 
-/** An unavailable identity or role lookup. The message is shown as is. */
-export class UserLookupFailedError extends Error {
+/** An unavailable identity or role lookup. The message is shown as is, also in public. */
+export class UserLookupFailedError extends PublicMessageError {
   constructor(
     cause: Error,
     message = 'Archon could not identify the user this would run as, so nothing was started. ' +
@@ -61,7 +62,7 @@ export class UserLookupFailedError extends Error {
     /** For a batch that stopped partway: one outcome per target run, in start order. */
     readonly outcomes?: readonly UserLookupBatchOutcome[]
   ) {
-    super(message, { cause });
+    super(message, { cause, publicMessage: message });
     this.name = 'UserLookupFailedError';
   }
 }

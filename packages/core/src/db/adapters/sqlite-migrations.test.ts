@@ -12,7 +12,7 @@ import { runEventsSql } from '../run-events-sql';
 import { metricRecordsSql } from '../workflow-metrics';
 import { queuedItemStartsSql, skippedItemStartsSql } from '../resource-starts';
 import { receiptBindingsSql } from '../start-receipt-reads';
-import { heldStartsSql, preparingBindingsSql } from '../install-hold';
+import { heldStartsQuery, preparingBindingsSql } from '../install-hold';
 import { refusedStartBindingsSql } from '../refused-starts';
 import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
 import { countedTrees, liveAdmissionRunsSql, liveItemRuns } from '../resource-slots';
@@ -671,6 +671,7 @@ describe('start ledger indexes', () => {
     const raw = new Database(path);
     try {
       raw.run('DROP INDEX idx_start_binding_status_updated');
+      raw.run('DROP INDEX IF EXISTS idx_start_receipts_retries_receipt_id');
       raw.run('DROP INDEX IF EXISTS idx_start_binding_status_created');
     } finally {
       raw.close();
@@ -697,6 +698,11 @@ describe('start ledger indexes', () => {
       (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
         .map(row => row.detail)
         .join('\n');
+    for (const sql of [receiptBindingsSql, refusedStartBindingsSql]) {
+      expect(plan(sql)).toContain(
+        'SEARCH rr USING INDEX idx_start_receipts_retries_receipt_id (retries_receipt_id=?)'
+      );
+    }
     for (const sql of [preparingBindingsSql, refusedStartBindingsSql]) {
       expect(plan(sql)).toContain(
         'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
@@ -707,12 +713,12 @@ describe('start ledger indexes', () => {
       expect(plan(sql)).not.toMatch(/^SCAN b\b/m);
     }
     // The held starts ask for two statuses, so their rows are merged and sorted; the seek is
-    // what leaves the scan, and this index is the one that serves it.
-    expect(plan(heldStartsSql)).toContain(
-      'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
-    );
-    expect(plan(heldStartsSql)).toContain('USE TEMP B-TREE FOR ORDER BY');
-    expect(plan(heldStartsSql)).not.toMatch(/^SCAN b\b/m);
+    // what leaves the scan, and this index is the one that serves it. Its statuses are bound,
+    // and the plan does not depend on their values.
+    const held = plan(heldStartsQuery().sql);
+    expect(held).toContain('USING INDEX idx_start_binding_status_updated (preparation_status=?)');
+    expect(held).toContain('USE TEMP B-TREE FOR ORDER BY');
+    expect(held).not.toMatch(/^SCAN b\b/m);
   });
 
   test('return every ledger read in the order its statement promises', async () => {
@@ -750,10 +756,11 @@ describe('start ledger indexes', () => {
            VALUES ('r1', ?, 'host', ?, ?, ?, ?, ?)`,
           [binding, status, status === 'preparing' ? 'owner' : null, refusal, created, updated]
         );
-      const read = (sql: string): string[] =>
-        (raw.query(sql).all() as { binding_id: string }[]).map(row => row.binding_id);
+      const read = (sql: string, params: string[] = []): string[] =>
+        (raw.query(sql).all(...params) as { binding_id: string }[]).map(row => row.binding_id);
+      const held = heldStartsQuery();
       expect(read(preparingBindingsSql)).toEqual(['c', 'a', 'b']);
-      expect(read(heldStartsSql)).toEqual(['h4', 'h2', 'h3', 'h1']);
+      expect(read(held.sql, held.params)).toEqual(['h4', 'h2', 'h3', 'h1']);
       expect(read(refusedStartBindingsSql)).toEqual(['x3', 'x1', 'x2']);
     } finally {
       raw.close();

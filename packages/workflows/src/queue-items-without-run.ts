@@ -17,13 +17,14 @@
  * launch is listed whatever its item's state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
-import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
+import { launchFailureReason } from './schemas/run-terminal-reason';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
+  EVENT_SOURCES_REF,
   UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
   preparingItemRef,
@@ -37,6 +38,7 @@ import { refusalReasonText, stopCause } from './attention-text';
 import { limitFields } from './attention-queue-item';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
+  itemProject,
   queueItemOf,
   runProject,
   withPriority,
@@ -75,16 +77,21 @@ import {
 import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
-import { stateProjectKeySchema } from './state-document-store';
+import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
 import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
 import type { PreparingStart } from './resource-start-store';
 
+/** What placing an ask or a wait a run left on its item reads. */
+type LeftOnItemReads =
+  | 'getItem'
+  | 'getItemPriority'
+  | 'getWorkflowRun'
+  | 'getCodebase'
+  | 'getProjectByKey';
+
 /** The store reads an ask's queue item needs. */
-export type AskItemStore = Pick<
-  IWorkflowStore,
-  'listOpenItemAsks' | 'getItem' | 'getItemPriority' | 'getWorkflowRun' | 'getCodebase'
->;
+export type AskItemStore = Pick<IWorkflowStore, 'listOpenItemAsks' | LeftOnItemReads>;
 
 /**
  * The end that holds on item `itemId`, or null when none or an unreadable one, read once per
@@ -104,7 +111,7 @@ function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd 
 /**
  * The queue item an ask is: a `select` question with the reserved `other` option, held by
  * no run. Its project is the run's that left it, by the rule every item uses, or, once
- * that run is gone, the item's own project key.
+ * that run is gone, the item's (`itemProject`).
  */
 export async function askQueueItem(
   store: Omit<AskItemStore, 'listOpenItemAsks'>,
@@ -114,11 +121,7 @@ export async function askQueueItem(
   const { item, priority } = await queueItemOf(store, ask.itemId);
   const run = await store.getWorkflowRun(ask.runId);
   const project =
-    run !== null
-      ? await runProject({ store }, run, codebases)
-      : item !== null && stateProjectKeySchema.safeParse(item.projectKey).success
-        ? projectRef(item.projectKey, null)
-        : null;
+    run === null ? await itemProject(store, item) : await runProject({ store }, run, codebases);
   return {
     kind: 'ask',
     ref: askItemRef(ask.id),
@@ -174,10 +177,7 @@ export async function openAskItems(
 }
 
 /** The store reads an overdue wait's queue item needs. */
-export type WaitItemStore = Pick<
-  IWorkflowStore,
-  'listOpenItemWaits' | 'getItem' | 'getItemPriority' | 'getWorkflowRun' | 'getCodebase'
->;
+export type WaitItemStore = Pick<IWorkflowStore, 'listOpenItemWaits' | LeftOnItemReads>;
 
 /**
  * The queue item a set of open waits is, held by no run, with its project found as an
@@ -192,11 +192,7 @@ export async function waitQueueItem(
   const { item, priority } = await queueItemOf(store, first.itemId);
   const run = await store.getWorkflowRun(first.runId);
   const project =
-    run !== null
-      ? await runProject({ store }, run, codebases)
-      : item !== null && stateProjectKeySchema.safeParse(item.projectKey).success
-        ? projectRef(item.projectKey, null)
-        : null;
+    run === null ? await itemProject(store, item) : await runProject({ store }, run, codebases);
   return {
     kind: 'overdue_wait',
     ref: waitItemRef(first.runId),
@@ -317,8 +313,7 @@ async function runCodebase(
  * Why a failed run failed, as `workflow get` says it: the first failed node's error from the
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
- * A launch failure's error can carry setup output and local paths, and attention reaches
- * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error. A run
+ * A launch failure reads as `launchFailureReason` says; `workflow get` keeps the full error. A run
  * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
  * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
  * record cannot be read, that is the error, whatever failed first: the terminal record may
@@ -330,7 +325,8 @@ function failedStop(
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
 ): NonNullable<StoppedQueueItem['failed']> {
-  if (isLaunchFailure(run)) return { error: LAUNCH_FAILED_REASON };
+  const launch = launchFailureReason(readRunStopReason(run.metadata), run.metadata.error);
+  if (launch !== undefined) return { error: launch };
   let record: TerminalRecord | null = null;
   try {
     record = getTerminalRecord('failed', events);
@@ -522,7 +518,7 @@ export type PreparingItemStore = Pick<
  * `AttentionQueueSource.itemsWithoutRun`. A preparer is gone only when it ran on this host
  * and no process with its pid and instance exists (`isOwnerProvablyGone`); one with no
  * record, or on another host, is unknown and never listed. A binding that left `preparing`
- * or changed owner after the list was read is not listed: its preparer finished.
+ * or changed owner since is not listed: its preparer finished. One that does not read is, with why.
  */
 export async function preparationLostItems(
   store: PreparingItemStore,
@@ -532,12 +528,12 @@ export async function preparationLostItems(
   const items: PreparationLostQueueItem[] = [];
   for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
-    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = start;
-    const binding = (await store.getStartReceipt(receiptId))?.bindings.find(
-      found => found.bindingId === bindingId
-    );
-    if (binding?.status !== 'preparing' || binding.ownerId !== ownerId) continue;
-    const { codebase } = start;
+    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId, codebase } = start;
+    const receipt = await store.getStartReceipt(receiptId);
+    const unread = receipt?.damagedBindings.find(found => found.bindingId === bindingId)?.error;
+    const binding = receipt?.bindings.find(found => found.bindingId === bindingId);
+    if (unread === undefined && (binding?.status !== 'preparing' || binding.ownerId !== ownerId))
+      continue;
     items.push({
       kind: 'preparation_lost',
       ref: preparingItemRef(receiptId, bindingId),
@@ -550,7 +546,7 @@ export async function preparationLostItems(
       revision: 1,
       labels: {},
       pausedAt: start.claimedAt,
-      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId },
+      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId, unread },
     });
   }
   return items;
@@ -559,7 +555,7 @@ export async function preparationLostItems(
 /** The store reads an unreadable queued request's queue item needs. */
 export type UnreadableStartItemStore = Pick<
   IWorkflowStore,
-  'listUnreadableQueuedStarts' | 'getItem' | 'getItemPriority'
+  'listUnreadableQueuedStarts' | 'getItem' | 'getItemPriority' | 'getProjectByKey'
 >;
 
 /**
@@ -580,7 +576,7 @@ export async function unreadableStartItems(
     items.push({
       kind: 'unreadable_start',
       ref: unreadableStartRef(start.requestId),
-      project: item === null ? null : projectRef(item.projectKey, null),
+      project: await itemProject(store, item),
       ...(item === null ? {} : { item }),
       priority,
       revision: 1,
@@ -603,7 +599,7 @@ export async function unreadableStartItems(
 /** The store reads a usage-limited start's queue item needs. */
 export type UsageLimitedStartItemStore = Pick<
   IWorkflowStore,
-  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase'
+  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase' | 'getProjectByKey'
 >;
 
 /**
@@ -624,7 +620,7 @@ export async function usageLimitedStartItems(
       ref: usageLimitedStartRef(start.requestId),
       project:
         item !== null
-          ? projectRef(item.projectKey, null)
+          ? await itemProject(store, item)
           : codebase === null
             ? null
             : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
@@ -691,8 +687,8 @@ export async function refusedStartItems(
   return items;
 }
 
-/** The command that installs the install's wake watcher job. */
-export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule install';
+// Owned by `./wake-schedule-commands`; named here beside the waker list it heads.
+export { WAKE_SCHEDULE_INSTALL_COMMAND };
 
 /**
  * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
@@ -734,6 +730,29 @@ export function unreadTriggerFilesItems(
     {
       kind: 'unread_trigger_files',
       ref: UNREAD_TRIGGER_FILES_REF,
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      files: [...files],
+    },
+  ];
+}
+
+/**
+ * The install's event files that need its operator (`eventSourceReports` in core), as its one
+ * queue item, for `AttentionQueueSource.itemsWithoutRun`; none when there are none. Like the
+ * trigger files' item it records no time.
+ */
+export function eventSourcesItems(
+  files: readonly TriggerFileReport[]
+): Extract<AttentionQueueItem, { kind: 'event_sources' }>[] {
+  if (files.length === 0) return [];
+  return [
+    {
+      kind: 'event_sources',
+      ref: EVENT_SOURCES_REF,
       project: null,
       priority: false,
       revision: 1,

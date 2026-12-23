@@ -4,9 +4,11 @@ import { z } from 'zod';
  * `pack` of a trigger file: which pack wrote it, for which repository, from which of its
  * bindings. `archon pack bindings` writes it, and `--apply` treats a file as its own only by
  * it: a file without it was written by hand and is never replaced or removed by an apply.
- * `version` is the installed pack's commit, absent for a pack read from a folder. The engine
- * never reads it to start anything, so unknown keys inside it are dropped: provenance can
- * gain a field without any binary refusing the file.
+ * `version` is the installed pack's commit, absent for a pack read from a folder.
+ * `repository` also finds the binding an operator orders an item of that repository through
+ * (`readOrderBindings` in core), so a file without `pack` takes no orders. Nothing else starts
+ * by it. Unknown keys inside it are dropped: provenance can gain a field without any binary
+ * refusing the file.
  */
 export const triggerProvenanceSchema = z.object({
   key: z.string().min(1),

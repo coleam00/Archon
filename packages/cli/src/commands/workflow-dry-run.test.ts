@@ -109,6 +109,7 @@ describe('workflowDryRunCommand', () => {
       name: 'env',
       kind: 'repo',
       default_cwd: '/test/path',
+      storage_key: null,
       repository_url: null,
       default_branch: null,
       ai_assistant_type: null,
@@ -165,6 +166,7 @@ describe('workflowDryRunCommand', () => {
       name: 'env',
       kind: 'repo',
       default_cwd: '/test/path',
+      storage_key: null,
       repository_url: null,
       default_branch: null,
       ai_assistant_type: null,
@@ -760,6 +762,7 @@ describe('dryRunDefinitions', () => {
       name: 'acme/widget',
       kind: 'repo',
       default_cwd: dir,
+      storage_key: null,
       repository_url: null,
       default_branch: 'missing',
       ai_assistant_type: null,
@@ -773,6 +776,32 @@ describe('dryRunDefinitions', () => {
       expect(input?.project).toEqual({ id: 'cb-1', name: 'acme/widget' });
     } finally {
       removeTempTree(dir);
+    }
+  });
+});
+
+describe('workflowDryRunCommand — include-only block', () => {
+  it('refuses a block with a session input before simulating it', async () => {
+    const consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
+    const dryRun = await import('@archon/workflows/dry-run');
+    (dryRun.dryRunWorkflow as ReturnType<typeof mock>).mockClear();
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [
+        makeTestWorkflowWithSource(
+          { name: 'review-cycle', inputs: { implementor: { session: true } } },
+          'project'
+        ),
+      ],
+      errors: [],
+    });
+    try {
+      await expect(
+        dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-cycle', 'go', {})
+      ).rejects.toThrow(/session input 'implementor'.*must be included/);
+      expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
+    } finally {
+      consoleSpy.mockRestore();
     }
   });
 });
