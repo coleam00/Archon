@@ -35,7 +35,12 @@ export async function installRemoteAliases(remote: string | null): Promise<Remot
         `be read: ${error instanceof Error ? error.message : String(error)}. ` +
         'Run the named plugin with the argument `metadata` to see why it fails, or reinstall it. ' +
         '`archon doctor` checks the `forge:` block of the Archon config. Then retry.',
-      { cause: error }
+      {
+        cause: error,
+        // The discovery error can name a plugin's path.
+        publicMessage:
+          'Archon cannot tell which project this repository belongs to, because its forge plugins could not be read.',
+      }
     );
   }
 }

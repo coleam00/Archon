@@ -184,6 +184,7 @@ describe('git utilities', () => {
         error: {
           code: 'unknown',
           message: `Fetch failed: git fetch failed (exit code 128)\n${stderr}`,
+          publicReason: 'repository not found',
         },
       });
     });

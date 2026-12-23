@@ -6,6 +6,7 @@ import { createLogger, getManagedSourcePath } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
 import { quoteCommandArg } from '../utils/command-args';
 import { isSameDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
+import { PublicMessageError, type PublicMessageOptions } from '../utils/public-message';
 import type { Codebase } from '../schemas/codebase';
 import {
   remoteIdentity,
@@ -16,8 +17,8 @@ import {
   type RemoteAliases,
 } from './project-registration-identity';
 
-export class ProjectRegistrationError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+export class ProjectRegistrationError extends PublicMessageError {
+  constructor(message: string, options?: PublicMessageOptions) {
     super(message, options);
     this.name = 'ProjectRegistrationError';
   }
@@ -77,6 +78,9 @@ export async function expandRegistrationUrl(
   return stdout.trim();
 }
 
+const OWNERSHIP_UNVERIFIED_PUBLIC =
+  "Archon cannot verify that this project's checkout belongs to this repository.";
+
 /** The repair a refusal over a saved checkout offers when it does not know the project. */
 const RESTORE_OR_MOVE = `Restore its original checkout, or set its path explicitly: ${moveProjectRemedy()}.`;
 
@@ -105,7 +109,7 @@ export async function assertCheckoutRemote(
   } catch (error) {
     throw new ProjectRegistrationError(
       `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
-      { cause: error }
+      { cause: error, publicMessage: OWNERSHIP_UNVERIFIED_PUBLIC }
     );
   }
 }
@@ -178,7 +182,7 @@ export async function assertSavedCheckoutRemote(
   } catch (error) {
     throw new ProjectRegistrationError(
       `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
-      { cause: error }
+      { cause: error, publicMessage: OWNERSHIP_UNVERIFIED_PUBLIC }
     );
   }
   if (state === 'present')
@@ -246,7 +250,11 @@ export async function resolveSavedCheckout(
   if (!managedSource) {
     throw new ProjectRegistrationError(
       `Cannot safely repair checkout for project "${project.name}" at ${saved}. ` +
-        `Restore its original checkout, or set its path explicitly: ${moveProjectRemedy(project.name)}.`
+        `Restore its original checkout, or set its path explicitly: ${moveProjectRemedy(project.name)}.`,
+      {
+        publicMessage:
+          "This project's saved checkout is out of date, and Archon has no managed checkout to replace it with.",
+      }
     );
   }
   await assertSavedCheckoutRemote(managedSource, remoteUrl, managedSource, remoteAliases);
