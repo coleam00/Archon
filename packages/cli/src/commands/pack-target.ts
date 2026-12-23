@@ -7,6 +7,7 @@ import {
   assertCheckoutRemote,
   ProjectRegistrationError,
 } from '@archon/core/services/registration-remote';
+import { installRemoteAliases } from '@archon/core/services/remote-aliases';
 import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
@@ -109,8 +110,10 @@ async function currentCheckout(repo: Target['repo']): Promise<string> {
     throw new Error(
       `Pass --cwd <checkout of ${named}>: ${here} is not in a git checkout, so the checkout the bindings launch in cannot be chosen for you.`
     );
+  // Outside the try: plugins that cannot be read do not mean the checkout has no such remote.
+  const remoteAliases = await installRemoteAliases(`https://${named}`);
   try {
-    await assertCheckoutRemote(root, `https://${named}`);
+    await assertCheckoutRemote(root, `https://${named}`, remoteAliases);
   } catch (error) {
     if (!(error instanceof ProjectRegistrationError)) throw error;
     throw new Error(

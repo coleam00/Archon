@@ -434,11 +434,11 @@ describe('GitHub credentials', () => {
     await startWorkflow({
       deps: {
         ...withProviderEnv(providerEnv({ ANTHROPIC_API_KEY: 'provider-token' }), makeDeps(store)),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
         isPerUserGitHubEnabled: () => true,
         getUserGithubToken: mock(async () => 'user-token'),
         getUserGithubAuthor,
@@ -486,11 +486,11 @@ describe('GitHub credentials', () => {
     });
     const deps: WorkflowDeps = {
       ...makeDeps(store),
-      githubApp: {
+      githubApp: () => ({
         resolveInstallationToken: mock(async () => 'bot-token'),
         installCliShim: () => '/archon/bin/gh-shim',
         ...repositoryOnlyApp,
-      },
+      }),
     };
     const credentials: string[] = [];
     for (let execution = 0; execution < 2; execution++) {
@@ -530,11 +530,11 @@ describe('GitHub credentials', () => {
       await startWorkflow({
         deps: {
           ...makeDeps(makeStore({ getCodebase: folderCodebase })),
-          githubApp: {
+          githubApp: () => ({
             resolveInstallationToken,
             installCliShim: () => '/archon/bin/gh-shim',
             installCredentialHelper: () => '/archon/bin/git-credential-archon',
-          },
+          }),
           ...deps,
         },
         origin: asUser,
@@ -573,11 +573,11 @@ describe('GitHub credentials', () => {
     const result = await startWorkflow({
       deps: {
         ...makeDeps(store),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
       },
       options: { codebaseId: 'codebase-1' },
     });
@@ -648,11 +648,11 @@ describe('GitHub credentials', () => {
     const forgeEnvs = await forgeEnvsAtRunEnd(
       store => ({
         ...makeDeps(store),
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken,
           installCliShim: () => '/archon/bin/gh-shim',
           ...repositoryOnlyApp,
-        },
+        }),
       }),
       { codebaseId: 'codebase-1' }
     );
@@ -688,11 +688,11 @@ describe('GitHub credentials', () => {
       const result = await startWorkflow({
         deps: {
           ...makeDeps(makeStore({ getCodebase: demoCodebase(repositoryUrl) })),
-          githubApp: {
+          githubApp: () => ({
             resolveInstallationToken,
             installCliShim: () => '/archon/bin/gh-shim',
             ...repositoryOnlyApp,
-          },
+          }),
         },
         origin: { conversationId: 'db-c1' },
         options: { codebaseId: 'codebase-1' },

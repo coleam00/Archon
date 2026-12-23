@@ -6,7 +6,11 @@
  */
 import { pauseAtAttention } from '../test/pause-at-attention';
 import { expect, test } from 'bun:test';
+import { mkdtemp, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { HoldRefusedError, StartHeldError, type IWorkflowStore } from '@archon/workflows/store';
 import type { SetTarget } from '@archon/workflows/schemas/hold';
 import {
@@ -21,9 +25,8 @@ const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 const INSTALL: SetTarget = { scope: 'install' };
 
 /** A registered project: its key, and launches of starts in it. */
-async function project(db: IDatabase, name: string) {
+async function project(db: IDatabase, name: string, cwd = `/holds/${name}`) {
   const id = crypto.randomUUID();
-  const cwd = `/holds/${name}`;
   await db.query('INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)', [
     id,
     name,
@@ -37,8 +40,16 @@ async function project(db: IDatabase, name: string) {
 }
 type Project = Awaited<ReturnType<typeof project>>;
 
-/** A binding start on `item` of `site`, accepted and not prepared yet. */
-async function fire(store: IWorkflowStore, item: string, resource = 'pool'): Promise<string> {
+/**
+ * A binding start on `item`, accepted and not prepared yet. The default checkout does not
+ * exist, so acceptance places the start in no project.
+ */
+async function fire(
+  store: IWorkflowStore,
+  item: string,
+  resource = 'pool',
+  cwd = '/holds'
+): Promise<string> {
   const receiptId = crypto.randomUUID();
   await store.acceptStartReceipt({
     receipt: {
@@ -62,7 +73,7 @@ async function fire(store: IWorkflowStore, item: string, resource = 'pool'): Pro
         capacity: 1,
         overlap: 'queue',
         launch: {
-          cwd: '/holds',
+          cwd,
           workflowName: 'stage',
           inputs: {},
           isolation: { kind: 'in-place' },
@@ -114,6 +125,43 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       });
       expect(await prepare(store, held, archon)).toMatchObject({ status: 'admitted' });
     });
+  });
+
+  test('a first start writes its item as it is accepted, and its run lands on that item', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'archon-holds-')));
+    try {
+      await withStore(async (store, db) => {
+        const site = await project(db, 'first', cwd);
+        const scope = { scope: 'project', projectKey: site.key } as const;
+        const itemId = async (key: string) => (await store.getItemRuns(site.key, key))?.item.id;
+
+        // With no hold set, the item is there before any host prepares the start.
+        await fire(store, 'unheld', 'other', cwd);
+        expect(await itemId('unheld')).toBeString();
+
+        const { hold } = await holdOn(store, scope);
+        const receiptId = await fire(store, 'first', 'pool', cwd);
+        const written = await itemId('first');
+        expect(written).toBeString();
+        expect(await prepare(store, receiptId, site)).toEqual({ status: 'held', holds: [hold] });
+
+        await store.withdrawHold(scope);
+        const admitted = await prepare(store, receiptId, site);
+        if (admitted?.status !== 'admitted') throw new Error('Expected the start admitted');
+        expect(await store.getItemRuns(site.key, 'first')).toMatchObject({
+          item: { id: written },
+          runs: [{ id: admitted.runId }],
+        });
+        const items = await store.listProjectItems({
+          projectKey: site.key,
+          afterItemId: null,
+          limit: 10,
+        });
+        expect(items.map(item => item.key).sort()).toEqual(['first', 'unheld']);
+      });
+    } finally {
+      await removeTempTree(cwd);
+    }
   });
 
   test('a held work order keeps the new starts of its members at any depth, until the withdrawal', async () => {

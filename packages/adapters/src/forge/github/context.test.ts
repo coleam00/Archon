@@ -64,7 +64,6 @@ const mockCreateCodebase = mock(async () => ({
 
 mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
-  classifyAndFormatError: (error: Error) => error.message,
   ConversationNotFoundError: class extends Error {},
   toError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
   onConversationClosed: mock(async () => {}),

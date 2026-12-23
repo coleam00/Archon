@@ -287,7 +287,6 @@ describe('GitHub setup wizard', () => {
                 webhookSecret: value,
                 allowedUsers: '',
               },
-        botDisplayName: 'Archon',
       });
       expect(parseDotenv(content).WEBHOOK_SECRET).toBe(value);
     }

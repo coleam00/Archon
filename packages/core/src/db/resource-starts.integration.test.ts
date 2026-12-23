@@ -36,6 +36,8 @@ import {
   WorkflowResourceBusyError,
 } from './workflows';
 import { getItemRuns } from './items';
+import { acceptStartReceipt as acceptReceiptIn } from './start-receipt-writes';
+import { CheckoutCodebaseAmbiguousError } from '../services/codebase-checkout-resolver';
 import { shippedIntentSchema } from './shipped-intent.test-fixture';
 
 let root = '';
@@ -580,6 +582,55 @@ describe('durable resource starts', () => {
     expect(
       (await listStartReceipts()).filter(row => row.sourceInstanceId === 'timer:unkeyed')
     ).toHaveLength(2);
+  });
+
+  test('a start whose checkout matches several projects is accepted without its item; with priority it is not', async () => {
+    const start = (id: string, priority?: true): SourceReceiptAcceptance => ({
+      receipt: {
+        id,
+        sourceInstanceId: 'ambiguous',
+        deliveryId: null,
+        contentDigest: id,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+        itemKey: 'ambiguous-1',
+        ...(priority && { priority }),
+      },
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'binding',
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: 'operator',
+          resource: 'ambiguous',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: root,
+            workflowName: 'test',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+      ],
+    });
+    const ambiguous = async (cwd: string): Promise<string> => {
+      throw new CheckoutCodebaseAmbiguousError(cwd, join(cwd, '.git'), 'a, b');
+    };
+    const ordinary = crypto.randomUUID();
+    expect(await acceptReceiptIn(start(ordinary), ambiguous)).toEqual({
+      receiptId: ordinary,
+      replay: false,
+    });
+    const items = await getDatabase().query('SELECT key FROM remote_agent_items');
+    expect(items.rows).toEqual([]);
+    const urgent = crypto.randomUUID();
+    await expect(acceptReceiptIn(start(urgent, true), ambiguous)).rejects.toBeInstanceOf(
+      CheckoutCodebaseAmbiguousError
+    );
+    expect(await getStartReceipt(urgent)).toBeNull();
   });
 
   test('a binding with event inputs and a checkout hand-off stays readable by the v0.11.1 intent schema', async () => {

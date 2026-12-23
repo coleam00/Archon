@@ -9,15 +9,20 @@ import {
 } from '@archon/workflows/terminal-record';
 import { runThroughput, type RunThroughput } from '@archon/workflows/throughput';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
-import { isFullRunId } from '@archon/core/workflows/run-id';
 import { readRunLimit } from '@archon/workflows/node-record-reader';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { readWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
 import { requestedBy, type RequestedBy } from '../utils/requested-by';
-import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunTranscriptPath } from './workflow-shared';
+import {
+  type MissingTarget,
+  missingRunLines,
+  missingStartMessage,
+  readRunTarget,
+  type RunTarget,
+} from './run-target';
 import {
   type QueuedStart,
   queuedStartJson,
@@ -31,51 +36,23 @@ import {
   readParseWarningEvents,
 } from './workflow-inspect';
 
-/** What a run id names: its run, a start still queued, or no run and how its start ended. */
-type GetTarget =
-  | { kind: 'run'; run: WorkflowRun }
-  | { kind: 'queued'; queued: QueuedStart }
-  | {
-      kind: 'missing';
-      start?: Exclude<ResourceStartRequestInspection['status'], 'queued' | 'admitted'>;
-    };
-
-/**
- * Read what `id` names. A start's id is its run's id before the run exists, so an id with no
- * run is looked up as a start. Only a full id is: a request is never found by a prefix, and
- * PostgreSQL refuses one that is not a UUID.
- */
-async function readGetTarget(store: CliReaders['deps']['store'], id: string): Promise<GetTarget> {
-  const run = await store.getWorkflowRun(id);
-  if (run) return { kind: 'run', run };
-  const request = isFullRunId(id) ? await store.getResourceStartRequest(id) : null;
-  if (request === null) return { kind: 'missing' };
-  if (request.status === 'queued')
-    return { kind: 'queued', queued: await readQueuedStart(store, request) };
-  if (request.status !== 'admitted') return { kind: 'missing', start: request.status };
-  // A drain admitted it between the two reads, so its run exists now.
-  const admitted = await store.getWorkflowRun(id);
-  return admitted ? { kind: 'run', run: admitted } : { kind: 'missing' };
-}
-
 /** Print an id that names no run; exits 0 for a queued start, which exists and waits. */
 async function printRunless(
-  target: Exclude<GetTarget, { kind: 'run' }>,
+  target: QueuedStart | MissingTarget,
   runId: string,
   json: boolean | undefined
 ): Promise<number> {
-  if (target.kind === 'queued') {
-    if (json) await writeJsonLine(queuedStartJson(target.queued));
-    else console.log(queuedStartLines(target.queued).join('\n'));
+  if ('request' in target) {
+    if (json) await writeJsonLine(queuedStartJson(target));
+    else console.log(queuedStartLines(target).join('\n'));
     return 0;
   }
   // Not-found exits non-zero so `get <id> && ...` and CI checks see the
   // failure (the JSON envelope already carries ok:false for parsers).
-  const message =
-    target.start === undefined ? undefined : `Its start was ${target.start}, so no run exists.`;
+  const message = missingStartMessage(target);
   if (json)
     await writeJsonLine({ ok: false, runId, error: 'not_found', ...(message ? { message } : {}) });
-  else console.log([`Workflow run not found: ${runId}`, ...(message ? [message] : [])].join('\n'));
+  else console.log(missingRunLines(runId, target).join('\n'));
   return 1;
 }
 
@@ -89,7 +66,7 @@ async function printRunless(
  * raw run plus its `notices` when it has any, and `nodes` and, for a run that looped,
  * `loop_rounds` when verbose (`--events` selects raw event rows instead).
  *
- * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
+ * `runId` may be the short id printed by `workflow runs` (see readRunTarget).
  */
 export async function workflowGetCommand(
   host: CliReaders,
@@ -100,10 +77,10 @@ export async function workflowGetCommand(
   rawEvents?: boolean,
   throughput?: boolean
 ): Promise<number> {
-  let target: GetTarget;
+  let target: Exclude<RunTarget, { kind: 'queued' }> | QueuedStart;
   try {
-    const resolvedId = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
-    target = await readGetTarget(host.deps.store, resolvedId);
+    const read = await readRunTarget(host, runId, cwd);
+    target = read.kind === 'queued' ? await readQueuedStart(host.deps.store, read.request) : read;
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, runId }, 'cli.workflow_get_failed');
@@ -116,7 +93,7 @@ export async function workflowGetCommand(
     throw new Error(`Failed to get workflow run: ${err.message}`);
   }
 
-  if (target.kind !== 'run') return printRunless(target, runId, json);
+  if ('request' in target || target.kind === 'missing') return printRunless(target, runId, json);
   const { run } = target;
 
   const history = await readGetHistory(host, run, json, rawEvents, throughput);

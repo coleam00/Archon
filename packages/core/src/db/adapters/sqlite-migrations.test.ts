@@ -671,6 +671,7 @@ describe('start ledger indexes', () => {
     const raw = new Database(path);
     try {
       raw.run('DROP INDEX idx_start_binding_status_updated');
+      raw.run('DROP INDEX IF EXISTS idx_start_receipts_retries_receipt_id');
       raw.run('DROP INDEX IF EXISTS idx_start_binding_status_created');
     } finally {
       raw.close();
@@ -697,6 +698,11 @@ describe('start ledger indexes', () => {
       (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
         .map(row => row.detail)
         .join('\n');
+    for (const sql of [receiptBindingsSql, refusedStartBindingsSql]) {
+      expect(plan(sql)).toContain(
+        'SEARCH rr USING INDEX idx_start_receipts_retries_receipt_id (retries_receipt_id=?)'
+      );
+    }
     for (const sql of [preparingBindingsSql, refusedStartBindingsSql]) {
       expect(plan(sql)).toContain(
         'USING INDEX idx_start_binding_status_updated (preparation_status=?)'

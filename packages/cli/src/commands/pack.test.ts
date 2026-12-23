@@ -50,6 +50,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import { installTimer } from './trigger-schedule';
+import { captureCli } from '../test-support/command';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 /** The binding of a generated event file as the GitHub source plugin runs it. */
@@ -627,6 +628,29 @@ describe('archon pack bindings', () => {
     // The default folder keeps the refusal to replace a file, and --force.
     await expect(run()).rejects.toThrow('Refusing to overwrite');
     await run({ force: true });
+  });
+
+  it("reads a checkout on the forge's alternate SSH address as its repository, through the CLI", async () => {
+    const clone = join(cwd, 'clone');
+    await mkdir(clone, { recursive: true });
+    await writePack(DECLARATION);
+    git(cwd, 'init', '-q');
+    git(cwd, 'remote', 'add', 'origin', 'ssh://git@ssh.github.com:443/acme/widgets.git');
+    git(clone, 'init', '-q');
+    git(clone, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    // No alias source is set here: the route loader supplies the installed plugins'.
+    const added = await captureCli(['project', 'add', '--path', cwd, '--cwd', cwd]);
+    expect(added.status).toBe(0);
+    const second = await captureCli(['project', 'add', '--path', clone, '--cwd', cwd]);
+    expect(second.status).not.toBe(0);
+    expect(second.output).toContain('a different clone of the same remote');
+
+    const flags = '--repo github.com/acme/widgets --host h --run-as u --apply --dry-run'.split(' ');
+    const bindings = await inDirectory(cwd, () =>
+      captureCli(['pack', 'bindings', 'fixture', ...flags])
+    );
+    expect(bindings.output).toContain(`--cwd defaulted to ${await realpath(cwd)}`);
+    expect(bindings.status).toBe(0);
   });
 
   it("defaults --host to the server's ARCHON_TRIGGER_HOST when the install names one", async () => {

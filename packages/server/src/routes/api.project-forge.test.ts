@@ -824,11 +824,11 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
     };
     const credentialEnv = projectCredentialEnv(
       () => ({
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: async () => INSTALLATION,
           installCliShim: () => shim,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
-        },
+        }),
         isPerUserGitHubEnabled: () => false,
         store: { getCodebase: async () => null },
       }),

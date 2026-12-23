@@ -19,7 +19,7 @@ import { operatorDeclarations } from './operator-declarations';
 
 /** An item in work, as an order is refused for it. */
 export interface OpenItem {
-  /** Null while no start has made the item yet. */
+  /** Null when the waiting start's item has no record yet. */
   read: Pick<
     WindowItem,
     'standing' | 'runs' | 'queued' | 'questions' | 'waits' | 'workOrder'

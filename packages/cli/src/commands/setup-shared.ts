@@ -46,7 +46,6 @@ export interface SetupConfig {
   platforms: PlatformSelection;
   github?: GitHubConfig;
   slack?: SlackConfig;
-  botDisplayName: string;
 }
 
 export type GitHubConfig = {

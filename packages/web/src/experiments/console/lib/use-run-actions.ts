@@ -11,7 +11,7 @@ export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
 type ActionRun = Pick<Run, 'id' | 'workflow'>;
 
 const CONFIRMATION: Record<'cancel' | 'abandon', (run: ActionRun) => string> = {
-  cancel: run => `Cancel the running ${run.workflow} run? It stops and cannot be resumed.`,
+  cancel: run => `Cancel the ${run.workflow} run? It stops and cannot be resumed.`,
   abandon: run => `Abandon the ${run.workflow} run? It is cancelled and cannot be resumed.`,
 };
 
@@ -55,6 +55,31 @@ export interface RunActions {
    */
   restarted: { newRunId: string | null } | null;
   call: (action: RunAction) => Promise<void>;
+}
+
+/**
+ * Which endings a surface offers for `run`; the server decides which one applies, and nothing
+ * here claims a process is alive. Cancel comes first for any active run not already asked to
+ * stop, whatever it waits for. Abandon follows once the server refused a cancel and named it
+ * (`cancelOffersAbandon`), or reports the owner unreachable. It is also offered directly for a
+ * failed run, and at a question or a provider limit, where usually no process executes the run.
+ */
+export function offeredEndings(
+  run: Run,
+  cancelOffersAbandon: boolean
+): { cancel: boolean; abandon: boolean } {
+  const active = run.status === 'running' || run.status === 'paused';
+  const cancel = active && run.stopping !== true;
+  const idleWait =
+    run.status === 'paused' &&
+    (run.attention?.kind === 'attention' || run.attention?.kind === 'usage_limit');
+  return {
+    cancel,
+    abandon:
+      run.status === 'failed' ||
+      (active && (cancelOffersAbandon || run.ownerObservation === 'unreachable')) ||
+      (cancel && idleWait),
+  };
 }
 
 /**

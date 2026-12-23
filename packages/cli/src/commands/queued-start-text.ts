@@ -1,7 +1,7 @@
 /**
  * How the CLI describes one queued start: a run id whose run does not exist yet. `workflow
- * restart`, `workflow run` and `workflow get` all read it here, so they say the same. What
- * holds the resource and which holds stand are read now; the blocker the request recorded when
+ * restart`, `workflow run` and the by-id reads (`run-target`) all read it here, so they say the
+ * same. What holds the resource and which holds stand are read now; the blocker the request recorded when
  * it queued is never refreshed, so it is only what the start queued behind. The text names what
  * it finds and never concludes that nothing keeps the start: only admission decides that.
  */

@@ -22,7 +22,7 @@ import { getOAuthProviderApi, type ActiveAccessTokenPayload } from '@better-auth
 import { betterAuth } from 'better-auth';
 import type { BetterAuthPlugin, User } from 'better-auth';
 import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError } from 'better-auth/api';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { z } from 'zod';
 import { endRevokedOAuthGrants } from '@archon/core/db/oauth-grants';
 import { createLogger } from '@archon/paths';
@@ -282,6 +282,28 @@ export async function webPersonOf(
   return person && { name: person.name, email: person.email };
 }
 
+/**
+ * Log a connection PostgreSQL drops, once. An `error` event nobody listens for is an uncaught
+ * exception, which ends the server. pg-pool reports a drop on the pool only while the connection
+ * is idle: it takes its listener off a client at checkout, and Better Auth's driver adds none.
+ * So each client has a listener too. One drop can emit several errors, on the client and on the
+ * pool. pg-pool discards the dead client itself, so the next request opens a new connection.
+ */
+function logDroppedConnections(pool: Pool): void {
+  const dropped = new WeakSet<PoolClient>();
+  const onError = (err: Error, client: PoolClient): void => {
+    if (dropped.has(client)) return;
+    dropped.add(client);
+    log.error({ err }, 'web_auth.postgres_pool_connection_failed');
+  };
+  pool.on('error', onError);
+  pool.on('connect', client => {
+    client.on('error', err => {
+      onError(err, client);
+    });
+  });
+}
+
 // Better Auth makes Auth<Options> invariant, so an explicit broad return type
 // loses this instance's concrete options and is not assignable to cached.
 function buildAuth(env: NodeJS.ProcessEnv) {
@@ -317,6 +339,7 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // Dedicated small pool; Better Auth requires a real pg.Pool. Retained at module
   // scope so closeAuth() can end it on shutdown.
   authPool = new Pool({ connectionString, max: 5 });
+  logDroppedConnections(authPool);
 
   const auth = betterAuth({
     database: authPool,

@@ -244,7 +244,10 @@ function clearMocks(): void {
   // Restore sensible defaults after reset (mockReset removes all implementations)
   mockGetCodebaseCommands.mockResolvedValue({});
   mockUpdateCodebaseCommands.mockResolvedValue(undefined);
-  mockFindCodebaseByRepoUrl.mockResolvedValue(null);
+  // As both stores answer it, from the rows the claims mock lists.
+  mockFindCodebaseByRepoUrl.mockImplementation(async url =>
+    registrationRemote.findRemoteOwner(await mockListCodebaseClaims(), url, {})
+  );
   mockFindCodebaseByDefaultCwd.mockResolvedValue(null);
   mockUpdateCodebase.mockResolvedValue(undefined);
   mockFindCommandFiles.mockResolvedValue([]);

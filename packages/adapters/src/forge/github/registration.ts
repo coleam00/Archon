@@ -1,12 +1,11 @@
 import { access, readdir } from 'fs/promises';
 import { join } from 'path';
 import { resolveSavedCheckout } from '@archon/core/services/registration-remote';
+import { registeredAfterFailure } from '@archon/core/handlers/clone';
+import { installRemoteAliases } from '@archon/core/services/remote-aliases';
+import type { Codebase } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
-import {
-  getCommandFolderSearchPaths,
-  getProjectSourcePath,
-  type ProjectStorageIdentity,
-} from '@archon/paths';
+import { getCommandFolderSearchPaths, getProjectSourcePath } from '@archon/paths';
 import { getLog } from './log';
 
 /**
@@ -19,7 +18,7 @@ export async function getOrCreateCodebaseForRepo(
   owner: string,
   repo: string
 ): Promise<{
-  codebase: ProjectStorageIdentity & { id: string };
+  codebase: Codebase;
   repoPath: string;
   isNew: boolean;
 }> {
@@ -27,43 +26,53 @@ export async function getOrCreateCodebaseForRepo(
   const repoUrlNoGit = `${webUrl}/${owner}/${repo}`;
   const repoUrlWithGit = `${repoUrlNoGit}.git`;
 
-  let existing = await codebaseDb.findCodebaseByRepoUrl(repoUrlNoGit);
-  existing ??= await codebaseDb.findCodebaseByRepoUrl(repoUrlWithGit);
+  const findRegistered = async (): Promise<Codebase | null> =>
+    (await codebaseDb.findCodebaseByRepoUrl(repoUrlNoGit)) ??
+    (await codebaseDb.findCodebaseByRepoUrl(repoUrlWithGit));
+  let existing = await findRegistered();
 
   // Canonical path uses the project source/ subdirectory so that worktrees/,
   // artifacts/, and logs/ live as siblings of the cloned repo (not nested
   // inside it). Mirrors the CLI /clone path; see issue #1547.
   const canonicalPath = getProjectSourcePath(owner, repo);
 
-  if (existing) {
-    const checkout = await resolveSavedCheckout(existing, repoUrlNoGit);
-    if (checkout !== existing.default_cwd) {
-      await codebaseDb.updateCodebase(existing, { default_cwd: checkout });
-      existing.default_cwd = checkout;
-      getLog().info(
-        { codebaseName: existing.name, canonicalPath: checkout },
-        'github.stale_worktree_path_fixed'
-      );
-    }
+  if (!existing) {
+    try {
+      const codebase = await codebaseDb.createManagedCodebase({
+        name: `${owner}/${repo}`,
+        repository_url: repoUrlNoGit, // Store without .git for consistency
+        default_cwd: canonicalPath,
+      });
 
-    getLog().info(
-      { codebaseName: existing.name, path: existing.default_cwd },
-      'github.existing_codebase_found'
-    );
-    return { codebase: existing, repoPath: existing.default_cwd, isNew: false };
+      getLog().info(
+        { codebaseName: codebase.name, path: codebase.default_cwd },
+        'github.codebase_created'
+      );
+      return { codebase, repoPath: codebase.default_cwd, isNew: true };
+    } catch (error) {
+      existing = await registeredAfterFailure(error, findRegistered, canonicalPath);
+    }
   }
 
-  const codebase = await codebaseDb.createManagedCodebase({
-    name: `${owner}/${repo}`,
-    repository_url: repoUrlNoGit, // Store without .git for consistency
-    default_cwd: canonicalPath,
-  });
+  const checkout = await resolveSavedCheckout(
+    existing,
+    repoUrlNoGit,
+    await installRemoteAliases(repoUrlNoGit)
+  );
+  if (checkout !== existing.default_cwd) {
+    await codebaseDb.updateCodebase(existing, { default_cwd: checkout });
+    existing.default_cwd = checkout;
+    getLog().info(
+      { codebaseName: existing.name, canonicalPath: checkout },
+      'github.stale_worktree_path_fixed'
+    );
+  }
 
   getLog().info(
-    { codebaseName: codebase.name, path: codebase.default_cwd },
-    'github.codebase_created'
+    { codebaseName: existing.name, path: existing.default_cwd },
+    'github.existing_codebase_found'
   );
-  return { codebase, repoPath: codebase.default_cwd, isNew: true };
+  return { codebase: existing, repoPath: existing.default_cwd, isNew: false };
 }
 
 /**

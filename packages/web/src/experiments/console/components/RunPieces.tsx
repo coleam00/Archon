@@ -15,7 +15,7 @@ import { elapsedSince, formatClock, formatCost, formatElapsed, shortRunId } from
 import { runElapsedLabel } from '../lib/run-status';
 import { runPosition, type RunActivity, type RunPosition } from '../lib/run-view';
 import { runningModels, runsOnlyCommands, stepModelDetail, type RunStep } from '../lib/step-model';
-import { useRunActions } from '../lib/use-run-actions';
+import { offeredEndings, useRunActions } from '../lib/use-run-actions';
 
 /** Present + non-empty — narrows `string | null | undefined` to `string`. */
 export const hasValue = (v: string | null | undefined): v is string => v != null && v !== '';
@@ -400,7 +400,10 @@ export function RunQuietNote({
 const ACTION_CLASS =
   'inline-flex items-center gap-1.5 rounded-md border bg-transparent px-2.5 py-1 text-console-11 font-medium transition-colors disabled:opacity-50';
 
-/** Log and Cancel. Cancel asks first and reports a refusal exactly as the run page does. */
+/**
+ * Log, and Cancel for a running run. Cancel asks first and reports a refusal exactly as the run
+ * page does. A paused run's endings are in `RunAttention`, on the same card.
+ */
 export function RunActions({ run, className }: { run: Run; className: string }): ReactElement {
   const { busy, error, notice, call } = useRunActions(run);
   return (
@@ -422,7 +425,7 @@ export function RunActions({ run, className }: { run: Run; className: string }):
         <AlignLeft aria-hidden className="h-3 w-3" />
         Log
       </Link>
-      {run.status === 'running' && run.stopping !== true ? (
+      {run.status === 'running' && offeredEndings(run, false).cancel ? (
         <button
           type="button"
           onClick={event => {

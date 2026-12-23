@@ -127,6 +127,7 @@ async function collectGitHubAppConfig(): Promise<GitHubConfig> {
     webhookSecret,
     slug: slug.trim() || undefined,
     allowedUsers: await collectGitHubAllowedUsers(),
+    botMention: await collectBotMention(),
   };
 }
 
