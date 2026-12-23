@@ -127,6 +127,8 @@ mock.module('@archon/workflows/run-resume', () => ({
   hydrateResumableRun: mockHydrateResumableRun,
 }));
 
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 
@@ -232,6 +234,7 @@ function testPlatform(platformType = 'web') {
 const savedPublicUrl = process.env.ARCHON_PUBLIC_URL;
 beforeEach(() => {
   process.env.ARCHON_PUBLIC_URL = 'https://archon.example.test';
+  setPlatformPolicies(defaultPlatformPolicies);
 });
 afterEach(() => {
   if (savedPublicUrl === undefined) delete process.env.ARCHON_PUBLIC_URL;
