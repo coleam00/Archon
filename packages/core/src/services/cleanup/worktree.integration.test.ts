@@ -195,44 +195,29 @@ async function seedOpenAsks(asking?: string): Promise<string> {
 }
 
 /**
- * Runs `seed` once, around the first write that claims or retires the checkout's
- * registration: before it, a holder that appears after a route's own pre-check; after
- * it, one that appears while the claim is held. The claim is a `mergeMetadata` call, which
- * runs in its own transaction, so it is met there: a seed cannot write inside it.
+ * Runs `seed` once, around the write that claims the checkout for removal: before it, a
+ * holder that appears after a route's own pre-check; after it, one that appears while the
+ * claim is held. The claim is a `mergeMetadata` call, which runs in its own transaction, so
+ * it is met there: a seed cannot write inside it.
  */
 function holderAtClaim(
   seed: () => Promise<unknown>,
   moment: 'before' | 'after' = 'before'
 ): { mockRestore(): void } {
-  let fired = false;
-  const around = async <T>(write: () => Promise<T>): Promise<T> => {
-    if (fired) return write();
-    fired = true;
-    if (moment === 'before') await seed();
-    const result = await write();
-    if (moment === 'after') await seed();
-    return result;
-  };
   const merge = metadataMerge.mergeMetadata;
-  const claims = spyOn(metadataMerge, 'mergeMetadata').mockImplementation((...args) => {
+  let fired = false;
+  return spyOn(metadataMerge, 'mergeMetadata').mockImplementation(async (...args) => {
     const [target, , params] = args;
-    const claim =
+    const claims =
       target.table === 'remote_agent_isolation_environments' &&
       params.some(param => typeof param === 'string' && param.includes(WORKTREE_REMOVAL_OWNER));
-    return claim ? around(() => merge(...args)) : merge(...args);
+    if (fired || !claims) return merge(...args);
+    fired = true;
+    if (moment === 'before') await seed();
+    const result = await merge(...args);
+    if (moment === 'after') await seed();
+    return result;
   });
-  const query = db.query.bind(db);
-  const retires = spyOn(db, 'query').mockImplementation((async (sql: string, params?: unknown[]) =>
-    /^\s*UPDATE remote_agent_isolation_environments/.test(sql) &&
-    sql.includes("status = 'destroyed'")
-      ? around(() => query(sql, params))
-      : query(sql, params)) as typeof db.query);
-  return {
-    mockRestore() {
-      claims.mockRestore();
-      retires.mockRestore();
-    },
-  };
 }
 
 const track = trackTempRoots();
