@@ -136,7 +136,74 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     await fixture.dispatchRefusedResume(publicPlatform, undefined, missing);
     const publicText = String(publicPlatform.sendMessage.mock.calls.at(-1)?.[1]);
     expect(publicText).not.toContain('/srv/secret/wt');
+    expect(publicText).toContain('abandon');
     expect(publicText).toContain('restart');
+  });
+
+  test('public resume refusals keep next steps for checkout_released, held, and not_continuable_here', async () => {
+    const { ResumeCheckoutReleasedError, StartHeldError } = await import('@archon/workflows/store');
+    const makePublicPlatform = () => {
+      const platform = makePlatform();
+      Object.assign(platform, {
+        capabilities: { messagePersistence: 'core', publicThreads: true },
+      });
+      return platform;
+    };
+
+    const releasedPlatform = makePublicPlatform();
+    await fixture.dispatchRefusedResume(
+      releasedPlatform,
+      undefined,
+      new ResumeCheckoutReleasedError('raced-run-1', 'paused', true, null)
+    );
+    const releasedText = String(releasedPlatform.sendMessage.mock.calls.at(-1)?.[1]);
+    expect(releasedText).toContain('abandon');
+    expect(releasedText).toContain('restart');
+
+    const heldPlatform = makePublicPlatform();
+    await fixture.dispatchRefusedResume(
+      heldPlatform,
+      undefined,
+      new StartHeldError([
+        {
+          id: 'hold-1',
+          target: { scope: 'project', projectKey: '/srv/secret/project', project: null },
+          setBy: 'op',
+          setAt: new Date().toISOString(),
+          reason: 'secret reason',
+          setId: null,
+        },
+      ])
+    );
+    const heldText = String(heldPlatform.sendMessage.mock.calls.at(-1)?.[1]);
+    expect(heldText).not.toContain('/srv/secret/project');
+    expect(heldText).not.toContain('secret reason');
+    expect(heldText).toContain('holdWithdraw');
+    expect(heldText).toContain('holdAllow');
+
+    const { notContinuableHere } = await import('../../operations/run-resume-refusal');
+    const hostPlatform = makePublicPlatform();
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+    const hostRun = makeResumableRun({
+      id: 'host-run-1',
+      working_path: '/repos/test-repo/worktrees/paused',
+      status: 'paused',
+    });
+    mockListResumableRunsByParentConversation.mockReturnValueOnce(Promise.resolve([hostRun]));
+    const hostResume = resumeOperatorDeps(hostRun);
+    hostResume.continueRun.mockImplementationOnce(async () => ({
+      ok: false,
+      refusal: notContinuableHere('host-run-1', 'secret /srv/host/reason'),
+    }));
+    await handleMessage(hostPlatform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: hostResume.deps,
+      actor: operator,
+    });
+    const hostText = String(hostPlatform.sendMessage.mock.calls.at(-1)?.[1]);
+    expect(hostText).not.toContain('/srv/host/reason');
+    expect(hostText).toContain('archon workflow resume --run host-run-1');
   });
 
   test('a resource-busy refusal on a public thread distinguishes waiting from paused/failed', async () => {
