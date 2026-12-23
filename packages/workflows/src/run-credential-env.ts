@@ -11,6 +11,7 @@ import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote'
 import { delimiter, join } from 'path';
 import { removeArtifactFile } from './artifact-writes';
 import {
+  type GitHubAppInstallations,
   LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
   type WorkflowDeps,
   type WorkflowEnvironment,
@@ -76,12 +77,10 @@ function githubAppRepository(
   return { owner, repo };
 }
 
-type GithubApp = NonNullable<WorkflowDeps['githubApp']>;
-
 export type WorkflowGithubDeps = Pick<
   WorkflowDeps,
-  'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
-> & { githubApp?: GithubApp; store: Pick<WorkflowDeps['store'], 'getCodebase'> };
+  'githubApp' | 'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
+> & { store: Pick<WorkflowDeps['store'], 'getCodebase'> };
 
 type WorkflowGithubCodebaseRecord = NonNullable<
   Awaited<ReturnType<WorkflowGithubDeps['store']['getCodebase']>>
@@ -112,13 +111,14 @@ export async function resolveWorkflowGithubEnvironment(
   environment: WorkflowEnvironment,
   options: { unselectedGitHubGit: UnselectedGitHubGit }
 ): Promise<WorkflowEnvironment> {
+  const app = deps.githubApp?.();
   // Only App mode reads the codebase: the App token and Archon's helper need it.
-  const record = !deps.githubApp
+  const record = !app
     ? undefined
     : typeof codebase === 'string'
       ? ((await deps.store.getCodebase(codebase)) ?? undefined)
       : codebase;
-  const installation = await resolveAppInstallationForWorkflow(deps, record);
+  const installation = await resolveAppInstallationForWorkflow(app, record);
   const bot: Record<string, string> = installation ? appTokenEnv(installation) : {};
   const { env: user, protectedKeys: userProtectedKeys } = await resolveUserGithubEnvForWorkflow(
     deps,
@@ -132,7 +132,7 @@ export async function resolveWorkflowGithubEnvironment(
       ? resolveGithubCliShimEnv(installation, environment.envVars?.PATH)
       : {};
   const helper = botIdentity
-    ? archonHelperEnv(deps, record, installation, environment.envVars, options.unselectedGitHubGit)
+    ? archonHelperEnv(app, record, installation, environment.envVars, options.unselectedGitHubGit)
     : {};
   return {
     ...environment,
@@ -161,13 +161,12 @@ export async function resolveWorkflowGithubEnvironment(
  * process of the user can read it.
  */
 function archonHelperEnv(
-  deps: WorkflowGithubDeps,
+  app: GitHubAppInstallations | undefined,
   record: Exclude<WorkflowGithubCodebase, string> | undefined,
   installation: AppInstallation | undefined,
   envVars: Record<string, string> | undefined,
   unselected: UnselectedGitHubGit
 ): Record<string, string> {
-  const app = deps.githubApp;
   if (!app) return {};
   const selected =
     installation !== undefined ||
@@ -180,7 +179,7 @@ interface AppInstallation {
   token: string;
   repo: string;
   remote: string;
-  app: GithubApp;
+  app: GitHubAppInstallations;
   github: GitHubHost;
 }
 
@@ -220,10 +219,9 @@ export function githubAppProject(
 }
 
 async function resolveAppInstallationForWorkflow(
-  deps: WorkflowGithubDeps,
+  app: GitHubAppInstallations | undefined,
   record: Exclude<WorkflowGithubCodebase, string> | undefined
 ): Promise<AppInstallation | undefined> {
-  const app = deps.githubApp;
   if (!record?.repository_url || !app) return undefined;
   const github = resolveGitHubHost();
   const parsed = githubAppRepository(record.repository_url, github);
@@ -433,7 +431,9 @@ export async function layerRunCredentials(
     })
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
-  const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;
+  const gitCredential = deps.githubApp?.()
+    ? await bindRunGitCredential(deps, run.runId)
+    : undefined;
   if (gitCredential !== undefined) {
     config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential };
     protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);

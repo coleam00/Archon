@@ -51,7 +51,8 @@ export async function createCliWorkflowHost(
   const { createWorkflowDeps, initializeWorkflowGitHubAppAuth } = await import(
     '@archon/core/workflows/store-adapter'
   );
-  // Before any deps are built: `createWorkflowDeps` captures the registered provider.
+  // Only a process that executes runs brings the App up, and so serves their credentials below;
+  // any other command must not fail on bad App settings.
   const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;
   if ((await loadStoreSelection()) === 'files') {
     const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');

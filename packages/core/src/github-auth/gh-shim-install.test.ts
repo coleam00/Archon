@@ -84,11 +84,11 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
             kind: 'repo' as const,
           }),
         },
-        githubApp: {
+        githubApp: () => ({
           resolveInstallationToken: async () => 'ghs_expired_dispatch',
           installCliShim: installGitHubCliShim,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
-        },
+        }),
       },
       'codebase-1',
       undefined,

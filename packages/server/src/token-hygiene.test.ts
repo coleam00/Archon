@@ -819,7 +819,7 @@ const PATHS: TokenPath[] = [
             supply(form, token);
             setMode('plugin-mode', mode);
             const { env, config } = forgeOptions();
-            const githubApp = form === 'app' ? appInstallations() : undefined;
+            const githubApp = form === 'app' ? () => appInstallations() : undefined;
             const read = createProjectForgeReader({
               discover: () => discoverPlugins({ config, env }),
               dispatch: (request, options) => dispatchForge(request, { ...options, env }),
@@ -982,7 +982,7 @@ const PATHS: TokenPath[] = [
           try {
             const environment = await resolveWorkflowGithubEnvironment(
               {
-                githubApp: appInstallations(provider),
+                githubApp: () => appInstallations(provider),
                 store: { getCodebase: async () => null },
               },
               widgetCodebase(),
@@ -1005,7 +1005,7 @@ const PATHS: TokenPath[] = [
           fake.appToken = bot;
           const environment = await resolveWorkflowGithubEnvironment(
             {
-              githubApp: appInstallations(),
+              githubApp: () => appInstallations(),
               isPerUserGitHubEnabled: () => true,
               getUserGithubToken: async () => token,
               store: { getCodebase: async () => null },
@@ -1027,7 +1027,7 @@ const PATHS: TokenPath[] = [
             captured,
             resolveWorkflowGithubEnvironment(
               {
-                githubApp: appInstallations(),
+                githubApp: () => appInstallations(),
                 isPerUserGitHubEnabled: () => true,
                 getUserGithubToken: async () => token,
                 store: { getCodebase: async () => null },
@@ -1047,7 +1047,7 @@ const PATHS: TokenPath[] = [
           const provider = appProvider();
           const environment = await resolveWorkflowGithubEnvironment(
             {
-              githubApp: appInstallations(provider),
+              githubApp: () => appInstallations(provider),
               isPerUserGitHubEnabled: () => true,
               getUserGithubToken: async () => {
                 throw new Error('token store unavailable');

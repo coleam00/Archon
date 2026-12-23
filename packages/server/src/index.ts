@@ -217,17 +217,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   };
   // Under `--no-wake` this server continues no due run.
   const wakes = !opts.noWake;
+  // Fail fast on a misconfigured web-auth secret before serving anything: when
+  // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
+  // signing key. No-op when web auth is disabled.
+  assertWebAuthAtBoot();
+  assertPublicUrlAtBoot();
+  // Before the trigger host exists: its timer can drain a start at once, and in App mode a
+  // run without the credential source is refused.
+  const githubAppAuthProvider = startGitHubAppAuth();
   // A drained start streams on the platform of the conversation it names (`startDelivery`).
   const resourceStarts = await createResourceStarts(registry.workflowPlatforms);
-  // App credentials are a server credential, not part of the webhook adapter: they feed
-  // the git credential source and project registration clones with or without WEBHOOK_SECRET. Incomplete
-  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
-  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
-  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
-    getLog().warn(
-      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
-    );
-  }
 
   // One set of operator deps for the HTTP API and every chat surface this server hosts. A run
   // resumes on whichever platform it came from, read from the registry when it resumes.
@@ -259,15 +258,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
   else adapters = await startPlatformAdapters(adapterContext, githubAppAuthProvider);
-
-  // Fail fast on a misconfigured web-auth secret before binding a socket: when
-  // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
-  // signing key. No-op when web auth is disabled.
-  assertWebAuthAtBoot();
-  assertPublicUrlAtBoot();
-  // In App mode, runs and the server's own git get their tokens from a loopback-only
-  // source, never from the public listener below.
-  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider, createWorkflowStore());
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const bind = resolveBindHost();
@@ -559,6 +549,25 @@ function observeWhenRung(observer: ItemWaitObserver, observe: () => void): void 
         asking = false;
       });
   }, 1_000).unref();
+}
+
+/**
+ * App credentials are a server credential, not part of the webhook adapter: they feed the
+ * git credential source and project registration clones with or without WEBHOOK_SECRET.
+ * Incomplete App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
+ */
+function startGitHubAppAuth(): ReturnType<typeof initializeWorkflowGitHubAppAuth> {
+  const provider = initializeWorkflowGitHubAppAuth();
+  if (!provider) return null;
+  if (!isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+  // In App mode, runs and the server's own git get their tokens from a loopback-only
+  // source, never from the public listener.
+  startGitCredentialSource(provider, createWorkflowStore());
+  return provider;
 }
 
 async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
