@@ -45,9 +45,9 @@ import {
 import { getStartReceipt, hasStartReceiptForDelivery } from '@archon/core/db/resource-starts';
 import { getItem, getItemRuns } from '@archon/core/db/items';
 import { claimPendingWorkflowRun } from '@archon/core/db/workflows';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import {
   drainResourceStartHost,
-  ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
@@ -328,6 +328,7 @@ describe('server resource-start host', () => {
     const sqlHost = createSqlWorkflowHost();
     expect(await createServerResourceStartHost([HOST_ID], sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
+      refusedStarts: [],
       failures: [],
     });
     const broken = createServerResourceStartHost(
@@ -351,9 +352,28 @@ describe('server resource-start host', () => {
     );
     expect(await broken.drain()).toEqual({
       hostIds: ['adopted-host'],
+      refusedStarts: [],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
+  test('a start refused in one pass is still reported when a second request makes the drain pass again', async () => {
+    const { deliver, host } = await fixture(false);
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'gone',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    expect((await deliver('refused', 'queue', { launch })).status).toBe(200);
+
+    const [first] = await Promise.all([host.drain(), host.requestDrain()]);
+    expect(first).toMatchObject({
+      hostIds: [HOST_ID],
+      refusedStarts: [{ receiptId: await receiptIdOf('refused'), bindingId: 'hosted' }],
+      failures: [],
+    });
+  });
+
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);

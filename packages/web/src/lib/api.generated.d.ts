@@ -18014,6 +18014,67 @@ export interface components {
       limit: number;
       previous: number | null;
       drainedHosts: string[];
+      refusedStarts: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string | null;
+        reason: string;
+        limit?: {
+          name: string;
+          starts: number;
+          granted: number;
+          used: number;
+          bindingId: string;
+          workflow: string;
+          receiptId?: string;
+        };
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        binding?: {
+          file: string;
+          reason: string;
+          fix: string;
+        };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+            };
+        problem?: string;
+        inputs?: string[];
+        reasonText: string;
+        restartOf?: string;
+        retryable: boolean;
+        lines: string[];
+      }[];
       failures: {
         hostId?: string;
         error: string;
@@ -18942,6 +19003,67 @@ export interface components {
       )[];
       waitingHosts: string[];
       drainedHosts: string[];
+      refusedStarts: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string | null;
+        reason: string;
+        limit?: {
+          name: string;
+          starts: number;
+          granted: number;
+          used: number;
+          bindingId: string;
+          workflow: string;
+          receiptId?: string;
+        };
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        binding?: {
+          file: string;
+          reason: string;
+          fix: string;
+        };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+            };
+        problem?: string;
+        inputs?: string[];
+        reasonText: string;
+        restartOf?: string;
+        retryable: boolean;
+        lines: string[];
+      }[];
       failures: {
         hostId?: string;
         error: string;
@@ -19177,6 +19299,67 @@ export interface components {
           )[];
           waitingHosts: string[];
           drainedHosts: string[];
+          refusedStarts: {
+            receiptId: string;
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            itemKey: string | null;
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            problem?: string;
+            inputs?: string[];
+            reasonText: string;
+            restartOf?: string;
+            retryable: boolean;
+            lines: string[];
+          }[];
           failures: {
             hostId?: string;
             error: string;
@@ -19363,6 +19546,67 @@ export interface components {
           )[];
           waitingHosts: string[];
           drainedHosts: string[];
+          refusedStarts: {
+            receiptId: string;
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            itemKey: string | null;
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            problem?: string;
+            inputs?: string[];
+            reasonText: string;
+            restartOf?: string;
+            retryable: boolean;
+            lines: string[];
+          }[];
           failures: {
             hostId?: string;
             error: string;

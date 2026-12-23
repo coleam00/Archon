@@ -278,9 +278,10 @@ const overdueWaitItemSchema = z
 
 /**
  * A binding start refused as its binding row records it (`bindingRefusalSchema`): what a
- * `refused_start` item lists, and what a stop carries in `refusedStarts`.
+ * `refused_start` item lists, what a stop carries in `refusedStarts`, and what a drain reports
+ * of each start it refused (`queuedStartRefusedSchema` in core).
  */
-const refusedStartSchema = z
+export const refusedStartSchema = z
   .object({
     receiptId: z.string(),
     bindingId: z.string(),

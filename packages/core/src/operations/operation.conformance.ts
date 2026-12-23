@@ -378,7 +378,7 @@ export function runOperatorConformance(
             hostId: CONFORMANCE_HOST_ID,
             startAdmitted: async () => null,
           });
-          return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
+          return { hostIds: [CONFORMANCE_HOST_ID], refusedStarts: [], failures: [] };
         },
         capacity: { store },
         events: { bundled: {}, codebases: records.codebases },

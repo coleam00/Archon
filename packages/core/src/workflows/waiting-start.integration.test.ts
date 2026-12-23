@@ -33,7 +33,9 @@ import * as codebaseDb from '../db/codebases';
 import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
-import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
+import { drainResourceStartHost } from './resource-start-host';
+import { ResourceStartDrainError } from './resource-start-drain-error';
+import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
@@ -152,6 +154,7 @@ async function setup(kind: 'folder' | 'repo' = 'folder') {
         ).id
       : (await registerFolder(host.records.codebases, project, 'project')).codebaseId;
   const started: string[] = [];
+  const refusedStarts: RefusedStartFields[] = [];
   const pass = (hostId = 'host') =>
     drainResourceStartHost({
       ...host,
@@ -160,6 +163,7 @@ async function setup(kind: 'folder' | 'repo' = 'folder') {
         started.push(id);
         return null;
       },
+      startRefused: start => void refusedStarts.push(start),
     });
   const runs = { codebase_id: codebaseId, user_message: '', item_key: 'issue-1' };
   const projectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
@@ -168,7 +172,7 @@ async function setup(kind: 'folder' | 'repo' = 'folder') {
     getItem: store.getItem.bind(store),
     projectKeyOf,
   };
-  return { host, store, codebaseId, started, pass, runs, onDeps };
+  return { host, store, codebaseId, started, refusedStarts, pass, runs, onDeps };
 }
 
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -262,9 +266,13 @@ test('a pending start whose trigger file now reads an input the ended workflow d
 
   // As the completion refuses it: the read would map nothing on every start.
   await trigger(afterA({ issue: { input: 'ticket' } }));
+  // The refusal fails no pass, so its host is told of it.
   await setupped.pass();
 
   expect(setupped.started).toEqual([]);
+  expect(setupped.refusedStarts).toMatchObject([
+    { receiptId, reason: 'inputs_unmapped', retryable: false },
+  ]);
   expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
     status: 'rejected',
     error: expect.stringContaining("reads 'ticket', which 'stage-a' does not declare"),
