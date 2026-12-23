@@ -10,6 +10,7 @@
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
+import { CardResults, type KeepResult } from '../lib/action-results';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
 import { useNow } from '../lib/use-now';
@@ -228,7 +229,7 @@ function EntryCard({
  * new receipt's ref, so it is keyed by the run it restarts: a new key would remount the card
  * and drop the outcome its Restart just showed.
  */
-function cardKey(entry: AttentionEntry): string {
+export function cardKey(entry: AttentionEntry): string {
   return entry.kind === 'refused_start' && entry.restartOf !== undefined
     ? `restart:${entry.restartOf.runId}`
     : entry.ref;
@@ -237,14 +238,26 @@ function cardKey(entry: AttentionEntry): string {
 export function AttentionEntryList({
   entries,
   showProject,
+  keep,
 }: {
   entries: readonly AttentionEntry[];
   showProject: boolean;
+  keep: KeepResult;
 }): ReactElement {
   return (
     <>
       {entries.map(entry => (
-        <EntryCard key={cardKey(entry)} entry={entry} showProject={showProject} />
+        <CardResults
+          key={cardKey(entry)}
+          card={{
+            key: cardKey(entry),
+            item: entry.item,
+            projectName: entry.project?.name ?? null,
+          }}
+          keep={keep}
+        >
+          <EntryCard entry={entry} showProject={showProject} />
+        </CardResults>
       ))}
     </>
   );

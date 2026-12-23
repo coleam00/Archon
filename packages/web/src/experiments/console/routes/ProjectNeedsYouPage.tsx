@@ -222,6 +222,7 @@ function ProjectNeedsYou({ projectId }: { projectId: string }): ReactElement {
           attention={attention}
           error={error}
           emptyTitle={emptyTitle(entries)}
+          itemFilter={wanted}
           showProject={false}
           itemAsks={itemAsks}
           nameOf={nameOf}

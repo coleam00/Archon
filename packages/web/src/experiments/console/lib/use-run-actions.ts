@@ -4,11 +4,12 @@ import { errorDetail } from './http';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
+import { useReportResult } from './action-results';
 import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
-type ActionRun = Pick<Run, 'id' | 'workflow'>;
+export type ActionRun = Pick<Run, 'id' | 'workflow'>;
 
 const CONFIRMATION: Record<'cancel' | 'abandon', (run: ActionRun) => string> = {
   cancel: run => `Cancel the ${run.workflow} run? It stops and cannot be resumed.`,
@@ -57,6 +58,37 @@ export interface RunActions {
   call: (action: RunAction) => Promise<void>;
 }
 
+/** What the last action did, as `ActionFeedback` words it. */
+export type ActionResult = Pick<RunActions, 'notice' | 'error' | 'resumeRefused' | 'restarted'>;
+
+const NO_RESULT: ActionResult = {
+  notice: null,
+  error: null,
+  resumeRefused: null,
+  restarted: null,
+};
+
+/** Sends `action` to the server and returns what there is to show for it. */
+async function perform(action: RunAction, runId: string): Promise<Partial<ActionResult>> {
+  switch (action) {
+    case 'cancel':
+      return { notice: await skill.cancelRun(runId) };
+    case 'pause':
+      return {
+        notice: (await skill.pauseRun(runId)).alreadyRequested
+          ? 'A pause was already requested.'
+          : 'Pause requested; the run pauses when its running nodes finish.',
+      };
+    case 'resume':
+      return { notice: await skill.resumeRun(runId) };
+    case 'restart':
+      return { restarted: await skill.restartRun(runId) };
+    case 'abandon':
+      await skill.abandonRun(runId);
+      return {};
+  }
+}
+
 /**
  * Which endings a surface offers for `run`; the server decides which one applies, and nothing
  * here claims a process is alive. Cancel comes first for any active run not already asked to
@@ -85,33 +117,29 @@ export function offeredEndings(
 /**
  * Cancel, pause, resume, restart and abandon for one run, with the state a surface shows around them.
  * Every surface that offers one of these goes through here, so each asks before ending a
- * run and reports a refusal the same way.
+ * run and reports a refusal the same way. The result also goes to the card's keeper
+ * (`CardResults`), if there is one: the action may close the card that shows it.
  */
 export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [result, setResult] = useState<ActionResult>(NO_RESULT);
   const [cancelOffersAbandon, setCancelOffersAbandon] = useState(false);
-  const [resumeRefused, setResumeRefused] = useState<RefusedResume | null>(null);
-  const [restarted, setRestarted] = useState<RunActions['restarted']>(null);
+  const report = useReportResult();
+
+  // Called from `call`, never an effect: the list can drop the card before the server answers.
+  const show = (next: ActionResult): void => {
+    setResult(next);
+    report?.(run, next);
+  };
 
   const call = async (action: RunAction): Promise<void> => {
     if (!confirmed(action, run)) return;
+    // A restart stays shown: its start stands whatever is done to this run next.
+    const cleared = { ...NO_RESULT, restarted: result.restarted };
     setBusy(action);
-    setError(null);
-    setNotice(null);
-    setResumeRefused(null);
+    show(cleared);
     try {
-      if (action === 'cancel') setNotice(await skill.cancelRun(run.id));
-      if (action === 'pause')
-        setNotice(
-          (await skill.pauseRun(run.id)).alreadyRequested
-            ? 'A pause was already requested.'
-            : 'Pause requested; the run pauses when its running nodes finish.'
-        );
-      if (action === 'resume') setNotice(await skill.resumeRun(run.id));
-      if (action === 'restart') setRestarted(await skill.restartRun(run.id));
-      if (action === 'abandon') await skill.abandonRun(run.id);
+      show({ ...cleared, ...(await perform(action, run.id)) });
       invalidate('runs');
       invalidate(K.railAttention);
       invalidate(K.run(run.id));
@@ -119,12 +147,11 @@ export function useRunActions(run: ActionRun): RunActions {
       const cancelRefusal = action === 'cancel' ? cancelRefusalOf(e) : undefined;
       if (cancelRefusal !== undefined && cancelRefusalNextIsAbandon(cancelRefusal))
         setCancelOffersAbandon(true);
-      setResumeRefused(refusalOfAction(action, e));
-      setError(errorDetail(e));
+      show({ ...cleared, error: errorDetail(e), resumeRefused: refusalOfAction(action, e) });
     } finally {
       setBusy(null);
     }
   };
 
-  return { busy, error, notice, cancelOffersAbandon, resumeRefused, restarted, call };
+  return { busy, ...result, cancelOffersAbandon, call };
 }
