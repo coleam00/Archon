@@ -5,8 +5,9 @@
  * with the update it describes. Nothing is downloaded or written, so the checks an install
  * makes on the downloaded files, such as who owns an executable, still happen in `update`.
  */
+import { executableName } from '@archon/forge/discovery';
 import { sourceForgePlugins } from '@archon/forge/host-plugins';
-import { resolveInstallKind } from '@archon/paths/install-kind';
+import { isReleaseBinary, resolveInstallKind } from '@archon/paths/install-kind';
 import type { PluginReceipt } from '@archon/plugin-manifest';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import { assertCompatible, assertSameKind, type PluginEnvironment } from './plugin-common';
@@ -57,25 +58,33 @@ async function updateOf(receipt: PluginReceipt, env: PluginEnvironment): Promise
   }
 }
 
+/** The name discovery knows a forge executable by, which is how it skips one run from source. */
+function forgeName(executable: string): string | undefined {
+  // A manifest names the executable without `.exe`, which discovery asks for on Windows only.
+  const entry = executableName(executable, 'linux');
+  return entry.kind === 'plugin' ? entry.name : undefined;
+}
+
 /**
  * The receipts this install does not leave to `archon plugin update`, with why. A release
  * binary moves first-party plugins itself. Any other install moves none, and runs the
  * maintained providers and the GitHub forge from source whatever is installed.
  */
 function exemptions(scan: ReceiptScan, env: PluginEnvironment): Map<string, PluginUpdate> {
-  const installKind = env.installKind ?? resolveInstallKind();
-  const isBinary = installKind === 'quick-installer' || installKind === 'homebrew';
   const { plugins, untouched } = pluginsToUpdate(scan);
   const exempt = scan.receipts.filter(({ id }) => !untouched.includes(id));
-  if (isBinary) return new Map(exempt.map(({ id }) => [id, { state: 'follows-archon' }]));
-  const sourceForges = sourceForgePlugins(isBinary).map(({ name }) => `archon-forge-${name}`);
+  if (isReleaseBinary(env.installKind ?? resolveInstallKind()))
+    return new Map(exempt.map(({ id }) => [id, { state: 'follows-archon' }]));
+  const sourceForges = new Set<string | undefined>(
+    sourceForgePlugins(false).map(({ name }) => name)
+  );
   return new Map(
     exempt
       .filter(
         ({ id, manifest }) =>
           // What is left once the other first-party plugins are out: the maintained providers.
           !plugins.includes(id) ||
-          (manifest.kind === 'forge' && sourceForges.includes(manifest.executable))
+          (manifest.kind === 'forge' && sourceForges.has(forgeName(manifest.executable)))
       )
       .map(({ id }) => [id, { state: 'runs-from-source' }])
   );
@@ -113,7 +122,8 @@ export function updateLabel(update: PluginUpdate): string {
     case 'blocked':
       return `update to ${targetLabel(update)} refused: ${update.reason}`;
     case 'unknown':
-      return `update unknown: ${update.reason}`;
+      // A failed git command's reason spans lines; `--json` carries all of it.
+      return `update unknown: ${update.reason.split('\n', 1)[0]}`;
   }
 }
 
