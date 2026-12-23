@@ -24,6 +24,48 @@ export class PublicMessageError extends Error {
   }
 }
 
+/** The part of a platform that says whether anyone may read what is sent to it. */
+export interface PublicSurface {
+  readonly capabilities?: { readonly publicThreads?: true };
+}
+
+/**
+ * A reply core writes itself. Set `publicMessage` whenever `message` names a server path or
+ * repeats an error's own words: unlike an error, a reply without one is shown as written.
+ */
+export interface ReplyText {
+  message: string;
+  publicMessage?: string;
+}
+
+/** The text of `reply` that `surface` may show. */
+export function replyText(surface: PublicSurface, reply: ReplyText): string {
+  return surface.capabilities?.publicThreads
+    ? (reply.publicMessage ?? reply.message)
+    : reply.message;
+}
+
+/** Several replies sent as one text. */
+export function joinReplies(replies: readonly ReplyText[]): ReplyText {
+  return {
+    message: replies.map(reply => reply.message).join(' '),
+    publicMessage: replies.map(reply => reply.publicMessage ?? reply.message).join(' '),
+  };
+}
+
+/** The reply for a step that failed on a caught error, which the caller logs. */
+export function failureReply(error: Error, failed: string): ReplyText {
+  return {
+    message: `${failed}: ${error.message}`,
+    publicMessage: formatPublicFailure(error, `${failed}.`),
+  };
+}
+
+/** A failure line for a thread anyone may read: `sentence`, masked, and where the rest is. */
+export function publicFailureLine(sentence: string): string {
+  return `⚠️ ${redactCredentialValues(sentence)} The server log has the details.`;
+}
+
 /**
  * The reply to a failure on a thread anyone may read. It shows only what the raiser of the
  * error marked as public, else `failed`, the caller's sentence for the step that failed. The
@@ -31,5 +73,5 @@ export class PublicMessageError extends Error {
  */
 export function formatPublicFailure(error: Error, failed: string): string {
   const shown = (error instanceof PublicMessageError ? error.publicMessage : undefined) ?? failed;
-  return `⚠️ ${redactCredentialValues(shown)} The server log has the details.`;
+  return publicFailureLine(shown);
 }

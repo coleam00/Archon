@@ -48,6 +48,7 @@ const PROJECT_LOOKUP_FAILED = 'Archon could not find or register the project for
 export class GitHubAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
+    publicThreads: true,
   } as const;
   /**
    * PAT-mode Octokit: a singleton constructed at startup. Null in App mode —

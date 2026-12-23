@@ -1,9 +1,10 @@
 import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WebhookEvent } from './types';
+import type { IPlatformAdapter } from '@archon/core/types';
 import { setLogSink } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
@@ -37,7 +38,8 @@ beforeEach(() => {
   posted.length = 0;
 });
 // Only GitHub transport is fake; project registration, configuration and conversation
-// persistence use the real implementations. The lock stops before model execution.
+// persistence use the real implementations. The lock of `adapter` stops before the turn;
+// `turnAdapter` runs it, and each of its cases fails before a model call.
 mock.module('@octokit/rest', () => ({
   Octokit: class {
     rest = {
@@ -58,7 +60,7 @@ setPlatformPolicies([]);
 // The host registers providers before loading configuration.
 registerBuiltinProviders();
 registerCommunityProviders();
-const { registerRepository } = await import('@archon/core');
+const { handleMessage, registerRepository } = await import('@archon/core');
 const { closeDatabase, getDatabase } = await import('@archon/core/db/connection');
 const { getCodebase, listCodebases } = await import('@archon/core/db/codebases');
 const { getConversationByPlatformId } = await import('@archon/core/db/conversations');
@@ -93,6 +95,17 @@ const adapter = new GitHubAdapter(
   },
   unusedOperatorDeps
 );
+const turnAdapter = new GitHubAdapter(
+  { kind: 'pat', token: 'unused' },
+  'test-secret',
+  {
+    acquireLock: async (_conversationId, handler) => {
+      await handler(new AbortController().signal, 'turn-1');
+      return { status: 'started' as const, turnId: 'turn-1' };
+    },
+  },
+  unusedOperatorDeps
+);
 
 afterAll(async () => {
   await closeDatabase();
@@ -109,7 +122,11 @@ afterAll(async () => {
   }
 });
 
-async function deliver(number: number, repo = 'repo'): Promise<void> {
+async function deliver(
+  number: number,
+  repo = 'repo',
+  { to = adapter, text = 'run it' }: { to?: typeof adapter; text?: string } = {}
+): Promise<void> {
   const event = {
     action: 'created',
     repository: {
@@ -127,10 +144,11 @@ async function deliver(number: number, repo = 'repo'): Promise<void> {
       state: 'open',
       user: { login: 'operator' },
     },
-    comment: { body: '@Archon run it', user: { login: 'operator' } },
+    comment: { body: `@Archon ${text}`, user: { login: 'operator' } },
     sender: { login: 'operator' },
   } satisfies WebhookEvent;
-  await adapter.handleWebhook(event, `delivery-${String(number)}`, 'issue_comment');
+  // The adapter drops a delivery id it has seen.
+  await to.handleWebhook(event, crypto.randomUUID(), 'issue_comment');
 }
 
 /** The error records logged while `work` runs, as written to the log. */
@@ -255,3 +273,182 @@ test.each([
     if (token) expect([posted, errors].join()).not.toContain(token);
   }
 );
+
+const repoConfig = join(repository, '.archon', 'config.yaml');
+const mention = (number: number, text?: string): Promise<void> =>
+  deliver(number, 'repo', { to: turnAdapter, text });
+
+/** What a platform nobody else can read is sent for a message in an existing conversation. */
+async function privateReplies(conversationId: string): Promise<string[]> {
+  const sent: string[] = [];
+  const platform: IPlatformAdapter = {
+    capabilities: { messagePersistence: 'core' },
+    sendMessage: async (_id, message) => void sent.push(message),
+    ensureThread: async id => id,
+    getStreamingMode: () => 'batch',
+    getPlatformType: () => 'github',
+    start: async () => {},
+    stop: () => {},
+  };
+  await handleMessage(platform, conversationId, 'run it', {
+    operatorDeps: unusedOperatorDeps,
+    actor: { kind: 'operator' },
+  });
+  return sent;
+}
+
+test.each([
+  {
+    problem: 'an invalid worktree value',
+    yaml: 'worktree:\n  baseBranch: 5\n',
+    reason: "Invalid worktree config in '.archon/config.yaml': worktree.baseBranch: Invalid input",
+  },
+  {
+    problem: 'an unclosed quote',
+    yaml: 'assistant: "codex\n',
+    reason: "'.archon/config.yaml' is not valid YAML (",
+  },
+  {
+    // The parser's reason contains "token", which the private formatter takes for a credential.
+    problem: 'a nested mapping on one line',
+    yaml: 'a: b: c\n',
+    reason: "'.archon/config.yaml' is not valid YAML (",
+  },
+])(
+  'a mention on a repository config with $problem names the file and the reason, not the path',
+  async ({ yaml, reason }) => {
+    // Bind the conversation first: its first mention reads the same file earlier.
+    await deliver(20);
+    await writeFile(repoConfig, yaml);
+    try {
+      const errors = await loggedErrors(() => mention(20));
+      expect(posted).toHaveLength(1);
+      expect(posted[0]).toContain(reason);
+      expect(posted[0]).toContain('The server log has the details.');
+      expect(posted[0]).not.toContain(root);
+      expect(errors.filter(line => line.includes('orchestrator_message_failed'))).toEqual([
+        expect.stringContaining(repoConfig),
+      ]);
+
+      for (const command of ['/workflow list', '/workflow run x', '/workflow reload']) {
+        posted.length = 0;
+        await mention(20, command);
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).toContain(reason);
+        expect(posted[0]).not.toContain(root);
+      }
+    } finally {
+      await writeFile(repoConfig, 'assistant: codex\n');
+    }
+  }
+);
+
+test('a first mention on a repository with a bad config names the file and the setting', async () => {
+  await getDatabase().query(
+    'UPDATE remote_agent_codebases SET ai_assistant_type = NULL WHERE id = $1',
+    [registration.codebaseId]
+  );
+  await writeFile(repoConfig, 'worktree:\n  baseBranch: 5\n');
+  try {
+    await mention(21);
+  } finally {
+    await writeFile(repoConfig, 'assistant: codex\n');
+  }
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toContain("'.archon/config.yaml': worktree.baseBranch");
+  expect(posted[0]).not.toContain(root);
+});
+
+test('an error that marks nothing public is answered with a plain line, and the log has it', async () => {
+  await deliver(22);
+  // Reading a directory fails for every user, root included.
+  await rm(repoConfig);
+  await mkdir(repoConfig);
+  let errors: string[];
+  try {
+    errors = await loggedErrors(() => mention(22));
+  } finally {
+    await rmdir(repoConfig);
+    await writeFile(repoConfig, 'assistant: codex\n');
+  }
+  expect(posted).toEqual([
+    expect.stringContaining(
+      'Archon could not handle this message. The server log has the details.'
+    ),
+  ]);
+  expect(posted[0]).not.toContain(root);
+  expect(errors.filter(line => line.includes('orchestrator_message_failed'))).toEqual([
+    expect.stringContaining('EISDIR'),
+  ]);
+});
+
+test('a private platform is still sent the full config error', async () => {
+  await deliver(23);
+  await writeFile(repoConfig, 'worktree:\n  baseBranch: 5\n');
+  try {
+    expect(await privateReplies('example/repo#23')).toEqual([
+      expect.stringContaining(`Invalid worktree config in '${repoConfig}': worktree.baseBranch`),
+    ]);
+  } finally {
+    await writeFile(repoConfig, 'assistant: codex\n');
+  }
+});
+
+test('a missing checkout is answered with the next step, and its path only in private', async () => {
+  await deliver(24);
+  const moved = join(root, 'moved');
+  const point = (path: string): Promise<unknown> =>
+    getDatabase().query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
+      path,
+      registration.codebaseId,
+    ]);
+  await rename(repository, moved);
+  await point(moved);
+  try {
+    // The conversation keeps the checkout it was bound to.
+    await mention(24);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain('working directory no longer exists');
+    expect(posted[0]).toContain('/setproject <name>');
+    expect(posted[0]).not.toContain(root);
+    expect(await privateReplies('example/repo#24')).toEqual([
+      expect.stringContaining(`\`${repository}\``),
+    ]);
+
+    // The step the reply names answers without the path too.
+    posted.length = 0;
+    await mention(24, `/setproject ${registration.codebaseId}`);
+    expect(posted).toEqual([expect.stringContaining('Project set to')]);
+    expect(posted[0]).not.toContain(root);
+  } finally {
+    await rename(moved, repository);
+    await point(repository);
+  }
+});
+
+test('a missing project directory is answered with what to do, and its path only in private', async () => {
+  await deliver(25);
+  // A mention saves a checkout on the conversation, so the turn is called without one.
+  await getDatabase().query(
+    'UPDATE remote_agent_conversations SET cwd = NULL WHERE platform_conversation_id = $1',
+    ['example/repo#25']
+  );
+  const moved = join(root, 'moved');
+  await rename(repository, moved);
+  try {
+    await handleMessage(turnAdapter, 'example/repo#25', 'run it', {
+      operatorDeps: unusedOperatorDeps,
+      actor: { kind: 'operator' },
+    });
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain('project directory no longer exists');
+    expect(posted[0]).toContain(`archon project move --project ${registration.codebaseId}`);
+    expect(posted[0]).toContain('/setproject <name>');
+    expect(posted[0]).not.toContain(root);
+    expect(await privateReplies('example/repo#25')).toEqual([
+      expect.stringContaining(`\`${repository}\``),
+    ]);
+  } finally {
+    await rename(moved, repository);
+  }
+});

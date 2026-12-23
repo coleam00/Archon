@@ -114,7 +114,7 @@ Interact by @mentioning your bot in issue or PR **comments**:
 - Detects and loads commands from `.archon/commands/` if present
 - Injects full issue/PR context for the AI assistant
 
-When Archon cannot find, clone or sync the project, it replies with the reason it can show in public, without server paths. The server log has the full error.
+When Archon cannot find, clone or sync the project, or a chat turn or chat command fails, it replies with the reason it can show in public, without server paths. For a mistake in the repository's `.archon/config.yaml`, the reply names the file and the setting. The server log has the full error. Messages about a workflow run that was refused or failed can still repeat the run's own error text.
 
 **Subsequent mentions:**
 - Resumes existing conversation

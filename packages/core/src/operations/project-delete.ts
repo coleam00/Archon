@@ -17,6 +17,7 @@ import {
 } from '@archon/git';
 import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { PublicMessageError } from '../utils/public-message';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
 import {
@@ -42,7 +43,7 @@ type HeldCheckout =
   | { envId: null; holder: CheckoutHolder };
 
 /** The project is kept, and nothing was removed: something holds one or more of its checkouts. */
-export class ProjectCheckoutsHeldError extends Error {
+export class ProjectCheckoutsHeldError extends PublicMessageError {
   constructor(readonly held: readonly HeldCheckout[]) {
     super(
       `Project kept: ${held
@@ -52,7 +53,12 @@ export class ProjectCheckoutsHeldError extends Error {
             : `worktree ${envId}: ${holder.display}`
         )
         .join('; ')}. ` +
-        'Wait for that work to finish or release it, or delete with force to remove the checkouts anyway.'
+        'Wait for that work to finish or release it, or delete with force to remove the checkouts anyway.',
+      {
+        publicMessage:
+          'Project kept, and nothing was removed: something still holds one or more of its checkouts. ' +
+          'Wait for that work to finish or release it, then try again.',
+      }
     );
     this.name = 'ProjectCheckoutsHeldError';
   }
@@ -131,7 +137,8 @@ export class ProjectWorkspaceRetainedError extends Error {
 /**
  * Why `deleteProject` did not finish. `message` is the reason as an operator reads it. HTTP
  * maps the kind to a status with one exhaustive table, so a new kind fails type-check until
- * it has one; the CLI prints the message and names the kind in JSON; chat shows the message.
+ * it has one; the CLI prints the message and names the kind in JSON; chat shows the message, or on
+ * public threads what the error marks public.
  *
  * The project registration is kept:
  * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts,
