@@ -41,7 +41,8 @@ export function StuckRunActions({
 
 /**
  * A stopped item's actions: restart its run from its record, with resume offered first when the
- * run's error says to fix and then resume it (`resumeAfterFix`).
+ * run's error says to fix and then resume it (`resumeAfterFix`). Once a restart is made, neither
+ * is offered.
  */
 export function StoppedRunActions({
   run,
@@ -56,7 +57,7 @@ export function StoppedRunActions({
   });
   return (
     <div className="flex flex-wrap items-center gap-2.75">
-      {resumeAfterFix && resumeRefused?.closed !== true ? (
+      {resumeAfterFix && restarted === null && resumeRefused?.closed !== true ? (
         <ResumeButton busy={busy} onClick={() => void call('resume')} />
       ) : null}
       {restarted === null ? (

@@ -941,6 +941,24 @@ test('a stopped card with resumeAfterFix offers Resume before Restart, and Resum
   }
 });
 
+test('a stopped card with resumeAfterFix offers neither Resume nor Restart once its restart is queued', async () => {
+  // The list read after the restart never answers, so only the restart can take the buttons away.
+  const server = serveRestart(Response.json(queuedRestart));
+  server.listed = new Promise(() => {});
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [{ ...failed, resumeAfterFix: true }]);
+    await press(restartButton(root));
+    await settle();
+    const card = root.querySelector(`[data-attention-entry="${failed.ref}"]`);
+    expect(card?.textContent).toContain('Restart queued');
+    expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual(
+      []
+    );
+  } finally {
+    server.restore();
+  }
+});
+
 test("a refused restart shows the server's reason on the Stopped card", async () => {
   const message = 'Run run-1 is a workflow: sub-run; restart its parent instead.';
   const server = serveRestart(
