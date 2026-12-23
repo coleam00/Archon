@@ -5,16 +5,19 @@ import { z } from 'astro/zod';
 const QUERY_URL = 'https://us.posthog.com/api/projects/385007/query/';
 
 /**
- * One install counts once per plugin, however often it repeats the add, and updates and CI
- * do not count. The window is fixed because PostHog deletes events after a year on our plan,
- * so an "all time" number would shrink. PostHog returns 100 rows unless a query has a LIMIT.
+ * One install counts once per spelling of a plugin's id, however often it repeats the add,
+ * and updates do not count. CI sends no telemetry (`OPT_OUTS` in `@archon/paths`). Anyone can
+ * send an event with the public capture key, so one without an id must not fail the parse
+ * below and hide every count. The window is fixed because PostHog deletes events after a year
+ * on our plan, so an "all time" number would shrink. PostHog returns 100 rows unless a query
+ * has a LIMIT.
  */
 const QUERY = `
   SELECT properties.plugin_id, count(DISTINCT distinct_id) AS installs
   FROM events
   WHERE event = 'plugin_installed'
     AND properties.action = 'add'
-    AND toString(properties.is_ci) != 'true'
+    AND properties.plugin_id IS NOT NULL
     AND timestamp > now() - INTERVAL 365 DAY
   GROUP BY properties.plugin_id
   ORDER BY installs DESC
