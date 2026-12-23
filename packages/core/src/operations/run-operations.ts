@@ -88,7 +88,6 @@ interface Acted<Done, Refused> {
 
 type InterruptedBatchRefusal = Extract<UserLookupBatchOutcome, { outcome: 'refused' }>['refusal'];
 
-/** The text of an interrupted batch, built from its per-run outcomes. */
 function interruptedBatchMessage(outcomes: readonly UserLookupBatchOutcome[]): string {
   const message = ['Archon could not verify the caller for every run.'];
   const applied = outcomes.flatMap(o => (o.outcome === 'applied' ? [o.runId] : []));
@@ -96,10 +95,8 @@ function interruptedBatchMessage(outcomes: readonly UserLookupBatchOutcome[]): s
   for (const o of outcomes)
     if (o.outcome === 'refused')
       message.push(`Run ${o.runId} was refused (${o.refusal.code}): ${o.refusal.message}`);
-  return [
-    ...message,
-    'Check the database with `archon doctor` and review the reported outcomes before retrying.',
-  ].join(' ');
+  message.push('Check the database with `archon doctor` and review outcomes before retrying.');
+  return message.join(' ');
 }
 
 /** Act on each run in start order; a failed lookup stops the batch with one outcome per run. */
