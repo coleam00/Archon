@@ -1,7 +1,7 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { spellRunCommand } from '@archon/workflows/deps';
-import { invokeOperation } from '../../operations/operation';
+import { type RefusalOf, invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
 import { publicFailureLine, replyText } from '../../utils/public-message';
 import { getLog } from '../agent-log';
@@ -70,7 +70,7 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
 function formatPublicResumeRefusal(
   runId: string,
   workflowName: string,
-  refusal: { code: string; restartCommand?: string; holderRunId?: string; state?: string }
+  refusal: RefusalOf<typeof operatorOperations.runResume>
 ): string {
   switch (refusal.code) {
     case 'checkout_missing':
@@ -109,7 +109,7 @@ function formatPublicResumeRefusal(
     case 'run_files_retired':
       return `Run \`${runId}\` of **${workflowName}** cannot resume: its stored run files were retired.`;
     default:
-      return refusal.restartCommand !== undefined
+      return 'restartCommand' in refusal && refusal.restartCommand !== undefined
         ? publicFailureLine(
             `Run \`${runId}\` of **${workflowName}** cannot resume. To start it again, run \`${refusal.restartCommand}\`.`
           )

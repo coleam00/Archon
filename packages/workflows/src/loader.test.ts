@@ -138,6 +138,7 @@ describe('parseWorkflow', () => {
       filename: 'bad.yaml',
       workflowName: name,
       error: `Invalid workflow name '${name}': ${WORKFLOW_NAME_RULE}`,
+      publicError: `Invalid workflow name '${name}': ${WORKFLOW_NAME_RULE}`,
       errorType: 'validation_error',
     });
   });
