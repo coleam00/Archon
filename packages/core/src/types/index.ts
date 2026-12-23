@@ -8,6 +8,7 @@ import type { TokenUsage } from '@archon/providers/types';
 import type {
   PlatformStructuredEvent,
   WorkflowCommandSurface,
+  WorkflowPlatformCapabilities,
   WorkflowMessageMetadata,
 } from '@archon/workflows/deps';
 import type { ReplyText } from '../utils/public-message';
@@ -126,7 +127,7 @@ export interface IPlatformAdapter extends WorkflowCommandSurface {
      * what its raiser marked public (`utils/public-message.ts`). Undeclared means private: the
      * full message is shown.
      */
-    readonly publicThreads?: true;
+    readonly publicThreads?: WorkflowPlatformCapabilities['publicThreads'];
   };
 
   /**

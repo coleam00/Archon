@@ -220,8 +220,11 @@ describe('CommandHandler', () => {
           workflows: [],
           errors: [
             {
-              filename: 'fix-issue.yaml',
-              error: 'YAML parse error near line 5',
+              filename: '/srv/secret/.archon/workflows/fix-issue.yaml',
+              workflowName: 'fix-issue',
+              error:
+                '/srv/secret/.archon/workflows/fix-issue.yaml:5:1: YAML syntax error: bad indent',
+              publicError: 'fix-issue.yaml:5:1: YAML syntax error: bad indent',
               errorType: 'parse_error' as const,
             },
           ],
@@ -235,9 +238,10 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('failed to load');
-        expect(result.message).toContain('YAML parse error near line 5');
-        expect(result.publicMessage).toContain('Could not load this workflow.');
-        expect(result.publicMessage).not.toContain('YAML parse error near line 5');
+        expect(result.message).toContain('YAML syntax error: bad indent');
+        expect(result.publicMessage).toContain('fix-issue.yaml');
+        expect(result.publicMessage).toContain('YAML syntax error: bad indent');
+        expect(result.publicMessage).not.toContain('/srv/secret');
       });
 
       test('duplicate script name hides server paths on public threads and gives script advice', async () => {
@@ -256,16 +260,32 @@ describe('CommandHandler', () => {
           cause,
         };
 
+        const absPathError = {
+          filename: '/srv/secret/installed/o/p',
+          error: 'Could not read /srv/secret/installed/o/p',
+          errorType: 'read_error' as const,
+        };
+
         // /workflow list
-        spyDiscoverWorkflows.mockResolvedValueOnce({ workflows: [], errors: [dupError] });
-        const listResult = await handleCommand(conversationWithCodebase, '/workflow list', operator);
+        spyDiscoverWorkflows.mockResolvedValueOnce({
+          workflows: [],
+          errors: [dupError, absPathError],
+        });
+        const listResult = await handleCommand(
+          conversationWithCodebase,
+          '/workflow list',
+          operator
+        );
         expect(listResult.message).toContain('/srv/secret/.archon/scripts/dup.py');
         expect(listResult.publicMessage).toContain('dupflow.yaml');
         expect(listResult.publicMessage).toContain('Duplicate script name "dup"');
         expect(listResult.publicMessage).not.toContain('/srv/secret');
 
         // /workflow reload
-        spyDiscoverWorkflows.mockResolvedValueOnce({ workflows: [], errors: [dupError] });
+        spyDiscoverWorkflows.mockResolvedValueOnce({
+          workflows: [],
+          errors: [dupError, absPathError],
+        });
         const reloadResult = await handleCommand(
           conversationWithCodebase,
           '/workflow reload',

@@ -642,6 +642,27 @@ describe('orchestrator-agent handleMessage', () => {
         expect(onRunStarted).not.toHaveBeenCalled();
       });
 
+      test('a refused start hides server paths on public threads and keeps them on private threads', async () => {
+        const problem = 'Cannot create worktree at /srv/secret/wt: path exists';
+        await runInChat({
+          status: 'refused',
+          refusal: { reason: 'launch_preparation_failed', problem },
+        });
+        expect(String(platform.sendMessage.mock.calls[0]?.[1])).toContain('/srv/secret/wt');
+
+        platform.sendMessage.mockClear();
+        Object.assign(platform, {
+          capabilities: { messagePersistence: 'core', publicThreads: true },
+        });
+        await runInChat({
+          status: 'refused',
+          refusal: { reason: 'launch_preparation_failed', problem },
+        });
+        const publicText = String(platform.sendMessage.mock.calls[0]?.[1]);
+        expect(publicText).not.toContain('/srv/secret/wt');
+        expect(publicText).toContain('archon trigger inspect');
+      });
+
       test('an admitted start sends nothing itself and hands the run to the host to announce', async () => {
         const { onRunStarted, runId } = await runInChat();
 

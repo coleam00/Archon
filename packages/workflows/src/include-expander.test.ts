@@ -25,20 +25,16 @@ describe('expandWorkflowIncludes — namespacing', () => {
 
   test('preserves publicError from an unreadable include target across expansion', () => {
     const parent = wf('parent', [{ id: 'sub', include: 'broken-child' }]);
-    const { workflows, errors } = expandWorkflowIncludes(
-      mapOf(parent),
-      new Map(),
-      [
-        {
-          filename: '/srv/secret/.archon/workflows/broken-child.yaml',
-          workflowName: 'broken-child',
-          error: 'Script discovery failed: duplicate "dup" in /srv/secret/a.ts and /srv/secret/b.ts',
-          publicError:
-            'Script discovery failed: Duplicate script name "dup": two script files share this name.',
-          errorType: 'read_error',
-        },
-      ]
-    );
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(parent), new Map(), [
+      {
+        filename: '/srv/secret/.archon/workflows/broken-child.yaml',
+        workflowName: 'broken-child',
+        error: 'Script discovery failed: duplicate "dup" in /srv/secret/a.ts and /srv/secret/b.ts',
+        publicError:
+          'Script discovery failed: Duplicate script name "dup": two script files share this name.',
+        errorType: 'read_error',
+      },
+    ]);
     expect(workflows.has('parent')).toBe(false);
     expect(errors).toHaveLength(1);
     expect(errors[0]?.error).toContain('/srv/secret');

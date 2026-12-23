@@ -1,4 +1,10 @@
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
+import {
+  isPublicThreadSurface,
+  publicFailureLine,
+  type IWorkflowPlatform,
+} from '@archon/workflows/deps';
+
+export { publicFailureLine };
 
 export interface PublicMessageOptions extends ErrorOptions {
   /** See {@link PublicMessageError.publicMessage}. */
@@ -25,9 +31,7 @@ export class PublicMessageError extends Error {
 }
 
 /** The part of a platform that says whether anyone may read what is sent to it. */
-export interface PublicSurface {
-  readonly capabilities?: { readonly publicThreads?: true };
-}
+export type PublicSurface = Pick<IWorkflowPlatform, 'capabilities'>;
 
 /**
  * A reply core writes itself. Set `publicMessage` whenever `message` names a server path or
@@ -40,9 +44,7 @@ export interface ReplyText {
 
 /** The text of `reply` that `surface` may show. */
 export function replyText(surface: PublicSurface, reply: ReplyText): string {
-  return surface.capabilities?.publicThreads
-    ? (reply.publicMessage ?? reply.message)
-    : reply.message;
+  return isPublicThreadSurface(surface) ? (reply.publicMessage ?? reply.message) : reply.message;
 }
 
 /** Several replies sent as one text. */
@@ -59,11 +61,6 @@ export function failureReply(error: Error, failed: string): ReplyText {
     message: `${failed}: ${error.message}`,
     publicMessage: formatPublicFailure(error, `${failed}.`),
   };
-}
-
-/** A failure line for a thread anyone may read: `sentence`, masked, and where the rest is. */
-export function publicFailureLine(sentence: string): string {
-  return `⚠️ ${redactCredentialValues(sentence)} The server log has the details.`;
 }
 
 /**

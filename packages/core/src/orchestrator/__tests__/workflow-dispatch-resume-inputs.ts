@@ -121,6 +121,24 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(resume.continueRun).toHaveBeenCalledTimes(1);
   });
 
+  test('a refused resume hides server paths on public threads and keeps them on private threads', async () => {
+    const { ResumeCheckoutMissingError } = await import('@archon/workflows/store');
+    const missing = new ResumeCheckoutMissingError('raced-run-1', '/srv/secret/wt', 'paused', null);
+
+    const privatePlatform = makePlatform();
+    await fixture.dispatchRefusedResume(privatePlatform, undefined, missing);
+    expect(String(privatePlatform.sendMessage.mock.calls.at(-1)?.[1])).toContain('/srv/secret/wt');
+
+    const publicPlatform = makePlatform();
+    Object.assign(publicPlatform, {
+      capabilities: { messagePersistence: 'core', publicThreads: true },
+    });
+    await fixture.dispatchRefusedResume(publicPlatform, undefined, missing);
+    const publicText = String(publicPlatform.sendMessage.mock.calls.at(-1)?.[1]);
+    expect(publicText).not.toContain('/srv/secret/wt');
+    expect(publicText).toContain('restart');
+  });
+
   test('chat resume: a start on a chat platform resumes its paused run through runResume instead of launching', async () => {
     // Regression for #1741: chat platforms (slack/telegram/discord/github) used to skip the
     // resume lookup entirely and always start a fresh run, losing the prior worktree. The

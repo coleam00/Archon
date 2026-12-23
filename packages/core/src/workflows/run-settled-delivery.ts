@@ -9,7 +9,8 @@ import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { acceptsResultCards } from '../platforms/registry';
-import { formatPublicFailure, publicFailureLine, replyText } from '../utils/public-message';
+import { toError } from '../utils/error';
+import { failureReply, replyText } from '../utils/public-message';
 import { runResultMessage, type ResultMessageStore } from './run-result-message';
 
 const log = createLogger('run-delivery');
@@ -108,14 +109,10 @@ function failureCard(platform: IWorkflowPlatform, run: WorkflowRun, error: unkno
       `with \`${get}\` before starting another.`
     );
   }
-  const failed = `Workflow **${run.workflow_name}** failed`;
-  return replyText(platform, {
-    message: `${failed}: ${error instanceof Error ? error.message : String(error)}`,
-    publicMessage:
-      error instanceof Error
-        ? formatPublicFailure(error, `${failed}.`)
-        : publicFailureLine(`${failed}.`),
-  });
+  return replyText(
+    platform,
+    failureReply(toError(error), `Workflow **${run.workflow_name}** failed`)
+  );
 }
 
 /**
