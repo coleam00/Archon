@@ -34,7 +34,7 @@ const responseSchema = z.object({
  */
 export async function fetchInstallCounts({
   fetch: request = globalThis.fetch,
-  key = process.env.POSTHOG_PERSONAL_API_KEY,
+  key = process.env.POSTHOG_SERVICE_API_KEY,
   log = console.warn,
 }: {
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
@@ -42,7 +42,7 @@ export async function fetchInstallCounts({
   log?: (message: string) => void;
 } = {}): Promise<[id: string, installs: number][] | undefined> {
   if (!key) {
-    log('[plugins] No install counts: POSTHOG_PERSONAL_API_KEY is not set');
+    log('[plugins] No install counts: POSTHOG_SERVICE_API_KEY is not set');
     return undefined;
   }
   try {
