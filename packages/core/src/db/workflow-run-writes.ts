@@ -247,10 +247,11 @@ async function mergeRunMetadataIfStatus(
  * (R2-F4). A conditional UPDATE that sets `metadata.writeback_apply_claimed = true`
  * only while it is unset — so exactly one resume wins the claim. Returns whether
  * THIS caller won. The caller must apply the overlay only on `claimed === true`, and
- * on apply FAILURE release the claim (`releaseWritebackClaim`) so a `workflow resume`
- * can retry. A claim that stays set without a recorded resolution (a crash, or a lost
- * resolution write) makes the next resume refuse to apply and fail the run for
- * operator reconciliation, so no path applies twice.
+ * release the claim (`releaseWritebackClaim`) only when an apply failure provably wrote
+ * nothing, so a `workflow resume` can retry that one. A claim that stays set without a
+ * recorded resolution (a crash, a lost resolution write, or a failure that may have
+ * written) makes the next resume refuse to apply and fail the run for operator
+ * reconciliation, so no path applies twice.
  */
 export async function claimWriteback(id: string): Promise<{ claimed: boolean }> {
   const dialect = getDialect();
@@ -271,11 +272,13 @@ export async function claimWriteback(id: string): Promise<{ claimed: boolean }> 
 }
 
 /**
- * Release a previously-claimed write-back apply (R2-F4) after the apply FAILED, so a
- * subsequent `workflow resume` can re-claim and retry. The explicit null removes the
- * key on both dialects (see jsonMerge), so `claimWriteback`'s `IS NULL` check sees an
- * unclaimed run. Best-effort — a failure here leaves the
- * claim set (the volume is preserved regardless; the operator reconciles manually).
+ * Release a previously-claimed write-back apply (R2-F4) after an apply failed in a way
+ * that provably wrote nothing, so a subsequent `workflow resume` can re-claim and retry.
+ * A failure that may have written keeps the claim, and the run refuses for
+ * reconciliation. The explicit null removes the key on both dialects (see jsonMerge),
+ * so `claimWriteback`'s `IS NULL` check sees an unclaimed run. Best-effort — a failure
+ * here leaves the claim set (the volume is preserved regardless; the operator
+ * reconciles manually).
  */
 export async function releaseWritebackClaim(id: string): Promise<void> {
   const dialect = getDialect();

@@ -81,6 +81,8 @@ Directories the run creates are listed with a trailing `/`. Where the live folde
 
 An approval is bound to the overlay and live paths the summary described. If either changes while the wait is open, the approved apply writes nothing: the run opens a new write-back wait showing the current summary, so you review and answer again. An answer recorded by a binary that predates this check also opens a fresh wait instead of applying.
 
+An approved apply that fails partway — after its writable helper started — is not retried on resume, because the live folder may already hold part of the diff. The run fails with what the apply reported and keeps the container and overlay volume: compare the live folder with the overlay, apply the missing writes and deletions by hand, then `archon workflow abandon --run <run-id>` to discard the overlay. A `container.write_back: auto` run gets the same failure and re-applies on resume.
+
 ## Pause economics
 
 On a normal pause, including unreadable-source recovery before or inside the DAG, an operator pause or a parent blocked on a `workflow:` child mid-run, or the write-back wait at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. An answer only records the decision; `archon workflow resume --run <run-id>` rediscovers the container by its `diy.archon.env-id` label and `docker start`s it (or recreates one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.

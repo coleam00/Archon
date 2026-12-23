@@ -1315,13 +1315,27 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest', pauseId: 'wb-pause' },
       wait: wbWait('apply'),
     });
+    const uncertain = new WriteBackApplyUncertainError(
+      'Write-back apply failed partway (2 path(s) confirmed completed on the live root; the ' +
+        'failing path may already have changed; inspect and reconcile manually): ERR cp ' +
+        'src/foo.ts No space left on device'
+    );
     const backend = makeWritebackBackend({
       applyChanges: mock(async () => {
-        throw new WriteBackApplyUncertainError('Write-back apply failed partway (2 path(s))');
+        throw uncertain;
       }),
     });
 
-    await expect(runGateWithStore(store, backend, 'approve')).rejects.toThrow(/reconcil/i);
+    // Retry is off, so the operator reconciles by hand: the refusal carries what the apply
+    // reported, and the original error as its cause.
+    const refusal = await runGateWithStore(store, backend, 'approve').then(
+      () => undefined,
+      (err: unknown) => err
+    );
+    expect(refusal).toBeInstanceOf(Error);
+    expect((refusal as Error).message).toContain(uncertain.message);
+    expect((refusal as Error).message).toMatch(/reconcil/i);
+    expect((refusal as Error).cause).toBe(uncertain);
 
     expect(metadata.pending_writeback).toEqual({
       envId: 'env-x',

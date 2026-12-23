@@ -88,7 +88,8 @@ export class WriteBackDriftError extends Error {
 
 /**
  * An apply that failed once its writable helper had started: the live root may already hold
- * part of the diff, so nothing may retry it or discard the overlay it came from.
+ * part of the diff. An approved apply may neither retry it nor discard the overlay it came
+ * from; `write_back: auto` gets the same error and re-applies on resume.
  */
 export class WriteBackApplyUncertainError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {

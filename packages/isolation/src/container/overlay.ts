@@ -312,6 +312,27 @@ async function assertReviewedLiveState(
 }
 
 /**
+ * The error for an apply that failed once its writable helper had started: how many paths the
+ * helper confirmed completed, and the original failure as `cause`.
+ */
+function uncertainApplyFailure(err: unknown): WriteBackApplyUncertainError {
+  const processError = err instanceof IsolationFailure ? err.cause : undefined;
+  const partial =
+    processError instanceof Error &&
+    'stdout' in processError &&
+    typeof processError.stdout === 'string'
+      ? processError.stdout
+      : '';
+  const completed = parseRecords(partial).filter(r => COMPLETED_TAGS.has(r.tag)).length;
+  const detail = err instanceof IsolationFailure ? extractDockerError(err) : String(err);
+  return new WriteBackApplyUncertainError(
+    `Write-back apply failed partway (${completed} path(s) confirmed completed on the live ` +
+      `root; the failing path may already have changed; inspect and reconcile manually): ${detail}`,
+    { cause: err }
+  );
+}
+
+/**
  * Apply the overlay diff onto the live project root — the ONE moment the live root
  * is written. Mounts the volume `:ro` at `/upper` and the live root `:rw` at
  * `/dest`. Fails LOUD (non-zero exit) on any per-file error so a partial apply
@@ -328,28 +349,6 @@ export async function applyOverlayChanges(
   expectedReviewDigest?: string
 ): Promise<WriteBackApplySummary> {
   await assertReviewedLiveState(docker, target, expectedReviewDigest);
-  // From here the writable helper may already have touched the live root, so no failure is
-  // provably empty: each one says the attempt may have written, and the caller must neither
-  // retry it nor discard the overlay that holds the rest of the diff.
-  try {
-    return await applyReviewedOverlayChanges(docker, target, owner);
-  } catch (err) {
-    if (err instanceof WriteBackApplyUncertainError) throw err;
-    throw new WriteBackApplyUncertainError(
-      `Write-back apply failed after it started writing (inspect and reconcile manually): ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-      { cause: err }
-    );
-  }
-}
-
-/** The apply itself, once the reviewed state has been checked. */
-async function applyReviewedOverlayChanges(
-  docker: DockerRunner,
-  target: OverlayHelperTarget,
-  owner: HostIdentity | undefined
-): Promise<WriteBackApplySummary> {
   const mode = 'apply';
   let stdout: string;
   let stderr: string;
@@ -374,21 +373,10 @@ async function applyReviewedOverlayChanges(
       owner ? `${String(owner.uid)}:${String(owner.gid)}` : '',
     ]));
   } catch (err) {
-    if (!(err instanceof IsolationFailure)) throw err;
-    const detail = extractDockerError(err);
-    const processError = err.cause;
-    const partial =
-      processError instanceof Error &&
-      'stdout' in processError &&
-      typeof processError.stdout === 'string'
-        ? processError.stdout
-        : '';
-    const completed = parseRecords(partial).filter(r => COMPLETED_TAGS.has(r.tag)).length;
-    throw new WriteBackApplyUncertainError(
-      `Write-back apply failed partway (${completed} path(s) confirmed completed on the live ` +
-        `root; the failing path may already have changed; inspect and reconcile manually): ${detail}`,
-      { cause: err }
-    );
+    // From here the writable helper may already have touched the live root, so no failure is
+    // provably empty: each one says the attempt may have written, and an approved apply must
+    // neither retry it nor discard the overlay that holds the rest of the diff.
+    throw uncertainApplyFailure(err);
   }
 
   let filesApplied = 0;

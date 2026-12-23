@@ -278,7 +278,7 @@ export async function runContainerWriteBackGate(
   if (decision === 'apply') {
     const approved = approvedWriteBack(meta);
     if ('reason' in approved)
-      return reopenWriteBackWait(
+      return reviewWriteBack(
         deps,
         platform,
         conversationId,
@@ -307,15 +307,22 @@ export async function runContainerWriteBackGate(
   return inspectAndRaiseWriteBack(deps, platform, conversationId, runId, containerCtx, execContext);
 }
 
+/** What an operator does by hand once an apply may have written: the tail both refusals share. */
+function reconciliationSteps(runId: string, envId: string): string {
+  return (
+    `The container and overlay volume (env ${envId}) are preserved: compare the live folder ` +
+    'with the overlay, apply any missing writes and deletions by hand, then run ' +
+    `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\` to discard the overlay.`
+  );
+}
+
 /** Log and refuse a claim held without a resolution: the earlier apply's outcome is unknown. */
 function refuseHeldWriteBackClaim(runId: string, envId: string): never {
   getLog().error({ runId, envId }, 'dag.writeback_apply_outcome_unknown');
   throw new Error(
     'The write-back needs reconciliation: an earlier attempt claimed the apply to the live ' +
       'folder but never recorded that it finished, so the changes may be fully, partly or not ' +
-      'applied. Archon will not apply them again. The container and overlay volume ' +
-      `(env ${envId}) are preserved: compare the live folder with the overlay, apply any ` +
-      `missing writes and deletions by hand, then run \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\` to discard the overlay.`
+      `applied. Archon will not apply them again. ${reconciliationSteps(runId, envId)}`
   );
 }
 
@@ -342,7 +349,8 @@ async function inspectAndRaiseWriteBack(
   containerCtx: ContainerRunContext,
   execContext: Extract<ExecutionContext, { kind: 'container' }>
 ): Promise<ContainerPauseReceipt | 'applied' | 'skipped'> {
-  // Preserved before the first inspection: a failed one must not let teardown destroy it.
+  // Preserved before the first inspection: a failed one must not let teardown destroy it, and a
+  // partial `auto` apply keeps the volume for the resume that re-applies idempotently.
   await deps.store.updateWorkflowRun(runId, {
     metadata: { pending_writeback: { envId: containerCtx.envId } },
   });
@@ -358,22 +366,7 @@ async function inspectAndRaiseWriteBack(
   }
 
   // `approve` policy (default): suspend, then raise the write-back wait bound to a digest.
-  const reviewed = await containerCtx.backend.finalizeForApproval(containerCtx.envId);
-  if (!reviewed.requiresApproval || !reviewed.changeSummary) {
-    getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
-    await deps.store.updateWorkflowRun(runId, { metadata: { pending_writeback: null } });
-    return 'skipped';
-  }
-  return raiseWriteBackWait(
-    deps,
-    platform,
-    conversationId,
-    runId,
-    containerCtx,
-    execContext,
-    reviewed.changeSummary,
-    reviewed.reviewDigest
-  );
+  return reviewWriteBack(deps, platform, conversationId, runId, containerCtx, execContext);
 }
 
 async function applyApprovedWriteBack(
@@ -389,7 +382,7 @@ async function applyApprovedWriteBack(
   // Retry-safe apply (R2-F4): CLAIM the apply atomically before mutating the live root.
   // `claimed` false ⇒ an earlier attempt took it and never recorded a resolution, so its
   // outcome is unknown: refuse, keep the volume, let the operator reconcile. `claimed` true ⇒
-  // we own it: record `writeback_resolved` on success, release the claim on failure (H2).
+  // we own it: record `writeback_resolved` on success, release the claim on a provably empty one.
   const { claimed } = await deps.store.claimWriteback(runId);
   if (!claimed) refuseHeldWriteBackClaim(runId, containerCtx.envId);
   let applied;
@@ -399,12 +392,19 @@ async function applyApprovedWriteBack(
     if (applyErr instanceof WriteBackApplyUncertainError) {
       // The helper had started, so the live folder may hold part of the diff: record that an
       // attempt may have written, keep the claim, and refuse rather than retry or reopen.
+      getLog().error({ err: applyErr, runId }, 'dag.writeback_apply_uncertain');
+      // Built before the record, so a failed write does not lose what the helper reported.
+      const refusal = new Error(
+        `${applyErr.message} The write-back needs reconciliation and Archon will not apply it ` +
+          `again. ${reconciliationSteps(runId, containerCtx.envId)}`,
+        { cause: applyErr }
+      );
       await deps.store.updateWorkflowRun(runId, {
         metadata: {
           pending_writeback: { ...pending, envId: containerCtx.envId, writeAttempted: true },
         },
       });
-      refuseHeldWriteBackClaim(runId, containerCtx.envId);
+      throw refusal;
     }
     await deps.store.releaseWritebackClaim(runId).catch((relErr: unknown) => {
       getLog().error({ err: relErr as Error, runId }, 'dag.writeback_release_claim_failed');
@@ -414,7 +414,7 @@ async function applyApprovedWriteBack(
       // Nothing was written, so a release that failed must not leave a claim that reads as an
       // unknown outcome: clear it here, before the re-inspection that may itself fail.
       await deps.store.updateWorkflowRun(runId, { metadata: { writeback_apply_claimed: null } });
-      return reopenWriteBackWait(
+      return reviewWriteBack(
         deps,
         platform,
         conversationId,
@@ -443,21 +443,26 @@ async function applyApprovedWriteBack(
   return 'applied';
 }
 
-/** Inspect the current overlay again and ask for a decision bound to the new state. */
-async function reopenWriteBackWait(
+/**
+ * Inspect the overlay for an approval and ask for a decision bound to what it finds: the first
+ * review, and the reopen after an apply refused. An empty inspection resolves the write-back.
+ */
+async function reviewWriteBack(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
   runId: string,
   containerCtx: ContainerRunContext,
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
-  reason: ReopenReason
+  reason?: ReopenReason
 ): Promise<ContainerPauseReceipt | 'skipped'> {
   const reviewed = await containerCtx.backend.finalizeForApproval(containerCtx.envId);
   if (!reviewed.requiresApproval || !reviewed.changeSummary) {
     // Nothing is left to apply, so the write-back resolves as an empty diff does: no overlay is
     // kept that no decision can clear.
-    getLog().info({ runId, envId: containerCtx.envId, reason }, 'dag.writeback_noop_after_drift');
+    if (reason === undefined) getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
+    else
+      getLog().info({ runId, envId: containerCtx.envId, reason }, 'dag.writeback_noop_after_drift');
     await deps.store.updateWorkflowRun(runId, { metadata: { pending_writeback: null } });
     return 'skipped';
   }
@@ -502,13 +507,6 @@ async function autoApplyWriteBack(
   runId: string,
   containerCtx: ContainerRunContext
 ): Promise<'applied'> {
-  // N1 — the `pending_writeback` preserve marker is set BEFORE the live root is mutated, even
-  // in auto mode (which never pauses): if applyChanges throws partway, teardown preserves the
-  // volume, since the un-applied remainder is recoverable. No claim CAS: auto runs in one
-  // process, and a resume of a failed auto run re-enters this path and re-applies idempotently.
-  await deps.store.updateWorkflowRun(runId, {
-    metadata: { pending_writeback: { envId: containerCtx.envId } },
-  });
   const applied = await containerCtx.backend.applyChanges(containerCtx.envId);
   await deps.store.updateWorkflowRun(runId, {
     metadata: { writeback_resolved: true, writeback_outcome: 'applied' },
@@ -534,10 +532,10 @@ async function autoApplyWriteBack(
  * node, whose message is the change summary and whose options are `apply` and `discard`; the
  * resume that follows the answer carries it out.
  *
- * `pending_writeback` is written first, the ordering `autoApplyWriteBack` uses, so a crash
- * between the two writes leaves a running run whose teardown preserves the volume and whose
- * resume raises the wait again. A lost pause throws; the digest is recorded with the `pauseId`
- * of the wait that shows it, so an answer applies only what that pause reviewed.
+ * `pending_writeback` was written before the first inspection, so a crash between the two writes
+ * leaves a running run whose teardown preserves the volume and whose resume raises the wait
+ * again. A lost pause throws; the digest is recorded with the `pauseId` of the wait that shows
+ * it, so an answer applies only what that pause reviewed.
  */
 async function raiseWriteBackWait(
   deps: WorkflowDeps,
@@ -660,10 +658,10 @@ export async function announceContainerRun(
 }
 
 /**
- * H2: a container run has an UNRESOLVED write-back when its diff was raised for review
- * (`pending_writeback` set) but never applied or discarded (`writeback_resolved !== true`):
- * a failed or partial apply, or one whose outcome is unknown. Teardown keeps the container
- * and volume then, since the overlay may be the only copy of the changes.
+ * H2: a container run has an UNRESOLVED write-back when its overlay may hold unapplied work
+ * (`pending_writeback`, written before the first inspection) that was never applied or discarded
+ * (`writeback_resolved !== true`): a failed or partial apply, or an unknown outcome. Teardown
+ * keeps the container and volume then, since the overlay may be the only copy of the changes.
  */
 export function hasUnresolvedWriteback(metadata: Record<string, unknown> | undefined): boolean {
   if (!metadata) return false;
