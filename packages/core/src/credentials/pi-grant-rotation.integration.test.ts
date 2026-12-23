@@ -45,8 +45,7 @@ process.env.ARCHON_HOME = join(root, 'home');
 process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 process.env.PI_CODING_AGENT_DIR = join(root, 'pi-agent');
 process.env.PI_OFFLINE = '1';
-// Loggers take the root level when they are created, which for some is during the first
-// test: set the most verbose level before any, so the log check below sees every line.
+// The most verbose level, so the log check below sees every line.
 const logLevel = getLogLevel();
 setLogLevel('trace');
 

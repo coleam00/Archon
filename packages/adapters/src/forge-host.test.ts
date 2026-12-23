@@ -6,7 +6,14 @@ import { PluginDiscoveryError, type PluginDiscovery } from '@archon/forge/discov
 import type { dispatchForge } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { changeMergeState, forgePluginsOnce, prRefFromAudits, viewWorkItem } from './forge-host';
+import {
+  changeMergeState,
+  forgePluginsOnce,
+  pluginRemoteAliases,
+  prRefFromAudits,
+  resolveSubjectUrl,
+  viewWorkItem,
+} from './forge-host';
 
 const URL10 = 'https://github.com/coleam00/archon-factory-console/pull/10';
 const PROJECT_REMOTE = 'https://github.com/coleam00/archon-factory-console.git';
@@ -323,6 +330,33 @@ describe('when the forge cannot say, or no audit row names the change', () => {
   });
 });
 
+describe('what an ordered URL names', () => {
+  test('the subject comes from the forge, with the URL as it was given', async () => {
+    const { dispatch, asked } = answering(resolved);
+    expect(await resolveSubjectUrl(URL10, via(dispatch))).toEqual({
+      repo,
+      subject: { kind: 'pr', number: 10, url: URL10 },
+    });
+    expect(asked).toMatchObject([{ op: 'resolve', remote: URL10, web: true }]);
+  });
+
+  test('a URL no plugin reads, and a failed plugin search, are reasons', async () => {
+    const unresolved = {
+      operationId: 'op',
+      ok: true,
+      result: { op: 'resolve', value: { kind: 'unresolved' } },
+    };
+    const { dispatch } = answering(unresolved as unknown as Dispatched['response']);
+    expect(await resolveSubjectUrl('https://x.test/1', via(dispatch))).toEqual({
+      reason: 'no forge plugin reads this URL as an issue or pull request',
+    });
+    const broken = async (): Promise<never> => {
+      throw new Error('no plugins');
+    };
+    expect(await resolveSubjectUrl(URL10, via(dispatch, broken))).toEqual({ reason: 'no plugins' });
+  });
+});
+
 describe('forge plugins for the merge lookups', () => {
   const track = trackTempRoots();
   // A home with no config file: discovery reads nothing of the operator's.
@@ -351,6 +385,29 @@ describe('forge plugins for the merge lookups', () => {
     await lookup();
     expect(discovered).toBe(3);
   });
+});
+
+test('a plugin that did not answer refuses only a remote no working plugin serves', async () => {
+  const working = { metadata: { name: 'forge' } } as unknown as PluginDiscovery['plugins'][number];
+  const read = pluginRemoteAliases(async () => ({
+    ...none,
+    unavailable: [
+      new PluginDiscoveryError('process_failed', 'discovery:other: metadata handshake failed'),
+    ],
+    byHost: new Map([['forge.test', working]]),
+    remoteAliases: new Map([['ssh.forge.test:443', 'forge.test']]),
+  }));
+  const aliases = { 'ssh.forge.test:443': 'forge.test' };
+  for (const served of [
+    'https://forge.test/a/b',
+    'https://forge.test:443/a/b',
+    'ssh://git@ssh.forge.test:443/a/b',
+    '/srv/a.git',
+    null,
+  ])
+    expect(await read(served)).toEqual(aliases);
+  for (const unserved of ['git@other.test:a/b.git', 'ssh://git@ssh.forge.test:2222/a/b'])
+    await expect(read(unserved)).rejects.toThrow('discovery:other: metadata handshake failed');
 });
 
 describe('an issue as the forge shows it', () => {

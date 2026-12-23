@@ -22,7 +22,6 @@ import { isWorkflowWaitContext, type WorkflowRun } from '@archon/workflows/schem
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { executionClaim } from '@archon/workflows/store';
-import { skipFsyncInThisFile } from '@archon/workflows/file-store/test-utils';
 import { captureCommand } from '../test-support/command';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
@@ -37,7 +36,6 @@ import { OwnedRunLease } from '../utils/owned-run-lease';
 const NO_NOTES: RunPreflightNotes = { credentials: [], modelListings: [] };
 
 const roots = trackTempRoots();
-skipFsyncInThisFile();
 const restores: (() => void)[] = [];
 afterEach(() => {
   for (const restore of restores.splice(0).reverse()) restore();
@@ -767,7 +765,9 @@ test('a signal during an admitted container resume fails the run under its claim
       await exited.promise;
       return execute(...args);
     });
-    await f.command(candidate).catch(() => undefined);
+    // The signal keeps the execution unsettled until the process exits, so the command never returns.
+    void f.command(candidate).catch(() => undefined);
+    await exited.promise;
     const claim = fail.mock.calls[0]?.[2]?.expectedExecutionClaim;
     expect(typeof claim).toBe('string');
     expect(claim).not.toBe(executionClaim(candidate.metadata));

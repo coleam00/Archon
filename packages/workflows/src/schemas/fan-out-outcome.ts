@@ -43,6 +43,8 @@ export const fanOutSlotSchema = z.discriminatedUnion('outcome', [
     outcome: fanOutCancelledOutcomeSchema,
     child_run_id: z.string(),
     cancel_reason: runCancelReasonSchema.optional(),
+    // The reason the child recorded when it was refused.
+    error: z.string().optional(),
   }),
 ]);
 export type FanOutSlot = z.infer<typeof fanOutSlotSchema>;

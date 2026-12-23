@@ -66,7 +66,7 @@ import {
   collectGitHubConfig,
   reconcileGitHubAuth,
 } from './setup-github';
-import { collectBotDisplayName, collectPlatforms, collectSlackConfig } from './setup-platforms';
+import { collectPlatforms, collectSlackConfig } from './setup-platforms';
 import { setupLaunchCommand, spawnTerminalWithSetup } from './setup-spawn';
 import {
   createPlatformSelection,
@@ -178,16 +178,15 @@ async function runSetup(options: SetupOptions): Promise<void> {
   const ai = await collectAIConfig(options);
   const inheritedEnv = options.inheritedEnv ?? process.env;
   // Right after the Pi answers, so a conflict is settled before the platform questions
-  // and cancelling here doesn't throw away the platform and bot-name answers.
+  // and cancelling here doesn't throw away the platform answers.
   const replaceKeys = await reconcilePiCredential(ai, target, inheritedEnv);
   let config: SetupConfig;
   if (mode === 'add') {
     config = await collectAdditionalConfig(ai, existing, scope, force, s);
   } else {
     const platforms = await collectPlatforms();
-    config = { ai, platforms, botDisplayName: 'Archon' };
+    config = { ai, platforms };
     await collectPlatformCredentials(config, platforms, scope);
-    config.botDisplayName = await collectBotDisplayName();
   }
   const writeResult = await writeConfiguration(config, target, inheritedEnv, replaceKeys, s);
 
@@ -308,7 +307,6 @@ async function collectAdditionalConfig(
     platforms: createPlatformSelection(
       platform => (existing?.platforms[platform] ?? false) || newPlatforms[platform]
     ),
-    botDisplayName: 'Archon',
   };
 
   if (force) {

@@ -161,7 +161,10 @@ describe('compact refuses, with nothing in the home changed', () => {
     await createWorkflowStore().setHold({
       target: {
         scope: 'project',
-        projectKey: projectKeyForCodebase({ name: 'compact', default_cwd: home }, home),
+        projectKey: projectKeyForCodebase(
+          { name: 'compact', default_cwd: home, storage_key: null },
+          home
+        ),
       },
       setBy: 'someone',
       reason: null,

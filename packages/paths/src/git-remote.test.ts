@@ -4,6 +4,7 @@ import {
   maskRemoteCredentialsInText,
   mayHoldRemoteCredential,
   parseGitRemote,
+  withRepository,
   type GitRemote,
   type RemoteLocation,
 } from './git-remote';
@@ -232,6 +233,9 @@ describe('maskRemoteCredentialsInText', () => {
       'token ghp_x rejected for https://ghp_x@github.com/acme/app',
       'token *** rejected for https://***@github.com/acme/app',
     ],
+    // git ends the login at the first `@` before the first `/`, so it sends `pass` and `tok`.
+    ['https://user:pass@host/one@v2.git', 'failed with pass here', 'failed with *** here'],
+    ['https://tok@en@host/r.git', 'token tok rejected', 'token *** rejected'],
   ])('masks the login of known address %s everywhere', (address, text, expected) => {
     expect(maskRemoteCredentialsInText(text, [address])).toBe(expected);
   });
@@ -265,5 +269,32 @@ describe('maskRemoteCredentialsInText', () => {
       expect(maskRemoteCredentialsInText(text)).toBe(text);
       expect(mayHoldRemoteCredential(text)).toBe(false);
     }
+  });
+});
+
+describe('withRepository', () => {
+  test.each([
+    ['https://github.com/acme/app.git', 'https://github.com/new/name.git'],
+    [
+      'https://user:tok@Git.Example.com:8080/group/sub/app/',
+      'https://user:tok@Git.Example.com:8080/new/name/',
+    ],
+    ['git@github.com:acme/app.git', 'git@github.com:new/name.git'],
+    ['git@github.com:/acme/app', 'git@github.com:/new/name'],
+    ['ssh://deploy@git.example.com:2222/acme/app', 'ssh://deploy@git.example.com:2222/new/name'],
+    [' gh-work:acme/app ', 'gh-work:new/name'],
+  ])('replaces only the path of %s', (url, expected) => {
+    expect(withRepository(url, 'new/name')).toBe(expected);
+  });
+
+  test.each([
+    'file:///srv/acme/app',
+    '/srv/acme/app',
+    'C:/acme/app',
+    's3://bucket/app',
+    'https://github.com/acme/app?app',
+    'https://github.com/acme/app#acme/app',
+  ])('refuses %s, whose path is not a repository on a host', url => {
+    expect(withRepository(url, 'new/name')).toBeNull();
   });
 });

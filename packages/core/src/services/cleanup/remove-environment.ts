@@ -215,8 +215,9 @@ export async function readRetainedRemoteBranch(
 ): Promise<string | null> {
   let remote: string | null = null;
   try {
-    remote = await readCleanupRemote(repoPath);
-    if (!remote) return null;
+    const choice = await readCleanupRemote(repoPath);
+    if (choice.kind !== 'remote') return null;
+    remote = choice.name;
     const read = await inspectRemoteBranch({ kind: 'local', repoPath, remote }, branch);
     if (read.status === 'unavailable') return uncheckedRemoteNote(remote, branch, read.evidence);
     if (!read.exists) return null;

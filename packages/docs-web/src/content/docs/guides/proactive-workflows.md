@@ -25,7 +25,7 @@ Archon builds this from parts that already exist:
 
 ## The reference workflow
 
-The Archon repository ships one complete example: [`.archon/workflows/examples/proactive-issue-investigation.yaml`](https://github.com/coleam00/Archon/blob/dev/.archon/workflows/examples/proactive-issue-investigation.yaml). It is not part of the bundled pack. Copy it into your project's `.archon/workflows/` to use it.
+The Archon repository ships one complete example: [`.archon/workflows/examples/proactive-issue-investigation.yaml`](https://github.com/coleam00/Archon/blob/dev/.archon/workflows/examples/proactive-issue-investigation.yaml). It is not part of the bundled pack. To use it, copy the whole [`examples/` folder](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/examples), which holds the workflow and its `fixtures/`, into your project's `.archon/workflows/`. Keep it in a folder of its own: fixtures are checked against every workflow file beside them.
 
 When an issue opens, it runs these nodes:
 

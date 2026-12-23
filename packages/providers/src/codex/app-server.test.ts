@@ -5,6 +5,7 @@ import { PassThrough } from 'stream';
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { createMockLogger } from '../test/mocks/logger';
 import * as pluginProcess from '@archon/paths/plugin-process';
+import { processHasExited } from '@archon/paths/test-utils';
 
 const log = createMockLogger();
 mock.module('@archon/paths', () => ({
@@ -76,15 +77,10 @@ function killIfRunning(pid: number): void {
 
 async function expectProcessStopped(pid: number): Promise<void> {
   const deadline = Date.now() + 1000;
-  while (Date.now() < deadline) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      break;
-    }
+  while (Date.now() < deadline && !processHasExited(pid)) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  expect(() => process.kill(pid, 0)).toThrow();
+  expect(processHasExited(pid)).toBe(true);
 }
 
 describe('AppServerConnection', () => {

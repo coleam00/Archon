@@ -3,6 +3,7 @@ import {
   formOfSource,
   type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import { rebuildAsksSettledStart } from './asks-settled';
 import { rebuildRunFailedStart } from './run-failed';
 import {
@@ -165,6 +166,27 @@ export async function startFile(
   return startRevision(found.file) === start.bindingRevision
     ? { keep: found.file }
     : { changed: found.file };
+}
+
+/**
+ * What a queued request's binding says of it now: `kept`, its trigger file still makes it as
+ * recorded (`startFile`), or it has no binding to check; `changed`, that file does not; or
+ * `damaged`, the binding does not read, so its file cannot be checked.
+ */
+export type QueuedBinding = 'kept' | 'changed' | 'damaged';
+
+export async function queuedBinding(
+  store: RecordedHostsStore & Pick<IWorkflowStore, 'getStartReceipt'>,
+  { receiptId, bindingId }: { receiptId: string; bindingId: string },
+  files: () => Promise<StartFiles>
+): Promise<QueuedBinding> {
+  const receipt = await store.getStartReceipt(receiptId);
+  if (receipt?.damagedBindings.some(on => on.bindingId === bindingId)) return 'damaged';
+  const binding = receipt?.bindings.find(on => on.bindingId === bindingId);
+  if (!receipt || !binding?.intent) return 'kept';
+  const { bindingRevision, intent } = binding;
+  const file = await startFile({ receipt, bindingRevision, intent }, await files(), store);
+  return 'keep' in file ? 'kept' : 'changed';
 }
 
 /** A waiting start as its changed file builds it now, through the matcher's own pieces. */

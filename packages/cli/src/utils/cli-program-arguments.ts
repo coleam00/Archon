@@ -1,11 +1,7 @@
 import { realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
-
-/** The argv that runs this Archon now: the executable that is running, by its resolved path. */
-export function cliProgramArguments(): [string, ...string[]] {
-  return BUNDLED_IS_BINARY ? [process.execPath] : [process.execPath, resolve(process.argv[1])];
-}
+import { archonCliInvocation } from '@archon/paths/cli-command';
 
 function realpathOrUndefined(path: string): string | undefined {
   try {
@@ -20,12 +16,18 @@ function realpathOrUndefined(path: string): string | undefined {
  * executable for a binary, or the resolved `cli.ts` of a source checkout, so two checkouts
  * at the same commit are two installations and a link to the binary is the binary.
  * `undefined` when that file does not resolve. `engineFingerprint` names the revision.
+ *
+ * The entry is the first argument after Bun's own flags: a job an earlier version installed
+ * runs `bun cli.ts`, without the `--no-env-file` that `archonCliInvocation` passes, and is
+ * still this installation's.
  */
 export function installationOf(
   programArguments: readonly string[],
   binary: boolean = BUNDLED_IS_BINARY
 ): string | undefined {
-  const file = programArguments[binary ? 0 : 1];
+  const file = binary
+    ? programArguments[0]
+    : programArguments.slice(1).find(argument => !argument.startsWith('-'));
   return file === undefined ? undefined : realpathOrUndefined(file);
 }
 
@@ -55,11 +57,11 @@ export function stableExecutable(execPath: string = process.execPath): string {
 
 /**
  * The argv for a job the OS scheduler starts later, after this process exits and after
- * upgrades: `cliProgramArguments` with the executable as `stableExecutable` finds it.
+ * upgrades: `archonCliInvocation` with the executable as `stableExecutable` finds it.
  */
 export function scheduledCliProgramArguments(
   execPath: string = process.execPath
 ): [string, ...string[]] {
-  const [, ...rest] = cliProgramArguments();
+  const [, ...rest] = archonCliInvocation();
   return [stableExecutable(execPath), ...rest];
 }

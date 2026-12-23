@@ -642,7 +642,8 @@ export function RunDetailPage(): ReactElement {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
         {stuck === undefined ? (
-          <RunActionBar run={run} />
+          // Keyed: what one run's cancel answered must not show on the next run this page opens.
+          <RunActionBar key={run.id} run={run} />
         ) : (
           <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
             <StuckRunActions stuck={stuck} />

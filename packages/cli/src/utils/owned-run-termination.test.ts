@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import { runSubprocess } from '@archon/workflows/subprocess';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -41,6 +41,18 @@ async function runningRun(): Promise<WorkflowRun> {
   return claimed;
 }
 
+/** The reads and hold a signal makes of `run`; a test that expects a hold sets its own. */
+function runStore(run: WorkflowRun | null) {
+  return {
+    getWorkflowRun: async () => run,
+    listHolds: async () => ({ holds: [], allows: [] }),
+    getRunAncestry: async () => [],
+    setRunHold: async (): Promise<never> => {
+      throw new Error('Unexpected run hold');
+    },
+  };
+}
+
 afterEach(() => {
   for (const pid of strayPids.splice(0)) {
     try {
@@ -50,15 +62,6 @@ afterEach(() => {
     }
   }
 });
-
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-}
 
 async function waitUntil(label: string, check: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;
@@ -78,12 +81,15 @@ async function interruptWithNodeInFlight(
 ): Promise<{
   descendant: number;
   descendantAliveAtFail: boolean;
+  settledAtFail: boolean;
   failedWith: unknown;
 }> {
   const pidFile = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-owned-run-'))), 'pid');
   let descendant = 0;
   let descendantAliveAtFail = false;
   let failedWith: unknown;
+  let settled = false;
+  let settledAtFail = false;
   const teardownSignals: string[] = [];
   let exited!: () => void;
   const exitCalled = new Promise<void>(resolve => {
@@ -95,15 +101,16 @@ async function interruptWithNodeInFlight(
   const run = await runningRun();
   const deregister = registerOwnedRunTermination({
     store: {
-      getWorkflowRun: async () => null,
-      listWorkflowEvents: async () => [],
-      findChildRuns: async () => [],
+      ...runStore(
+        ownsExecution ? run : { ...run, metadata: { ...run.metadata, execution_claim: 'other' } }
+      ),
       failWorkflowRun: async (_runId, _error, reason) => {
-        // Long enough for a tree ended before this write to have exited.
+        // Long enough for the executor to have seen its node settle, were it not held back.
         await new Promise<void>(resolve => setTimeout(resolve, 300));
-        descendantAliveAtFail = processExists(descendant);
+        settledAtFail = settled;
+        descendantAliveAtFail = !processHasExited(descendant);
         failedWith = reason;
-        return { failed: ownsExecution };
+        return { failed: true };
       },
     },
     runId: 'run-1',
@@ -132,7 +139,9 @@ async function interruptWithNodeInFlight(
         endTreeOnTimeout: true,
       }
     );
-    node.catch(() => undefined);
+    node.catch(() => {
+      settled = true;
+    });
     await waitUntil(
       'the descendant pid',
       () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== ''
@@ -144,24 +153,104 @@ async function interruptWithNodeInFlight(
     await exitCalled;
     expect(teardownSignals).toEqual(ownsExecution ? ['SIGTERM'] : []);
 
-    return { descendant, descendantAliveAtFail, failedWith };
+    return { descendant, descendantAliveAtFail, settledAtFail, failedWith };
   } finally {
     deregister();
     exitSpy.mockRestore();
   }
 }
 
-posixOnly('an interrupt fails the run first, then ends the in-flight node tree', async () => {
-  const result = await interruptWithNodeInFlight(false);
+posixOnly(
+  'an interrupt ends the in-flight node tree, then fails the run before the node settles',
+  async () => {
+    const result = await interruptWithNodeInFlight(false);
 
-  expect(result.failedWith).toEqual({
-    exitReason: 'process_terminated',
-    signal: 'SIGTERM',
-    expectedExecutionClaim: null,
-  });
-  expect(result.descendantAliveAtFail).toBe(true);
-  await waitUntil('the descendant to exit', () => !processExists(result.descendant));
-});
+    expect(result.failedWith).toEqual({
+      exitReason: 'process_terminated',
+      signal: 'SIGTERM',
+      expectedExecutionClaim: null,
+    });
+    expect(result.descendantAliveAtFail).toBe(false);
+    expect(result.settledAtFail).toBe(false);
+  }
+);
+
+posixOnly.each([false, true])(
+  'an interrupt holds the run for a leftover it cannot stop before it fails it (detached: %p)',
+  async detachedProcessOwner => {
+    const exited = Promise.withResolvers<void>();
+    const exit = spyOn(process, 'exit').mockImplementation((() => exited.resolve()) as never);
+    const warning = spyOn(console, 'error').mockImplementation(() => undefined);
+    const run = await runningRun();
+    const order: string[] = [];
+    let reason = '';
+    const deregister = registerOwnedRunTermination({
+      store: {
+        ...runStore(run),
+        setRunHold: async (runId, held) => {
+          order.push('held');
+          reason = held;
+          return {
+            id: 'set',
+            target: { scope: 'run', runId },
+            setBy: 'engine',
+            setAt: new Date().toISOString(),
+            reason: held,
+            setId: 'set',
+          };
+        },
+        failWorkflowRun: async () => {
+          order.push('failed');
+          return { failed: true };
+        },
+      },
+      runId: run.id,
+      getExecutionClaim: () => executionClaim(run.metadata),
+      logModule: 'owned-run-termination.test',
+      liveOwner: {
+        close: async () => undefined,
+        isStopRequested: () => false,
+        registerTerminationPreparation: () => () => undefined,
+      },
+      detachedProcessOwner,
+    });
+    try {
+      // The node ends its tree's keeper, so nothing can stop the job it leaves running.
+      const { stdout } = await runSubprocess(
+        { kind: 'host' },
+        '/bin/bash',
+        [
+          '-c',
+          `/bin/sleep 30 >/dev/null 2>&1 &\necho $!\nkill -9 $(ps -A -o pid= -o ppid= -o args= | awk -v me=$$ '$2 == me && /archon-keeper/ { print $1 }')`,
+        ],
+        {
+          cwd: import.meta.dir,
+          env: {},
+          endTreeOnTimeout: true,
+          retention: {
+            logDir: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-owned-run-'))),
+            workflowRunId: run.id,
+            nodeId: 'start',
+            label: '<bash>',
+          },
+        }
+      );
+      const leftover = Number(stdout);
+      strayPids.push(leftover);
+
+      process.emit('SIGTERM', 'SIGTERM');
+      await exited.promise;
+
+      expect(processHasExited(leftover)).toBe(false);
+      expect(order).toEqual(['held', 'failed']);
+      expect(reason).toContain('of node start');
+    } finally {
+      deregister();
+      warning.mockRestore();
+      exit.mockRestore();
+    }
+  }
+);
 
 posixOnly('a genuine interrupt also ends detached command groups', async () => {
   const result = await interruptWithNodeInFlight(true);
@@ -171,9 +260,8 @@ posixOnly('a genuine interrupt also ends detached command groups', async () => {
     signal: 'SIGTERM',
     expectedExecutionClaim: null,
   });
-  // A group kill returns once SIGKILL is sent; give it time to land before asserting.
-  await new Promise<void>(resolve => setTimeout(resolve, 300));
-  await waitUntil('the detached descendant to exit', () => !processExists(result.descendant));
+  expect(result.descendantAliveAtFail).toBe(false);
+  expect(result.settledAtFail).toBe(false);
 });
 
 for (const detached of [false, true]) {
@@ -181,8 +269,8 @@ for (const detached of [false, true]) {
     `a lost execution claim preserves process trees and container cleanup (detached: ${detached})`,
     async () => {
       const result = await interruptWithNodeInFlight(detached, false);
-      expect(result.descendantAliveAtFail).toBe(true);
-      expect(processExists(result.descendant)).toBe(true);
+      expect(result.failedWith).toBeUndefined();
+      expect(processHasExited(result.descendant)).toBe(false);
     }
   );
 }
@@ -198,9 +286,7 @@ posixOnly(
     let teardownCalls = 0;
     const deregister = registerOwnedRunTermination({
       store: {
-        getWorkflowRun: async () => null,
-        listWorkflowEvents: async () => [],
-        findChildRuns: async () => [],
+        ...runStore(null),
         failWorkflowRun: async () => {
           throw new Error('Controller owns the terminal write');
         },
@@ -243,9 +329,7 @@ posixOnly(
     const owner = await startRunLiveOwner(runId, { detachedProcessPid: process.pid });
     const deregister = registerOwnedRunTermination({
       store: {
-        getWorkflowRun: async () => null,
-        listWorkflowEvents: async () => [],
-        findChildRuns: async () => [],
+        ...runStore(null),
         failWorkflowRun: async () => {
           throw new Error('Controller owns the terminal write');
         },
@@ -283,7 +367,7 @@ posixOnly(
         expect((await lease.commit())?.groups).toEqual([{ pgid: root, leaderReaped: false }]);
         await waitUntil(
           'the node group to exit',
-          () => !processExists(root) && !processExists(job)
+          () => processHasExited(root) && processHasExited(job)
         );
         await new Promise<void>(resolve => setTimeout(resolve, 100));
         expect(settled).toBe(false);
@@ -332,9 +416,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         getExecutionClaim: () => executionClaim(predecessor.metadata),
         logModule: 'owned-run-termination.test',
         store: {
-          getWorkflowRun: async () => null,
-          listWorkflowEvents: async () => [],
-          findChildRuns: async () => [],
+          ...runStore(predecessor),
           failWorkflowRun: async (...args) => {
             entered();
             await writeReleased;
@@ -431,12 +513,11 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       const exit = spyOn(process, 'exit').mockImplementation((() => exited.resolve()) as never);
       const warning = spyOn(console, 'error').mockImplementation(() => undefined);
       const teardown = mock(async () => undefined);
+      const run = await runningRun();
       const before = process.listeners(signal);
       const deregister = registerOwnedRunTermination({
         store: {
-          getWorkflowRun: async () => null,
-          listWorkflowEvents: async () => [],
-          findChildRuns: async () => [],
+          ...runStore({ ...run, metadata: { execution_claim: 'old-claim' } }),
           failWorkflowRun: async () => {
             if (failure === 'rejected write') throw new Error('store unavailable');
             return { failed: false };
@@ -472,73 +553,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         deregister();
         warning.mockRestore();
         exit.mockRestore();
-      }
-    }
-  );
-}
-
-for (const scope of ['run', 'descendant', 'container', 'agent'] as const) {
-  posixOnly.each(['sh', 'bun', 'uv'] as const)(
-    `a fresh detached owner classifies persisted %s history in ${scope} without targeting old groups`,
-    async runtime => {
-      const { createFileWorkflowStore } = await import('@archon/workflows/file-store');
-      const { startRunLiveOwner, requestRunLiveOwnerStop } = await import(
-        '@archon/core/services/run-live-owner'
-      );
-      const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-prior-command-')));
-      const store = await createFileWorkflowStore({ root });
-      const run = await store.createWorkflowRun({
-        workflow_name: 'continued',
-        working_path: root,
-        user_message: '',
-        metadata: scope === 'container' ? { isolation: 'container' } : {},
-      });
-      const evidenceRun =
-        scope === 'descendant'
-          ? await store.createWorkflowRun({
-              workflow_name: 'child',
-              working_path: root,
-              user_message: '',
-              parent_run_id: run.id,
-            })
-          : run;
-      await store.persistWorkflowEvent({
-        workflow_run_id: evidenceRun.id,
-        event_type: 'node_started',
-        step_name: 'completed',
-        data: { type: scope === 'agent' ? 'agent' : runtime === 'sh' ? 'bash' : 'script', runtime },
-      });
-      await store.persistWorkflowEvent({
-        workflow_run_id: evidenceRun.id,
-        event_type: 'node_completed',
-        step_name: 'completed',
-        data: { type: scope === 'agent' ? 'agent' : runtime === 'sh' ? 'bash' : 'script', runtime },
-      });
-      const owner = await startRunLiveOwner(run.id, { detachedProcessPid: process.pid });
-      const unregister = registerOwnedRunTermination({
-        store,
-        runId: run.id,
-        getExecutionClaim: () => null,
-        logModule: 'test',
-        liveOwner: owner,
-        detachedProcessOwner: true,
-      });
-      try {
-        const lease = await requestRunLiveOwnerStop(run.id);
-        try {
-          const prepared = await lease.commit();
-          expect(prepared?.groups).toEqual([]);
-          expect(prepared?.warnings).toEqual(
-            scope === 'container' || scope === 'agent'
-              ? []
-              : [expect.stringContaining('may have left untracked background work')]
-          );
-        } finally {
-          lease.release();
-        }
-      } finally {
-        unregister();
-        await owner.close();
       }
     }
   );

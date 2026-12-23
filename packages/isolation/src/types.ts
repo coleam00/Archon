@@ -9,7 +9,7 @@ import type { worktreeConfigSchema } from './worktree-config';
  */
 
 import { isDeepStrictEqual } from 'node:util';
-import type { RepoPath, BranchName } from '@archon/git';
+import type { RepoPath, BranchName, WorktreeProject } from '@archon/git';
 import type { ExecutionContext } from '@archon/provider-contract';
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type {
@@ -38,12 +38,8 @@ interface IsolationRequestBase {
   /** Database ID for the codebase */
   codebaseId: string;
 
-  /**
-   * Codebase name in "owner/repo" format.
-   * When present, used to resolve the project-scoped worktree path directly,
-   * even for locally-registered repos whose path doesn't start with workspacesPath.
-   */
-  codebaseName?: string;
+  /** The project's name and recorded storage identity, which places its worktrees. */
+  project: WorktreeProject;
 
   /**
    * Absolute, resolved filesystem path to a registered repository checkout.
@@ -90,23 +86,20 @@ interface IsolationRequestBase {
   baseOverride?: BranchName;
 
   /**
-   * A fresh cut from the landing branch of the item the run is on. Its branch outranks
-   * `baseOverride`; see `WorktreeLanding`.
+   * The landing branch of the item a fresh run is on, which outranks `baseOverride` as the
+   * base of the cut. An Archon-managed clone's own checkout is only fetched for it, never
+   * reset onto it: the branch belongs to one item, not to the clone.
    */
-  landing?: WorktreeLanding;
+  landing?: BranchName;
+
+  /**
+   * The env every remote read of a task's cut uses (fetches, branch lookups, submodules):
+   * the credential of the user the run works for, or its scrub. Unset reads with this
+   * process's env. It can hold a token, so it is never stored or logged.
+   */
+  remoteEnv?: NodeJS.ProcessEnv;
 
   description?: string;
-}
-
-/**
- * The landing branch of the item a fresh run is on, with the env the landing check read
- * the remote with (the launching user's credential, or its scrub). Every remote read and
- * fetch of the cut uses that env. An Archon-managed clone's own checkout is only fetched
- * for it, never reset onto it: the branch belongs to one item, not to the clone.
- */
-export interface WorktreeLanding {
-  branch: BranchName;
-  remoteEnv: NodeJS.ProcessEnv;
 }
 
 export interface IssueIsolationRequest extends IsolationRequestBase {
@@ -214,8 +207,6 @@ interface IsolatedEnvironmentBase {
    * For accurate timestamps, store in database.
    */
   createdAt: Date;
-  /** Non-fatal warnings to surface to the user after successful creation */
-  warnings?: string[];
 }
 
 export interface WorktreeEnvironment<Metadata extends WorktreeMetadata = WorktreeMetadata>
@@ -230,6 +221,11 @@ export type WorktreeCreationEnvironment = WorktreeEnvironment<
 > & {
   /** Transient reporting base; absent when the original base of a reused branch is unknown. */
   resolvedBaseBranch?: string;
+  /**
+   * What the usable worktree still needs from the operator. The run started in it reports
+   * each one as a start notice.
+   */
+  warnings?: string[];
 };
 
 /**

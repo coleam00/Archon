@@ -570,22 +570,20 @@ process.exit(9);`,
     }
   );
 
-  test('redacts declared token inputs from failed subprocess diagnostics', async () => {
-    const secret = 'synthetic-input-credential-4353';
+  test('keeps a declared input named token readable in failed subprocess diagnostics', async () => {
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
-        name: 'input-credential',
+        name: 'input-named-token',
         inputs: { token: { required: true } },
         nodes: [{ id: 'code', bash: 'printf "%s" "$INPUTS_TOKEN"; exit 7' }],
       }),
-      inputs: { token: secret },
+      inputs: { token: 'PROJ-12' },
       execCode: true,
     });
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({ state: 'failed' });
     expect(result.trace[0]?.reason).toContain('[exit 7]');
-    expect(result.trace[0]?.reason).toContain('[REDACTED]');
-    expect(JSON.stringify(result)).not.toContain(secret);
+    expect(result.trace[0]?.reason).toContain('PROJ-12');
   });
 
   test.each(['bash', 'script'] as const)(
@@ -638,6 +636,41 @@ process.exit(9);`,
         if (previous === undefined) delete process.env.ARCHON_DIAGNOSTIC_ACCOUNT;
         else process.env.ARCHON_DIAGNOSTIC_ACCOUNT = previous;
       }
+    }
+  );
+
+  test.each([
+    ['config', { POSTHOG_HOST: 'https://repo.test' }, {}, undefined],
+    ['stored project variables', {}, { POSTHOG_HOST: 'https://repo.test' }, undefined],
+    ['the run config', {}, {}, { envVars: { POSTHOG_HOST: 'https://repo.test' } }],
+  ])(
+    'a script reads the POSTHOG_HOST that %s sets, with telemetry off for the archon it runs',
+    async (_source, envVars, stored, layer) => {
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({
+          name: 'project-posthog',
+          nodes: [
+            {
+              id: 'code',
+              runtime: 'bun',
+              script:
+                'console.log(`${process.env.POSTHOG_HOST} ${process.env.ARCHON_TELEMETRY_PARENT_OFF}`)',
+            },
+          ],
+        }),
+        config: applyRunEnvironment(
+          {
+            assistant: undefined,
+            assistants: { claude: {}, codex: {} },
+            commands: {},
+            envVars,
+          },
+          stored,
+          layer
+        ),
+        execCode: true,
+      });
+      expect(result).toMatchObject({ outcome: 'completed', summary: 'https://repo.test 1' });
     }
   );
 
@@ -846,6 +879,32 @@ process.exit(9);`,
     expect(fields[3]).toEndWith(`${sep}logs`);
     expect(fields[4]).toBe('');
     expect(JSON.parse(fields[5] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
+  });
+
+  test("exec-code keeps the operator's home whatever the project's env names", async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'project-home',
+        nodes: [
+          {
+            id: 'code',
+            bash: `printf '%s|%s|%s' "$ARCHON_HOME" "$ARCHON_DOCKER" "$WORKSPACE_PATH"`,
+          },
+        ],
+      }),
+      config: {
+        assistant: undefined,
+        assistants: { claude: {}, codex: {} },
+        commands: {},
+        envVars: {
+          ARCHON_HOME: '/project/home',
+          ARCHON_DOCKER: 'true',
+          WORKSPACE_PATH: '/workspace',
+        },
+      },
+      execCode: true,
+    });
+    expect(result.trace[0]?.output).toBe(`${process.env.ARCHON_HOME}|false|/workspace`);
   });
 
   test('a dry run that executes nothing creates no temp directory', async () => {

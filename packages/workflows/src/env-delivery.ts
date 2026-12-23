@@ -22,20 +22,16 @@ import type { RunLayersContext } from './dag/run-context';
 
 /** Linux `MAX_ARG_STRLEN`: 32 pages, counting the string's trailing NUL. */
 const LINUX_ENV_STRING_LIMIT = 131_072;
-/** Windows' cap on one environment variable, in UTF-16 units, counting the NUL. */
-const WINDOWS_ENV_STRING_LIMIT = 32_767;
 
 /**
  * Whether `KEY=value` is too large to pass inline. The Linux rule applies on every
  * platform: a container run is always Linux, its env also travels on the host as
  * `docker exec -e KEY=VALUE` argv strings, and a workflow that passes on a developer's
- * Mac must not fail on a Linux server. Windows adds its own lower cap. The total size of
- * argv and env together (macOS's ARG_MAX) is not checked.
+ * Mac must not fail on a Linux server. The total size of argv and env together (macOS's
+ * ARG_MAX) is not checked.
  */
 export function envStringTooLarge(key: string, value: string): boolean {
-  const entry = `${key}=${value}`;
-  if (Buffer.byteLength(entry, 'utf8') + 1 > LINUX_ENV_STRING_LIMIT) return true;
-  return process.platform === 'win32' && entry.length + 1 > WINDOWS_ENV_STRING_LIMIT;
+  return Buffer.byteLength(`${key}=${value}`, 'utf8') + 1 > LINUX_ENV_STRING_LIMIT;
 }
 
 /**

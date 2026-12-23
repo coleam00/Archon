@@ -12,20 +12,17 @@ import {
   mockSendQueryDag,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
+import { makeTestResolvedNode } from '../test-utils';
 import { planGraph } from '../graph-plan';
 import { expandWorkflowIncludes } from '../include-expander';
-import { type DagNode, type NodeOutput, dagNodeSchema, isIncludeDirective } from '../schemas';
+import { type DagNode, type NodeOutput, dagNodeSchema } from '../schemas';
 import type { PersistedNodeOutput, PriorFailedNode } from '../store';
 import { scopedCapabilityMismatchMessage } from './provider-resolution';
 import * as replayPlanModule from './replay-plan';
 import { type NodeFate, type ReplayPlan, dispatches, planReplay } from './replay-plan';
 
 function nodes(raw: readonly unknown[]): DagNode[] {
-  return raw.map(n => {
-    const parsed = dagNodeSchema.parse(n);
-    if (isIncludeDirective(parsed)) throw new Error(`include '${parsed.id}' needs expansion`);
-    return parsed;
-  });
+  return raw.map(makeTestResolvedNode);
 }
 
 /**

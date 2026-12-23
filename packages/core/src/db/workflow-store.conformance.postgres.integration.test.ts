@@ -53,12 +53,15 @@ import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.con
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { stoppedItemRunsSql } from './item-stops';
+import { refusedStartBindingsSql } from './refused-starts';
+import { receiptBindingsSql } from './start-receipt-reads';
 import { listItemLinksSql } from './item-links';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import {
   describePostgresItemEndOverlap,
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
+import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
@@ -78,6 +81,7 @@ import {
   wakeReceipt,
 } from './item-waits.conformance';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
+import { liveAdmissionRunsSql } from './resource-slots';
 import { getSchemaSQL } from './bundled-schema';
 import { endPgPool } from '../test/end-pg-pool';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
@@ -196,6 +200,43 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       expect(links).toContain('idx_item_links_active on remote_agent_item_links l');
       expect(links).toContain('idx_item_links_active_to on remote_agent_item_links l');
       expect(links).not.toMatch(/Filter: .*ended_at/);
+    } finally {
+      await harness.close();
+    }
+  });
+  test('refusal and receipt reads seek retries by their original receipt', async () => {
+    const harness = await makeHarness();
+    try {
+      // Give the planner ordinary delivery history and only a handful of retries.
+      await harness.db.query(
+        `WITH deliveries AS (
+           INSERT INTO remote_agent_start_receipts
+             (id, source_instance_id, content_digest, received_at, outcome)
+           SELECT gen_random_uuid(), 'source', 'digest', now(), 'matched'
+             FROM generate_series(1, 1000)
+           RETURNING id
+         )
+         INSERT INTO remote_agent_start_receipts
+           (id, source_instance_id, content_digest, received_at, outcome, retries_receipt_id)
+         SELECT gen_random_uuid(), 'source', 'retry', now(), 'matched', id FROM deliveries LIMIT 10`
+      );
+      await harness.db.query(
+        `INSERT INTO remote_agent_start_receipt_bindings (receipt_id, binding_id, preparation_status)
+         SELECT id, 'binding', 'complete' FROM remote_agent_start_receipts`
+      );
+      await harness.db.query('ANALYZE remote_agent_start_receipts');
+      await harness.db.query('ANALYZE remote_agent_start_receipt_bindings');
+      for (const [sql, params] of [
+        [refusedStartBindingsSql, []],
+        [receiptBindingsSql, [randomUUID()]],
+      ] as const) {
+        const plan = await harness.db.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, [
+          ...params,
+        ]);
+        const details = plan.rows.map(row => row['QUERY PLAN']).join('\n');
+        expect(details).toContain('using idx_start_receipts_retries_receipt_id');
+        expect(details).toContain('Index Cond: (retries_receipt_id = b.receipt_id)');
+      }
     } finally {
       await harness.close();
     }
@@ -345,7 +386,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             transaction(query =>
               callback(async <T>(sql: string, params?: unknown[]) => {
                 const result = await query<T>(sql, params);
-                if (!intercepted && sql.includes('SELECT w.id, w.status, w.metadata')) {
+                if (!intercepted && sql === liveAdmissionRunsSql()) {
                   intercepted = true;
                   entered.resolve();
                   await release.promise;
@@ -485,6 +526,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemAskStartConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
+  describeSqlGuardedStartConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
   describeRefusalStandingConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {

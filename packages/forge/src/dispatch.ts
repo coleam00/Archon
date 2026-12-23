@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { z } from 'zod';
 import {
   forgeAuditResponse,
@@ -21,6 +22,8 @@ import {
   PluginDiscoveryError,
   repoClaim,
   remoteDispatchHosts,
+  remoteHost,
+  unansweredClaim,
   unboundClaim,
   type DispatchHosts,
   type DiscoveredPlugin,
@@ -28,13 +31,12 @@ import {
   type SourcePlugin,
 } from './discovery';
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
-import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
-import { parseRemoteUrl } from './remote-url';
 import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
@@ -101,19 +103,6 @@ function requestTarget(
   return null;
 }
 
-function remoteHost(remote: string | null): string | undefined {
-  if (!remote || /^[./~]|^[A-Za-z]:[\\/]/.test(remote)) return undefined;
-  try {
-    const scp = /^(?:[^@\s]+@)?([^:/\s]+):.+$/.exec(remote);
-    if (scp && !remote.includes('://')) return normalizeHost(scp[1]);
-    const { url, host } = parseRemoteUrl(remote.trim());
-    if (!['http:', 'https:', 'ssh:', 'git:'].includes(url.protocol)) return undefined;
-    return normalizeHost(host);
-  } catch {
-    return undefined;
-  }
-}
-
 /** The hosts one dispatch reads: the identity the plugin answers with, and the claim that selected it. */
 function dispatchHosts(
   discovery: PluginDiscovery,
@@ -170,6 +159,9 @@ interface DispatchOptions {
   timeoutMs?: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  /** Where each plugin may keep answers to reads, to reuse one the forge confirms is current.
+   * Given only by a caller whose reads decide no write; absent, every read is full. */
+  readCacheDir?: string;
   /** How the host waits between repeats of a read; tests replace it so they do not sleep. */
   sleep?: (ms: number) => Promise<unknown>;
   /** The clock the rate-limit wait reads; tests replace it, as they do `sleep`. */
@@ -295,12 +287,8 @@ function unclaimedHost(
   selectedHost: string,
   host: string | undefined
 ): ForgeResponse {
-  if (discovery.unavailable.length > 0) {
-    return errorResponse(request, {
-      kind: 'process_failed',
-      message: `forge discovery could not resolve ${selectedHost}: ${discovery.unavailable.map(error => error.message).join('; ')}`,
-    });
-  }
+  const unanswered = unansweredClaim(discovery, selectedHost);
+  if (unanswered) return errorResponse(request, unanswered);
   if (request.op === 'resolve') return noForge(request);
   return errorResponse(request, {
     kind: 'no_plugin_for_host',
@@ -462,15 +450,9 @@ export async function checkForgeAccess(
   const host = accessClaim(discovery, request, own);
   const plugin = discovery.byHost.get(host);
   if (!plugin) {
-    const unavailable = discovery.unavailable.map(error => error.message).join('; ');
-    return unavailable
-      ? {
-          ok: false,
-          error: {
-            kind: 'process_failed',
-            message: `forge discovery could not resolve ${host}: ${unavailable}`,
-          },
-        }
+    const unanswered = unansweredClaim(discovery, host);
+    return unanswered
+      ? { ok: false, error: unanswered }
       : refused({ kind: 'no_plugin_for_host', message: `no forge plugin claims ${host}` });
   }
   const { name, version, capabilities } = plugin.metadata;
@@ -694,6 +676,7 @@ async function runOperation(
     stdin: JSON.stringify(request),
     token,
     remote: request.op === 'resolve' ? request.remote : null,
+    readCacheDir: options.readCacheDir && join(options.readCacheDir, plugin.metadata.name),
     timeoutMs: options.timeoutMs,
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
@@ -702,6 +685,7 @@ async function runOperation(
   const lost = outcome.launched ? 'outcome_unknown' : 'refused';
   const failure = processFailure(outcome);
   if (failure) return errorResponse(request, failure, lost);
+  relayStderr(plugin.metadata.name, outcome.stderr);
   const response = pluginResponse(outcome.stdout);
   if (!response.ok) {
     return errorResponse(

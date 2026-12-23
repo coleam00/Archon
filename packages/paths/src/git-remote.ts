@@ -136,6 +136,32 @@ function location(parts: {
   };
 }
 
+/**
+ * `url` with its repository path replaced: transport, login, host, port and a trailing `.git`
+ * stay as written. Null when `url` names no repository on a host (a local path, or a remote the
+ * parser cannot read), when an http(s) query or fragment follows its path, or when
+ * `repository` would not read back as it was given.
+ */
+export function withRepository(url: string, repository: string): string | null {
+  const value = url.trim();
+  const parsed = parseGitRemote(value);
+  if (parsed.kind !== 'git' || parsed.remote.form === 'file') return null;
+  const { form, path, endpoint, repository: current } = parsed.remote;
+  if ((form === 'http' || form === 'https') && /[?#]/.test(value)) return null;
+  const segments = repository.split('/');
+  if (/[\s?#\\]/.test(repository) || segments.some(part => ['', '.', '..'].includes(part)))
+    return null;
+  const root = /^\/*/.exec(path)?.[0] ?? '';
+  const replaced =
+    value.slice(0, value.length - path.length) + root + repository + path.slice(current.length);
+  const read = parseGitRemote(replaced);
+  return read.kind === 'git' &&
+    read.remote.endpoint === endpoint &&
+    read.remote.repository === root + repository
+    ? replaced
+    : null;
+}
+
 /** An address split at its login, or null for a local path, which has none. */
 function splitLogin(address: string): { scheme: string; login: string; rest: string } | null {
   const url = /^([^/]*:\/\/)(.*)$/s.exec(address);
@@ -175,13 +201,28 @@ export function isMaskedRemote(address: string): boolean {
   return /(?:^|:\/\/)\*{3}(?:@|$)|[?#]\*{3}$/.test(address.trim());
 }
 
-/** The parts of an address that may be secret, also as ssh receives them: percent-decoded. */
+/**
+ * The parts of an address that may be secret, also as ssh receives them: percent-decoded.
+ * They cover every login a client may read from a URL, ending at any `@` before the
+ * first `/`, `?` or `#` (git takes the first, a URL parser the last), plus the wider
+ * login of {@link splitLogin}.
+ */
 function secretParts(address: string): string[] {
   const split = splitLogin(address);
   if (!split) return [];
-  const login = split.login.slice(0, -1);
+  const logins = [split.login.slice(0, -1)];
+  if (split.scheme !== '') {
+    const body = split.login + split.rest;
+    const end = body.search(/[/?#]/);
+    for (let at = body.indexOf('@'); at !== -1 && (end === -1 || at < end); ) {
+      logins.push(body.slice(0, at));
+      at = body.indexOf('@', at + 1);
+    }
+  }
   const parts = [
-    ...(login === 'git' ? [] : [login, login.slice(login.indexOf(':') + 1)]),
+    ...logins.flatMap(login =>
+      login === 'git' ? [] : [login, login.slice(login.indexOf(':') + 1)]
+    ),
     /[?#](.+)$/s.exec(split.rest)?.[1] ?? '',
   ];
   const decoded = parts.map(part => {

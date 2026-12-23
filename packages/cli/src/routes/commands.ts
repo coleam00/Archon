@@ -192,7 +192,7 @@ export async function runHome(ctx: CliRouteContext): Promise<number> {
   if (subcommand !== 'status' || positionals[2] !== undefined)
     return await fail(
       json,
-      'Usage: archon home <status|backup|backups|restore|backup-schedule> [--json]'
+      'Usage: archon home <status|backup|backups|restore|compact|recreate-tables|backup-schedule> [--json]'
     );
   const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
     providers: false,
@@ -307,6 +307,38 @@ export async function runTrigger({
   );
   // `trigger check` returns its status after printing its report; the other actions throw.
   return status ?? 0;
+}
+
+/** `archon event list` is an operator operation, routed from its declaration before this. */
+export async function runEvent({
+  positionals,
+  values,
+  cwd,
+  json,
+}: CliRouteContext): Promise<number> {
+  // The files and the plugins that check them; no store is opened.
+  const { eventCommand } = await loadRoute(() => import('../commands/event'), { providers: false });
+  const text = (name: string): string | undefined => {
+    const value = values[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const path = (name: string): string | undefined => {
+    const value = text(name);
+    return value === undefined ? undefined : resolve(cwd, value);
+  };
+  return await eventCommand(positionals.slice(1), {
+    json,
+    source: text('source'),
+    labels: Array.isArray(values.label) ? (values.label as string[]) : undefined,
+    labellers: text('labellers'),
+    noLabel: values['no-label'] === true,
+    noLabellers: values['no-labellers'] === true,
+    every: text('every'),
+    noObserve: values['no-observe'] === true,
+    config: path('config'),
+    from: path('from'),
+    dryRun: values['dry-run'] === true,
+  });
 }
 
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {

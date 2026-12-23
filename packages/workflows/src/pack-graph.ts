@@ -17,7 +17,6 @@ import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
 import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
-import { resolvedBodyNodes } from './graph-plan';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -667,7 +666,7 @@ function stageRoles(nodes: Stage['nodes']): PackGraph['stages'][number]['roles']
       if (Array.isArray(model) && fallback !== undefined)
         for (const role of model.slice(0, -1))
           roles.set(`${role}\0${fallback}`, { role, fallback });
-      if (isLoopGroupNode(node)) visit(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
     }
   };
   visit(nodes);

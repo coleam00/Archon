@@ -247,7 +247,7 @@ const branchExists = async (name: string): Promise<boolean> =>
 const request = () => ({
   canonicalRepoPath: toRepoPath(repo),
   codebaseId,
-  codebaseName: 'test/repo',
+  project: { name: 'test/repo', storage_key: null },
   workflowType: 'task' as const,
   identifier: 'release',
 });
@@ -1566,7 +1566,7 @@ describe('releasing the worktrees of a gone repository', () => {
   beforeEach(async () => {
     // The project's worktree base lives under ARCHON_HOME: a scratch home in the fixture.
     process.env.ARCHON_HOME = join(root, 'home');
-    worktreeBase = getWorktreeBase(toRepoPath(repo), 'test/repo').base;
+    worktreeBase = getWorktreeBase(toRepoPath(repo), { name: 'test/repo', storage_key: null }).base;
     await mkdir(worktreeBase, { recursive: true });
   });
   afterEach(() => {

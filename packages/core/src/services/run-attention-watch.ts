@@ -155,7 +155,11 @@ type OwnerRecheck =
       ownerAttachment: OwnerAttachmentKind;
     };
 
-/** Block until durable attention, owner loss, deadline, or caller abort. */
+/**
+ * Block until durable attention, owner loss, deadline, or caller abort. An open wait keeps its
+ * process alive until then. Nothing else has to: the attention signal's timers do not, and a
+ * run nobody executes yet has no owner connection.
+ */
 export async function waitForRunAttention(
   store: RunAttentionWaitStore,
   runId: string,
@@ -165,6 +169,8 @@ export async function waitForRunAttention(
   if (opts.signal?.aborted) return { kind: 'aborted', runId };
   const wait = openAttentionWait(store, runId, opts, deadlineAt);
   await wait.subscribe();
+  // The period is arbitrary: only the open timer matters.
+  const keepAlive = setInterval(() => undefined, 60_000);
   try {
     let wakeSource: WakeSource = 'immediate';
     for (;;) {
@@ -177,6 +183,7 @@ export async function waitForRunAttention(
       wakeSource = await wait.nextWake();
     }
   } finally {
+    clearInterval(keepAlive);
     await wait.close();
   }
 }

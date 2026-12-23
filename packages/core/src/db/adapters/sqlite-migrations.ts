@@ -287,6 +287,10 @@ function addCodebaseColumns(db: Database): void {
   if (!codebaseColNames.has('kind')) {
     db.run("ALTER TABLE remote_agent_codebases ADD COLUMN kind TEXT NOT NULL DEFAULT 'repo'");
   }
+  // No backfill: NULL means the storage identity is derived from the name and path.
+  if (!codebaseColNames.has('storage_key')) {
+    db.run('ALTER TABLE remote_agent_codebases ADD COLUMN storage_key TEXT');
+  }
 }
 
 function addConversationColumns(db: Database): void {
@@ -666,17 +670,15 @@ function addStartLimitColumns(db: Database): void {
 // A fire's `--config` and `--model` for its starts, beside the intent for the same reason:
 // an older binary parses `intent` strictly and would refuse a key it does not know.
 function addStartOverridesColumn(db: Database): void {
-  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('start_overrides')) {
+  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('start_overrides'))
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN start_overrides TEXT');
-  }
 }
 
 // The pull request a `checkout: pr-head` binding starts on, beside the intent for the same
 // reason as `start_overrides`.
 function addCheckoutPrColumn(db: Database): void {
-  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('checkout_pr')) {
+  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('checkout_pr'))
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN checkout_pr TEXT');
-  }
 }
 
 // A receipt records the key a start named; its start request and the run point at the item.
@@ -815,16 +817,18 @@ function addInstallHoldReasonColumn(db: Database): void {
 
 // The refused receipt a retry receipt retries; see migrations/000_combined.sql.
 function addRetriesReceiptColumn(db: Database): void {
-  if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id')) {
+  if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id'))
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN retries_receipt_id TEXT');
-  }
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_start_receipts_retries_receipt_id
+       ON remote_agent_start_receipts(retries_receipt_id) WHERE retries_receipt_id IS NOT NULL`
+  );
 }
 
 // The file a `trigger fire` fired, kept with its receipt; see migrations/000_combined.sql.
 function addFiredSourceColumn(db: Database): void {
-  if (!columnNames(db, 'remote_agent_start_receipts').has('fired_source')) {
+  if (!columnNames(db, 'remote_agent_start_receipts').has('fired_source'))
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN fired_source TEXT');
-  }
 }
 
 // Which set of the install hold a row or an allow means; see migrations/000_combined.sql.

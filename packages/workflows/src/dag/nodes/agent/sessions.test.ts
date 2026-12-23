@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe } from 'bun:test';
+import { registerComposedSessionInputTests } from './__tests__/sessions-composed-inputs';
 import {
   registerNamedForkTests,
   registerSessionCheckpointTests,
@@ -8,6 +9,7 @@ import {
   registerOwnerBranchTests,
   setupAddressableTests,
 } from './__tests__/sessions-owner-branches';
+import { registerOwnerFailureResumeTests } from './__tests__/sessions-owner-failure';
 import { registerOwnerResumeTests } from './__tests__/sessions-owner-resume';
 import { registerLineageTests } from './__tests__/sessions-lineage';
 import { registerPersistenceTests, setupPersistTests } from './__tests__/sessions-persistence';
@@ -30,7 +32,9 @@ describe('executeDagWorkflow -- addressable session resume', () => {
   registerOwnerResumeTests(fixture);
   registerNamedForkTests(fixture);
   registerLineageTests(fixture);
+  registerComposedSessionInputTests(fixture);
   registerSessionCheckpointTests(fixture);
 });
 registerProviderThreadingTests();
 registerSameContextTests();
+registerOwnerFailureResumeTests();

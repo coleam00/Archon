@@ -43,7 +43,7 @@ export async function installPlugin(
   mode: InstallMode,
   env: PluginEnvironment,
   expectedCommit?: string
-): Promise<void> {
+): Promise<PluginReceipt['manifest']['kind']> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
   const previous = receipts.find(receipt => receipt.id === ref.id);
   const brokenSelf = broken.find(entry => entry.id === ref.id);
@@ -81,6 +81,7 @@ export async function installPlugin(
       `  Replaced the ${brokenSelf.unavailableReason ? 'unavailable' : 'unreadable'} receipt ${brokenSelf.file}. File ownership could not be verified; any this install did not overwrite remain under ${env.pluginsDir}.`
     );
   }
+  return source.kind;
 }
 
 export async function installPinnedPlugin(

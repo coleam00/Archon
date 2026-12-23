@@ -1,0 +1,64 @@
+/** The open waits an observation pass reads for, as a source is handed them. */
+import type { IWorkflowStore } from '@archon/workflows/store';
+import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
+import { observedRepos, type ObservedRepos } from './observed-repos';
+
+/** The store reads an observation pass makes. */
+export type ItemWaitObserverStore = Pick<
+  IWorkflowStore,
+  'listOpenItemWaits' | 'getItem' | 'getWorkflowRun' | 'getCodebase'
+>;
+
+/** An open wait with the store's id of it, which the plugin contract does not carry. */
+export interface OpenWait {
+  id: string;
+  wait: ObservedItemWait;
+  deadlineAt: string;
+}
+
+/** Every open wait, and which repositories the project of each owns. */
+export async function readOpenWaits(
+  store: ItemWaitObserverStore
+): Promise<{ open: OpenWait[]; repos: ObservedRepos }> {
+  const codebases = new Map<string, Promise<{ remote: string | null; cwd: string } | null>>();
+  const codebaseOf = async (
+    runId: string
+  ): Promise<{ remote: string | null; cwd: string } | null> => {
+    const run = await store.getWorkflowRun(runId);
+    if (run?.codebase_id == null) return null;
+    const { codebase_id: codebaseId } = run;
+    const codebase =
+      codebases.get(codebaseId) ??
+      store
+        .getCodebase(codebaseId)
+        .then(found =>
+          found === null ? null : { remote: found.repository_url ?? null, cwd: found.default_cwd }
+        );
+    codebases.set(codebaseId, codebase);
+    return codebase;
+  };
+  const open: OpenWait[] = [];
+  const checkouts = new Map<string, string>();
+  for (const wait of await store.listOpenItemWaits()) {
+    const item = await store.getItem(wait.itemId);
+    if (item === null) continue;
+    const codebase = await codebaseOf(wait.runId);
+    if (codebase !== null) checkouts.set(wait.runId, codebase.cwd);
+    const observed = {
+      workflowName: wait.workflowName,
+      event: wait.event,
+      about: wait.about,
+      subject: wait.subject,
+      itemKey: item.key,
+      runId: wait.runId,
+      remote: codebase?.remote ?? null,
+    };
+    open.push({ id: wait.id, wait: observed, deadlineAt: wait.deadlineAt });
+  }
+  return { open, repos: observedRepos(checkouts) };
+}
+
+/** Two waits of a run can read the same; a source is handed one of them. */
+export function distinctWaits(open: readonly OpenWait[]): ObservedItemWait[] {
+  return [...new Map(open.map(({ wait }) => [JSON.stringify(wait), wait])).values()];
+}
