@@ -2,7 +2,11 @@ import { readFile } from 'fs/promises';
 import * as archonPaths from '@archon/paths';
 import type { ParsedWorkflowLoadError, WorkflowDefinition } from '../schemas';
 import { PACK_SHARED_SCRIPTS_PATH, parsePackagedResourceReference } from '../packaged-workflow';
-import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
+import {
+  discoverScriptsForCwd,
+  DuplicateScriptNameError,
+  resolveNamedScript,
+} from '../script-discovery';
 import {
   collectExecInputValidationTargets,
   inlineExecInputSource,
@@ -116,9 +120,14 @@ async function validateFileScripts(
       new Set(targets.map(target => target.slot.value))
     );
   } catch (error) {
+    const publicError =
+      error instanceof DuplicateScriptNameError
+        ? `Script discovery failed: Duplicate script name "${error.scriptName}": two script files share this name. Script names must be unique across extensions.`
+        : undefined;
     return {
       error: {
         error: `Script discovery failed: ${error instanceof Error ? error.message : String(error)}`,
+        ...(publicError === undefined ? {} : { publicError }),
         workflowName: workflow.name,
         errorType: 'read_error',
         cause: error,

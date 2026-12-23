@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import { DuplicateScriptNameError } from '@archon/workflows/script-discovery';
 import { handleCommand, startWorkflow } from '../command-handler';
 import { WORKFLOW_SUBCOMMANDS } from './workflow';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
@@ -235,6 +236,60 @@ describe('CommandHandler', () => {
         expect(result.success).toBe(false);
         expect(result.message).toContain('failed to load');
         expect(result.message).toContain('YAML parse error near line 5');
+        expect(result.publicMessage).toContain('Could not load this workflow.');
+        expect(result.publicMessage).not.toContain('YAML parse error near line 5');
+      });
+
+      test('duplicate script name hides server paths on public threads and gives script advice', async () => {
+        const cause = new DuplicateScriptNameError(
+          'dup',
+          '/srv/secret/.archon/scripts/dup.py',
+          '/srv/secret/.archon/scripts/dup.ts'
+        );
+        const dupError = {
+          filename: 'dupflow.yaml',
+          workflowName: 'dupflow',
+          error: `Script discovery failed: ${cause.message}`,
+          publicError:
+            'Script discovery failed: Duplicate script name "dup": two script files share this name. Script names must be unique across extensions.',
+          errorType: 'read_error' as const,
+          cause,
+        };
+
+        // /workflow list
+        spyDiscoverWorkflows.mockResolvedValueOnce({ workflows: [], errors: [dupError] });
+        const listResult = await handleCommand(conversationWithCodebase, '/workflow list', operator);
+        expect(listResult.message).toContain('/srv/secret/.archon/scripts/dup.py');
+        expect(listResult.publicMessage).toContain('dupflow.yaml');
+        expect(listResult.publicMessage).toContain('Duplicate script name "dup"');
+        expect(listResult.publicMessage).not.toContain('/srv/secret');
+
+        // /workflow reload
+        spyDiscoverWorkflows.mockResolvedValueOnce({ workflows: [], errors: [dupError] });
+        const reloadResult = await handleCommand(
+          conversationWithCodebase,
+          '/workflow reload',
+          operator
+        );
+        expect(reloadResult.message).toContain('/srv/secret/.archon/scripts/dup.ts');
+        expect(reloadResult.publicMessage).toContain('dupflow.yaml');
+        expect(reloadResult.publicMessage).toContain('Duplicate script name "dup"');
+        expect(reloadResult.publicMessage).not.toContain('/srv/secret');
+
+        // /workflow run
+        spyDiscoverWorkflows.mockResolvedValueOnce({ workflows: [], errors: [dupError] });
+        const runResult = await handleCommand(
+          conversationWithCodebase,
+          '/workflow run dupflow',
+          operator
+        );
+        expect(runResult.success).toBe(false);
+        expect(runResult.message).toContain('/srv/secret/.archon/scripts/dup.py');
+        expect(runResult.publicMessage).toContain('dupflow');
+        expect(runResult.publicMessage).toContain('Duplicate script name "dup"');
+        expect(runResult.publicMessage).not.toContain('/srv/secret');
+        expect(runResult.publicMessage).toContain('duplicate script files');
+        expect(runResult.publicMessage).not.toContain('Fix the YAML file');
       });
 
       test('should reject non-exact workflow name case-insensitively', async () => {
