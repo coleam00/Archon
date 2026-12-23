@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { discoverPlugins } from './plugins';
+import { discoverPlugins, withInstalls } from './plugins';
 import {
   commit,
   fixtureFetchResponse,
@@ -335,3 +335,14 @@ for (const [condition, answer] of [
     expect(messages.some(message => message.includes('test-author/official-pack is not listed'))).toBe(true);
   });
 }
+
+test('installs add up over owner and repository case, but not over folder case', async () => {
+  const plugins = withInstalls(await discoverPlugins(fixture().options), [
+    ['Test-Author/Test-Pack', 2],
+    ['test-author/test-pack', 3],
+    ['test-author/test-pack/packs/Second', 7],
+  ]);
+  const installs = Object.fromEntries(plugins.map(plugin => [plugin.id, plugin.installs]));
+  expect(installs['test-author/test-pack']).toBe(5);
+  expect(installs['test-author/test-pack/packs/second']).toBeUndefined();
+});
