@@ -30,7 +30,6 @@ import {
   ProjectRegistrationError,
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
-  findRemoteOwner,
   effectiveRegistrationUrl,
   isCheckoutMissing,
   registrationRemotes,
@@ -42,8 +41,8 @@ import {
   findCodebaseForCheckoutPath,
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
-import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
 import { allocateProjectName, type NewProject } from '../services/project-registration-identity';
+import { installRemoteAliases } from '../services/remote-aliases';
 import {
   expandTilde,
   getCommandFolderSearchPaths,
@@ -126,15 +125,6 @@ async function claimProjectName(
   project: NewProject
 ): Promise<string> {
   return allocateProjectName(project, await codebases.listCodebaseClaims());
-}
-
-async function findRegisteredRemote(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
-  remoteUrl: string
-): Promise<Codebase | null> {
-  const owner = await findRemoteOwner(await codebases.listCodebaseClaims(), remoteUrl);
-  if (owner) assertAbsoluteDefaultCwd(owner.default_cwd, owner.name);
-  return owner;
 }
 
 /** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
@@ -345,7 +335,12 @@ async function reuseRegisteredCheckout(
     project = await cloneMissingCheckout(codebases, existing, workingUrl, options);
   } else {
     if (existing.repository_url)
-      await assertSavedCheckoutRemote(existing.default_cwd, existing.repository_url, managedPath);
+      await assertSavedCheckoutRemote(
+        existing.default_cwd,
+        existing.repository_url,
+        managedPath,
+        await installRemoteAliases(existing.repository_url)
+      );
     if (appSource) await setupAppRepository(checkoutPath);
   }
   if (checkoutPath !== project.default_cwd) {
@@ -387,7 +382,7 @@ export async function cloneRepository(
   const derived = deriveRepoCloneTarget(repoUrl);
   const { workingUrl } = derived;
   const findRegistered = (): Promise<Codebase | null> =>
-    findRegisteredRemote(codebases, workingUrl);
+    codebases.findCodebaseByRepoUrl(workingUrl);
   const existing = await findRegistered();
   if (existing) return reuseRegisteredCheckout(codebases, existing, workingUrl, options, appSource);
 
@@ -600,7 +595,11 @@ export async function existingRepository(
 ): Promise<RegisterResult> {
   rejectExistingChoice(existing, options);
   if (existing.repository_url)
-    await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
+    await assertCheckoutRemote(
+      existing.default_cwd,
+      existing.repository_url,
+      await installRemoteAliases(existing.repository_url)
+    );
   return existingRegistration(existing);
 }
 
@@ -635,7 +634,7 @@ async function unclaimedRegistrationRemote(
   for (const remote of selected ? [selected, ...names.filter(n => n !== selected)] : names) {
     const url = await effectiveRegistrationUrl(registeredPath, remote);
     if (remote === selected) selectedUrl = url;
-    const owner = url && (await findRegisteredRemote(codebases, url));
+    const owner = url && (await codebases.findCodebaseByRepoUrl(url));
     if (!owner) continue;
     const missing = await isCheckoutMissing(owner.default_cwd);
     if (remote === selected || !selected || missing) {

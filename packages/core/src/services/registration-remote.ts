@@ -13,6 +13,7 @@ import {
   storageRoot,
   type NewProject,
   type ProjectIdentity,
+  type RemoteAliases,
 } from './project-registration-identity';
 
 export class ProjectRegistrationError extends Error {
@@ -90,6 +91,7 @@ const RESTORE_OR_MOVE = `Restore its original checkout, or set its path explicit
 export async function assertCheckoutRemote(
   path: string,
   remoteUrl: string,
+  remoteAliases: RemoteAliases,
   requireRoot = false
 ): Promise<void> {
   try {
@@ -98,7 +100,7 @@ export async function assertCheckoutRemote(
       const { stdout } = await execFileAsync('git', ['-C', path, 'rev-parse', '--show-prefix']);
       if (stdout.trim()) throw new Error(`${path} is not the root of a Git checkout.`);
     }
-    if (!(await checkoutHasRemote(path, remoteUrl)))
+    if (!(await checkoutHasRemote(path, remoteUrl, remoteAliases)))
       throw new Error('No checkout remote matches the registered repository.');
   } catch (error) {
     throw new ProjectRegistrationError(
@@ -110,21 +112,21 @@ export async function assertCheckoutRemote(
 
 /**
  * Whether any remote of the checkout at `path` points at `remoteUrl`, compared by
- * `remoteIdentity` (the rule {@link assertCheckoutRemote} holds) under the forge's
- * `remoteAliases`, when given. Throws when Git cannot read the checkout's remotes.
+ * `remoteIdentity` (the rule {@link assertCheckoutRemote} holds). Throws when Git cannot
+ * read the checkout's remotes.
  */
 export async function checkoutHasRemote(
   path: string,
   remoteUrl: string,
-  remoteAliases?: Readonly<Record<string, string>>
+  remoteAliases: RemoteAliases
 ): Promise<boolean> {
-  const expected = await remoteIdentity(remoteUrl, path, remoteAliases);
+  const expected = await remoteIdentity(remoteUrl, remoteAliases, path);
   const names = await remoteNames(path);
   const observed = new Set<string>();
   for (const name of names) {
     const url = (await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])).stdout.trim();
     if (!url) continue;
-    const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path, remoteAliases);
+    const identity = await remoteIdentity(resolveRegistrationUrl(url, path), remoteAliases, path);
     if (identity === expected) return true;
     observed.add(identity);
   }
@@ -132,7 +134,7 @@ export async function checkoutHasRemote(
   // Registrations save either requested or already-expanded URLs, so direct
   // matches take precedence over applying another rewrite.
   const expanded = await expandRegistrationUrl(path, remoteUrl, names);
-  return expanded !== '' && observed.has(await remoteIdentity(expanded, path, remoteAliases));
+  return expanded !== '' && observed.has(await remoteIdentity(expanded, remoteAliases, path));
 }
 
 /**
@@ -144,7 +146,7 @@ export async function checkoutHasRemote(
 export async function foreignRepo(
   cwd: string,
   repo: { host: string; path: string },
-  remoteAliases?: Readonly<Record<string, string>>
+  remoteAliases: RemoteAliases
 ): Promise<string | undefined> {
   const named = `${repo.host}/${repo.path}`;
   try {
@@ -165,7 +167,8 @@ export async function foreignRepo(
 export async function assertSavedCheckoutRemote(
   path: string,
   remoteUrl: string,
-  managedSource: string | null
+  managedSource: string | null,
+  remoteAliases: RemoteAliases
 ): Promise<void> {
   const isManagedSource = managedSource !== null && resolve(path) === resolve(managedSource);
   const checkout = isManagedSource ? resolve(path) : path;
@@ -178,7 +181,8 @@ export async function assertSavedCheckoutRemote(
       { cause: error }
     );
   }
-  if (state === 'present') await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+  if (state === 'present')
+    await assertCheckoutRemote(checkout, remoteUrl, remoteAliases, isManagedSource);
 }
 
 /** `empty` is the managed source/ project setup creates before the first clone. */
@@ -223,19 +227,20 @@ async function inspectPath(path: string): Promise<Stats | null> {
  */
 export async function resolveSavedCheckout(
   project: Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'storage_key'>,
-  remoteUrl: string
+  remoteUrl: string,
+  remoteAliases: RemoteAliases
 ): Promise<string> {
   const managedSource = getManagedSourcePath(project);
   const saved = project.default_cwd;
   if (managedSource !== null && resolve(saved) === resolve(managedSource)) {
-    await assertSavedCheckoutRemote(saved, remoteUrl, managedSource);
+    await assertSavedCheckoutRemote(saved, remoteUrl, managedSource, remoteAliases);
     return resolve(saved);
   }
   const stale =
     (await isWorktreePath(saved)) ||
     (/[\\/]worktrees[\\/]/.test(saved) && !existsSync(join(saved, '.git')));
   if (!stale) {
-    await assertSavedCheckoutRemote(saved, remoteUrl, managedSource);
+    await assertSavedCheckoutRemote(saved, remoteUrl, managedSource, remoteAliases);
     return saved;
   }
   if (!managedSource) {
@@ -244,11 +249,14 @@ export async function resolveSavedCheckout(
         `Restore its original checkout, or set its path explicitly: ${moveProjectRemedy(project.name)}.`
     );
   }
-  await assertSavedCheckoutRemote(managedSource, remoteUrl, managedSource);
+  await assertSavedCheckoutRemote(managedSource, remoteUrl, managedSource, remoteAliases);
   return managedSource;
 }
 
-async function readableRemoteIdentity(project: NewProject): Promise<string | null> {
+async function readableRemoteIdentity(
+  project: NewProject,
+  remoteAliases: RemoteAliases
+): Promise<string | null> {
   if (project.kind === 'folder') return null;
   try {
     // Older chat registrations omitted repository_url even for remote-backed repos. Git
@@ -260,7 +268,7 @@ async function readableRemoteIdentity(project: NewProject): Promise<string | nul
       const { selected } = await registrationRemotes(project.default_cwd);
       url = selected ? await effectiveRegistrationUrl(project.default_cwd, selected) : null;
     }
-    return url ? await remoteIdentity(url, project.default_cwd) : null;
+    return url ? await remoteIdentity(url, remoteAliases, project.default_cwd) : null;
   } catch (error) {
     // An unreadable checkout has unknown ownership; it must not veto other projects.
     // The operator repairs or removes the registration, so it stays a warning, as one
@@ -282,7 +290,10 @@ type RemoteOwnerCandidate = ProjectIdentity & Pick<Codebase, 'id' | 'created_at'
 
 /** Remote identities already read for registered projects; see {@link readRemoteIdentities}. */
 export type RemoteIdentities = ReadonlyMap<string, string | null>;
-export type RemoteIdentityReader = (project: NewProject) => Promise<string | null>;
+export type RemoteIdentityReader = (
+  project: NewProject,
+  remoteAliases: RemoteAliases
+) => Promise<string | null>;
 
 /** Every stored field an identity derives from, so a row changed after its read is read again. */
 function identityKey(project: RemoteOwnerCandidate): string {
@@ -299,10 +310,11 @@ const IDENTITY_READ_CONCURRENCY = 8;
 
 /**
  * The remote identity of each registered project, read once per project. Rows found in
- * `known` are not read again.
+ * `known`, which must have been read under the same `remoteAliases`, are not read again.
  */
 export async function readRemoteIdentities(
   registered: readonly RemoteOwnerCandidate[],
+  remoteAliases: RemoteAliases,
   known: RemoteIdentities = new Map(),
   read: RemoteIdentityReader = readableRemoteIdentity
 ): Promise<RemoteIdentities> {
@@ -313,7 +325,7 @@ export async function readRemoteIdentities(
       const project = registered[next++];
       const key = identityKey(project);
       const identity = known.get(key);
-      identities.set(key, identity === undefined ? await read(project) : identity);
+      identities.set(key, identity === undefined ? await read(project, remoteAliases) : identity);
     }
   };
   await Promise.all(Array.from({ length: IDENTITY_READ_CONCURRENCY }, readNext));
@@ -328,19 +340,22 @@ export async function readRemoteIdentities(
 export async function findRemoteOwner<T extends RemoteOwnerCandidate>(
   registered: readonly T[],
   remoteUrl: string,
+  remoteAliases: RemoteAliases,
   cwd = process.cwd(),
   known?: RemoteIdentities
 ): Promise<T | null> {
-  return remoteIdentityOwner(registered, await remoteIdentity(remoteUrl, cwd), known);
+  const identity = await remoteIdentity(remoteUrl, remoteAliases, cwd);
+  return remoteIdentityOwner(registered, identity, remoteAliases, known);
 }
 
 async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
   registered: readonly T[],
   identity: string,
+  remoteAliases: RemoteAliases,
   known?: RemoteIdentities,
   read?: RemoteIdentityReader
 ): Promise<T | null> {
-  const identities = await readRemoteIdentities(registered, known, read);
+  const identities = await readRemoteIdentities(registered, remoteAliases, known, read);
   const owners = registered.filter(project => identities.get(identityKey(project)) === identity);
   owners.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
   if (owners.length > 1) {
@@ -391,6 +406,7 @@ export function remoteOwnedError(
 export async function assertProjectRegistrationAvailable(
   project: NewProject,
   registered: readonly RemoteOwnerCandidate[],
+  remoteAliases: RemoteAliases,
   known?: RemoteIdentities,
   read?: RemoteIdentityReader
 ): Promise<void> {
@@ -407,7 +423,8 @@ export async function assertProjectRegistrationAvailable(
     (!project.repository_url ||
       (await remoteIdentityOwner(
         [sameCheckout],
-        await remoteIdentity(project.repository_url, project.default_cwd),
+        await remoteIdentity(project.repository_url, remoteAliases, project.default_cwd),
+        remoteAliases,
         known,
         read
       )))
@@ -421,10 +438,10 @@ export async function assertProjectRegistrationAvailable(
     project.kind === 'folder'
       ? null
       : project.repository_url
-        ? await remoteIdentity(project.repository_url, project.default_cwd)
-        : await readableRemoteIdentity(project);
+        ? await remoteIdentity(project.repository_url, remoteAliases, project.default_cwd)
+        : await readableRemoteIdentity(project, remoteAliases);
   if (identity) {
-    const existing = await remoteIdentityOwner(registered, identity, known, read);
+    const existing = await remoteIdentityOwner(registered, identity, remoteAliases, known, read);
     if (existing) {
       throw new ProjectRegistrationError(
         `Project "${existing.name}" is already registered at ${existing.default_cwd}. ` +

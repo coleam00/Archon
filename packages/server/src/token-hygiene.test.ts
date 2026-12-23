@@ -417,12 +417,14 @@ function cloneStore(): Parameters<typeof clone.cloneRepository>[0] {
   const store: Pick<
     Parameters<typeof clone.cloneRepository>[0],
     | 'listCodebaseClaims'
+    | 'findCodebaseByRepoUrl'
     | 'findCodebaseByDefaultCwd'
     | 'createCodebase'
     | 'getCodebaseCommands'
     | 'updateCodebaseCommands'
   > = {
     listCodebaseClaims: async () => [],
+    findCodebaseByRepoUrl: async () => null,
     findCodebaseByDefaultCwd: async () => null,
     createCodebase: async input => ({
       id: 'hygiene-codebase',
@@ -722,7 +724,10 @@ const PATHS: TokenPath[] = [
                 form === 'app' ? { githubAppAuth: appProvider() } : {}
               );
               if (mode === 'ok') captured.record(JSON.stringify(await cloned));
-              else await rejection(captured, cloned);
+              else {
+                const text = errorText(await rejection(captured, cloned));
+                must(text.includes('Failed to clone repository'), 'git to refuse the clone');
+              }
             },
           },
         ])

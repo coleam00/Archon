@@ -199,7 +199,7 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 curl http://localhost:3090/api/codebases
 ```
 
-Returns codebases sorted by name. Repository registrations that resolve to the same remote use registration's remote equality rules, including GitHub HTTPS/SSH spellings, trailing slashes, `.git` suffixes, GitHub repository-path case variants, and equivalent local paths. Repository paths on other hosts remain case-sensitive. A non-default port is part of the remote: `ssh://git@host:2222/owner/repo` and `https://host/owner/repo` are separate registrations. Only the most recently updated row for each resolved remote is returned. Folder registrations and rows without a repository URL remain separate.
+Returns codebases sorted by name. Repository registrations that resolve to the same remote use registration's remote equality rules, including GitHub HTTPS/SSH spellings, trailing slashes, `.git` suffixes, GitHub repository-path case variants, equivalent local paths, and addresses an installed forge plugin [declares as aliases](/reference/forge/#executable-protocol). Repository paths on other hosts remain case-sensitive. A non-default port is part of the remote: `ssh://git@host:2222/owner/repo` and `https://host/owner/repo` are separate registrations. Only the most recently updated row for each resolved remote is returned. Folder registrations and rows without a repository URL remain separate.
 
 Every response with a project shows a credential in `repository_url` as `***`; an address shown that way is refused with `400` when it is sent back to register a project.
 

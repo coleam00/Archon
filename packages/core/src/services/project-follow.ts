@@ -15,7 +15,7 @@ import { getManagedSourcePath } from '@archon/paths';
 import { maskRemoteCredentials, withRepository } from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
 import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
-import { remoteIdentity } from './project-registration-identity';
+import { remoteIdentity, type RemoteAliases } from './project-registration-identity';
 import {
   assertSavedCheckoutRemote,
   expandRegistrationUrl,
@@ -89,6 +89,7 @@ export async function planProjectFollow(
   project: Codebase,
   registered: readonly Codebase[],
   { name, repository }: { name: string; repository: string },
+  remoteAliases: RemoteAliases,
   known?: RemoteIdentities
 ): Promise<ProjectFollow> {
   if (project.kind === 'folder')
@@ -108,9 +109,9 @@ export async function planProjectFollow(
   const named = projectNameHolder(registered, project, name);
   if (named) return { kind: 'blocked', by: named, holds: 'name' };
   const others = registered.filter(other => other.id !== project.id);
-  const owner = await findRemoteOwner(others, requested, cwd, known);
+  const owner = await findRemoteOwner(others, requested, remoteAliases, cwd, known);
   if (owner) return { kind: 'blocked', by: owner, holds: 'remote' };
-  return planInCheckout(project, recorded, requested, repository);
+  return planInCheckout(project, recorded, requested, repository, remoteAliases);
 }
 
 const refused = (reason: string): ProjectFollow => ({ kind: 'refused', reason });
@@ -120,11 +121,14 @@ async function planInCheckout(
   project: Codebase,
   recorded: string,
   requested: string,
-  repository: string
+  repository: string,
+  remoteAliases: RemoteAliases
 ): Promise<ProjectFollow> {
   const { default_cwd: cwd } = project;
   // A repeated command finds the remote it already recorded, and has only clean-up left.
-  const followed = (await remoteIdentity(recorded, cwd)) === (await remoteIdentity(requested, cwd));
+  const followed =
+    (await remoteIdentity(recorded, remoteAliases, cwd)) ===
+    (await remoteIdentity(requested, remoteAliases, cwd));
   const repositoryUrl = followed ? recorded : requested;
   const managedSource = getManagedSourcePath(project);
   const state = await savedCheckoutState(cwd, managedSource);
@@ -133,16 +137,22 @@ async function planInCheckout(
   if (state === 'empty')
     return { kind: 'ready', recorded, repositoryUrl, edits: [], release: false };
 
-  const notRecorded = await ownershipRefusal(cwd, recorded, managedSource);
+  const notRecorded = await ownershipRefusal(cwd, recorded, managedSource, remoteAliases);
   const notRequested = followed
     ? notRecorded
-    : await ownershipRefusal(cwd, repositoryUrl, managedSource);
+    : await ownershipRefusal(cwd, repositoryUrl, managedSource, remoteAliases);
   if (notRecorded !== undefined && notRequested !== undefined) return refused(notRecorded);
   const previous = await previousRemote(cwd);
   const held = previous === 'held';
   if (followed) return { kind: 'ready', recorded, repositoryUrl, edits: [], release: held };
 
-  const { edits, astray } = await remoteEdits(cwd, recorded, repositoryUrl, repository);
+  const { edits, astray } = await remoteEdits(
+    cwd,
+    recorded,
+    repositoryUrl,
+    repository,
+    remoteAliases
+  );
   if (astray !== undefined)
     return refused(
       `${astray} in ${cwd} would not lead to ${repository} with its repository path replaced. Write that URL out in full, without a git insteadOf shorthand and still naming the old repository, then run the command again.`
@@ -162,10 +172,11 @@ async function planInCheckout(
 async function ownershipRefusal(
   cwd: string,
   url: string,
-  managedSource: string | null
+  managedSource: string | null,
+  remoteAliases: RemoteAliases
 ): Promise<string | undefined> {
   try {
-    await assertSavedCheckoutRemote(cwd, url, managedSource);
+    await assertSavedCheckoutRemote(cwd, url, managedSource, remoteAliases);
     return undefined;
   } catch (error) {
     if (error instanceof ProjectRegistrationError) return error.message;
@@ -182,11 +193,12 @@ async function remoteEdits(
   cwd: string,
   recorded: string,
   requested: string,
-  repository: string
+  repository: string,
+  remoteAliases: RemoteAliases
 ): Promise<{ edits: RemoteEdit[]; astray?: string }> {
   const identities = async (url: string): Promise<string[]> => [
-    await remoteIdentity(url, cwd),
-    await remoteIdentity(await expandRegistrationUrl(cwd, url), cwd),
+    await remoteIdentity(url, remoteAliases, cwd),
+    await remoteIdentity(await expandRegistrationUrl(cwd, url), remoteAliases, cwd),
   ];
   const old = await identities(recorded);
   const current = await identities(requested);

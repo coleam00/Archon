@@ -407,11 +407,9 @@ export class GitHubAdapter implements IPlatformAdapter {
       return;
     }
 
-    const {
-      codebase,
-      repoPath,
-      isNew: isNewCodebase,
-    } = await getOrCreateCodebaseForRepo(this.github.webUrl, owner, repo);
+    const project = await this.findProject(owner, repo, conversationId);
+    if (project === undefined) return;
+    const { codebase, repoPath, isNew: isNewCodebase } = project;
     const defaultBranch = await this.fetchDefaultBranch(owner, repo, conversationId);
     if (defaultBranch === undefined) return;
 
@@ -466,6 +464,20 @@ export class GitHubAdapter implements IPlatformAdapter {
         }
       })
     );
+  }
+
+  /** The repository's project, or undefined after telling the user why it cannot be used. */
+  private async findProject(
+    owner: string,
+    repo: string,
+    conversationId: string
+  ): Promise<Awaited<ReturnType<typeof getOrCreateCodebaseForRepo>> | undefined> {
+    try {
+      return await getOrCreateCodebaseForRepo(this.github.webUrl, owner, repo);
+    } catch (error) {
+      await this.reportFailure(conversationId, error, 'github.project_lookup_failed');
+      return undefined;
+    }
   }
 
   /** The repository's default branch, or undefined after telling the user the lookup failed. */

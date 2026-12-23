@@ -17,13 +17,20 @@ process.env.GITHUB_ALLOWED_USERS = '';
 await mkdir(process.env.ARCHON_HOME);
 await writeFile(join(process.env.ARCHON_HOME, 'config.yaml'), 'defaultAssistant: pi\n');
 
+const posted: string[] = [];
 // Only GitHub transport is fake; project registration, configuration and conversation
 // persistence use the real implementations. The lock stops before model execution.
 mock.module('@octokit/rest', () => ({
   Octokit: class {
     rest = {
       repos: { get: async () => ({ data: { default_branch: 'main' } }) },
-      issues: { listComments: async () => ({ data: [] }) },
+      issues: {
+        listComments: async () => ({ data: [] }),
+        createComment: async ({ body }: { body: string }) => {
+          posted.push(body);
+          return { data: {} };
+        },
+      },
     };
   },
 }));
@@ -35,9 +42,14 @@ registerBuiltinProviders();
 registerCommunityProviders();
 const { registerRepository } = await import('@archon/core');
 const { closeDatabase, getDatabase } = await import('@archon/core/db/connection');
-const { getCodebase } = await import('@archon/core/db/codebases');
+const { getCodebase, listCodebases } = await import('@archon/core/db/codebases');
 const { getConversationByPlatformId } = await import('@archon/core/db/conversations');
 const { GitHubAdapter } = await import('./adapter');
+const { getOrCreateCodebaseForRepo } = await import('./registration');
+const { githubPluginMetadata } = await import('./operations');
+const { clearRemoteAliasSource, setRemoteAliasSource } = await import(
+  '@archon/core/services/remote-aliases'
+);
 
 const repository = join(root, 'repository');
 await mkdir(join(repository, '.archon'), { recursive: true });
@@ -119,4 +131,45 @@ test('a new forge conversation preserves an explicit project choice over reposit
     codebase_id: registration.codebaseId,
     ai_assistant_type: 'claude',
   });
+});
+
+test("a mention reaches the project registered from the forge's alternate SSH address", async () => {
+  const checkout = join(root, 'alternate');
+  const git = async (...args: string[]): Promise<void> => {
+    expect(await Bun.spawn(['git', ...args]).exited).toBe(0);
+  };
+  await git('init', '-q', checkout);
+  const remote = 'ssh://git@ssh.github.com:443/acme/widgets.git';
+  await git('-C', checkout, 'remote', 'add', 'origin', remote);
+  setRemoteAliasSource(async () => githubPluginMetadata.remoteAliases ?? {});
+  try {
+    const registered = await registerRepository(checkout);
+    const before = await listCodebases();
+
+    const mentioned = await getOrCreateCodebaseForRepo('https://github.com', 'acme', 'widgets');
+
+    expect(mentioned).toMatchObject({
+      codebase: { id: registered.codebaseId },
+      repoPath: checkout,
+      isNew: false,
+    });
+    expect(await listCodebases()).toEqual(before);
+  } finally {
+    clearRemoteAliasSource();
+  }
+});
+
+test('a mention whose project cannot be told is answered on the thread and creates no project', async () => {
+  const before = await listCodebases();
+  setRemoteAliasSource(async () => {
+    throw new Error('discovery:github: metadata handshake failed');
+  });
+  try {
+    await deliver(3);
+  } finally {
+    clearRemoteAliasSource();
+  }
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toContain('discovery:github: metadata handshake failed');
+  expect(await listCodebases()).toEqual(before);
 });
