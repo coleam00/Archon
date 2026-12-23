@@ -7,7 +7,16 @@ import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { githubSourceBinding } from '@archon/adapters/forge/github/source-config';
@@ -689,6 +698,56 @@ describe('archon pack bindings', () => {
     await expect(
       inDirectory(cwd, () => packCommand('bindings', ['fixture'], rest))
     ).rejects.toThrow('Pass --cwd <checkout of github.com/acme/widgets>: no remote of');
+  });
+
+  it('refuses the live triggers directory (and a symlink to it) as --out without writing or deleting anything', async () => {
+    await writePack(DECLARATION);
+    const triggersDir = join(root, 'home', 'triggers');
+
+    // Before triggersDir exists: every flag combination refuses and creates nothing.
+    for (const extra of [
+      {},
+      { force: true },
+      { apply: true },
+      { apply: true, force: true },
+      { apply: true, dryRun: true },
+    ] satisfies Partial<PackBindingsOptions>[]) {
+      await expect(
+        packCommand('bindings', ['fixture'], options({ out: triggersDir, ...extra }))
+      ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
+      expect(existsSync(triggersDir)).toBe(false);
+    }
+
+    // With an existing file in triggersDir (and via a symlink to triggersDir): refuses and leaves it untouched.
+    await mkdir(triggersDir, { recursive: true });
+    const existing = join(triggersDir, 'hand-written.json');
+    await writeFile(existing, '{"hand":true}\n');
+    const linkDir = join(root, 'triggers-link');
+    await symlink(triggersDir, linkDir);
+
+    for (const targetOut of [triggersDir, linkDir]) {
+      for (const extra of [
+        {},
+        { force: true },
+        { apply: true },
+        { apply: true, force: true },
+        { apply: true, dryRun: true },
+      ] satisfies Partial<PackBindingsOptions>[]) {
+        await expect(
+          packCommand('bindings', ['fixture'], options({ out: targetOut, ...extra }))
+        ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
+      }
+    }
+    // A relative symlink starting with `~` must be resolved against cwd (matching outDir), not expanded as $HOME.
+    const tildeLink = join(root, '~bindings');
+    await symlink(triggersDir, tildeLink);
+    await inDirectory(root, async () => {
+      await expect(
+        packCommand('bindings', ['fixture'], options({ out: '~bindings' }))
+      ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
+    });
+    expect(await readdir(triggersDir)).toEqual(['hand-written.json']);
+    expect(await readFile(existing, 'utf8')).toBe('{"hand":true}\n');
   });
 
   it('refuses a pack that is not found or declares no bindings', async () => {

@@ -8,12 +8,14 @@ import {
   ProjectRegistrationError,
 } from '@archon/core/services/registration-remote';
 import { installRemoteAliases } from '@archon/core/services/remote-aliases';
+import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
 import { getEventsPath } from '@archon/core/workflows/event-files';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
 import { isPathInside } from '@archon/paths';
+import { sameDirectory } from '@archon/paths/canonical-path';
 import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 
 export interface PackBindingsOptions {
@@ -142,6 +144,14 @@ export async function targetFrom(
   if (!options.repo) throw new Error(USAGE);
   const repo = parseRepo(options.repo);
   const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
+  if (options.out !== undefined) {
+    const triggersDir = getTriggersPath();
+    if (await sameDirectory(resolve(options.out), triggersDir)) {
+      throw new Error(
+        `--out cannot be the triggers directory (${triggersDir}): files written there are active at once. Pass another --out (or omit it for the default under ${getHomeBindingsPath()}) and register trigger files with --apply or \`archon trigger add\`.`
+      );
+    }
+  }
   const defaulted: Defaulted = {};
   const absolute = (path: string | undefined): string | undefined =>
     path === undefined ? undefined : resolve(path);
