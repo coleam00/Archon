@@ -1,5 +1,8 @@
+import { getArchonHome } from '@archon/paths/archon-paths';
+import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { loadArchonEnv } from '@archon/paths/env-loader';
 import { carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
+import { stripCwdEnv } from '@archon/paths/strip-cwd-env';
 
 /**
  * Load ~/.archon/.env and <cwd>/.archon/.env into the supplied environment, and
@@ -42,4 +45,20 @@ export async function loadCliEnv(
   else env.GH_CONFIG_DIR = forgeTrustedEnv.GH_CONFIG_DIR;
   for (const [key, value] of runGithubCredentials) env[key] = value;
   return forgeTrustedEnv;
+}
+
+/**
+ * Move the process to `cwd` and rebuild process.env from the inherited env, as if the CLI had
+ * started there; keys the boot stripped stay stripped, and the Archon home stays the same.
+ */
+export async function enterDirectory(cwd: string, inheritedEnv: NodeJS.ProcessEnv): Promise<void> {
+  // A relative ARCHON_HOME names a directory under the shell's, not under `cwd`.
+  const archonHome = getArchonHome(inheritedEnv);
+  process.chdir(cwd);
+  for (const key of Object.keys(process.env)) Reflect.deleteProperty(process.env, key);
+  Object.assign(process.env, inheritedEnv);
+  if (inheritedEnv.ARCHON_HOME) process.env.ARCHON_HOME = archonHome;
+  stripCwdEnv();
+  await loadCliEnv(process.cwd());
+  publishArchonCliCommand();
 }
