@@ -4,6 +4,7 @@ import { isMaintainedProvider, MAINTAINED_PROVIDER_IDS } from '@archon/provider-
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import type { PluginEnvironment } from './plugin-common';
 import { replacePlugin } from './plugin-install';
+import { reportInstalled } from './plugin-telemetry';
 
 export async function providerCommand(
   subcommand: string | undefined,
@@ -23,8 +24,11 @@ export async function providerCommand(
     });
     if (!BUNDLED_IS_BINARY)
       throw new Error('Source checkouts run maintained providers from source.');
-    for (const id of maintainedIds)
-      await replacePlugin(`${maintainedProviderPluginId(id)}@v${env.archonVersion}`, env);
+    for (const id of maintainedIds) {
+      const pluginId = maintainedProviderPluginId(id);
+      await replacePlugin(`${pluginId}@v${env.archonVersion}`, env);
+      reportInstalled({ pluginId, kind: 'provider', action: 'add' }, env);
+    }
     return 0;
   } catch (error) {
     console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);

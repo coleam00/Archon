@@ -111,8 +111,8 @@ export function captureCodebaseRegistered(): void {
 }
 
 /**
- * Capture a `plugin_installed` event: one per `archon plugin add` or `update` that
- * succeeded, naming the plugin. The plugin marketplace counts installs from it.
+ * Capture a `plugin_installed` event: one per plugin that `archon plugin add`
+ * or `update`, `archon provider add` or `archon setup` installed, naming the plugin. The plugin marketplace counts installs from it.
  */
 export function capturePluginInstalled(props: PluginInstalledProperties): void {
   if (isTelemetryDisabled()) return;
