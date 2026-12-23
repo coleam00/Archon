@@ -706,7 +706,7 @@ describe('writeScopedEnv (#1303)', () => {
       scope: 'home',
       repoPath: REPO_DIR,
       force: false,
-      replaceKeys: ['XAI_API_KEY'],
+      decision: { replaceKeys: ['XAI_API_KEY'], omitKeys: [] },
     });
     expect(parseDotenv(readFileSync(target, 'utf-8'))).toEqual({
       XAI_API_KEY: 'new-key',
@@ -720,7 +720,7 @@ describe('writeScopedEnv (#1303)', () => {
       scope: 'home',
       repoPath: REPO_DIR,
       force: false,
-      replaceKeys: ['XAI_API_KEY'],
+      decision: { replaceKeys: ['XAI_API_KEY'], omitKeys: [] },
     });
     expect(parseDotenv(readFileSync(target, 'utf-8'))).toEqual({
       OPENAI_API_KEY: 'keep-me',

@@ -50,7 +50,7 @@ const CUSTOM_MODEL = '__custom__';
  * `~/.archon/config.yaml` read through the config file schema, for setup hints. A file
  * that does not load is reported and shows no saved value; the hint never blocks setup.
  */
-function readInstallConfig(configPath: string): GlobalConfig | undefined {
+export function readInstallConfig(configPath: string): GlobalConfig | undefined {
   try {
     const read = readConfigFileAtSync(configPath, 'global');
     if (read) logConfigWarnings(configPath, 'global', read.warnings);
