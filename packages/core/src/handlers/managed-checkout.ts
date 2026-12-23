@@ -43,12 +43,15 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+const OCCUPIED_SOURCE_PUBLIC =
+  "Something else is in the folder for this project's checkout, so Archon left it in place and did not clone.";
+
 export function refuseOccupiedSource(error: unknown): never {
   if (!(error instanceof ProjectSourceOccupiedError)) throw error;
   throw new ProjectRegistrationError(
     `${error.message}. Inspect ${error.sourcePath} and repair the registration. ` +
       'Preserve the workspace state, artifacts and logs.',
-    { cause: error }
+    { cause: error, publicMessage: OCCUPIED_SOURCE_PUBLIC }
   );
 }
 
@@ -150,7 +153,7 @@ export async function placeCheckout(
     throw new ProjectRegistrationError(
       `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
         'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
-      { cause: error }
+      { cause: error, publicMessage: OCCUPIED_SOURCE_PUBLIC }
     );
   }
   await rename(clonePath, targetPath);
@@ -176,7 +179,10 @@ export async function cloneMissingCheckout(
 ): Promise<Codebase> {
   const managedPath = managedCheckoutPath(project);
   if (!managedPath)
-    throw new ProjectRegistrationError(missingCheckoutMessage(project.name, project.default_cwd));
+    throw new ProjectRegistrationError(missingCheckoutMessage(project.name, project.default_cwd), {
+      publicMessage:
+        "This project's checkout is missing, and Archon does not manage it, so it was not cloned again.",
+    });
   const remoteUrl = project.repository_url ?? url;
   await assertSavedCheckoutRemote(
     managedPath,
@@ -226,7 +232,11 @@ async function restoreManagedCheckout(
       ) {
         throw new ProjectRegistrationError(
           `Project "${existing.name}" was removed, moved or pointed at another repository while ` +
-            'its checkout was cloned, so the clone was not used. Add the project again.'
+            'its checkout was cloned, so the clone was not used. Add the project again.',
+          {
+            publicMessage:
+              'The project was removed, moved or pointed at another repository while it was cloned.',
+          }
         );
       }
       // PostgreSQL can run this again; the checkout this placed is then present.

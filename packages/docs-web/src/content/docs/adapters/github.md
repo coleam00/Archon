@@ -114,6 +114,8 @@ Interact by @mentioning your bot in issue or PR **comments**:
 - Detects and loads commands from `.archon/commands/` if present
 - Injects full issue/PR context for the AI assistant
 
+When Archon cannot find, clone or sync the project, it replies with the reason it can show in public, without server paths. The server log has the full error.
+
 **Subsequent mentions:**
 - Resumes existing conversation
 - Maintains full context across comments

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
 import { userRoleSchema, type User, type UserRole } from '../schemas/user';
+import { PublicMessageError } from '../utils/public-message';
 import { installOperatorName } from './operator-identity';
 
 /**
@@ -30,14 +31,13 @@ export type RunActor =
  */
 export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
 
-/** The user a start would run as could not be looked up. The message is shown as is. */
-export class UserLookupFailedError extends Error {
+/** The user a start would run as could not be looked up. The message is shown as is, also in public. */
+export class UserLookupFailedError extends PublicMessageError {
   constructor(cause: Error) {
-    super(
+    const message =
       'Archon could not identify the user this would run as, so nothing was started. ' +
-        'Check the database with `archon doctor`, then try again.',
-      { cause }
-    );
+      'Check the database with `archon doctor`, then try again.';
+    super(message, { cause, publicMessage: message });
     this.name = 'UserLookupFailedError';
   }
 }

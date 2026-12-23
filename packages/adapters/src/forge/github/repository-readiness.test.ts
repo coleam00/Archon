@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Codebase } from '@archon/core';
+import type { GitError } from '@archon/git';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const mockSyncRepository = mock<typeof import('@archon/git')['syncRepository']>(async () => ({
@@ -235,15 +236,32 @@ describe('an existing checkout', () => {
     }
   );
 
-  test('rejects with the git detail when its sync fails', async () => {
-    mockSyncRepository.mockResolvedValue({
-      ok: false,
-      error: { code: 'unknown', message: 'Network timeout' },
-    });
-    const codebase = project();
-    await placeCheckout(undefined, codebase);
-    await expect(ready(codebase, { shouldSync: true })).rejects.toThrow('Network timeout');
-  });
+  test.each<{ error: GitError; message: string; publicMessage?: string }>([
+    {
+      error: { code: 'unknown', message: 'Fetch failed: /srv/x', publicReason: 'git timed out' },
+      message: 'Failed to sync owner/repo: Fetch failed: /srv/x',
+      publicMessage: 'Failed to sync owner/repo: git timed out.',
+    },
+    {
+      error: { code: 'branch_not_found', branch: 'main' },
+      message: "Failed to sync owner/repo: branch 'main' was not found on the remote.",
+    },
+    {
+      error: { code: 'not_a_repo', path: '/srv/x' },
+      message: 'Failed to sync owner/repo: its checkout is not a Git repository.',
+    },
+  ])(
+    'rejects with the private and public cause when its sync fails: $error.code',
+    async ({ error, message, publicMessage = message }) => {
+      mockSyncRepository.mockResolvedValue({ ok: false, error });
+      const codebase = project();
+      await placeCheckout(undefined, codebase);
+      await expect(ready(codebase, { shouldSync: true })).rejects.toMatchObject({
+        message,
+        publicMessage,
+      });
+    }
+  );
 
   test('gets the App credential helper in App mode only', async () => {
     const codebase = project();

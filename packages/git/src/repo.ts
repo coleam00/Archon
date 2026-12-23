@@ -490,6 +490,31 @@ function reportedCause(error: unknown): 'missing' | 'denied' | 'no_space' | unde
   return undefined;
 }
 
+/**
+ * The transport reasons that hold no server path, each matched in full. Transport text in
+ * general does not qualify: curl names the CA file's path when it cannot load one.
+ */
+const PUBLIC_TRANSPORT_REASONS = [
+  /^Could not resolve host: [^\s/\\]+$/,
+  /^Failed to connect to [^\s/\\]+ port \d+(?: after \d+ ms)?: [A-Za-z' ]+$/,
+  /^The requested URL returned error: \d{3}$/,
+  /^SSL certificate problem: [A-Za-z -]+$/,
+];
+
+/**
+ * Git's reason for a failure when it is one of the known forms that hold no server path, else
+ * undefined. An unknown form is withheld, never cleaned. Like `reportedCause` it only words a
+ * report; it never decides retry or control flow.
+ */
+function publicReason(error: unknown): string | undefined {
+  if (error instanceof GitFailure && error.kind === 'timeout') return 'git timed out';
+  if (reportedCause(error) === 'missing') return 'repository not found';
+  const reason = /^fatal: unable to access '.*': (.+?)\r?$/m.exec(stderrOf(error))?.[1];
+  return reason !== undefined && PUBLIC_TRANSPORT_REASONS.some(form => form.test(reason))
+    ? reason
+    : undefined;
+}
+
 export async function cloneRepository(
   url: string,
   targetPath: RepoPath,
@@ -532,7 +557,10 @@ export async function cloneRepository(
     if (cause === 'denied')
       return { ok: false, error: { code: 'permission_denied', path: shownUrl } };
     if (cause === 'no_space') return { ok: false, error: { code: 'no_space', path: targetPath } };
-    return { ok: false, error: { code: 'unknown', message: sanitizedMessage } };
+    return {
+      ok: false,
+      error: { code: 'unknown', message: sanitizedMessage, publicReason: publicReason(error) },
+    };
   }
 }
 
@@ -563,7 +591,14 @@ export async function syncRepository(
     if (cause === 'denied')
       return { ok: false, error: { code: 'permission_denied', path: repoPath } };
     if (cause === 'no_space') return { ok: false, error: { code: 'no_space', path: repoPath } };
-    return { ok: false, error: { code: 'unknown', message: `Fetch failed: ${err.message}` } };
+    return {
+      ok: false,
+      error: {
+        code: 'unknown',
+        message: `Fetch failed: ${err.message}`,
+        publicReason: publicReason(error),
+      },
+    };
   }
 
   try {
