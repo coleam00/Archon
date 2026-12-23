@@ -165,6 +165,63 @@ describe('gh shim activation', () => {
     });
   }
 
+  describe('with an App whose token lookup fails', () => {
+    const appDown = new Error('the App is not installed on acme/demo');
+    const resolveWithAppDown = async (
+      deps: Partial<ReturnType<typeof githubDeps>>,
+      userId: string | undefined
+    ) => {
+      const base = githubDeps({ token: undefined });
+      const resolveInstallationToken = mock(async (): Promise<string> => {
+        throw appDown;
+      });
+      const env = resolveWorkflowGithubEnvironment(
+        { ...base, ...deps, githubApp: () => ({ ...base.githubApp(), resolveInstallationToken }) },
+        'codebase-1',
+        userId,
+        {},
+        { unselectedGitHubGit: 'inherit' }
+      ).then(({ envVars }) => envVars);
+      return { env, resolveInstallationToken };
+    };
+
+    it.each([
+      ['a connected user gets their token', async () => 'gho_user', 'gho_user'],
+      ['an unconnected user gets the scrub', async () => undefined, ''],
+      [
+        'a user whose token lookup fails gets the scrub',
+        async () => {
+          throw new Error('token store unavailable');
+        },
+        '',
+      ],
+    ])('%s, and the App is not asked', async (_name, getUserGithubToken, expected) => {
+      const { env, resolveInstallationToken } = await resolveWithAppDown(
+        { getUserGithubToken: mock(getUserGithubToken) },
+        'u-1'
+      );
+      expect((await env)?.GH_TOKEN).toBe(expected);
+      expect(resolveInstallationToken).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['per-user GitHub is off', { isPerUserGitHubEnabled: () => false }, 'u-1', undefined],
+      ['the run has no user', {}, undefined, undefined],
+      ['the org fallback keeps the shared token', {}, 'u-1', 'true'],
+    ])('fails a run that needs the App token: %s', async (_name, deps, userId, fallback) => {
+      const key = 'ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK';
+      const previous = process.env[key];
+      if (fallback) process.env[key] = fallback;
+      try {
+        const { env } = await resolveWithAppDown(deps, userId);
+        await expect(env).rejects.toBe(appDown);
+      } finally {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      }
+    });
+  });
+
   it('hides stored logins from the per-user scrub without redacting its config values', async () => {
     const environment = await resolveWorkflowGithubEnvironment(
       githubDeps({ token: undefined }),

@@ -26,14 +26,14 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 /**
- * A remote that serves only the run-as user's token, standing in for a private GitHub
+ * A remote that serves only `token`, by default the run-as user's, standing in for a private GitHub
  * repository: its upload-pack, which serves every remote read (ls-remote and fetch),
  * records the GH_TOKEN each read ran with and refuses any other. git strips
  * GIT_CONFIG_PARAMETERS from a local upload-pack's env, so the helper is not visible here;
  * the real-git proof that the run-as user's env makes git present the token over HTTPS is
  * in github-token-policy.test.ts.
  */
-function privateProject(): { checkout: string; reads: () => string[] } {
+function privateProject(token = 'ghu_runas'): { checkout: string; reads: () => string[] } {
   const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-binding-fetch-'))));
   const remote = join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '--initial-branch=dev', remote);
@@ -53,7 +53,7 @@ function privateProject(): { checkout: string; reads: () => string[] } {
   writeFileSync(
     uploadPack,
     `#!/bin/sh\nprintf 'token=%s\\n' "$GH_TOKEN" >> '${shPath(record)}'\n` +
-      `[ "$GH_TOKEN" = ghu_runas ] || { echo 'repository not found' >&2; exit 1; }\n` +
+      `[ "$GH_TOKEN" = ${token} ] || { echo 'repository not found' >&2; exit 1; }\n` +
       'exec git-upload-pack "$@"\n'
   );
   chmodSync(uploadPack, 0o755);
@@ -65,6 +65,7 @@ describe('a binding start fired from a scrubbed node', () => {
   const saved = {
     GH_TOKEN: process.env.GH_TOKEN,
     GIT_CONFIG_PARAMETERS: process.env.GIT_CONFIG_PARAMETERS,
+    ARCHON_GIT_CREDENTIAL_PORT: process.env.ARCHON_GIT_CREDENTIAL_PORT,
   };
   afterEach(() => {
     for (const [key, value] of Object.entries(saved)) {
@@ -92,9 +93,14 @@ describe('a binding start fired from a scrubbed node', () => {
   const item = { id: 'item-1', projectKey: 'project', key: 'issue-1' };
 
   // No configured default branch: the base is detected from the remote, a read of its own.
-  const capture = (checkout: string, runAsUserId: string, onItem: typeof item | null = null) =>
+  const capture = (
+    checkout: string,
+    runAsUserId: string,
+    onItem: typeof item | null = null,
+    deps: Partial<WorkflowHost['deps']> = {}
+  ) =>
     captureBindingDefinitions(
-      host,
+      { ...host, deps: { ...host.deps, ...deps } },
       {
         runAsUserId,
         launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
@@ -105,7 +111,7 @@ describe('a binding start fired from a scrubbed node', () => {
         name: 'project',
         default_cwd: checkout,
         default_branch: null,
-        repository_url: null,
+        repository_url: 'https://github.com/acme/project',
       } as Codebase,
       onItem
     ).then(captured => captured.source);
@@ -129,6 +135,45 @@ describe('a binding start fired from a scrubbed node', () => {
       expect(process.env.GH_TOKEN).toBe('');
       expect(process.env.GIT_CONFIG_PARAMETERS).toBe("'credential.helper='");
     }
+  }, 30_000);
+
+  const app = (resolveInstallationToken: () => Promise<string>) => ({
+    githubApp: () => ({
+      resolveInstallationToken,
+      installCliShim: () => '/archon/bin/gh-shim',
+      installCredentialHelper: () => '/archon/bin/git-credential-archon',
+    }),
+  });
+
+  test('a connected run-as user needs no App: a failing one does not stop the capture', async () => {
+    const { checkout, reads } = privateProject();
+    scrubCaller();
+
+    const source = await capture(
+      checkout,
+      'connected',
+      null,
+      app(async () => {
+        throw new Error('the App is not installed on acme/project');
+      })
+    );
+    await disposeWorkflowSource({ captureRoot: source.anchor.root });
+
+    expect(reads()).toEqual(['token=ghu_runas', 'token=ghu_runas']);
+  }, 30_000);
+
+  test('with per-user GitHub off, reads the remote with the App token', async () => {
+    const { checkout, reads } = privateProject('ghs_app');
+    scrubCaller();
+    process.env.ARCHON_GIT_CREDENTIAL_PORT = '3090';
+
+    const source = await capture(checkout, 'connected', null, {
+      ...app(async () => 'ghs_app'),
+      isPerUserGitHubEnabled: () => false,
+    });
+    await disposeWorkflowSource({ captureRoot: source.anchor.root });
+
+    expect(reads()).toEqual(['token=ghs_app', 'token=ghs_app']);
   }, 30_000);
 
   test("refuses when the run-as user has no token, reading with the scrub, not the caller's token", async () => {

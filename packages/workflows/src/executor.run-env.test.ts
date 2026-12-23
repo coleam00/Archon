@@ -478,6 +478,28 @@ describe('GitHub credentials', () => {
     expect(getUserGithubAuthor).toHaveBeenCalledWith('u-1');
   });
 
+  it("a connected user's run starts on their token while the App's token lookup fails", async () => {
+    const resolveInstallationToken = mock(async (): Promise<string> => {
+      throw new Error('installation token unavailable');
+    });
+    await startWorkflow({
+      deps: {
+        ...makeDeps(makeStore({ getCodebase: demoCodebase('https://github.com/acme/demo') })),
+        githubApp: () => ({
+          resolveInstallationToken,
+          installCliShim: () => '/archon/bin/gh-shim',
+          ...repositoryOnlyApp,
+        }),
+        isPerUserGitHubEnabled: () => true,
+        getUserGithubToken: mock(async () => 'user-token'),
+      },
+      origin: asUser,
+      options: { codebaseId: 'codebase-1' },
+    });
+    expect(dagCall()?.config.envVars?.GH_TOKEN).toBe('user-token');
+    expect(resolveInstallationToken).not.toHaveBeenCalled();
+  });
+
   it('each execution of a run gets its own git credential, of which only the hash is stored', async () => {
     const recordHash = mock(async (_id: string, _metadata: Record<string, unknown>) => true);
     const store = makeStore({

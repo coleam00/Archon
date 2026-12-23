@@ -998,11 +998,10 @@ const PATHS: TokenPath[] = [
           }
         },
       },
-      'user token injected over the bot token': {
+      'user token used while the App refuses to mint': {
         forms: ['user'],
-        run: async (token, _form, captured, another) => {
-          const bot = another('app');
-          fake.appToken = bot;
+        run: async (token, _form, captured) => {
+          fake.mint = 'refuse';
           const environment = await resolveWorkflowGithubEnvironment(
             {
               githubApp: () => appInstallations(),
@@ -1015,51 +1014,7 @@ const PATHS: TokenPath[] = [
             { envVars: {} },
             { unselectedGitHubGit: 'inherit' }
           );
-          must(environment.envVars?.GH_TOKEN === token, 'the user token over the bot token');
-          captured.record(JSON.stringify(environment.protectedEnvKeys));
-        },
-      },
-      'bot token mint refused beside a user token': {
-        forms: ['user'],
-        run: async (token, _form, captured) => {
-          fake.mint = 'refuse';
-          await rejection(
-            captured,
-            resolveWorkflowGithubEnvironment(
-              {
-                githubApp: () => appInstallations(),
-                isPerUserGitHubEnabled: () => true,
-                getUserGithubToken: async () => token,
-                store: { getCodebase: async () => null },
-              },
-              widgetCodebase(),
-              'user-1',
-              { envVars: {} },
-              { unselectedGitHubGit: 'inherit' }
-            )
-          );
-        },
-      },
-      'user token lookup fails and scrubs the bot token': {
-        forms: ['app'],
-        run: async (token, _form, captured) => {
-          fake.appToken = token;
-          const provider = appProvider();
-          const environment = await resolveWorkflowGithubEnvironment(
-            {
-              githubApp: () => appInstallations(provider),
-              isPerUserGitHubEnabled: () => true,
-              getUserGithubToken: async () => {
-                throw new Error('token store unavailable');
-              },
-              store: { getCodebase: async () => null },
-            },
-            widgetCodebase(),
-            'user-1',
-            { envVars: {} },
-            { unselectedGitHubGit: 'inherit' }
-          );
-          must(environment.envVars?.GH_TOKEN === '', 'the scrub');
+          must(environment.envVars?.GH_TOKEN === token, 'the user token in the run env');
           captured.record(JSON.stringify(environment.protectedEnvKeys));
         },
       },

@@ -69,9 +69,10 @@ export interface LayeredDefinitionsInput {
    * The environment the base's remote reads (default-branch detection and the fetch)
    * authenticate with; this process's env when unset. A binding start sets it to its
    * run-as user's GitHub environment, so they never borrow the caller's credential, nor
-   * its scrub. Local reads stay on this process's env.
+   * its scrub. Local reads stay on this process's env. Called only when the remote is read,
+   * since resolving that environment can fail.
    */
-  remoteEnv?: NodeJS.ProcessEnv;
+  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
 }
 
 export interface ComposedDefinitions {
@@ -208,7 +209,11 @@ export async function resolveDefinitionsBase(
       remote: base.remote,
       branch:
         base.branch ??
-        (await getDefaultBranch(toRepoPath(input.checkout), base.remote, input.remoteEnv)),
+        (await getDefaultBranch(
+          toRepoPath(input.checkout),
+          base.remote,
+          await input.remoteEnv?.()
+        )),
       ...(base.source === undefined ? {} : { source: base.source }),
     };
   } catch (error) {
@@ -285,7 +290,7 @@ async function fetchBase(
     if (remote !== undefined)
       await fetchBranch(repo, remote, toBranchName(branch), {
         timeout: FETCH_TIMEOUT_MS,
-        env: input.remoteEnv,
+        env: await input.remoteEnv?.(),
       });
     const local = remote === undefined ? `refs/heads/${ref}` : `refs/remotes/${ref}`;
     const commit = (

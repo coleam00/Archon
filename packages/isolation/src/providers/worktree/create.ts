@@ -284,7 +284,7 @@ async function checkOutBranch(
   // a remote, `checkWorktreeStart` has already refused a head that is not here.
   const prHead = request.workflowType === 'task' ? request.prHead : undefined;
   if (prHead && remote.kind === 'remote')
-    await fetchPrHead(repoPath, remote.name, prHead, request.landing?.remoteEnv);
+    await fetchPrHead(repoPath, remote.name, prHead, request.remoteEnv);
 
   // A start commit was read when the run's definitions were captured; fetching again
   // here could cut the code from a newer commit than the definitions.
@@ -361,7 +361,7 @@ async function finishWorktreeSetup(
   // without submodules pay nothing. Default-on matches git's own intent
   // with `clone --recurse-submodules` / `submodule.recurse`.
   if (worktreeConfig?.initSubmodules !== false) {
-    await initSubmodules(worktreePath, request.landing?.remoteEnv);
+    await initSubmodules(worktreePath, request.remoteEnv);
   }
 
   const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
@@ -455,7 +455,7 @@ function preferredBase(
   inputs: WorktreeBaseInputs,
   worktreeConfig: WorktreeCreateConfig | null
 ): PreferredBase | undefined {
-  const given = inputs.landing?.branch ?? inputs.baseOverride;
+  const given = inputs.landing ?? inputs.baseOverride;
   if (given) return { branch: given, source: 'start' };
   if (worktreeConfig?.baseBranch)
     return { branch: worktreeConfig.baseBranch, source: 'worktree_config' };
@@ -641,13 +641,13 @@ async function ensureStartCommit(
  * All sync failures are fatal — creating a worktree from an unknown
  * start-point risks branching from the wrong commit.
  */
-type SyncRequest = Pick<IsolationRequest, 'landing'>;
+type SyncRequest = Pick<IsolationRequest, 'landing' | 'remoteEnv'>;
 
 async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
   base: { branch: string; source: BaseBranchSource | undefined } | undefined,
   remote: string,
-  { landing }: SyncRequest
+  { landing, remoteEnv }: SyncRequest
 ): Promise<string> {
   try {
     getLog().debug(
@@ -657,12 +657,12 @@ async function syncWorkspaceBeforeCreate(
     // Only hard-reset for Archon-managed clones when creating isolated worktrees. A
     // locally registered repository is the operator's checkout: it is only fetched,
     // never moved, since the cut reads the remote-tracking ref anyway. An item's landing
-    // branch is only fetched too (see `WorktreeLanding`).
+    // branch is only fetched too (see `landing` on the request).
     const reset = isInsideArchonWorkspaces(repoPath) && landing === undefined;
     const { branch } = await syncWorkspace(repoPath, base ? toBranchName(base.branch) : undefined, {
       mode: reset ? 'reset' : 'fetch-only',
       remote,
-      env: landing?.remoteEnv,
+      env: remoteEnv,
     });
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;
