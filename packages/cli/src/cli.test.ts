@@ -68,6 +68,41 @@ const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
 // .archon/workflows/ directory so an unknown workflow name fails deterministically.
 const repoRoot = join(import.meta.dir, '..', '..', '..');
 
+it('plugin list passes --updates and --json through', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'archon-plugin-cli-list-'));
+  try {
+    const dir = join(home, 'plugins', 'installed', 'acme', 'kit');
+    mkdirSync(dir, { recursive: true });
+    // Pinned by its tag, so the answer needs no network.
+    writeFileSync(
+      join(dir, 'receipt.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'acme/kit',
+        manifest: {
+          schemaVersion: 1,
+          kind: 'workflow-pack',
+          name: 'kit',
+          description: 'x',
+          entrypoints: { go: 'go/go.yaml' },
+        },
+        tag: 'v1',
+        commit: 'a'.repeat(40),
+        installedAt: '2026-01-01T00:00:00Z',
+      })
+    );
+    const result = await captureCli(['plugin', 'list', '--updates', '--json', '--cwd', home], {
+      ARCHON_HOME: home,
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).plugins).toMatchObject([
+      { id: 'acme/kit', update: { state: 'pinned' } },
+    ]);
+  } finally {
+    await removeTempTree(home);
+  }
+});
+
 it('plugin install is refused with the usage line naming add', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-plugin-cli-reject-'));
   try {
