@@ -643,10 +643,18 @@ export interface IIsolationBackend {
   finalize?(envId: string): Promise<WriteBackFinalizeResult>;
 
   /**
-   * Apply the overlay diff to the live project root (the ONE moment the live root
-   * is written): adds/modifies copy in, whiteouts delete. Container-only.
+   * As `finalize`, also digesting the state a write-back approval is bound to, so an
+   * approved apply can refuse when the live folder changed while the wait was open.
    */
-  applyChanges?(envId: string): Promise<WriteBackApplySummary>;
+  finalizeForApproval?(envId: string): Promise<WriteBackFinalizeResult & { reviewDigest: string }>;
+
+  /**
+   * Apply the overlay diff to the live project root (the ONE moment the live root
+   * is written): adds/modifies copy in, whiteouts delete. With `expectedReviewDigest` it
+   * refuses with `WriteBackDriftError` before writing when the live paths no longer match
+   * the reviewed state. Container-only.
+   */
+  applyChanges?(envId: string, expectedReviewDigest?: string): Promise<WriteBackApplySummary>;
 
   /**
    * Discard the overlay diff without touching the live root (write-back rejected).

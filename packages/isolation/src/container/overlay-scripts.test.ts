@@ -24,12 +24,14 @@ import {
   readlinkSync,
   readdirSync,
   chmodSync,
+  rmSync,
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { IsolationFailure } from '../errors';
+import { WriteBackDriftError } from '@archon/workflows/container-context';
 import type { DockerRunner } from './docker-exec';
-import { applyOverlayChanges, summarizeOverlayChanges, buildWalkScript } from './overlay';
+import { applyOverlayChanges, buildWalkScript, inspectOverlayChanges } from './overlay';
 
 // These scripts ONLY ever execute inside the Linux runner container in production.
 // Git-Bash on Windows can't create real symlinks (`ln -s` copies) and MSYS mangles
@@ -535,7 +537,7 @@ describe('the summary lists exactly what apply does', () => {
     const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
 
     const docker = dockerAsBash();
-    const summary = await summarizeOverlayChanges(docker, target);
+    const { summary } = await inspectOverlayChanges(docker, target, false);
     const applied = await applyOverlayChanges(docker, target, undefined);
 
     const [summaryStdout, applyStdout] = docker.stdouts;
@@ -584,6 +586,57 @@ describe('the summary lists exactly what apply does', () => {
     );
   });
 
+  test.skipIf(isWin)(
+    'a live edit after review makes the approved digest refuse every write',
+    async () => {
+      const { root, upper, dest, ws } = makeDirs();
+      writeFileSync(join(upper, 'notes.md'), 'agent copy');
+      writeFileSync(join(dest, 'notes.md'), 'v1');
+      const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
+      const docker = dockerAsBash();
+      const reviewed = await inspectOverlayChanges(docker, target, true);
+
+      writeFileSync(join(dest, 'notes.md'), 'user edit v2');
+      await expect(
+        applyOverlayChanges(docker, target, undefined, reviewed.reviewDigest)
+      ).rejects.toBeInstanceOf(WriteBackDriftError);
+      expect(readFileSync(join(dest, 'notes.md'), 'utf8')).toBe('user edit v2');
+      expect(docker.stdouts).toHaveLength(2); // the review and the refuse-only preflight
+    }
+  );
+
+  test.skipIf(isWin)(
+    'an upper edit after review makes the approved digest refuse every write',
+    async () => {
+      const { root, upper, dest, ws } = makeDirs();
+      writeFileSync(join(upper, 'notes.md'), 'reviewed upper');
+      writeFileSync(join(dest, 'notes.md'), 'v1');
+      const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
+      const docker = dockerAsBash();
+      const reviewed = await inspectOverlayChanges(docker, target, true);
+
+      writeFileSync(join(upper, 'notes.md'), 'changed after review');
+      await expect(
+        applyOverlayChanges(docker, target, undefined, reviewed.reviewDigest)
+      ).rejects.toBeInstanceOf(WriteBackDriftError);
+      expect(readFileSync(join(dest, 'notes.md'), 'utf8')).toBe('v1');
+      expect(docker.stdouts).toHaveLength(2);
+    }
+  );
+
+  test.skipIf(isWin)('an unchanged live folder applies against its review digest', async () => {
+    const { root, upper, dest, ws } = makeDirs();
+    writeFileSync(join(upper, 'notes.md'), 'agent copy');
+    writeFileSync(join(dest, 'notes.md'), 'v1');
+    const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
+    const docker = dockerAsBash();
+    const reviewed = await inspectOverlayChanges(docker, target, true);
+
+    const applied = await applyOverlayChanges(docker, target, undefined, reviewed.reviewDigest);
+    expect(applied.filesApplied).toBe(1);
+    expect(readFileSync(join(dest, 'notes.md'), 'utf8')).toBe('agent copy');
+  });
+
   test('a partial apply counts completed deletes and links, never skips', async () => {
     const stdout = 'D\tgone\0L\tlink\tadded\0S\tleak\tescaping-symlink\0';
     const cause = Object.assign(new Error('apply failed'), { stdout });
@@ -598,5 +651,89 @@ describe('the summary lists exactly what apply does', () => {
         undefined
       )
     ).rejects.toThrow('2 path(s) confirmed completed');
+  });
+});
+
+// The approval digest needs the upper's contents, but one record per upper file
+// overflows the helper's 16 MiB stdout cap on a dependency-sized overlay. The walk
+// folds every per-file hash into ONE aggregate record instead.
+describe('the approval fingerprint pass', () => {
+  test.skipIf(isWin)('a multi-file upper yields exactly one aggregate F record', () => {
+    const { upper, dest, ws } = makeDirs();
+    for (let i = 0; i < 12; i++) writeFileSync(join(upper, `file-${i}.md`), `content ${i}`);
+    // Adversarial names: the aggregate must not carry path bytes across the pipe.
+    writeFileSync(join(upper, 'a\tb'), 'tab');
+    writeFileSync(join(upper, 'new\nline'), 'newline');
+    writeFileSync(join(upper, 'two  spaces'), 'spaces');
+
+    const { records, code } = runScript(buildWalkScript('summary', true), upper, dest, ws);
+
+    expect(code).toBe(0);
+    // 14 regular files, one fingerprint record: never one per file.
+    expect(records.filter(r => r.tag === 'A')).toHaveLength(14);
+    const fingerprints = records.filter(r => r.tag === 'F');
+    expect(fingerprints).toHaveLength(1);
+    expect(fingerprints[0]?.fields).toHaveLength(1);
+    expect(fingerprints[0]?.fields[0]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test.skipIf(isWin)('the aggregate covers every upper file, not just the first', () => {
+    const { upper, dest, ws } = makeDirs();
+    for (let i = 0; i < 12; i++) writeFileSync(join(upper, `file-${i}.md`), `content ${i}`);
+    const script = buildWalkScript('summary', true);
+
+    const reviewed = runScript(script, upper, dest, ws).records.filter(r => r.tag === 'F');
+    writeFileSync(join(upper, 'file-11.md'), 'edited after review');
+    const edited = runScript(script, upper, dest, ws).records.filter(r => r.tag === 'F');
+
+    expect(reviewed).toHaveLength(1);
+    expect(edited).toHaveLength(1);
+    expect(edited[0]?.fields[0]).not.toBe(reviewed[0]?.fields[0]);
+  });
+
+  // A list that cannot be created or appended to leaves the digest without its
+  // upper-content binding (or with a partial one), so the walk must fail rather than
+  // print an `F` record. The walk names its list `/tmp/archon-overlay-fingerprints.$$`:
+  // a wrapper blocks that path with a dangling symlink before the script starts, and
+  // `exec` keeps its pid, so the blocked name is the one the walk uses.
+  test.skipIf(isWin)('a fingerprint list that cannot be written fails the walk', () => {
+    const { upper, dest, ws } = makeDirs();
+    writeFileSync(join(upper, 'a.md'), 'agent copy');
+    const pidFile = join(upper, 'pid');
+    const wrapper = [
+      'printf %s "$$" > "$PIDFILE"',
+      'ln -sfn "$DANGLING" "/tmp/archon-overlay-fingerprints.$$"',
+      'exec "$BASH" -c "$WALK" archon-overlay "$1" "$2" "$3"',
+    ].join('\n');
+    let code = 0;
+    let stdout = '';
+    let stderr = '';
+    try {
+      stdout = execFileSync(bashPath, ['-c', wrapper, 'archon-overlay-wrapper', upper, dest, ws], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          BASH: bashPath,
+          WALK: buildWalkScript('summary', true),
+          DANGLING: join(upper, 'missing-dir', 'list'),
+          PIDFILE: pidFile,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      const e = err as { status?: number; stdout?: Buffer | string; stderr?: Buffer | string };
+      code = e.status ?? 1;
+      stdout = (e.stdout ?? '').toString();
+      stderr = (e.stderr ?? '').toString();
+    } finally {
+      if (existsSync(pidFile))
+        rmSync(`/tmp/archon-overlay-fingerprints.${readFileSync(pidFile, 'utf8')}`, {
+          force: true,
+        });
+    }
+
+    expect(code).toBe(3);
+    expect(stderr).toContain('ERR list');
+    expect(stdout).not.toContain('F\t');
   });
 });
