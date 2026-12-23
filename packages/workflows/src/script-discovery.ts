@@ -205,14 +205,30 @@ async function scanScriptDir(
 
     const existing = scripts.get(name);
     if (existing !== undefined) {
-      throw new Error(
-        `Duplicate script name "${name}": found "${existing.path}" and "${entryPath}". ` +
-          'Script names must be unique across extensions.'
-      );
+      throw new DuplicateScriptNameError(name, existing.path, entryPath);
     }
 
     scripts.set(name, { name, path: normalizeSep(entryPath), runtime });
     getLog().debug({ name, runtime, entryPath }, 'script_loaded');
+  }
+}
+
+/**
+ * Two script files share the same stem across extensions inside a scripts directory.
+ * Carries the bare script name separately so public threads can report the collision without
+ * naming either server path.
+ */
+export class DuplicateScriptNameError extends Error {
+  constructor(
+    public readonly scriptName: string,
+    public readonly firstPath: string,
+    public readonly secondPath: string
+  ) {
+    super(
+      `Duplicate script name "${scriptName}": found "${firstPath}" and "${secondPath}". ` +
+        'Script names must be unique across extensions.'
+    );
+    this.name = 'DuplicateScriptNameError';
   }
 }
 

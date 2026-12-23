@@ -3,6 +3,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { spellRunCommand } from '@archon/workflows/deps';
 import { invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
+import { formatPublicFailure, replyText } from '../../utils/public-message';
 import { getLog } from '../agent-log';
 import { formatResumableRunState } from './resume-prompt';
 import type { DispatchScope } from './scope';
@@ -42,16 +43,33 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
   );
   if (outcome.ok) return;
   getLog().info(
-    { workflowName: workflow.name, runId: resumableRun.id, refusal: outcome.refusal.code },
+    {
+      workflowName: workflow.name,
+      runId: resumableRun.id,
+      refusal: outcome.refusal.code,
+      message: outcome.refusal.message,
+    },
     'orchestrator.resume_refused'
   );
   // The gate deferred a contract violation because this looked like a continuation; when
   // the run does not continue it is never surfaced anywhere else, so say it here.
-  const deferredNote =
-    deferredInputError && options.inputs && Object.keys(options.inputs).length > 0
-      ? `\n\nAlso note: ${deferredInputError.message}`
-      : '';
-  await platform.sendMessage(conversationId, outcome.refusal.message + deferredNote);
+  const hasDeferredInputError =
+    deferredInputError && options.inputs && Object.keys(options.inputs).length > 0;
+  const deferredNote = hasDeferredInputError ? `\n\nAlso note: ${deferredInputError.message}` : '';
+  const publicDeferredNote = hasDeferredInputError
+    ? `\n\nAlso note: ${formatPublicFailure(deferredInputError, 'The supplied inputs could not be used.')}`
+    : '';
+  const publicRefusal =
+    outcome.refusal.code === 'checkout_missing'
+      ? `Run \`${resumableRun.id}\` cannot resume: its working path no longer exists. To start it again, run \`${outcome.refusal.restartCommand}\`. The server log has the details.`
+      : `Run \`${resumableRun.id}\` of **${workflow.name}** cannot resume. The server log has the details.`;
+  await platform.sendMessage(
+    conversationId,
+    replyText(platform, {
+      message: outcome.refusal.message + deferredNote,
+      publicMessage: publicRefusal + publicDeferredNote,
+    })
+  );
 }
 
 /**

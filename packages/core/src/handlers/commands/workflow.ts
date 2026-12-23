@@ -1,5 +1,7 @@
+import { basename, isAbsolute } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { DuplicateScriptNameError } from '@archon/workflows/script-discovery';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import {
   findWorkflowLoadError,
@@ -76,6 +78,24 @@ function usageLine(surface: WorkflowCommandSurface, subcommand: WorkflowSubcomma
   return `Usage: ${spellWorkflowChatCommand(surface, usageOf(subcommand))}`;
 }
 
+function publicLoadErrorLabel(error: WorkflowLoadError): string {
+  return isAbsolute(error.filename) ? (error.workflowName ?? basename(error.filename)) : error.filename;
+}
+
+function publicLoadErrorText(error: WorkflowLoadError): string {
+  return error.publicError ?? 'Could not load this workflow. The server log has the details.';
+}
+
+function loadErrorAdvice(error: WorkflowLoadError): string {
+  if (error.cause instanceof DuplicateScriptNameError) {
+    return 'Rename or remove one of the duplicate script files and try again.';
+  }
+  if (error.errorType === 'read_error') {
+    return 'Fix the problem and try again.';
+  }
+  return 'Fix the YAML file and try again.';
+}
+
 /**
  * The top-level chat command these subcommands belong to. A surface may spell it
  * its own way (Slack's `/archon-workflow`), through `spellWorkflowChatCommand`.
@@ -148,14 +168,25 @@ async function listWorkflows(conversation: Conversation): Promise<CommandReply> 
   }
 
   if (errors.length > 0) {
+    getLog().warn(
+      {
+        cwd: workflowCwd,
+        errors: errors.map(e => ({ filename: e.filename, error: e.error })),
+      },
+      'cmd.workflow_list_load_errors'
+    );
     const displayErrors = errors.slice(0, 10);
-    msg += `\n---\n\n**${String(errors.length)} workflow(s) failed to load:**\n\n`;
-    for (const e of displayErrors) {
-      msg += `- \`${e.filename}\`: ${e.error}\n`;
-    }
-    if (errors.length > 10) {
-      msg += `\n...and ${String(errors.length - 10)} more\n`;
-    }
+    const header = `\n---\n\n**${String(errors.length)} workflow(s) failed to load:**\n\n`;
+    const suffix = errors.length > 10 ? `\n...and ${String(errors.length - 10)} more\n` : '';
+    const fullErrors = displayErrors.map(e => `- \`${e.filename}\`: ${e.error}\n`).join('');
+    const publicErrors = displayErrors
+      .map(e => `- \`${publicLoadErrorLabel(e)}\`: ${publicLoadErrorText(e)}\n`)
+      .join('');
+    return {
+      success: true,
+      message: msg + header + fullErrors + suffix,
+      publicMessage: msg + header + publicErrors + suffix,
+    };
   }
 
   return { success: true, message: msg };
@@ -166,12 +197,25 @@ async function reloadWorkflows(conversation: Conversation): Promise<CommandReply
   try {
     const { workflows: reloadedWorkflows, errors: reloadErrors } =
       await discoverWorkflowsWithConfig(workflowCwd, loadConfig);
-    let msg = `Discovered ${String(reloadedWorkflows.length)} workflow(s).`;
+    const msg = `Discovered ${String(reloadedWorkflows.length)} workflow(s).`;
     if (reloadErrors.length > 0) {
-      msg += `\n\n**${String(reloadErrors.length)} failed to load:**\n`;
-      for (const e of reloadErrors) {
-        msg += `- \`${e.filename}\`: ${e.error}\n`;
-      }
+      getLog().warn(
+        {
+          cwd: workflowCwd,
+          errors: reloadErrors.map(e => ({ filename: e.filename, error: e.error })),
+        },
+        'cmd.workflow_reload_load_errors'
+      );
+      const header = `\n\n**${String(reloadErrors.length)} failed to load:**\n`;
+      const fullErrors = reloadErrors.map(e => `- \`${e.filename}\`: ${e.error}\n`).join('');
+      const publicErrors = reloadErrors
+        .map(e => `- \`${publicLoadErrorLabel(e)}\`: ${publicLoadErrorText(e)}\n`)
+        .join('');
+      return {
+        success: true,
+        message: msg + header + fullErrors,
+        publicMessage: msg + header + publicErrors,
+      };
     }
     return { success: true, message: msg };
   } catch (error) {
@@ -274,9 +318,20 @@ export async function startWorkflow(
     // Check if the requested workflow had a load error
     const loadError = findWorkflowLoadError(loadErrors, workflowName);
     if (loadError) {
+      getLog().warn(
+        {
+          workflowName,
+          filename: loadError.filename,
+          error: loadError.error,
+          cwd: workflowCwd,
+        },
+        'cmd.workflow_run_load_error'
+      );
+      const advice = loadErrorAdvice(loadError);
       return {
         success: false,
-        message: `Workflow \`${workflowName}\` failed to load: ${loadError.error}\n\nFix the YAML file and try again.`,
+        message: `Workflow \`${workflowName}\` failed to load: ${loadError.error}\n\n${advice}`,
+        publicMessage: `Workflow \`${workflowName}\` failed to load: ${publicLoadErrorText(loadError)}\n\n${advice}`,
       };
     }
     getLog().warn(
