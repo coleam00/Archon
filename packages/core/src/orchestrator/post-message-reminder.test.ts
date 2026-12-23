@@ -10,6 +10,7 @@ const mockHasUncommittedChanges = mock(() => Promise.resolve(false));
 mock.module('@archon/git', () => ({
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   getCurrentBranch: mockGetCurrentBranch,
   countCommitsAhead: mockCountCommitsAhead,

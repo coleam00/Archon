@@ -78,6 +78,17 @@ export function cliSurface<T extends OperationTable>(
     run: (route, name) =>
       runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
   };
+  /**
+   * Settles when the last call made has. Calls take turns because each one captures the
+   * process's console and environment, and a test the runner stopped leaves its call running
+   * into the next test.
+   */
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = (run: () => Promise<SurfaceOutcome>): Promise<SurfaceOutcome> => {
+    const turn = last.then(run, run);
+    last = turn;
+    return turn;
+  };
   /** `input` to operation `name`, as the operator, naming itself with `--as` when `as` is given. */
   const call = async (
     name: keyof T & string,
@@ -127,7 +138,7 @@ export function cliSurface<T extends OperationTable>(
     return outcome;
   };
   return {
-    call: (name, input) => call(name, input),
-    callNamed: (declared, name, input) => call(name, input, declared),
+    call: (name, input) => inTurn(() => call(name, input)),
+    callNamed: (declared, name, input) => inTurn(() => call(name, input, declared)),
   };
 }

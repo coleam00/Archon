@@ -391,6 +391,25 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       );
   });
 
+  test('while a restart is open, abandon says it leaves that restart to run', () => {
+    const abandon =
+      'or abandon the failed run, which clears this and leaves that restart to run: archon workflow abandon --run run-9';
+    const lines = (status: 'queued' | 'admitted') =>
+      attentionItemWithoutRunLines({
+        ...runFailed({ error: 'boom' }, 'record'),
+        openRestart: { receiptId: 'receipt-1', status, runId: 'run-10' },
+      }).slice(2, -2);
+    expect(lines('queued')).toEqual([
+      'a restart of it is queued as run-10, which clears this once it starts: archon workflow get run-10',
+      'to drop that restart: archon trigger withdraw --request run-10',
+      abandon,
+    ]);
+    expect(lines('admitted')).toEqual([
+      'a restart of it is running as run-10: archon workflow get run-10',
+      abandon,
+    ]);
+  });
+
   test('any other failure renders as before: restart first', () => {
     expect(attentionItemWithoutRunLines(stopped({ error: 'boom' }))).toEqual([
       'build failed: boom',

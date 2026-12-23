@@ -1,4 +1,23 @@
+import { z } from 'zod';
 import type { SourceReceiptAcceptance } from './resource-start';
+
+/**
+ * Where a start of one binding stands: `pending` while no drain of its host has prepared it.
+ * `runId` is the run it admitted or queued, else null.
+ */
+export const startStandingSchema = z.object({
+  status: z.enum(['admitted', 'queued', 'pending']),
+  runId: z.string().nullable(),
+});
+export type StartStanding = z.infer<typeof startStandingSchema>;
+
+/**
+ * A restart of a run that has not come to an end: its start still waits (`pending`, `queued`),
+ * or the run it admitted is live. `receiptId` is the restart's. See
+ * `IStartAcceptanceStore.openRestarts`.
+ */
+export const openRestartSchema = startStandingSchema.extend({ receiptId: z.string() });
+export type OpenRestart = z.infer<typeof openRestartSchema>;
 
 /** Another start on the item was recorded since the caller read it, so its receipt was not. */
 export class ItemStartsMovedError extends Error {
@@ -15,10 +34,22 @@ export interface IStartAcceptanceStore {
    * here, in the same transaction, against the open waits (see `wake` on the binding
    * intent): it starts on the wait's item or is recorded as not started, so an event that
    * arrives twice wakes a set once. A replayed delivery resolves nothing.
+   *
+   * A restart of a run (`startCause`) whose earlier restart is still open (`openRestarts`) is
+   * a replay too: nothing is written and `receiptId` is the open restart's. Restarts of one
+   * run take turns, so of several sent at once one is written.
    */
   acceptStartReceipt(
     input: SourceReceiptAcceptance
   ): Promise<{ receiptId: string; replay: boolean }>;
+  /**
+   * The open restart of each run in `runIds` that has one, by the restarted run's id: its
+   * binding is still owed a preparation (`OWED_START_BINDING_STATUSES`), whether or not its
+   * intent reads, or its request is queued, or its request was admitted and the run is live.
+   * One withdrawn, refused, or whose run ended is not open. The oldest, when an install
+   * recorded several. No ids read nothing.
+   */
+  openRestarts(runIds: readonly string[]): Promise<ReadonlyMap<string, OpenRestart>>;
   /**
    * How many receipts name item key `itemKey`, on the receipt or on one of its bindings. Every
    * start on an item is a receipt and none is deleted, so the number moves whenever one

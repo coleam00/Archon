@@ -4,7 +4,7 @@
  * on its binding row, and attention lists it while it is its item's newest step.
  */
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -19,6 +19,7 @@ import {
   OPERATOR_START_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
+import * as codebaseDb from './codebases';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -935,3 +936,24 @@ test.each([
     expect(metrics.items).toBe(1);
   }
 );
+
+test('one listing resolves a checkout once, however many starts in it are preparing or refused', async () => {
+  for (const itemKey of ['issue-1', 'issue-2']) await claimed(intent(), null, { itemKey });
+  for (const itemKey of ['issue-3', 'issue-4'])
+    await store().failStartBindingPreparation({
+      ...(await claimed(intent(), null, { itemKey })),
+      error: 'launch_preparation_failed',
+      refusal: 'file_setting_missing',
+      fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' },
+    });
+  // Every resolution of a checkout starts with this read.
+  const resolved = spyOn(codebaseDb, 'findCodebaseByDefaultCwd');
+  try {
+    expect(await store().listPreparingStarts()).toHaveLength(2);
+    expect(resolved).toHaveBeenCalledTimes(1);
+    expect(await store().listRefusedStarts()).toHaveLength(2);
+    expect(resolved).toHaveBeenCalledTimes(2);
+  } finally {
+    resolved.mockRestore();
+  }
+});

@@ -93,16 +93,20 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   );
 }
 
-/** A failed run's text, then the resume, restart and abandon it allows. */
+/**
+ * A failed run's text, then the resume, restart and abandon it allows. While a restart of it
+ * is open its text names that one, and only abandon is offered.
+ */
 function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
   const { runId, workflow } = entry.failedIn;
+  const restarting = entry.openRestart !== undefined;
   return (
     <>
       <TextLines lines={entry.lines} />
       <div className="mt-2">
         <StuckRunActions
-          stuck={{ runId, workflow, resumable: entry.resumable }}
-          restartable={entry.restart === 'record'}
+          stuck={{ runId, workflow, resumable: entry.resumable && !restarting }}
+          restartable={entry.restart === 'record' && !restarting}
         />
       </div>
     </>

@@ -438,7 +438,12 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
 export type RunFailedItemStore = ItemDoneStore &
   Pick<
     IWorkflowStore,
-    'listRunFailures' | 'listEventsForRuns' | 'getItem' | 'getItemPriority' | 'getProjectIdentity'
+    | 'listRunFailures'
+    | 'listEventsForRuns'
+    | 'getItem'
+    | 'getItemPriority'
+    | 'getProjectIdentity'
+    | 'openRestarts'
   >;
 
 /**
@@ -447,7 +452,8 @@ export type RunFailedItemStore = ItemDoneStore &
  * a top-level run on no item, and a run that failed at launch, whatever its item's state. The
  * one rule for the list, the read by ref and the watch: `listRunFailures` decides what a later
  * run of the same work, a resume or an abandon closed. None of them says where its item
- * stands (`itemStanding`).
+ * stands (`itemStanding`). An entry whose run's restart is open carries it (`openRestart`) and
+ * stays listed until that restart's run closes it.
  * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
  * other run's change can, but for a step that reopens an ended item, which the next whole read
  * shows.
@@ -464,6 +470,7 @@ export async function runFailedItems(
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(ids, ['workflow_failed']);
+  const restarts = await store.openRestarts(ids);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];
   for (const run of runs) {
@@ -477,6 +484,7 @@ export async function runFailedItems(
     if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await codebaseFor({ store }, run, codebases);
+    const openRestart = restarts.get(run.id);
     items.push({
       kind: 'run_failed',
       ref: runFailedRef(run.id),
@@ -490,6 +498,7 @@ export async function runFailedItems(
       failed: failedStop(run, events.get(run.id) ?? [], []),
       restart: restartFrom(run),
       resumable: recordedResumeRefusal(run) === undefined,
+      ...(openRestart === undefined ? {} : { openRestart }),
     });
   }
   return items;

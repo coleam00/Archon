@@ -12,14 +12,22 @@ import {
 } from '@archon/workflows/attention-queue';
 import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { readItemOfRun } from '@archon/workflows/item-read';
-import { runFailedLines } from '@archon/workflows/attention-text';
+import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { LAUNCH_FAILED_REASON } from '@archon/workflows/schemas/run-terminal-reason';
-import { prHeadRunMetadataSchema } from '@archon/workflows/schemas/resource-start';
+import {
+  prHeadRunMetadataSchema,
+  RESTART_BINDING_ID,
+  RESTART_SOURCE_ACTOR,
+} from '@archon/workflows/schemas/resource-start';
 import { answerAttentionItem } from '../operations/attention-items';
 import { watchSource } from '../operations/attention-queue';
 import { deleteByAge, itemDeps, operator, type Harness } from './item-asks.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
-import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
+import {
+  CONFORMANCE_CODEBASE_ID,
+  CONFORMANCE_CONVERSATION_ID,
+  resourceStartFixtures,
+} from '@archon/workflows/store-conformance';
 
 /** Claim and fail the pending run `runId`. */
 async function failObserving(
@@ -258,7 +266,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       // A step's launch failure names its restart and its dismissal.
       const [stepEntry] = (await listed(harness)).filter(item => item.ref === `run-failed:${step}`);
       if (stepEntry?.kind !== 'run_failed') throw new Error('Expected the step as run_failed');
-      const lines = runFailedLines(stepEntry).join('\n');
+      const lines = attentionItemWithoutRunLines(stepEntry).join('\n');
       expect(lines).toContain(`restart --run ${step}`);
       expect(lines).toContain(`abandon --run ${step}`);
       expect(lines).not.toContain(`resume ${step}`);
@@ -280,6 +288,80 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     }
   );
 
+  withHarness(
+    'an entry names the restart its run is waiting for until that is withdrawn',
+    async harness => {
+      const { store } = harness;
+      const failed = await failObserving(harness, await createOffItem(harness, 'inspect'));
+      const entry = async () => {
+        const [item] = await listed(harness);
+        if (item?.kind !== 'run_failed') throw new Error('Expected the failed run as run_failed');
+        return {
+          openRestart: item.openRestart,
+          text: attentionItemWithoutRunLines(item).join('\n'),
+        };
+      };
+      const restart = `archon workflow restart --run ${failed}`;
+      expect((await entry()).openRestart).toBeUndefined();
+      expect((await entry()).text).toContain(restart);
+
+      const receiptId = crypto.randomUUID();
+      await store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: RESTART_SOURCE_ACTOR,
+          deliveryId: null,
+          contentDigest: receiptId,
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: { source: RESTART_SOURCE_ACTOR, id: failed },
+        },
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: RESTART_BINDING_ID,
+            bindingRevision: null,
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: 'resource',
+            capacity: 1,
+            overlap: 'queue',
+            launch: {
+              cwd: '/c',
+              workflowName: 'inspect',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        ],
+      });
+      const pending = await entry();
+      expect(pending.openRestart).toEqual({ receiptId, status: 'pending', runId: null });
+      expect(pending.text).toContain(`archon trigger withdraw --request ${receiptId}`);
+
+      const { launch, start } = resourceStartFixtures(
+        CONFORMANCE_CODEBASE_ID,
+        CONFORMANCE_CONVERSATION_ID
+      );
+      await store.admitResourceStart(start());
+      const owner = { receiptId, bindingId: RESTART_BINDING_ID, ownerId: 'o' };
+      await store.claimStartBindingPreparation(owner);
+      const prepared = launch();
+      await store.completeStartBindingPreparation({ ...owner, launch: prepared });
+      const queued = await entry();
+      expect(queued.openRestart).toEqual({ receiptId, status: 'queued', runId: prepared.run.id });
+      expect(queued.text).toContain(`a restart of it is queued as ${prepared.run.id}`);
+      expect(queued.text).toContain(`archon trigger withdraw --request ${prepared.run.id}`);
+      expect(queued.text).toContain(`abandon --run ${failed}`);
+      expect(queued.text).not.toContain(restart);
+      expect(queued.text).not.toContain('workflow resume');
+
+      await store.withdrawQueuedResourceStart(prepared.run.id);
+      expect((await entry()).openRestart).toBeUndefined();
+      expect((await entry()).text).toContain(restart);
+    }
+  );
+
   withHarness('a start refused in preflight is listed with its own message', async harness => {
     const id = await createOffItem(harness, 'inspect');
     const refusal = "Credential preflight failed for provider 'codex': not logged in";
@@ -292,7 +374,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     if (item?.kind !== 'run_failed') throw new Error('Expected the refused run as run_failed');
     expect(item.failed).toEqual({ error: refusal });
     // The lines the console's card and `workflow attention` print.
-    expect(runFailedLines(item).join('\n')).toContain(refusal);
+    expect(attentionItemWithoutRunLines(item).join('\n')).toContain(refusal);
   });
 
   withHarness('an abandoned launch failure on an item is its cancelled stop', async harness => {
