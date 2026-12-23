@@ -90,6 +90,7 @@ const mockCloneRepository = mock(async () => ({ ok: true, value: undefined }));
 mock.module('@archon/git', () => ({
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   isWorktreePath: mock(async () => false),
   cloneRepository: mockCloneRepository,

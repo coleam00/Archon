@@ -101,10 +101,10 @@ import {
 } from './run-ended';
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
 import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
-import { heldStartReads } from './held-item-starts';
+import { heldStartProjectKey, heldStartReads } from './held-item-starts';
 import { readItemAnswers } from './item-answers';
 import {
-  CheckoutCodebaseAmbiguousError,
+  oncePerCheckout,
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '../services/codebase-checkout-resolver';
@@ -145,21 +145,8 @@ function getLog(): ReturnType<typeof createLogger> {
 const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
-/**
- * The project a waiting or withdrawn binding is read in. A checkout that matches more than one is
- * logged and read in none, so it cannot fail every read; its preparation refuses such a start.
- */
-async function heldStartProjectKey(cwd: string): Promise<string | null> {
-  try {
-    return await launchProjectKeyOf(cwd);
-  } catch (error) {
-    if (!(error instanceof CheckoutCodebaseAmbiguousError)) throw error;
-    getLog().warn({ err: error, cwd }, 'held_start.project_ambiguous');
-    return null;
-  }
-}
-
-const listHeldStarts = () => installHold.listHeldStarts(heldStartProjectKey);
+const listHeldStarts = (projectKeyOf = oncePerCheckout(launchProjectKeyOf)) =>
+  installHold.listHeldStarts(heldStartProjectKey(projectKeyOf));
 
 // Every held-start read, so the bulk one and one item's agree on the project (`heldStartReads`).
 const heldStarts = heldStartReads({ listHeldStarts, projectKeyOf: launchProjectKeyOf });
@@ -450,7 +437,7 @@ export function createWorkflowStore(): IWorkflowStore {
     allowHold: holdsDb.allowHold,
     withdrawHold: holdsDb.withdrawHold,
     holdsKeeping: holdsDb.holdsKeeping,
-    listHeldStarts,
+    listHeldStarts: () => listHeldStarts(),
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,
@@ -481,7 +468,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listResourceSlots: resourceStarts.listResourceSlots,
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
-    ...createStartWithdrawals(heldStartProjectKey),
+    ...createStartWithdrawals(heldStartProjectKey(launchProjectKeyOf)),
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
     recordHostDrain: resourceStarts.recordHostDrain,

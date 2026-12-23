@@ -88,6 +88,7 @@ export {
   listChildRepos,
   syncWorkspace,
   fetchBranch,
+  mergeBase,
   cloneRepository,
   validateCloneUrl,
   syncRepository,

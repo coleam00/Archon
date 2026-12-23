@@ -15,7 +15,9 @@ import {
   ConfiguredBaseBranchNotFoundError,
   execFileAsync,
   fetchBranch,
+  GitFailure,
   getDefaultBranch,
+  mergeBase,
   toBranchName,
   toRepoPath,
 } from '@archon/git';
@@ -40,6 +42,7 @@ import { readFile } from 'node:fs/promises';
 import { parseConfigMapping } from '../config/config-file';
 import { loadRepoConfig } from '../config/config-loader';
 import { ConfigParseError, isConfigRecord } from '../config/config-validation';
+import { oncePerCheckout } from '../services/codebase-checkout-resolver';
 import { selectStartedWorkflow } from './binding-workflow';
 import type { Codebase } from '../schemas/codebase';
 
@@ -102,8 +105,9 @@ const short = (commit: string): string => commit.slice(0, 12);
  *
  * Refuses, with a {@link DefinitionSourceError} that names the files or the ref, when the
  * base cannot be fetched or read, when the checkout has no commit or shares no history
- * with the base, and when a file uncommitted in the checkout also changed on the base
- * since the checkout's merge base with it. There is no fallback to the checkout as it is.
+ * with the base, when git cannot read the checkout's HEAD or that merge base, and when a
+ * file uncommitted in the checkout also changed on the base since the checkout's merge base
+ * with it. There is no fallback to the checkout as it is.
  */
 export async function withLayeredDefinitions<T>(
   input: LayeredDefinitionsInput,
@@ -118,7 +122,7 @@ export async function withLayeredDefinitions<T>(
   const { remote, branch, commit } = await fetchBase(input);
   const head = await readHead(top, input.checkout);
   const ref = baseRefName({ remote, branch });
-  const mergeBase = await readMergeBase(top, input.checkout, head, commit, ref);
+  const meetingPoint = await readMergeBase(top, input.checkout, head, commit, ref);
   // The folders only widen what is read. Validating either config here would refuse a
   // committed fault the uncommitted layer repairs; the composed config is validated below.
   const localFolder = await readCommandFolder(input.checkout);
@@ -153,12 +157,12 @@ export async function withLayeredDefinitions<T>(
     const committed = await viewAt(head);
     const local = changedPaths(committed, worktree);
     if (local.length > 0) {
-      const mergeBaseView = await viewAt(mergeBase);
+      const mergeBaseView = await viewAt(meetingPoint);
       refuseConflicts(
         input.checkout,
         local,
         { base, mergeBase: mergeBaseView, worktree },
-        { mergeBase, commit, ref },
+        { mergeBase: meetingPoint, commit, ref },
         prefix
       );
     }
@@ -174,7 +178,7 @@ export async function withLayeredDefinitions<T>(
         ...(remote !== undefined ? { remote } : {}),
         branch,
         commit,
-        merge_base: mergeBase,
+        merge_base: meetingPoint,
         checkout: input.checkout,
         local_files: local.map(({ path, change }) => ({
           path: path.slice(prefix.length),
@@ -312,8 +316,14 @@ async function fetchBase(
 
 async function readHead(top: string, checkout: string): Promise<string> {
   try {
-    return (await git(top, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
+    return (await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).trim();
   } catch (error) {
+    // With --quiet, exit 1 is git's answer that HEAD names no commit; any other is a failure.
+    if (!(error instanceof GitFailure && error.code === 1))
+      throw new DefinitionSourceError(
+        `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
+        { cause: error }
+      );
     throw new DefinitionSourceError(
       `The checkout at ${checkout} has no commit, so its uncommitted changes cannot be laid on the base branch.`,
       { cause: error }
@@ -328,16 +338,25 @@ async function readMergeBase(
   commit: string,
   ref: string
 ): Promise<string> {
+  // A checkout on the base commit, the usual case, needs no git to know where they meet.
+  if (head === commit) return commit;
+  let base: string | null;
   try {
-    return (await git(top, ['merge-base', head, commit])).trim();
+    base = await mergeBase(toRepoPath(top), head, commit);
   } catch (error) {
     throw new DefinitionSourceError(
-      `The checkout at ${checkout} (${short(head)}) shares no history with ${ref} (${short(commit)}), ` +
-        "so its uncommitted changes cannot be laid on the base branch. Name it as the run's " +
-        'source to run it as it is: archon workflow try --source <checkout>, or launch.discoveryCwd.',
+      `The merge base of the checkout at ${checkout} (${short(head)}) and ${ref} (${short(commit)}) ` +
+        `could not be read: ${(error as Error).message}`,
       { cause: error }
     );
   }
+  if (base === null)
+    throw new DefinitionSourceError(
+      `The checkout at ${checkout} (${short(head)}) shares no history with ${ref} (${short(commit)}), ` +
+        "so its uncommitted changes cannot be laid on the base branch. Name it as the run's " +
+        'source to run it as it is: archon workflow try --source <checkout>, or launch.discoveryCwd.'
+    );
+  return base;
 }
 
 /** Repository-relative definition paths, for every command folder either side configures. */
@@ -471,14 +490,16 @@ export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'>
 export function withOneDefinitionsRead<T extends BindingDefinitionsDeps>(deps: T): T {
   if (deps.definitionsReads) return deps;
   const reads = new Map<string, Promise<unknown>>();
-  const shared: T = { ...deps, definitionsReads: reads };
   // Each binding names its checkout; resolving it is a git call, so one per checkout.
-  shared.projectOf = (cwd: string) => readOnce(shared, `project:${cwd}`, () => deps.projectOf(cwd));
+  const shared: T = {
+    ...deps,
+    definitionsReads: reads,
+    projectOf: oncePerCheckout(deps.projectOf),
+  };
   const keyOf = (deps as { projectKeyOf?: (cwd: string) => Promise<string | null> }).projectKeyOf;
   if (keyOf)
-    (shared as { projectKeyOf?: (cwd: string) => Promise<string | null> }).projectKeyOf = (
-      cwd: string
-    ) => readOnce(shared, `project-key:${cwd}`, () => keyOf(cwd));
+    (shared as { projectKeyOf?: (cwd: string) => Promise<string | null> }).projectKeyOf =
+      oncePerCheckout(keyOf);
   return shared;
 }
 
