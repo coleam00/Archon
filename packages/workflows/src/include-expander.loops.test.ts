@@ -66,6 +66,84 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
     expect(workflows.has('parent')).toBe(false);
     expect(errors.find(e => e.filename === 'parent')?.error).toContain('shadows');
   });
+
+  const readsOutput = {
+    until_bash: 'test "$local.output" = done',
+    max_iterations: 2,
+    nodes: [
+      { id: 'local', prompt: 'talk' },
+      { id: 'use', prompt: 'read $local.output', depends_on: ['local'] },
+    ],
+  };
+
+  test.each([
+    [
+      'context.resume',
+      {
+        until_bash: 'true',
+        max_iterations: 2,
+        nodes: [
+          { id: 'local', prompt: 'talk' },
+          { id: 'use', prompt: 'go on', depends_on: ['local'], context: { resume: 'local' } },
+        ],
+      },
+    ],
+    ['an output reference', readsOutput],
+    [
+      'an output reference one loop deeper',
+      {
+        until_bash: 'true',
+        max_iterations: 2,
+        nodes: [{ id: 'deeper', loop_group: readsOutput }],
+      },
+    ],
+  ])("a caller's include id cannot capture %s to a block's own body node", (_reads, group) => {
+    const talk = wf('talk', [{ id: 'chat', prompt: 'hello' }]);
+    const block = wf('b', [{ id: 'lg', loop_group: group }]);
+    const parent = wf('parent', [
+      { id: 'local', include: 'talk' },
+      { id: 'b', include: 'b', depends_on: ['local'] },
+    ]);
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(talk, block, parent));
+    expect(workflows.has('parent')).toBe(false);
+    expect(workflows.has('b')).toBe(true);
+    expect(errors.find(e => e.filename === 'parent')?.error).toContain(
+      "Node id 'local' shadows a node id in the enclosing DAG (include 'local' of workflow 'talk' and node 'local' inside included workflow 'b')"
+    );
+  });
+
+  test("without a clash, a block's body references keep naming its own nodes", () => {
+    const talk = wf('talk', [{ id: 'chat', prompt: 'hello' }]);
+    const block = wf('b', [
+      {
+        id: 'lg',
+        loop_group: {
+          until_bash: 'test "$local.output" = done',
+          max_iterations: 2,
+          nodes: [
+            { id: 'local', prompt: 'talk' },
+            {
+              id: 'use',
+              prompt: 'read $local.output',
+              depends_on: ['local'],
+              context: { resume: 'local' },
+            },
+          ],
+        },
+      },
+    ]);
+    const parent = wf('parent', [
+      { id: 'other', include: 'talk' },
+      { id: 'b', include: 'b', depends_on: ['other'] },
+    ]);
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(talk, block, parent));
+    expect(errors).toEqual([]);
+    const group = nodeById(workflows.get('parent')!, 'b__lg');
+    expect(loopGroupOf(group)?.until_bash).toBe('test "$local.output" = done');
+    const use = loopGroupNodes(group)?.find(n => n.id === 'use');
+    expect(inlinePrompt(use)).toBe('read $local.output');
+    expect(use).toMatchObject({ context: { resume: 'local' } });
+  });
 });
 
 describe('expandWorkflowIncludes — loop_group body composition (#2623)', () => {

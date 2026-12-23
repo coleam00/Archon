@@ -2414,6 +2414,10 @@ nodes; an include in a `loop_group` body produces body-local nodes. There is no 
   workflow, includes }`, the id as written, the workflow that declared it, and the
   include ids that brought it in, outermost first. A node the run's own workflow
   declares has no `composed`.
+  Ids inside a `loop_group` body are not prefixed. So an include id, like a plain node id,
+  cannot equal the id of a node in a `loop_group` body in its scope, including a body
+  inside an included block, nor a namespaced id beside it. Loading fails and names both
+  nodes; rename the include.
 - **Edges and command bodies.** Internal `depends_on` edges and `$id.output` references are
   rewired to the namespaced ids automatically. This includes named `command:` and
   `loop.command` files: discovery resolves their bodies and compiles them into the flat DAG
