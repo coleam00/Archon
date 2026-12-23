@@ -69,6 +69,7 @@ describe('the refused bindings trigger list offers a retry for', () => {
     refusal: { reason: 'workflow_unknown' },
     requestStatus: null,
     disposition: null,
+    withdrawn: false,
     retriedBy,
   });
 

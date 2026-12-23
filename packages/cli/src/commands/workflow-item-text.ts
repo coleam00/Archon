@@ -255,7 +255,7 @@ function preparingLines(start: ItemPreparingStart): string[] {
 
 /**
  * The item's starts with no run: those waiting to start, unprepared ones first, then those
- * being prepared, then any that were refused.
+ * being prepared, then any that were refused or withdrawn.
  */
 function startSectionLines(read: WindowItem, served: ReadonlySet<string>): string[] {
   const lines = ['', 'Waiting to start:'];
@@ -289,6 +289,13 @@ function startSectionLines(read: WindowItem, served: ReadonlySet<string>): strin
   if (read.skipped.length > 0) {
     lines.push('', 'Refused starts:');
     for (const start of read.skipped) lines.push(...skippedLines(start));
+  }
+  if (read.withdrawn.length > 0) {
+    lines.push('', 'Withdrawn starts:');
+    for (const start of read.withdrawn)
+      lines.push(
+        `  receipt ${start.receiptId}  ${start.workflow ?? '(launch unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`
+      );
   }
   if (read.startLimits.length > 0) {
     lines.push('', 'Start limits:');

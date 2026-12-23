@@ -502,7 +502,8 @@ async function refuseQueuedStart(
 ): Promise<{ ok: true; result: RunStarted } | { ok: false; refusal: RunStartRefusal }> {
   const requestId = start.runId ?? '';
   const withdrawn = await withdrawQueuedStart(host.deps.store, requestId);
-  if (withdrawn === null) return { ok: true, result: { ...start, status: 'admitted' } };
+  if (withdrawn === null || 'status' in withdrawn)
+    return { ok: true, result: { ...start, status: 'admitted' } };
   const reason = 'its slot is full, and --no-queue refuses to queue it';
   const left =
     withdrawn.source === 'left' ? `, but its source was not removed: ${withdrawn.problem}` : '.';

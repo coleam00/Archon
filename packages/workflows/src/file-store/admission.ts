@@ -281,6 +281,7 @@ export function createFileAdmissionStore(
       }),
     // No start names an item here (`FileStoreUnsupportedError('items')`).
     listSkippedItemStarts: async () => [],
+    listWithdrawnItemStarts: async () => [],
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     getResourceStartRequest: id =>
       query(async tx => {
@@ -335,7 +336,8 @@ export function createFileAdmissionStore(
     withdrawQueuedResourceStart: id =>
       write(async tx => {
         const row = await tx.request(id);
-        if (row?.status !== 'queued') return null;
+        if (!row) return null;
+        if (row.status !== 'queued') return { status: row.status };
         row.status = 'withdrawn';
         tx.documents[pathFor('requests', id)] = row;
         const resource = await tx.slot(row.resource);

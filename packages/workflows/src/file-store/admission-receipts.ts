@@ -23,6 +23,7 @@ import {
   compareCodeUnits,
   compareStartReceipts,
   preparedBindingStart,
+  startWithdrawn,
   validateStartReceiptLimit,
   type DamagedStartReceipt,
   type IResourceStartStore,
@@ -69,6 +70,7 @@ type ReceiptOperations = Pick<
   | 'listStartReceipts'
   | 'listPendingStartBindings'
   | 'claimStartBindingPreparation'
+  | 'withdrawUnpreparedStart'
   | 'completeStartBindingPreparation'
   | 'failStartBindingPreparation'
   | 'resetStartBindingPreparation'
@@ -108,16 +110,18 @@ export function createReceiptOperations(
     requestId: string | null = null
   ): Promise<StartBindingInspection> {
     // Rejoin the overrides the stored document keeps beside the intent (see `bindingSchema`).
-    const { startOverrides, refusal, ...stored } = item;
+    const { startOverrides, refusal, withdrawnAt, ...stored } = item;
     const inspection = startBindingInspectionSchema.parse({
       ...stored,
       intent: item.intent && startOverrides ? { ...item.intent, startOverrides } : item.intent,
     });
     const request = requestId ? await tx.request(requestId) : null;
+    const requestStatus = request?.status ?? null;
     return {
       ...inspection,
       ...(refusal === undefined ? {} : { refusal }),
-      requestStatus: request?.status ?? null,
+      requestStatus,
+      withdrawn: startWithdrawn({ withdrawnAt, requestStatus }),
       disposition: request && request.status !== 'withdrawn' ? disposition(request) : null,
       retriedBy: retried.get(item.bindingId) ?? null,
     };
@@ -297,6 +301,17 @@ export function createReceiptOperations(
         if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
         item.status = 'preparing';
         item.ownerId = input.ownerId;
+        return true;
+      }),
+    // `complete`, as the SQL store's `withdrawUnpreparedStart` says why.
+    withdrawUnpreparedStart: input =>
+      write(async tx => {
+        const item = await tx.binding(input);
+        if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+        item.status = 'complete';
+        item.withdrawnAt = new Date().toISOString();
+        item.ownerId = null;
+        item.error = null;
         return true;
       }),
     completeStartBindingPreparation: input =>

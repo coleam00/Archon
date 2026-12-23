@@ -67,6 +67,7 @@ const read: ItemRead = {
     },
   ],
   skipped: [],
+  withdrawn: [],
   holds: [],
   held: [],
   preparing: [],
@@ -619,6 +620,21 @@ test('an item read prints a start waiting for capacity with the id that withdraw
   );
   const empty = itemReadLines({ ...read, queued: [] }, SERVED);
   expect(empty[empty.indexOf('Waiting to start:') + 1]).toBe('  none');
+});
+
+test('a withdrawn start is listed on its own, not as waiting', () => {
+  const start = {
+    receiptId: 'receipt-1',
+    bindingId: 'build',
+    workflow: 'build',
+    receivedAt: '2026-11-01T09:40:00.000Z',
+  };
+  const lines = itemReadLines({ ...read, queued: [], withdrawn: [start] }, SERVED);
+  expect(lines[lines.indexOf('Waiting to start:') + 1]).toBe('  none');
+  expect(lines[lines.indexOf('Withdrawn starts:') + 1]).toBe(
+    '  receipt receipt-1  build  binding build, received 2026-11-01T09:40Z'
+  );
+  expect(itemReadLines(read, SERVED)).not.toContain('Withdrawn starts:');
 });
 
 test('an unprepared start names what prepares it: the install hold, or its host', () => {

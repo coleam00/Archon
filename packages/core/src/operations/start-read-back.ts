@@ -26,6 +26,7 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
     retryable: refusedBindingRetryable(binding),
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
+    withdrawn: binding.withdrawn,
   }));
 }
 

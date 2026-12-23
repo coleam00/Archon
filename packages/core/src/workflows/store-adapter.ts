@@ -30,10 +30,12 @@ import { existsSync } from 'node:fs';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type {
   HeldItemStart,
+  WithdrawnItemStart,
   PreparingStart,
   RefusedStart,
 } from '@archon/workflows/resource-start-store';
 import * as refusedStartsDb from '../db/refused-starts';
+import * as withdrawnStartsDb from '../db/withdrawn-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
 import * as holdsDb from '../db/holds';
@@ -171,6 +173,11 @@ async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
   return (await heldStarts.naming(item.key))
     .filter(start => start.projectKey === item.projectKey)
     .map(({ projectKey: _project, itemKey: _key, ...start }) => start);
+}
+
+async function listWithdrawnItemStarts(itemId: string): Promise<WithdrawnItemStart[]> {
+  const item = await itemsDb.getItem(itemId);
+  return item ? withdrawnStartsDb.listWithdrawnItemStarts(item, heldStartProjectKey) : [];
 }
 
 /**
@@ -484,6 +491,8 @@ export function createWorkflowStore(): IWorkflowStore {
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
     withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
+    withdrawUnpreparedStart: resourceStarts.withdrawUnpreparedStart,
+    listWithdrawnItemStarts,
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
     recordHostDrain: resourceStarts.recordHostDrain,

@@ -69,6 +69,7 @@ export type WorkflowStoreReadMethod =
   | 'listQueuedStartsOffHosts'
   | 'listUsageHistories'
   | 'listUsageLimitedStarts'
+  | 'listWithdrawnItemStarts'
   | 'listWorkflowEvents'
   | 'listWorkflowNoticeRows'
   | 'listWorkflowRuns'

@@ -116,11 +116,11 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
   expect(await store.drainResourceStarts({ hostId: 'host', resource: 'one' })).toEqual([
     { status: 'admitted', requestId: second.run.id, runId: second.run.id },
   ]);
-  expect((await store.withdrawQueuedResourceStart(third.run.id))?.launch?.run.id).toBe(
-    third.run.id
-  );
-  expect(await store.withdrawQueuedResourceStart(third.run.id)).toBeNull();
-  expect(await store.withdrawQueuedResourceStart(second.run.id)).toBeNull();
+  expect(await store.withdrawQueuedResourceStart(third.run.id)).toMatchObject({
+    launch: { run: { id: third.run.id } },
+  });
+  expect(await store.withdrawQueuedResourceStart(third.run.id)).toEqual({ status: 'withdrawn' });
+  expect(await store.withdrawQueuedResourceStart(second.run.id)).toEqual({ status: 'admitted' });
   const binding: ResourceStartBindingIntent = {
     bindingId: 'binding',
     bindingRevision: 'frozen',

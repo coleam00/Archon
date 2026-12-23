@@ -634,6 +634,14 @@ function addReceiptBindingColumns(db: Database): void {
   if (!columns.has('runs_seen_recorded')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
   }
+  // When an operator withdrew an unprepared start, and the item read's lookup of those; see
+  // migrations/000_combined.sql.
+  if (!columns.has('withdrawn_at')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN withdrawn_at TEXT');
+  }
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL'
+  );
   // The start ledger's three reads — the bindings being prepared, the held starts and the
   // refusals — belong to the hold commands and the item readers, and each asks for one preparation
   // status (or `pending` and `failed`) and names no host, so `idx_start_binding_preparation`, which

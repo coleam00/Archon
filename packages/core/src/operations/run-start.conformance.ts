@@ -203,6 +203,64 @@ export function runStartConformance(host: ConformanceHost): void {
       await release(second);
     });
 
+    test('a start a hold keeps is withdrawn by the receipt it printed, and does not run once the hold goes', async () => {
+      const { codebaseId } = await project();
+      const start = (item: string) =>
+        call('runStart', { workflow: WORKFLOW, project: PROJECT, item, inputs: { note: 'x' } });
+      expect(await call('holdSet', { project: PROJECT })).toMatchObject({ ok: true });
+      const dropped = await start('held-dropped');
+      const kept = await start('held-kept');
+      expect(dropped).toMatchObject({ ok: true, result: { status: 'pending', runId: null } });
+      const receiptOf = (outcome: SurfaceOutcome): string =>
+        outcome.ok ? (outcome.result as { receiptId: string }).receiptId : '';
+      const receiptId = receiptOf(dropped);
+      const before = await host.store.getStartReceipt(receiptId);
+      const bindingId = before?.bindings[0]?.bindingId ?? '';
+
+      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+        ok: true,
+        result: { receiptId, bindingId, source: 'not_captured' },
+      });
+      expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
+        ok: false,
+        refusal: {
+          code: 'not_queued',
+          message: expect.stringContaining(`binding ${bindingId} was already withdrawn`),
+        },
+      });
+
+      // The withdrawal of the hold drains the host: the other start is admitted, this one is not.
+      expect(await call('holdWithdraw', { project: PROJECT })).toMatchObject({ ok: true });
+      const requestOf = async (id: string) =>
+        (await host.store.getStartReceipt(id))?.bindings[0]?.requestStatus;
+      expect(await requestOf(receiptOf(kept))).toBe('admitted');
+      expect((await host.store.getStartReceipt(receiptId))?.bindings).toMatchObject([
+        { status: 'complete', withdrawn: true, requestStatus: null, disposition: null },
+      ]);
+      const { getCodebase } = await import('../db/codebases');
+      const { projectKeyForCodebase } = await import('@archon/paths');
+      const { attentionQueueSource } = await import('./attention-queue');
+      const { createWorkflowHostStore } = await import('../workflows/sql-host');
+      const { readItem } = await import('@archon/workflows/item-read');
+      const codebase = await getCodebase(codebaseId);
+      if (codebase === null) throw new Error('the start project is gone');
+      const read = await readItem(
+        attentionQueueSource(host.store, createWorkflowHostStore().isolation),
+        projectKeyForCodebase(codebase, codebase.default_cwd),
+        'held-dropped'
+      );
+      expect(read).toMatchObject({
+        runs: [],
+        queued: [],
+        held: [],
+        withdrawn: [{ receiptId, bindingId, workflow: WORKFLOW }],
+        standing: { state: 'resting' },
+      });
+      const runId = (await host.store.getStartReceipt(receiptOf(kept)))?.bindings[0]?.disposition
+        ?.requestId;
+      if (runId !== undefined) await host.store.cancelWorkflowRun(runId);
+    });
+
     test('a start that supersedes an ended run is recorded as replacing it, on its item', async () => {
       await project();
       const workflow = WORKFLOW;
