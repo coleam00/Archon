@@ -317,7 +317,7 @@ export function itemOrderConformance(host: ConformanceHost): void {
         refused('item_open', {
           message: expect.stringContaining(waiting),
           item: { projectKey: expect.any(String), key: 'ticket-8' },
-          standing: null,
+          standing: { runId: null, state: 'queued', pack: null },
           receiptId: waiting,
         })
       );

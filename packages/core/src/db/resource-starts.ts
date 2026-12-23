@@ -632,7 +632,7 @@ export async function completeStartBindingPreparation(
     const row = binding.rows[0];
     if (!row?.intent) return null;
     await lockAdmission(query);
-    // Read by key, so a held start writes no item: the item is written once it is admitted.
+    // Read by key: the item may have no row yet (`namedItem`).
     const holds = await (await readHoldCover(query)).keeping({
       codebaseId: input.launch.run.codebase_id,
       itemKey: await namedItemKey(query, input, row.item_key),
@@ -684,8 +684,8 @@ export async function completeStartBindingPreparation(
 
 /**
  * The item the binding mapped, else the one its receipt named, in the project preparation
- * resolved. It is written with the start request, so a start that waits for capacity
- * already has its item.
+ * resolved. Acceptance normally wrote it (`acceptStartReceipt`); this covers a checkout that gave
+ * no project then, a binding rebuilt with another key, and a start an older binary accepted.
  */
 async function namedItem(
   query: Query,

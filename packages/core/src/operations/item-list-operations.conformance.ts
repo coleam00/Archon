@@ -106,6 +106,57 @@ export function itemListConformance(host: ConformanceHost): void {
       expect(every.totals).toEqual(done.totals);
     });
 
+    test('a first start on a new item is listed while a hold keeps it from being prepared', async () => {
+      const key = 'list-first-start';
+      const set = await host.call('holdSet', { project: 'conformance' });
+      if (!set.ok) throw new Error(set.refusal.message);
+      const { hold } = set.result as { hold: { id: string; target: object } };
+      const receiptId = crypto.randomUUID();
+      try {
+        await host.store.acceptStartReceipt({
+          receipt: {
+            id: receiptId,
+            sourceInstanceId: 'item-list-conformance',
+            deliveryId: null,
+            contentDigest: receiptId,
+            receivedAt: new Date().toISOString(),
+            occurredAt: null,
+            sourceActor: null,
+            itemKey: key,
+          },
+          outcome: 'matched',
+          bindings: [
+            {
+              bindingId: 'first',
+              bindingRevision: null,
+              // No drain of this install serves the host, so the start outlives the hold.
+              hostId: 'item-list-host',
+              runAsUserId: 'operator',
+              resource: 'item-list-conformance',
+              capacity: 1,
+              overlap: 'queue',
+              launch: {
+                cwd: host.home,
+                workflowName: 'build',
+                inputs: {},
+                isolation: { kind: 'in-place' },
+              },
+            },
+          ],
+        });
+        expect((await list({})).items.find(entry => entry.item.key === key)).toMatchObject({
+          standing: { runId: null, state: 'queued' },
+          run: null,
+          waitsOn: [
+            { on: 'start', state: 'held', id: receiptId, workflow: 'build' },
+            { on: 'hold', id: hold.id, target: hold.target },
+          ],
+        });
+      } finally {
+        await host.call('holdWithdraw', { project: 'conformance' });
+      }
+    });
+
     test('an unknown project and a state no item stands in are refused', async () => {
       expect(await host.call('itemList', { project: 'no-such-project' })).toEqual({
         ok: false,
