@@ -1,25 +1,23 @@
 /**
- * Reconcile the Pi credential the user just chose with keys already configured
- * elsewhere, before setup writes anything.
+ * Reconcile Pi's own login, when the user chose it, with keys already configured
+ * anywhere Archon reads them, before setup writes anything.
  *
  * Archon applies a backend key from its env over Pi's own login (see
  * `applyPiEnvOverride` in the Pi provider), which reads every name Pi accepts for the
  * vendor and takes the first with a value. Choosing Pi's login therefore only takes
- * effect when none of them is set — not just the one name setup would write. A pasted
- * key, in turn, only lands in the env file when it replaces the value already there.
- * Setup asks in both cases and never removes a key the user did not agree to remove.
+ * effect when none of them is set — not just the one name setup would write. Setup asks
+ * and never removes a key the user did not agree to remove. A pasted key is an answer
+ * like any other, which `settleSavedAnswers` settles.
  */
-import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { cancel, confirm, isCancel, log, note, select } from '@clack/prompts';
-import { parse as parseDotenv } from 'dotenv';
 import {
   type ConfigFileScope,
   logConfigWarnings,
   readConfigFileAtSync,
 } from '@archon/core/config/config-file';
 import { getArchonConfigPath } from '@archon/paths';
-import { otherScopeEnvPath } from './setup-env';
+import { otherScopeEnvPath, readEnvFile } from './setup-env';
 import { cancelSetup, exitSetup, type SetupConfig } from './setup-shared';
 
 export interface PiCredentialTarget {
@@ -27,11 +25,6 @@ export interface PiCredentialTarget {
   force: boolean;
   repoPath: string;
   targetEnvPath: string;
-}
-
-/** A dotenv file's values, or none when the file does not exist. */
-function readEnvFile(path: string): Record<string, string> {
-  return existsSync(path) ? parseDotenv(readFileSync(path, 'utf8')) : {};
 }
 
 /**
@@ -168,21 +161,9 @@ async function confirmExternalKeys(sources: string[]): Promise<void> {
   if (isCancel(proceed) || !proceed) cancelUnchanged();
 }
 
-/** A pasted key replaces the saved one only if the user says so. */
-async function confirmReplaceKey(envVar: string, targetEnvPath: string): Promise<string[]> {
-  const replace = await confirm({
-    message: `${envVar} in ${targetEnvPath} already has a different value. Replace it with the key you just entered? A backup is saved.`,
-    initialValue: true,
-  });
-  if (isCancel(replace)) cancelSetup();
-  if (replace) return [envVar];
-  log.info(`Kept the existing ${envVar} in ${targetEnvPath}`);
-  return [];
-}
-
 /**
- * Settle conflicts between the chosen Pi credential and keys already set. Returns the
- * keys whose saved values the env write must drop, so the new choice takes effect.
+ * Settle conflicts between a chosen Pi login and keys already set. Returns the keys
+ * whose saved values the env write must drop, so the login takes effect.
  */
 export async function reconcilePiCredential(
   ai: SetupConfig['ai'],
@@ -190,19 +171,12 @@ export async function reconcilePiCredential(
   inheritedEnv: NodeJS.ProcessEnv
 ): Promise<string[]> {
   const envVar = ai.piApiKeyEnvVar;
-  if (!ai.pi || !envVar) return [];
+  if (!ai.pi || !ai.piLogin || !envVar) return [];
   // A fallback name is enough for Archon to keep using it over Pi's login, so the check
   // covers every name Pi accepts, not only the one setup writes.
   const envVars = ai.piApiKeyEnvVars?.length ? ai.piApiKeyEnvVars : [envVar];
   // --force rewrites the target file from scratch, so nothing saved there survives.
   const saved = target.force ? {} : readEnvFile(target.targetEnvPath);
-  if (ai.piApiKey) {
-    const prior = saved[envVar];
-    return nonEmpty(prior) && prior.trim() !== ai.piApiKey
-      ? confirmReplaceKey(envVar, target.targetEnvPath)
-      : [];
-  }
-  if (!ai.piLogin) return [];
   if (nonEmpty(saved[envVar])) {
     const { replaceKeys, keepKey } = await resolveSavedKey(envVar, target.targetEnvPath);
     // Keeping the key means Pi's login is not used, so other keys no longer matter.

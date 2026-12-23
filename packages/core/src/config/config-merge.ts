@@ -7,6 +7,7 @@ import {
 } from '@archon/workflows/schemas/run-config';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
+import { DEFAULT_BOT_NAME } from '../utils/github-mention';
 import { concurrencyConfigSchema } from './config-schema';
 import { InvalidConfigError } from './config-validation';
 import type {
@@ -115,7 +116,7 @@ export function getDefaults(): MergedConfig {
   }
 
   return {
-    botName: 'Archon',
+    botName: DEFAULT_BOT_NAME,
     assistant: providers.length === 1 ? providers[0].id : undefined,
     assistants: registeredAssistants,
     streaming,
