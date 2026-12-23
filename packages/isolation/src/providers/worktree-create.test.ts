@@ -1114,7 +1114,7 @@ describe('submodules', () => {
     }
   );
 
-  test("a landing cut initializes submodules with the landing's remote env", async () => {
+  test('a cut initializes submodules with its remote env', async () => {
     gitmodulesPresent();
     const remoteEnv = { GH_TOKEN: 'user-token' };
 
@@ -1123,8 +1123,8 @@ describe('submodules', () => {
       project: issueRequest.project,
       canonicalRepoPath: issueRequest.canonicalRepoPath,
       workflowType: 'task',
-      identifier: 'on-an-item',
-      landing: { branch: git.toBranchName('feat/order'), remoteEnv },
+      identifier: 'as-the-run-user',
+      remoteEnv,
     });
 
     expect(execSpy).toHaveBeenCalledWith(

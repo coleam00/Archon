@@ -805,9 +805,12 @@ describe("a queued start's worktree base", () => {
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 
-    await expect(definitionsStartCommit(run, codebase, undefined)).rejects.toThrow(
+    const env = async () => process.env;
+    await expect(definitionsStartCommit(run, codebase, undefined, env)).rejects.toThrow(
       "from origin/release, but now starts on base 'dev'"
     );
-    expect((await definitionsStartCommit(run, codebase, 'release'))?.commit).toBe('c'.repeat(40));
+    expect((await definitionsStartCommit(run, codebase, 'release', env))?.commit).toBe(
+      'c'.repeat(40)
+    );
   }, 30_000);
 });

@@ -497,7 +497,7 @@ async function checkOutNewBranch(
   remote: WorktreeRemote
 ): Promise<{ cutFromCommit?: string; resolvedBaseBranch?: string; branchCreated: boolean }> {
   const fromBranch = requestedStartPoint(request);
-  const remoteEnv = request.landing?.remoteEnv;
+  const remoteEnv = request.remoteEnv;
   const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const startPoint =
     fromBranch ??
