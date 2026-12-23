@@ -59,10 +59,14 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
   const publicDeferredNote = hasDeferredInputError
     ? `\n\nAlso note: ${formatPublicFailure(deferredInputError, 'The supplied inputs could not be used.')}`
     : '';
+  const restartCommand =
+    'restartCommand' in outcome.refusal ? outcome.refusal.restartCommand : undefined;
   const publicRefusal =
     outcome.refusal.code === 'checkout_missing'
       ? `Run \`${resumableRun.id}\` cannot resume: its working path no longer exists. To start it again, run \`${outcome.refusal.restartCommand}\`. The server log has the details.`
-      : `Run \`${resumableRun.id}\` of **${workflow.name}** cannot resume. The server log has the details.`;
+      : restartCommand !== undefined
+        ? `Run \`${resumableRun.id}\` of **${workflow.name}** cannot resume. To start it again, run \`${restartCommand}\`. The server log has the details.`
+        : `Run \`${resumableRun.id}\` of **${workflow.name}** cannot resume. The server log has the details.`;
   await platform.sendMessage(
     conversationId,
     replyText(platform, {

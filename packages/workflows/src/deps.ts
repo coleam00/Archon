@@ -122,7 +122,10 @@ export interface IWorkflowPlatform {
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
   emitRetract?(conversationId: string): Promise<void>;
   /** Set by surfaces whose threads anyone may read (such as GitHub issues/PRs). */
-  readonly capabilities?: { readonly publicThreads?: true };
+  readonly capabilities?: {
+    readonly publicThreads?: true;
+    readonly [key: string]: unknown;
+  };
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */

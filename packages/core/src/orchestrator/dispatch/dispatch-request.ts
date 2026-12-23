@@ -132,6 +132,13 @@ function refusalReply(workflowName: string, refusal: RunStartRefusal): ReplyText
           `Workflow **${workflowName}** could not be found or loaded. The server log has the details. ` +
           inspect(refusal.receiptId),
       };
+    case 'start_unreadable':
+      return {
+        message: refusal.message,
+        publicMessage:
+          `The start of **${workflowName}** is recorded as receipt \`${refusal.receiptId}\`, but it could not be read, so nothing runs it. ` +
+          `Repair the recorded start rather than starting it again. The server log has the details. ${inspect(refusal.receiptId)}`,
+      };
     default:
       return {
         message: refusal.message,

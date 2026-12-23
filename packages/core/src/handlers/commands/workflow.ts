@@ -86,8 +86,19 @@ function publicLoadErrorText(error: WorkflowLoadError): string {
   return error.publicError ?? 'Could not load this workflow. The server log has the details.';
 }
 
+function hasDuplicateScriptCause(error: unknown): boolean {
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    if (current instanceof DuplicateScriptNameError) return true;
+    seen.add(current);
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
+}
+
 function loadErrorAdvice(error: WorkflowLoadError): string {
-  if (error.cause instanceof DuplicateScriptNameError) {
+  if (hasDuplicateScriptCause(error.cause)) {
     return 'Rename or remove one of the duplicate script files and try again.';
   }
   if (error.errorType === 'read_error') {

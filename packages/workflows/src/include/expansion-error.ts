@@ -5,7 +5,8 @@ export class IncludeExpansionError extends Error {
   constructor(
     message: string,
     readonly errorType: WorkflowLoadError['errorType'] = 'validation_error',
-    options?: ErrorOptions
+    options?: ErrorOptions,
+    readonly publicError?: string
   ) {
     super(message, options);
   }

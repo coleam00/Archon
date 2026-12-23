@@ -290,6 +290,25 @@ describe('CommandHandler', () => {
         expect(runResult.publicMessage).not.toContain('/srv/secret');
         expect(runResult.publicMessage).toContain('duplicate script files');
         expect(runResult.publicMessage).not.toContain('Fix the YAML file');
+
+        // Wrapped cause (e.g. parent workflow including a child with duplicate script name)
+        const wrappedError = {
+          ...dupError,
+          filename: 'parent.yaml',
+          workflowName: 'parent',
+          cause: new Error('Node sub: include target failed', { cause }),
+        };
+        spyDiscoverWorkflows.mockResolvedValueOnce({ workflows: [], errors: [wrappedError] });
+        const wrappedResult = await handleCommand(
+          conversationWithCodebase,
+          '/workflow run parent',
+          operator
+        );
+        expect(wrappedResult.success).toBe(false);
+        expect(wrappedResult.publicMessage).toContain('Duplicate script name "dup"');
+        expect(wrappedResult.publicMessage).toContain('duplicate script files');
+        expect(wrappedResult.publicMessage).not.toContain('/srv/secret');
+        expect(wrappedResult.publicMessage).not.toContain('Fix the YAML file');
       });
 
       test('should reject non-exact workflow name case-insensitively', async () => {
