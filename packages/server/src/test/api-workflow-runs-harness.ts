@@ -664,11 +664,11 @@ export function makeApp(
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
     webhookSources: { hasSource: () => false, receive: async () => 'unauthenticated' },
-    drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+    drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
     operatorDeps: serverOperatorDeps({
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),
       webAdapter: mockWebAdapter,
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'test-host',
       wakes,
       appVersion: 'test',

@@ -367,8 +367,8 @@ mock.module('./services/resource-start-hosting', () => ({
   createServerResourceStartHost: (hostIds: string[]) => {
     servedTriggerHosts.push(...hostIds);
     return {
-      requestDrain: async () => ({ hostIds, failures: [] }),
-      drain: async () => ({ hostIds, failures: [] }),
+      requestDrain: async () => ({ hostIds, refusedStarts: [], failures: [] }),
+      drain: async () => ({ hostIds, refusedStarts: [], failures: [] }),
     };
   },
 }));

@@ -29,7 +29,7 @@ import { engineFingerprint } from '../utils/engine-fingerprint';
 import { githubRelease, latestReleaseTag } from '../utils/github-release';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createCliStoreReader } from '../utils/command-host';
-import { drainFailureAdvice, installUpdateHoldDeps } from '../utils/install-hosts';
+import { installUpdateHoldDeps, queuedStartDrainLines } from '../utils/install-hosts';
 import { cliInstallDeps } from './operator-operations';
 import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
 import type { InstallHold, Restart } from './update-report';
@@ -133,8 +133,11 @@ export async function connectUpdateDeps(
       ...(await cliInstallDeps()),
     };
     const actor = cliActor(undefined, OPERATOR_CALLER);
-    // The withdrawal drains what the hold kept; `startHeld` reports that drain's failures.
-    let drainFailures: QueuedStartDrain['failures'] = [];
+    // The withdrawal drains what the hold kept; `startHeld` reports what that drain left.
+    let drained: Pick<QueuedStartDrain, 'refusedStarts' | 'failures'> = {
+      refusedStarts: [],
+      failures: [],
+    };
     return {
       setHold: async () => {
         const outcome = await invokeOperation(
@@ -165,12 +168,11 @@ export async function connectUpdateDeps(
           if (outcome.refusal.code === 'nothing_to_withdraw') return false;
           throw new Error(outcome.refusal.message);
         }
-        drainFailures = outcome.result.failures;
+        drained = outcome.result;
         return outcome.result.withdrawn === 'hold';
       },
       // Called only after `withdrawIfSet` withdrew, whose drain already ran.
-      startHeld: async () =>
-        drainFailures.map(failure => drainFailureAdvice(failure, 'The hold is withdrawn')),
+      startHeld: async () => queuedStartDrainLines(drained, 'The hold is withdrawn'),
     };
   };
 

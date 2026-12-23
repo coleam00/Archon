@@ -143,7 +143,7 @@ test('an operation whose every input is optional runs with no input', async () =
   const table = { capacityList: operatorOperations.capacityList };
   const deps: OperationCommandDeps<typeof table> = {
     store: operationTextStore(),
-    drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+    drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
     capacity: { store: { listResourceSlots: async () => [] } },
   };
   const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>

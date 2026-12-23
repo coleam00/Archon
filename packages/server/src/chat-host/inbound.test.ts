@@ -110,7 +110,7 @@ beforeEach(async () => {
     (operatorDeps = serverOperatorDeps({
       platforms,
       webAdapter: {} as never,
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'test-host',
       wakes: false,
       appVersion: 'test',

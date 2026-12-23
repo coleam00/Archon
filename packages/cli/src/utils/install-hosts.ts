@@ -14,10 +14,13 @@ import {
   queuedStartDrainOf,
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
+import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { engineChangedSinceLoad } from './engine-fingerprint';
 
 export interface InstallHostsDrain {
   hostIds: string[];
+  /** Each start these drains refused, whether or not that failed its host's drain. */
+  refusedStarts: RefusedStartFields[];
   /** One per host whose drain failed, and one per trigger file that did not read (no host). */
   failures: { hostId?: string; error: unknown }[];
 }
@@ -38,6 +41,7 @@ export async function drainInstallHosts(
     host.deps.store,
     options.executorHost
   );
+  const refusedStarts: RefusedStartFields[] = [];
   const failures: InstallHostsDrain['failures'] = fileFailures.map(error => ({ error }));
   for (const hostId of hostIds) {
     try {
@@ -45,6 +49,7 @@ export async function drainInstallHosts(
         ...host,
         hostId,
         startAdmitted: requestId => options.dispatch(requestId, hostId),
+        startRefused: start => void refusedStarts.push(start),
         // A resident process (a wake watch) updated under it leaves a failed preparation
         // pending for a process on the installed engine.
         engineChanged: engineChangedSinceLoad,
@@ -53,7 +58,7 @@ export async function drainInstallHosts(
       failures.push({ hostId, error });
     }
   }
-  return { hostIds, failures };
+  return { hostIds, refusedStarts, failures };
 }
 
 /**
@@ -80,21 +85,34 @@ export async function installUpdateHoldDeps(
       queuedStartDrainOf(
         await drainInstallHosts(host, {
           dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
-        }).catch((error: unknown) => ({ hostIds: [], failures: [{ error }] }))
+        }).catch((error: unknown) => ({ hostIds: [], refusedStarts: [], failures: [{ error }] }))
       ),
   };
 }
 
 /**
- * What the operator runs when a drain after a change that opened room failed. `done` says
- * what the change did; it stands either way. A hold withdrawal or allow, `capacity set` and
- * `archon update` name it.
+ * What a drain after a change that opened room left undone, and what the operator runs: each
+ * start it refused, in attention's lines, which name what starts it again; then each failure,
+ * with the drain to run again. `done` says what the change did; it stands either way. An error
+ * comes last, so nothing is appended to text that may end in its own period. A hold withdrawal
+ * or allow, `capacity set` and `archon update` print it.
  */
-export function drainFailureAdvice(
-  failure: QueuedStartDrain['failures'][number],
+export function queuedStartDrainLines(
+  {
+    refusedStarts,
+    failures,
+  }: {
+    refusedStarts: readonly Pick<QueuedStartDrain['refusedStarts'][number], 'lines'>[];
+    failures: readonly QueuedStartDrain['failures'][number][];
+  },
   done: string
-): string {
-  return failure.hostId === undefined
-    ? `${done}, but a trigger file did not read: ${failure.error}. Fix it, then run archon trigger drain --host <host> for the host it names.`
-    : `${done}, but draining host ${failure.hostId} failed: ${failure.error}. Retry with: archon trigger drain --host ${failure.hostId}`;
+): string[] {
+  return [
+    ...refusedStarts.map(({ lines }) => `${done}, but ${lines.join('\n  ')}`),
+    ...failures.map(({ hostId, error }) =>
+      hostId === undefined
+        ? `${done}, but a trigger file did not read. Fix it, then run archon trigger drain --host <host> for the host it names.\n  The cause: ${error}`
+        : `${done}, but draining host ${hostId} failed. Once its cause is fixed, retry with: archon trigger drain --host ${hostId}\n  The cause: ${error}`
+    ),
+  ];
 }

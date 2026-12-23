@@ -257,7 +257,8 @@ async function triggerDrain(
   try {
     await drainHost(host, options.host, dispatch);
   } catch (error) {
-    // The cause the drain recorded, which attention shows, not the error's count-only message.
+    // Worded as the cause the drain records for attention, not the error's count-only message,
+    // and with the starts it refused, which that record leaves out.
     throw new Error(`The drain of host ${options.host} failed: ${hostDrainCause(error)}`, {
       cause: error,
     });
