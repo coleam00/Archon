@@ -21,7 +21,7 @@
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/cli-command';
+import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/embedded-script-flag';
 
 /**
  * A script from stdin is an in-memory module named `[stdin]` in the working directory, as

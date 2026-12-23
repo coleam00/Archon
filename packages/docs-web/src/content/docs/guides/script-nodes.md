@@ -64,6 +64,10 @@ On a compiled Archon, a bun step differs from one run by `bun` in these ways:
   `spawn(process.execPath, …)` start Archon, not Bun. Spawn `bun` by name if the
   script needs a Bun child process; that needs `bun` on PATH.
 - The project's `bunfig.toml` is not loaded.
+- `process.env.NODE_ENV` reads `"development"` when the variable is unset or empty, because
+  Bun's compile writes that default into the direct read; a value that is set reads as set.
+  `Bun.env.NODE_ENV` and child processes see the real environment, so read
+  `Bun.env.NODE_ENV` when the script must tell unset from development.
 - An inline script cannot use `module` or `exports`. `require` works, and a named
   CommonJS script is unaffected.
 - Packages are not auto-installed; see [Dependencies](#dependencies-uv-only).

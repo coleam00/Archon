@@ -28,7 +28,14 @@ function isDeclarationModule(input: string | undefined): boolean {
 }
 /** The operator table, which joins each declaration to its implementation. */
 const OPERATOR_TABLE = 'packages/core/src/operations/operator-operations.ts';
-const CLI_ENTRY = join(repoRoot, 'packages/cli/src/cli.ts');
+const CLI_ENTRY_FILE = 'packages/cli/src/cli.ts';
+const CLI_ENTRY = join(repoRoot, CLI_ENTRY_FILE);
+/**
+ * The compiled binary's entry, and the script runner it loads for a `bun` script step. Each may
+ * load only itself and the flag that tells the two modes apart.
+ */
+const COMPILED_ENTRY_FILES = ['packages/cli/src/entry.ts', 'packages/cli/src/embedded-script.ts'];
+const EMBEDDED_SCRIPT_FLAG_FILE = 'packages/paths/src/embedded-script-flag.ts';
 const SERVER_ENTRY = join(repoRoot, 'packages/server/src/bin.ts');
 const HOST_PROVIDERS = /packages[/\\]core[/\\]src[/\\]providers[/\\]register-host-providers\.ts$/;
 
@@ -82,6 +89,22 @@ function buildImportGraph(entry: string, outdir: string): BuildMetafile {
     });
   }
   return JSON.parse(readFileSync(metafilePath, 'utf8')) as BuildMetafile;
+}
+
+/**
+ * What loading `entryFile` loads before any dynamic import. Each entry is built on its own:
+ * split chunks of a shared build can carry inputs the entry never imports.
+ */
+function startupInputs(entryFile: string, buildDir: string): string[] {
+  const metafile = buildImportGraph(
+    join(repoRoot, entryFile),
+    join(buildDir, entryFile.replaceAll('/', '_'))
+  );
+  const output = Object.entries(metafile.outputs).find(([, candidate]) =>
+    candidate.entryPoint?.replaceAll('\\', '/').endsWith(entryFile)
+  )?.[0];
+  assert.ok(output, `${entryFile} is missing from its build graph`);
+  return staticallyReachableInputs(metafile, output);
 }
 
 /** The GitHub source plugin and the files it imports, which normalize events and read actors. */
@@ -304,13 +327,18 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
 
 const buildDir = mkdtempSync(join(tmpdir(), 'archon-cli-import-graph-'));
 try {
-  const metafile = buildImportGraph(CLI_ENTRY, join(buildDir, 'cli'));
-  const entry = Object.entries(metafile.outputs).find(([, output]) =>
-    output.entryPoint?.replaceAll('\\', '/').endsWith('packages/cli/src/cli.ts')
-  )?.[0];
-  assert.ok(entry, 'CLI entrypoint is missing from the build graph');
-
-  const forbidden = staticallyReachableInputs(metafile, entry)
+  // `cli.ts` strips the project's `.env` keys as its first import, which comes first only while
+  // the compiled entry loads nothing before it. An npm package has no repository path, so its
+  // input is kept as it is: it fails the check too.
+  for (const entryFile of COMPILED_ENTRY_FILES) {
+    assert.deepEqual(
+      startupInputs(entryFile, buildDir).map(input => repositoryInput(input) ?? input),
+      [entryFile, EMBEDDED_SCRIPT_FLAG_FILE],
+      `${entryFile} loads more than the script flag: in a compiled Archon that code runs before ` +
+        "the project's .env keys are stripped, or inside a bun script step"
+    );
+  }
+  const forbidden = startupInputs(CLI_ENTRY_FILE, buildDir)
     .map(repositoryInput)
     .filter(
       (input): input is string =>
@@ -357,19 +385,10 @@ try {
     'Platform policy bootstrap imports an implementation outside its declaration boundary'
   );
   // A workflow command that reads no definition (get, runs, status, answer, approve, …)
-  // must not pay for discovering and compiling every workflow. Each entry is built on its
-  // own: split chunks of a shared build can carry inputs the entry never imports. The
-  // hosts are here because every gated workflow command builds one before it runs.
+  // must not pay for discovering and compiling every workflow. The hosts are here because
+  // every gated workflow command builds one before it runs.
   for (const entryFile of DEFINITION_FREE_ENTRIES) {
-    const entryMetafile = buildImportGraph(
-      join(repoRoot, entryFile),
-      join(buildDir, entryFile.replaceAll('/', '_'))
-    );
-    const entryOutput = Object.entries(entryMetafile.outputs).find(([, output]) =>
-      output.entryPoint?.replaceAll('\\', '/').endsWith(entryFile)
-    )?.[0];
-    assert.ok(entryOutput, `${entryFile} is missing from its build graph`);
-    const loaded = staticallyReachableInputs(entryMetafile, entryOutput)
+    const loaded = startupInputs(entryFile, buildDir)
       .map(repositoryInput)
       .filter((input): input is string => input !== undefined && DEFINITION_MACHINERY.has(input));
     assert.deepEqual(
@@ -378,7 +397,7 @@ try {
       `A workflow command that reads no definition loads workflow discovery, the loader or Ajv: ${entryFile}`
     );
   }
-  console.log('CLI startup and definition-free command import boundaries pass.');
+  console.log('Compiled entry, CLI startup and definition-free command import boundaries pass.');
   if (process.env.CI) {
     const cliForbidden = (input: string): boolean =>
       forbiddenBundleInput(input) || maintainedProviderInput(input);
