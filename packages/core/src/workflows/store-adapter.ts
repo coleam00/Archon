@@ -300,8 +300,9 @@ async function outstandingStop(
  */
 async function listPreparingStarts(): Promise<PreparingStart[]> {
   const starts: PreparingStart[] = [];
+  const projectAt = oncePerCheckout(bindingProject);
   for (const { cwd, itemKey, ...start } of await installHold.listPreparingBindings()) {
-    const codebase = await bindingProject(cwd);
+    const codebase = cwd === null ? null : await projectAt(cwd);
     const item =
       codebase === null || itemKey === null
         ? null
@@ -312,8 +313,8 @@ async function listPreparingStarts(): Promise<PreparingStart[]> {
 }
 
 /** The project a binding's checkout is registered as; one that fails to resolve has none. */
-async function bindingProject(cwd: string | null): Promise<Codebase | null> {
-  if (cwd === null || !existsSync(cwd)) return null;
+async function bindingProject(cwd: string): Promise<Codebase | null> {
+  if (!existsSync(cwd)) return null;
   try {
     return await launchProjectOf(cwd);
   } catch (error) {
@@ -333,9 +334,10 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
+  const projectAt = oncePerCheckout(bindingProject);
   for (const stored of await refusedStartsDb.listStoredRefusedStarts()) {
     const { cwd: _cwd, causeCodebaseId: _cause, ...start } = stored;
-    const { codebase, item } = await placeRefusedStart(stored);
+    const { codebase, item } = await placeRefusedStart(stored, projectAt);
     const standing =
       item === null
         ? null
@@ -370,10 +372,11 @@ async function refusedStartStanding(
  * registered as, or, when that gives none, its causing run's; and its item there.
  */
 async function placeRefusedStart(
-  start: Pick<refusedStartsDb.StoredRefusedStart, 'cwd' | 'causeCodebaseId' | 'itemKey'>
+  start: Pick<refusedStartsDb.StoredRefusedStart, 'cwd' | 'causeCodebaseId' | 'itemKey'>,
+  projectAt = bindingProject
 ): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
   const codebase =
-    (await bindingProject(start.cwd)) ??
+    (start.cwd === null ? null : await projectAt(start.cwd)) ??
     (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId));
   const projectKey = codebase && storageKeyToRecord(codebase);
   const item =
