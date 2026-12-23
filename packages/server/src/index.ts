@@ -334,12 +334,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   getLog().info({ activePlatforms: registry.activePlatforms, port }, 'server_ready');
 
-  // Non-blocking: warn at startup if gh CLI auth is unavailable
   // Non-blocking: discover each project's workflows once, so the first board is not the one
   // that pays for it. It never throws.
   void api.warmPackDiscovery();
 
-  checkGhAuth().catch((err: unknown) => {
+  // Non-blocking: report at startup if this machine has no gh login.
+  checkGhAuth(githubAppAuthProvider).catch((err: unknown) => {
     getLog().debug({ err }, 'gh_auth.check_unexpected_error');
   });
 }
@@ -760,15 +760,25 @@ async function stopServices({
 }
 
 /**
- * Run `gh auth status` and warn if it fails.
- * Helps diagnose expired tokens or missing auth before workflows fail.
+ * Run `gh auth status` and report a missing host login before the work that needs it fails.
+ * In App mode the login is optional, and the report must not suggest GH_TOKEN: a token beside
+ * the App credentials fails the next boot (see `startGitHubAppAuth`).
  */
-async function checkGhAuth(): Promise<void> {
+async function checkGhAuth(githubAppAuth: ReturnType<typeof startGitHubAppAuth>): Promise<void> {
   const { execFileAsync } = await import('@archon/git');
   try {
     await execFileAsync('gh', ['auth', 'status'], { timeout: 10_000 });
     getLog().info('gh_auth.status_ok');
   } catch {
+    if (githubAppAuth) {
+      getLog().info(
+        'gh_auth.host_login_unavailable — `gh auth status` failed on this machine. Runs on ' +
+          'repositories the GitHub App serves do not use its gh login. Merged-worktree cleanup, ' +
+          'event sources, the item tracker, and runs of projects with no repository on the ' +
+          'GitHub host can use it. Run `gh auth login` if you need one of these.'
+      );
+      return;
+    }
     getLog().warn(
       'gh_auth.status_failed — gh CLI is not authenticated. Workflows using gh commands may fail. ' +
         'Run `gh auth login` or set GH_TOKEN in .env to fix this.'
