@@ -216,11 +216,6 @@ export const itemSkippedStartSchema = z.object({
 });
 export type ItemSkippedStart = z.infer<typeof itemSkippedStartSchema>;
 
-/**
- * A link seen from the item read: `outgoing` when this item is the link's `from` (it
- * depends on, is part of, or is a duplicate of `other`), `incoming` when `other` points at
- * this item. An ended link stays, with `ended` set; a link is active while `ended` is null.
- */
 /** An open wait on the item, as the item read lists it. */
 export const itemOpenWaitSchema = z.object({
   event: z.string(),

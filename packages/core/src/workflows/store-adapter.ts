@@ -30,12 +30,11 @@ import { existsSync } from 'node:fs';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type {
   HeldItemStart,
-  WithdrawnItemStart,
   PreparingStart,
   RefusedStart,
 } from '@archon/workflows/resource-start-store';
 import * as refusedStartsDb from '../db/refused-starts';
-import * as withdrawnStartsDb from '../db/withdrawn-starts';
+import { createStartWithdrawals } from '../db/withdrawn-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
 import * as holdsDb from '../db/holds';
@@ -147,9 +146,8 @@ const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(c
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
 /**
- * The project a waiting binding's holds are read in. A checkout that matches more than one
- * registered project is logged and read in none, so one such checkout cannot fail every read
- * of the waiting starts; its preparation refuses it, and only then can it start.
+ * The project a waiting or withdrawn binding is read in. A checkout that matches more than one is
+ * logged and read in none, so it cannot fail every read; its preparation refuses such a start.
  */
 async function heldStartProjectKey(cwd: string): Promise<string | null> {
   try {
@@ -173,11 +171,6 @@ async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
   return (await heldStarts.naming(item.key))
     .filter(start => start.projectKey === item.projectKey)
     .map(({ projectKey: _project, itemKey: _key, ...start }) => start);
-}
-
-async function listWithdrawnItemStarts(itemId: string): Promise<WithdrawnItemStart[]> {
-  const item = await itemsDb.getItem(itemId);
-  return item ? withdrawnStartsDb.listWithdrawnItemStarts(item, heldStartProjectKey) : [];
 }
 
 /**
@@ -490,9 +483,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listResourceSlots: resourceStarts.listResourceSlots,
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
-    withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
-    withdrawUnpreparedStart: resourceStarts.withdrawUnpreparedStart,
-    listWithdrawnItemStarts,
+    ...createStartWithdrawals(heldStartProjectKey),
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
     recordHostDrain: resourceStarts.recordHostDrain,

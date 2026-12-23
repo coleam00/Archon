@@ -1,11 +1,9 @@
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
 export type * from './store/hand-off';
-import type {
-  HeldItemStart,
-  ItemNamingHeldStart,
-  WithdrawnItemStart,
-} from './schemas/item-held-start';
+import type { IStartWithdrawalStore } from './store/start-withdrawal';
+export * from './store/start-withdrawal';
+import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
 export {
@@ -149,17 +147,6 @@ export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema
   retriedBy: string | null;
 };
 
-/**
- * Whether a binding's start was withdrawn: before it was prepared, which only the binding
- * records (`withdrawnAt`), or once queued, which its request does.
- */
-export function startWithdrawn(binding: {
-  withdrawnAt: unknown;
-  requestStatus: StartBindingInspection['requestStatus'];
-}): boolean {
-  return binding.withdrawnAt != null || binding.requestStatus === 'withdrawn';
-}
-
 export interface StartReceiptInspection {
   id: string;
   sourceInstanceId: string;
@@ -204,17 +191,6 @@ export interface SkippedItemStart {
   resource: string;
   blockerRunId: string | null;
 }
-
-/** A start on an item withdrawn before it ran; `workflow` is null when its launch does not read. */
-export type { WithdrawnItemStart } from './schemas/item-held-start';
-
-/**
- * What `withdrawQueuedResourceStart` did: the launch the withdrawn request held (null when its
- * stored launch does not read), or the status of a request that was not queued.
- */
-export type QueuedWithdrawal =
-  | { launch: PreparedWorkflowLaunch | null }
-  | { status: ResourceStartRequestInspection['status'] };
 
 export type { HeldStart } from './schemas/hold';
 
@@ -599,6 +575,7 @@ export type PendingStartBindingInspection = StartBindingInspection | DamagedStar
 
 export interface IResourceStartStore
   extends IHandOffStore,
+    IStartWithdrawalStore,
     IStartGrantStore,
     IStartAcceptanceStore {
   /** Every hold and allow set. A store without holds reports none. */
@@ -738,22 +715,6 @@ export interface IResourceStartStore
   readItemStartLimits(itemId: string): Promise<ItemStartLimits>;
   /** The starts on item `itemId` whose status is `queued`, in queue order. */
   listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]>;
-  /**
-   * Withdraw a queued request (`QueuedWithdrawal`). One whose stored launch does not read is
-   * withdrawn all the same, so it no longer holds the queue behind it. Null when no request
-   * has the id.
-   */
-  withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal | null>;
-  /**
-   * Withdraw a binding's start nobody has prepared, compared and set in one write: false when
-   * it is not claimable, because a process is preparing it, it was prepared or it ended.
-   */
-  withdrawUnpreparedStart(input: { receiptId: string; bindingId: string }): Promise<boolean>;
-  /**
-   * The starts on item `itemId` that were withdrawn, unprepared or queued, oldest first. A
-   * store without items returns none.
-   */
-  listWithdrawnItemStarts(itemId: string): Promise<WithdrawnItemStart[]>;
   /**
    * Every queued start a provider's usage limit holds now (`UsageLimitedStart`), as the next
    * drain decides it: none while the install hold is set, since the drain admits nothing then.

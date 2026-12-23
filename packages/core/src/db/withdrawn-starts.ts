@@ -1,15 +1,65 @@
 /**
- * The withdrawn starts on an item, as the item read lists them: those an operator withdrew
- * before they were prepared, which only their binding records, and those withdrawn from the
- * queue, which their request records. A queued start its drain sent back to preparation is
+ * Withdrawing a start that has not run, and the withdrawn starts on an item as its read lists
+ * them. One withdrawn before it was prepared is recorded only on its binding, and one withdrawn
+ * from the queue on its request. A queued start its drain sent back to preparation is
  * neither: that request is detached from its receipt.
  */
-import type { WithdrawnItemStart } from '@archon/workflows/resource-start-store';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
-import { getDatabase } from './connection';
+import type {
+  IStartWithdrawalStore,
+  QueuedWithdrawal,
+  ResourceStartRequestInspection,
+} from '@archon/workflows/resource-start-store';
+import type { WithdrawnItemStart } from '@archon/workflows/schemas/item-held-start';
+import { CLAIMABLE_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
+import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
+import { getItem } from './items';
+import { isNotAUuid } from './not-a-uuid';
+import { sqlInList } from './sql-in-list';
 import { storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
+import { readableLaunch } from './unreadable-queue';
+
+async function withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal | null> {
+  try {
+    return await getDatabase().withTransaction(async query => {
+      const updated = await query(
+        "UPDATE remote_agent_resource_start_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'queued'",
+        [id]
+      );
+      const { rows } = await query<{
+        launch: unknown;
+        status: ResourceStartRequestInspection['status'];
+      }>('SELECT launch, status FROM remote_agent_resource_start_requests WHERE id = $1', [id]);
+      if (!rows[0]) return null;
+      return updated.rowCount === 1
+        ? { launch: readableLaunch(rows[0].launch) }
+        : { status: rows[0].status };
+    });
+  } catch (error) {
+    if (isNotAUuid(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Its status becomes `complete`: the column's CHECK admits no new value, and `complete` is the
+ * one status no binary, this or an older one, claims, owes, refuses or retries. `withdrawn_at`
+ * is what says the start was withdrawn.
+ */
+async function withdrawUnpreparedStart(input: {
+  receiptId: string;
+  bindingId: string;
+}): Promise<boolean> {
+  const now = getDialect().now();
+  const params: unknown[] = [input.receiptId, input.bindingId];
+  const result = await getDatabase().query(
+    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'complete', withdrawn_at = ${now}, preparation_owner = NULL, preparation_process = NULL, preparation_error = NULL, updated_at = ${now}
+      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})`,
+    params
+  );
+  return result.rowCount === 1;
+}
 
 interface WithdrawnRow {
   receipt_id: string;
@@ -24,13 +74,15 @@ export const withdrawnBindingsSql = `SELECT CAST(b.receipt_id AS TEXT) AS receip
       WHERE b.withdrawn_at IS NOT NULL AND COALESCE(b.item_key, r.item_key) = $1`;
 
 /**
- * The withdrawn starts on `item`, oldest first. An unprepared start names only a key, so its
+ * The withdrawn starts on item `itemId`, oldest first. An unprepared start names only a key, so its
  * checkout says which project it was in (`projectKeyOf`, null when it has none), as for a held one.
  */
-export async function listWithdrawnItemStarts(
-  item: Pick<WorkflowItem, 'id' | 'projectKey' | 'key'>,
+async function listWithdrawnItemStarts(
+  itemId: string,
   projectKeyOf: (cwd: string) => Promise<string | null>
 ): Promise<WithdrawnItemStart[]> {
+  const item = await getItem(itemId);
+  if (!item) return [];
   const db = getDatabase();
   const unprepared = await db.query<WithdrawnRow & { intent: unknown }>(withdrawnBindingsSql, [
     item.key,
@@ -56,3 +108,11 @@ export async function listWithdrawnItemStarts(
   }
   return withdrawn.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
 }
+
+export const createStartWithdrawals = (
+  projectKeyOf: (cwd: string) => Promise<string | null>
+): IStartWithdrawalStore => ({
+  withdrawQueuedResourceStart,
+  withdrawUnpreparedStart,
+  listWithdrawnItemStarts: itemId => listWithdrawnItemStarts(itemId, projectKeyOf),
+});

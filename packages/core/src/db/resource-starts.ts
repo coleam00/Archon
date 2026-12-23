@@ -17,12 +17,10 @@ import {
   type AdmissionConfig,
 } from '../config/concurrency-config';
 import { sqlInList } from './sql-in-list';
-import { isNotAUuid } from './not-a-uuid';
 import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
   PreparedBindingInput,
-  QueuedWithdrawal,
   RefusedPreparation,
   StartBlocker,
   ResourceStartRequestInspection,
@@ -583,47 +581,6 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
           })
       )?.requestId ?? null,
   }));
-}
-
-export async function withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal | null> {
-  try {
-    return await getDatabase().withTransaction(async query => {
-      const updated = await query(
-        "UPDATE remote_agent_resource_start_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'queued'",
-        [id]
-      );
-      const { rows } = await query<{
-        launch: unknown;
-        status: ResourceStartRequestInspection['status'];
-      }>('SELECT launch, status FROM remote_agent_resource_start_requests WHERE id = $1', [id]);
-      if (!rows[0]) return null;
-      return updated.rowCount === 1
-        ? { launch: readableLaunch(rows[0].launch) }
-        : { status: rows[0].status };
-    });
-  } catch (error) {
-    if (isNotAUuid(error)) return null;
-    throw error;
-  }
-}
-
-/**
- * Its status becomes `complete`: the column's CHECK admits no new value, and `complete` is the
- * one status no binary, this or an older one, claims, owes, refuses or retries. `withdrawn_at`
- * is what says the start was withdrawn.
- */
-export async function withdrawUnpreparedStart(input: {
-  receiptId: string;
-  bindingId: string;
-}): Promise<boolean> {
-  const now = getDialect().now();
-  const params: unknown[] = [input.receiptId, input.bindingId];
-  const result = await getDatabase().query(
-    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'complete', withdrawn_at = ${now}, preparation_owner = NULL, preparation_process = NULL, preparation_error = NULL, updated_at = ${now}
-      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})`,
-    params
-  );
-  return result.rowCount === 1;
 }
 
 export async function claimStartBindingPreparation(input: {

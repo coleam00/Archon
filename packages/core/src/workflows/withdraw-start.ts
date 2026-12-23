@@ -44,38 +44,47 @@ export async function withdrawStart(
       message: `Start request ${id} cannot be withdrawn: it was ${queued.status === 'withdrawn' ? 'already withdrawn' : queued.status}. ${readIt(id)}`,
     };
   }
-  const receipt = await store.getStartReceipt(id);
-  if (receipt === null) return unknownStart(id);
-  const start = withdrawableStart(receipt, bindingId);
+  const start = await startOf(store, id, bindingId);
   if ('code' in start) return start;
-  if (start.disposition?.status === 'queued') {
-    const { requestId } = start.disposition;
-    const withdrawn = await withdrawQueuedStart(store, requestId);
-    if (withdrawn !== null && 'source' in withdrawn) return { requestId, ...withdrawn };
-  } else {
-    const identity = { receiptId: receipt.id, bindingId: start.bindingId };
-    if (await store.withdrawUnpreparedStart(identity))
-      return { ...identity, source: 'not_captured' };
-  }
+  const withdrawn = await withdrawBinding(store, start);
+  if (withdrawn !== null) return withdrawn;
   // Another process moved it since that read: say where it stands now, and leave it there.
-  const moved = await store.getStartReceipt(id);
-  if (moved === null) return unknownStart(id);
-  const now = withdrawableStart(moved, start.bindingId);
-  return 'code' in now
-    ? now
-    : {
-        code: 'preparing',
-        message: `Another process took the start of receipt ${id} (binding ${start.bindingId}) meanwhile, so nothing was withdrawn. Try again (on the CLI: ${withdrawCommand(id, start.bindingId)}).`,
-      };
+  const moved = await startOf(store, id, start.bindingId);
+  if ('code' in moved) return moved;
+  return {
+    code: 'preparing',
+    message: `Another process took the start of receipt ${id} (binding ${start.bindingId}) meanwhile, so nothing was withdrawn. Try again (on the CLI: ${withdrawCommand(id, start.bindingId)}).`,
+  };
+}
+
+/** Withdraw a binding's start in the phase it was read in; null when it has moved on since. */
+async function withdrawBinding(
+  store: WithdrawStartStore,
+  { receiptId, bindingId, disposition }: StartBindingInspection
+): Promise<Withdrawn | null> {
+  if (disposition?.status !== 'queued')
+    return (await store.withdrawUnpreparedStart({ receiptId, bindingId }))
+      ? { receiptId, bindingId, source: 'not_captured' }
+      : null;
+  const { requestId } = disposition;
+  const withdrawn = await withdrawQueuedStart(store, requestId);
+  return withdrawn !== null && 'source' in withdrawn ? { requestId, ...withdrawn } : null;
+}
+
+/** The start receipt `id` has to withdraw, as it reads now, or why there is none. */
+async function startOf(
+  store: WithdrawStartStore,
+  id: string,
+  bindingId: string | undefined
+): Promise<StartBindingInspection | NotWithdrawn> {
+  const receipt = await store.getStartReceipt(id);
+  return receipt === null
+    ? { code: 'unknown_start', message: `No start receipt and no start request has id ${id}.` }
+    : withdrawableStart(receipt, bindingId);
 }
 
 const readIt = (id: string): string =>
   `Read where it stands (on the CLI: archon trigger inspect ${id}).`;
-
-const unknownStart = (id: string): NotWithdrawn => ({
-  code: 'unknown_start',
-  message: `No start receipt and no start request has id ${id}.`,
-});
 
 /** The start a withdrawal of `receipt` is for: the binding named, or the only one it can take. */
 function withdrawableStart(

@@ -493,8 +493,7 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
 
 /**
  * A start `--no-queue` refuses because it queued: its request withdrawn and its captured source
- * released, as `refused`. A start admitted before the withdrawal reached it is no longer
- * queued, so it stands as admitted.
+ * released, as `refused`. One admitted before the withdrawal reached it stands as admitted.
  */
 async function refuseQueuedStart(
   host: WorkflowHost,
