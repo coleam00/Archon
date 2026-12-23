@@ -17,6 +17,7 @@ import {
   type ForgeEventSelector,
   type PrRef,
 } from '@archon/forge';
+import type { EventSourceEntry } from '@archon/core/workflows/event-files';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import {
   bindingWakeSchema,
@@ -172,6 +173,20 @@ export const githubWebhookSourceConfigSchema = z
     host: z.literal('github.com'),
   })
   .strict();
+
+/**
+ * The source an install gets with its first GitHub binding, when it has none that can take it:
+ * it polls, so it needs no webhook, and one serves every repository.
+ */
+export const defaultGithubSource = {
+  version: 1,
+  sourceInstanceId: 'github',
+  module: 'archon:github',
+  observe: { everySeconds: 60 },
+  config: { version: 1, host: 'github.com' } satisfies z.input<
+    typeof githubWebhookSourceConfigSchema
+  >,
+} satisfies EventSourceEntry;
 
 const mappingSchema = createForgeBindingSchema(jsonValueSchema);
 

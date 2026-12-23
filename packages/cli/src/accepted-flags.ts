@@ -61,6 +61,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'workflow-source',
     'only',
     'labellers',
+    'source',
     'force',
     'apply',
     'schedule',

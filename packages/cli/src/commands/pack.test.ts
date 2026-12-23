@@ -11,7 +11,6 @@ import { cp, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node
 import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { githubSourceBinding } from '@archon/adapters/forge/github/source-config';
-import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { getEventsPath } from '@archon/core/workflows/event-files';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
@@ -29,7 +28,8 @@ import { shellWord } from '@archon/paths/shell-word';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
-import { appliedJson, fileText } from './pack-apply';
+import { appliedJson } from './pack-apply';
+import { fileText } from './pack-generated';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
@@ -324,7 +324,12 @@ describe('archon pack bindings', () => {
       },
       schedule: { intervalSeconds: 600, runAtLoad: false },
       // A folder copy of a pack has no recorded commit, so no version.
-      pack: { key: 'fixture', repository: 'git.example.com/acme/widgets', binding: 'sweep' },
+      pack: {
+        key: 'fixture',
+        repository: 'git.example.com/acme/widgets',
+        binding: 'sweep',
+        digest: expect.any(String),
+      },
     });
     const after = triggerConfigSchema.parse(await readJson(await fileFor('after')));
     expect(after.binding.resource).toBe('fixture:host-1:after');
@@ -365,6 +370,7 @@ describe('archon pack bindings', () => {
       key: 'fixture',
       repository: 'github.com/acme/widgets',
       binding: 'opened',
+      digest: expect.any(String),
     });
     const accepted = await acceptedBinding('opened');
     expect(accepted).toMatchObject({
@@ -857,6 +863,7 @@ describe('archon pack bindings --apply', () => {
         key: 'fixture',
         repository: 'git.example.com/acme/widgets',
         binding: 'build',
+        digest: expect.any(String),
       });
     }
     const blocked = first.find(entry => entry.runEnded.outcome === 'blocked');
@@ -873,7 +880,7 @@ describe('archon pack bindings --apply', () => {
     const printed = logSpy.mock.calls.flat().join('\n');
     expect(printed).toContain(`  remove    ${basename(blocked?.file ?? '')}`);
     expect(printed).toContain(
-      '0 to add, 0 to replace, 0 to take over, 0 to rewrite, 1 to remove, 1 unchanged.'
+      '0 to add, 0 to replace, 0 to take over, 0 to rewrite, 1 to remove, 0 edited and kept, 1 unchanged.'
     );
   });
 
@@ -1183,20 +1190,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     return printed.split('\n').some(entry => entry.trim().replace(/ +/g, ' ') === line);
   }
 
-  /** Registers `bindingId` in the owned event files; returns its file. */
-  async function registered(bindingId: string): Promise<string> {
-    const files = await writeEventFiles([
-      {
-        sourceInstanceId: 'github',
-        module: 'archon:github',
-        config: {},
-        bindings: [{ binding: { bindingId } }],
-      },
-    ]);
-    return files[bindingId] ?? '';
-  }
-
-  it('unschedules and removes a dropped timer, reschedules a changed one, and names a dropped event binding, leaving hand-written ones', async () => {
+  it('unschedules and removes a dropped timer, reschedules a changed one and removes a dropped event binding, leaving hand-written ones', async () => {
     const { calls, definitions, schedules, unregister } = scheduler();
     await writePack(PACK);
     await apply(schedules, { schedule: true });
@@ -1210,11 +1204,12 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const handConfig = join(root, 'hand.json');
     await installCopy(schedules, sweep, handConfig, 'hand', null);
     await writeFile(join(out, 'mine.json'), '{"hand":true}\n');
-    const openedId = (
-      JSON.parse(await readFile(opened, 'utf8')) as { binding: { bindingId: string } }
-    ).binding.bindingId;
-    const owned = await registered(openedId);
+    const openedId = basename(opened, '.json');
     const events = await tree(getEventsPath());
+    expect(Object.keys(events)).toEqual([
+      join('bindings', `${openedId}.json`),
+      join('sources', 'github.json'),
+    ]);
 
     await writePack(UPDATED);
     const before = { out: await tree(out), definitions: await tree(definitions) };
@@ -1232,9 +1227,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(hasLine(planned, `replace (out) ${basename(sweep)}`)).toBe(true);
     for (const dropped of [nightly, followUp, opened])
       expect(hasLine(planned, `remove (out) ${basename(dropped)}`)).toBe(true);
-    expect(planned).toContain(
-      `event binding dropped: ${openedId} (${opened}); it is still registered, remove it: archon event remove ${openedId}`
-    );
+    expect(hasLine(planned, `remove (events) ${openedId}`)).toBe(true);
+    expect(await tree(getEventsPath())).toEqual(events);
     expect(planned).toContain('run-as user not checked');
     expect(
       (await appliedOf(() => apply(schedules, { dryRun: true, json: true }))).unchecked
@@ -1259,8 +1253,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await intervalFiring(schedules, sweep)).toBe(600);
     expect(await jobFilesFiring(schedules, definitions, handConfig)).toEqual(handJob);
     expect(await readFile(join(out, 'mine.json'), 'utf8')).toBe('{"hand":true}\n');
-    // An apply names the dropped event binding and leaves the owned files as they are.
-    expect(await tree(getEventsPath())).toEqual(events);
+    expect(Object.keys(await tree(getEventsPath()))).toEqual([join('sources', 'github.json')]);
     expect(applied.out.removed.sort()).toEqual(
       [nightly, followUp, opened].map(file => basename(file)).sort()
     );
@@ -1270,14 +1263,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       scheduled: [],
       notScheduled: [],
     });
-    expect(applied.events.removed).toEqual([
-      {
-        bindingId: openedId,
-        file: opened,
-        registered: [owned],
-        remove: `archon event remove ${openedId}`,
-      },
-    ]);
+    expect(applied.events.removed).toEqual([openedId]);
   });
 
   it("touches no file or timer of another pack or repository, and finds this pack's timer by the job, whatever its file is named", async () => {
@@ -1318,6 +1304,33 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await readFile(otherRepo, 'utf8')).toBe(before.other);
     expect(await jobFilesFiring(schedules, definitions, foreign)).toEqual(jobs.foreign);
     expect(await jobFilesFiring(schedules, definitions, otherRepo)).toEqual(jobs.other);
+  });
+
+  it('keeps a timer file someone edited, with its job at that interval, also when the pack drops it', async () => {
+    const { schedules } = scheduler();
+    await writePack(UPDATED);
+    await apply(schedules, { schedule: true });
+    const sweep = join(out, await fileFor('sweep'));
+    const edited = (await readFile(sweep, 'utf8')).replace(
+      '"intervalSeconds": 600',
+      '"intervalSeconds": 1200'
+    );
+    await writeFile(sweep, edited);
+
+    await writePack(UPDATED.replace('overlap: skip', 'overlap: queue'));
+    const kept = await appliedOf(() => apply(schedules, { json: true }));
+    expect(kept.out.edited).toMatchObject([{ file: sweep, dropped: false }]);
+    expect(await intervalFiring(schedules, sweep)).toBe(1200);
+
+    await writePack('bindings: {}\n');
+    const dropped = await appliedOf(() => apply(schedules, { json: true }));
+    expect(dropped.out.edited).toMatchObject([{ file: sweep, dropped: true }]);
+    expect(await firedFiles(schedules)).toEqual([sweep]);
+    expect(await readFile(sweep, 'utf8')).toBe(edited);
+
+    await writePack(UPDATED);
+    await writeFile(sweep, edited.replace('1200', '"often"'));
+    await expect(apply(schedules)).rejects.toThrow('does not read as a timer');
   });
 
   it('leaves the schedule of a kept timer whose file changed at the same interval', async () => {
@@ -1381,15 +1394,12 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await readdir(out)).toEqual([]);
   });
 
-  it('names an event binding the update turned into a timer under the same id', async () => {
+  it('removes an event binding the update turned into a timer under the same id', async () => {
     const { schedules } = scheduler();
     await writePack(PACK);
     await apply(schedules);
     const opened = join(out, await fileFor('opened'));
-    const openedId = (
-      JSON.parse(await readFile(opened, 'utf8')) as { binding: { bindingId: string } }
-    ).binding.bindingId;
-    const owned = await registered(openedId);
+    const openedId = basename(opened, '.json');
 
     await writePack(
       PACK.replace(
@@ -1398,14 +1408,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       )
     );
     const applied = await appliedOf(() => apply(schedules, { json: true }));
-    expect(applied.events.removed).toEqual([
-      {
-        bindingId: openedId,
-        file: opened,
-        registered: [owned],
-        remove: `archon event remove ${openedId}`,
-      },
-    ]);
+    expect(applied.events.removed).toEqual([openedId]);
+    expect(Object.keys(await tree(getEventsPath()))).toEqual([join('sources', 'github.json')]);
   });
 
   it('refuses a hand-written file at a path it writes in --out, and takes it over with --force', async () => {
@@ -1506,6 +1510,32 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await intervalFiring(schedules, sweep)).toBe(600);
   });
 
+  it('keeps the labellers a label binding was written with when an apply fails before registering it', async () => {
+    const { schedules, register } = scheduler();
+    await writePack(`${UPDATED}  intake:
+    workflow: fixture-sweep
+    resource: intake
+    overlap: queue
+    event: { kind: label.changed, actions: [added] }
+`);
+    const written = { repo: 'github.com/acme/widgets', labellers: 'Wirasm' };
+    await packCommand('bindings', ['fixture'], options(written), schedules);
+    const recording = schedules.runCommand;
+    schedules.runCommand = async (_executable, args) => {
+      if (args[0] === register) throw new Error('no scheduler here');
+    };
+    await expect(apply(schedules, { schedule: true })).rejects.toThrow('no scheduler here');
+
+    schedules.runCommand = recording;
+    const { events } = await appliedOf(() => apply(schedules, { json: true }));
+    expect(events).toMatchObject({ added: [expect.any(String)], open: [] });
+    const file = join(getEventsPath(), 'bindings', await fileFor('intake'));
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      settings: { labellers: ['Wirasm'] },
+    });
+    expect(await readJson(await fileFor('intake'))).not.toHaveProperty('settings');
+  });
+
   it("moves a kept timer's job that fires another file of its binding onto the binding's own file", async () => {
     const { schedules } = scheduler();
     await writePack(UPDATED);
@@ -1564,7 +1594,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
         .sort();
       const before = await tree(out);
       const rewritten = (printed: string) =>
-        names.every(name => hasLine(printed, `rewrite (out) ${name} (old format, same binding)`));
+        names.every(name => hasLine(printed, `rewrite (out) ${name} (same binding)`));
 
       logSpy.mockClear();
       await apply(schedules, { dryRun: true });
@@ -1577,7 +1607,13 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       for (const [id, file] of Object.entries(files))
         expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
           version: 1,
-          pack: { key: 'fixture', repository: 'github.com/acme/widgets', binding: id },
+          pack: {
+            key: 'fixture',
+            repository: 'github.com/acme/widgets',
+            binding: id,
+            digest: expect.any(String),
+            applied: true,
+          },
           binding: JSON.parse(before[basename(file)]?.toString() ?? 'null') as unknown,
         });
 
@@ -1610,9 +1646,9 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
         expect(refusal).toContain('no pack provenance');
         expect(refusal).toContain('resource');
         expect(refusal).toContain('selector.added');
-        expect(
-          hasLine(message, `rewrite (out) ${basename(files.closed)} (old format, same binding)`)
-        ).toBe(true);
+        expect(hasLine(message, `rewrite (out) ${basename(files.closed)} (same binding)`)).toBe(
+          true
+        );
         expect(message).not.toMatch(new RegExp(`rewrite .*${basename(files.opened)}`));
         // Its unchanged sibling is not rewritten either.
         expect({ out: await tree(out), triggers: await tree(triggers) }).toEqual(before);
@@ -2042,6 +2078,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
       repository: 'git.example.com/acme/widgets',
       binding: 'sweep',
       version: 'a'.repeat(40),
+      digest: expect.any(String),
     });
   });
 

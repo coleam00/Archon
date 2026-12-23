@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { planApply, type DesiredTriggerFile, type RegisteredTriggerFile } from './pack-apply';
+import {
+  type ApplyPlan,
+  type DesiredFile,
+  type PackFile,
+  planApply,
+  type RegisteredFile,
+  withEdits,
+} from './pack-apply-plan';
+import { eventBindingId, generatedDigest, generatedPart } from './pack-generated';
 
 const scope = { key: 'fixture', repository: 'git.example.com/acme/widgets' };
 const own = (binding: string, version?: string) => ({
@@ -8,14 +16,21 @@ const own = (binding: string, version?: string) => ({
   ...(version === undefined ? {} : { version }),
 });
 
-function desired(name: string, document: unknown): DesiredTriggerFile {
-  return { name, path: `/out/${name}`, document };
+function desired(name: string, document: Record<string, unknown>): DesiredFile {
+  const kind = eventBindingId(document) === undefined ? 'trigger' : 'event';
+  return { name, file: `/out/${name}`, kind, document };
 }
 
-function registered(name: string, value: unknown): RegisteredTriggerFile {
-  const pack = (value as { pack?: RegisteredTriggerFile['pack'] } | undefined)?.pack;
-  return { name, file: `/triggers/${name}`, value, pack };
+function read(name: string, value: unknown): PackFile {
+  const pack = (value as { pack?: PackFile['pack'] } | undefined)?.pack;
+  const kind = eventBindingId(value) === undefined ? 'trigger' : 'event';
+  return { name, file: `/triggers/${name}`, value, part: generatedPart(value, kind), pack };
 }
+/** A file in `--out`, where one without a digest counts as the pack's. */
+const registered = (name: string, value: unknown): RegisteredFile => ({
+  ...read(name, value),
+  edited: false,
+});
 
 describe('planApply', () => {
   it('leaves a file whose only difference is the pack version, and replaces one whose binding changed', () => {
@@ -115,6 +130,77 @@ describe('planApply', () => {
       );
       expect(plan.rewrite).toEqual([]);
       expect(plan.refused).toEqual([expect.stringContaining('counts as written by hand')]);
+    });
+  });
+
+  describe('a file someone may have edited', () => {
+    const names = (plan: ApplyPlan) =>
+      Object.fromEntries(
+        Object.entries(plan).flatMap(([action, files]) =>
+          files.length === 0
+            ? []
+            : [
+                [
+                  action,
+                  (files as { name?: string; present?: { name: string } }[]).map(
+                    file => file.name ?? file.present?.name
+                  ),
+                ],
+              ]
+        )
+      );
+    /** A file as the pack wrote it with `on`, and as it is now. */
+    const recorded = (name: string, wrote: number, now = wrote) =>
+      read(name, { on: now, pack: { ...own(name), digest: generatedDigest({ on: wrote }) } });
+    const next = (name: string, on: number) =>
+      desired(name, { on, pack: { ...own(name), digest: generatedDigest({ on }) } });
+
+    it('keeps one whose generated part is not what the pack recorded, also with --force, and does the rest', () => {
+      const files = [
+        recorded('same', 1),
+        recorded('changed', 1),
+        recorded('edited', 1, 9),
+        recorded('edited-alike', 1, 2),
+        recorded('dropped', 1),
+        recorded('edited-dropped', 1, 9),
+      ];
+      for (const force of [false, true])
+        expect(
+          names(
+            planApply(
+              [next('same', 1), ...['changed', 'edited', 'edited-alike'].map(n => next(n, 2))],
+              withEdits(files),
+              scope,
+              force
+            )
+          )
+        ).toEqual({
+          unchanged: ['same'],
+          replace: ['changed'],
+          edited: ['edited', 'edited-dropped'],
+          // The edit is what the pack writes now, so only the record changes.
+          rewrite: ['edited-alike'],
+          remove: ['dropped'],
+        });
+    });
+
+    it('tells an edit in a file without a digest from its --out copy, and takes no copy for an edit', () => {
+      const old = (name: string, on: number) => read(name, { on, pack: own(name) });
+      const copies = new Map([
+        ['changed', old('changed', 1)],
+        ['edited', old('edited', 1)],
+      ]);
+      const files = [old('changed', 1), old('edited', 9), old('no-copy', 1)];
+      expect(
+        names(
+          planApply(
+            files.map(({ name }) => next(name, 2)),
+            withEdits(files, ({ name }) => copies.get(name)),
+            scope,
+            false
+          )
+        )
+      ).toEqual({ replace: ['changed'], edited: ['edited', 'no-copy'] });
     });
   });
 });

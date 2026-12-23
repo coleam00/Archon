@@ -3,9 +3,11 @@
  * The two watchers the CLI runs, as processes: a `workflow wake --watch` started by hand, and
  * the one the installed wake job starts with its launch key. Each takes an event file added and
  * one broken while it runs, on its next pass, with the same process. The server's is proved in
- * packages/server/src/services/event-files-serving.integration.test.ts.
+ * packages/server/src/services/event-files-serving.integration.test.ts. Last, a watcher on an
+ * install with no event source at all takes what `pack bindings --apply` registers.
  */
 import { afterAll, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -173,3 +175,79 @@ test.concurrent.each(['watch', 'job'] as const)(
   },
   60_000
 );
+
+test.concurrent('a watcher on a fresh install takes the source and binding a pack apply registers, and trigger check passes', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-event-apply-')));
+  roots.push(root);
+  const [home, user, cwd] = ['home', 'user', 'checkout'].map(name => join(root, name)) as [
+    string,
+    string,
+    string,
+  ];
+  const pack = join(cwd, '.archon', 'workflows', 'fixture');
+  for (const directory of [home, user, join(pack, '.pack'), join(pack, 'fixture-work')])
+    mkdirSync(directory, { recursive: true });
+  execFileSync('git', ['init', '-q', cwd]);
+  writeFileSync(
+    join(cwd, '.archon', 'config.yaml'),
+    'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n'
+  );
+  writeFileSync(
+    join(pack, 'fixture-work', 'fixture-work.yaml'),
+    'name: fixture-work\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
+  );
+  writeFileSync(
+    join(pack, '.pack', 'pack.yaml'),
+    `bindings:
+  intake:
+    workflow: fixture-work
+    resource: intake
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+      predicates: [{ field: label.name, equals: factory }]
+`
+  );
+  const spawn = (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, CLI_ENTRY, ...args], {
+      cwd,
+      env: {
+        ...process.env,
+        ...{ ARCHON_HOME: home, HOME: user, XDG_CONFIG_HOME: join(user, '.config') },
+        ...{ DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1', ARCHON_TRIGGER_HOST: '' },
+        // Without a credential a read fails before it asks GitHub; the set is loaded all the same.
+        ...{ ARCHON_WEBHOOK_SOURCES: '', GH_TOKEN: '', GITHUB_TOKEN: '' },
+      },
+      stdout: 'ignore',
+      stderr: 'pipe',
+    });
+    children.push(child);
+    return child;
+  };
+  const succeeded = async (...args: string[]) => {
+    const child = spawn(...args);
+    const failure = await new Response(child.stderr).text();
+    if ((await child.exited) !== 0) throw new Error(failure);
+  };
+
+  const watch = spawn('workflow', 'wake', '--watch', '--json');
+  const record = async () => (await readEventWatchers(join(home, 'event-watchers')))[0]?.watcher;
+  const started = await until(async () => {
+    if (watch.exitCode !== null) throw new Error(await new Response(watch.stderr).text());
+    return record();
+  }, 'the first pass');
+  expect(started).toMatchObject({ pid: watch.pid, bindings: [], files: [] });
+
+  await succeeded(
+    ...['pack', 'bindings', 'fixture', '--repo', 'github.com/acme/widgets'],
+    ...['--cwd', cwd, '--apply']
+  );
+  const taken = await until(async () => {
+    const watcher = await record();
+    return watcher?.bindings.length === 1 ? watcher : undefined;
+  }, 'the registered binding to be read');
+  expect(taken).toMatchObject({ pid: watch.pid, bindings: [{ sourceInstanceId: 'github' }] });
+  expect(taken.files.map(({ state }) => state)).toEqual(['loaded', 'loaded']);
+  await succeeded('trigger', 'check');
+}, 60_000);

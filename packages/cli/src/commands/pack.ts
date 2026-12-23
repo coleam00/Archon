@@ -11,23 +11,25 @@
  * are discovered.
  *
  * Every file goes to `--out`, and every file records which pack, repository and binding it
- * came from (`pack`); an event file holds the plugin's binding under `binding` and what
- * `--labellers` chose under `settings`, and `archon event add` registers it. A timer is scheduled with
+ * came from (`pack`) and a digest of what the pack wrote. An event file holds the plugin's
+ * binding under `binding` and what `--labellers` chose under `settings`, and `archon event add`
+ * registers it. A timer is scheduled with
  * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
  * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
  * operator passes to `archon trigger fire`; it is registered too, so `archon event list` shows
  * the command that fires it, and `archon item order` finds one with `order`. `--apply` brings the
- * triggers directory, `--out` and the installed timers in step with the pack, and names the event
- * bindings it dropped (`pack-apply`).
+ * triggers directory, the owned event files, `--out` and the installed timers in step with the
+ * pack (`pack-apply`).
  *
  * A run-ended or asks-settled file with a problem refuses its own starts once it is in the
  * triggers directory, so every such file is checked as `archon trigger check` checks it
  * before anything is written.
  */
 import { createHash } from 'node:crypto';
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
+  defaultGithubSource,
   githubSourceBinding,
   githubWebhookSourceConfigSchema,
 } from '@archon/adapters/forge/github/source-config';
@@ -78,14 +80,14 @@ import type {
 import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
-import { checkReplacedFiles } from './pack-replaced-files';
+import { writeGenerated } from './pack-replaced-files';
 import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
+import { generatedDigest, generatedPart, isLabelBinding } from './pack-generated';
 import { type Generated, nextSteps } from './pack-next-steps';
 import {
   appliedJson,
   applyPack,
   assertApplyFlags,
-  fileText,
   type PackApplyPlan,
   planLines,
 } from './pack-apply';
@@ -282,39 +284,43 @@ function generate(
       ];
     case 'event':
       return [
-        eventFile(id, path, kinded.binding, target, pack, {
-          ...intent,
-          selector: { ...kinded.binding.event, repository: target.repo },
-          inputMapping: fields,
-          ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
-          ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
-          ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
-        }),
+        {
+          id,
+          kind: kinded.kind,
+          path,
+          document: {
+            version: 1,
+            pack: provenance(pack, target, id),
+            binding: {
+              ...intent,
+              selector: { ...kinded.binding.event, repository: target.repo },
+              inputMapping: fields,
+              ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
+              ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
+              ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
+            },
+          },
+        },
       ];
   }
 }
 
-/** An event binding's file: the generated part, and the user's choice of labellers beside it. */
-function eventFile(
-  id: string,
-  path: string,
-  { event }: Extract<KindedPackBinding, { kind: 'event' }>['binding'],
-  target: Target,
-  pack: DeclaredPack,
-  binding: Record<string, unknown>
-): Generated {
-  const labellers = event.kind === 'label.changed' ? target.labellers : undefined;
+/**
+ * The document with what its `pack` records of the writing (`triggerProvenanceSchema`): the
+ * digest of what the pack generated in it, and on an event file that an apply wrote it.
+ */
+function recorded(item: Generated, applied: boolean): Generated {
+  const { kind, document } = item;
+  const digest = generatedDigest(generatedPart(document, kind === 'event' ? 'event' : 'trigger'));
   return {
-    id,
-    kind: 'event',
-    path,
-    ...(labellers === undefined ? {} : { labellers }),
-    // Apart, so a later version of the pack's file leaves the choice as it is.
+    ...item,
     document: {
-      version: 1,
-      pack: provenance(pack, target, id),
-      ...(labellers === undefined ? {} : { settings: { labellers } }),
-      binding,
+      ...document,
+      pack: {
+        ...(document.pack as TriggerProvenance),
+        digest,
+        ...(applied && kind === 'event' ? { applied } : {}),
+      },
     },
   };
 }
@@ -385,7 +391,7 @@ function assertLoadable(
     throw new Error(`Binding '${id}' does not generate a valid ${reader} (${issues}).`);
   };
   if (kind === 'event') {
-    const checked = githubSourceBinding(document as ConfiguredBinding);
+    const checked = githubSourceBinding(document as unknown as ConfiguredBinding);
     const problems = [
       ...('refused' in checked
         ? checked.refused.map(({ path, message }) => `${path}: ${message}`)
@@ -537,7 +543,7 @@ async function generateChecked(
   pack: DeclaredPack,
   ids: readonly string[],
   target: Target,
-  checkRuns: boolean
+  { checkRuns, applied }: { checkRuns: boolean; applied: boolean }
 ): Promise<{ generated: Generated[]; runChecksSkipped: boolean }> {
   const generated: Generated[] = [];
   const checks: { id: string; check: OnBinding }[] = [];
@@ -551,7 +557,7 @@ async function generateChecked(
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
       if (check !== undefined) checks.push({ id, check });
-      generated.push(item);
+      generated.push(recorded(item, applied));
     }
   }
   await assertRunChecksSupported(checks);
@@ -559,23 +565,16 @@ async function generateChecked(
   return { generated, runChecksSkipped: !checkRuns && checks.length > 0 };
 }
 
-/** Write every file to `--out`, refusing any that exists unless `replace`. */
-async function writeGenerated(
-  generated: readonly Generated[],
-  outDir: string,
-  replace: boolean
-): Promise<void> {
-  await checkReplacedFiles(generated, replace);
-  await mkdir(outDir, { recursive: true });
-  for (const item of generated) {
-    // `wx` never replaces a file that appeared after the check above.
-    await writeFile(item.path, fileText(item.document), { flag: replace ? 'w' : 'wx' });
-  }
+/** The label bindings `--labellers` limits; none without the flag. */
+function limitedBy(target: Target, generated: readonly Generated[]): Generated[] {
+  return target.labellers === undefined
+    ? []
+    : generated.filter(({ document }) => isLabelBinding(document.binding));
 }
 
 /** What `--labellers` set, not who can start: the pack's own predicates still apply. */
 function labellerLines(target: Target, limited: readonly Generated[]): string[] {
-  if (target.labellers === undefined) return [];
+  if (target.labellers === undefined || limited.length === 0) return [];
   return [
     `Set labellers to ${target.labellers.join(', ')} on ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
   ];
@@ -591,10 +590,10 @@ function writtenLine(
   const files = `${count} binding file${count === 1 ? '' : 's'} for ${target.repo.host}/${target.repo.path}`;
   if (plan === undefined)
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
-  const triggers = plan.triggers.directory;
+  const registered = `its run-ended, asks-settled and fire-only files to ${plan.triggers.directory} and its event bindings to ${plan.events.directory}`;
   return dryRun
-    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended, asks-settled and fire-only files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
-    : `Wrote ${files} to ${target.outDir}, applied its run-ended, asks-settled and fire-only files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
+    ? `Dry run: would write ${files} to ${target.outDir}, apply ${registered}, and bring ${target.outDir} and its timers in step. Nothing was written, registered or scheduled:`
+    : `Wrote ${files} to ${target.outDir}, applied ${registered}, and brought ${target.outDir} and its timers in step:`;
 }
 
 async function packBindings(
@@ -623,9 +622,9 @@ async function packBindings(
     pack,
     selectIds(pack, options.only),
     target,
-    !dryRun
+    { checkRuns: !dryRun, applied: options.apply === true }
   );
-  const limited = generated.filter(item => item.labellers !== undefined);
+  const limited = limitedBy(target, generated);
   if (target.labellers !== undefined && limited.length === 0)
     throw new Error(
       `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
@@ -633,32 +632,43 @@ async function packBindings(
 
   const plan = options.apply
     ? await applyPack(
-        generated,
-        { key: pack.key, repository: `${repo.host}/${repo.path}` },
         {
+          generated,
+          scope: { key: pack.key, repository: `${repo.host}/${repo.path}` },
+          outDir: target.outDir,
           force: options.force === true,
           scheduleNew: options.schedule === true,
           dryRun,
           runChecksSkipped,
+          labellers: target.labellers,
+          source: options.source,
+          defaultSource: defaultGithubSource,
         },
-        target.outDir,
         schedules
       )
     : undefined;
-  if (plan === undefined) await writeGenerated(generated, target.outDir, options.force === true);
+  if (plan === undefined) await writeGenerated(generated, target, limited, options.force === true);
+  // A file someone edited is kept, so it was not written.
+  const kept = new Set(plan?.out.edits.map(({ file }) => file));
+  const written = generated.filter(({ path }) => !kept.has(path));
+  // A binding the apply left out is not registered; its own line says what it would take.
+  const out = new Set(
+    plan?.events.left.flatMap(binding => ('register' in binding ? [binding.file] : []))
+  );
+  const running = generated.filter(({ path }) => !out.has(path));
 
   if (options.json) {
     await writeJsonLine({
       pack: packKey,
       ...pack.copies,
       defaulted,
-      written: (dryRun ? [] : generated).map(({ id, kind, path, outcome, option, labellers }) => ({
-        id,
-        kind,
-        path,
-        ...(outcome === undefined ? {} : { outcome }),
-        ...(option === undefined ? {} : { option }),
-        ...(labellers === undefined ? {} : { labellers }),
+      written: (dryRun ? [] : written).map(item => ({
+        id: item.id,
+        kind: item.kind,
+        path: item.path,
+        ...(item.outcome === undefined ? {} : { outcome: item.outcome }),
+        ...(item.option === undefined ? {} : { option: item.option }),
+        ...(limited.includes(item) ? { labellers: target.labellers } : {}),
       })),
       ...(plan === undefined ? {} : { applied: appliedJson(plan, dryRun) }),
     });
@@ -673,10 +683,13 @@ async function packBindings(
         target.discoveryCwd !== undefined
       ),
       ...defaultedLines(defaulted),
-      writtenLine(generated.length, target, plan, dryRun),
+      writtenLine(written.length, target, plan, dryRun),
       ...(plan === undefined ? [] : planLines(plan)),
-      ...labellerLines(target, limited),
-      ...nextSteps(generated, target, plan !== undefined),
+      ...labellerLines(
+        target,
+        limited.filter(item => running.includes(item))
+      ),
+      ...nextSteps(running, target, plan !== undefined),
     ].join('\n')
   );
 }
