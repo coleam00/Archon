@@ -271,7 +271,7 @@ describe('resumeWorkflow', () => {
       listEventsForRuns: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
-      getCodebase: async () => null,
+      getProjectIdentity: async () => null,
       getItemMerge: async () => null,
       getHoldingItemEnd: async () => null,
       listItemStarts: async () => [],
@@ -360,6 +360,37 @@ describe('resumeWorkflow on a running run', () => {
     } finally {
       await owner.close();
     }
+  });
+
+  // A gate pauses the row while a node beside it still runs, so the process is asked, not the row.
+  test('resumes a paused run asked to stop only once no owner answers for it', async () => {
+    const run = runningRun({
+      status: 'paused',
+      metadata: {
+        execution_owner: thisOwner,
+        stop_requested: { at: '2026-12-07T04:00:00.000Z', by: null },
+        wait: {
+          owner: 'node',
+          nodeId: 'gate',
+          kind: 'attention',
+          form: 'approval',
+          pauseId: 'gate-1',
+          waitingSince: '2026-12-07T03:00:00.000Z',
+          message: 'ok?',
+        },
+      },
+    });
+    const owner = await startRunLiveOwner(run.id);
+    try {
+      mockGetWorkflowRun.mockResolvedValueOnce(run);
+      const error = await refusal(run.id);
+      expect(error.refusal.kind).toBe('live_owner');
+      expect(error.message).toContain('is still paused, stopping since 2026-12-07T04:00:00.000Z');
+    } finally {
+      await owner.close();
+    }
+    mockGetWorkflowRun.mockResolvedValueOnce(run);
+    expect(await resumeWorkflow(run.id, operator)).toBe(run);
   });
 
   // A sub-run can run in the process driving any of its ancestors: the root, or an

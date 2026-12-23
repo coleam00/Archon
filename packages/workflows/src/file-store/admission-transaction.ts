@@ -8,8 +8,10 @@ import {
   requestSchema,
   queuedRequestSchema,
   requestEnvelopeSchema,
-  receiptSchema,
+  readReceiptDocument,
   pathFor,
+  type ReceiptDocument,
+  type StoredReceipt,
   type Request,
   type Slot,
   type Receipt,
@@ -52,6 +54,7 @@ import { liveUsageLimits, NO_STORED_CREDENTIALS } from '../provider-usage-limits
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
+import { RUN_HOLDS_KIND, readRunHolds } from './run-holds';
 
 const log = createLogger('file-store.admission');
 
@@ -64,6 +67,12 @@ export async function documentPaths(root: string, kind: string): Promise<string[
     throw error;
   }
   return names.filter(name => name.endsWith('.json')).map(name => `resource/${kind}/${name}`);
+}
+
+/** The runs a run hold names (`setRunHold`). */
+export async function readHeldRuns(root: string): Promise<ReadonlySet<string>> {
+  const rows = await readRunHolds(root, await documentPaths(root, RUN_HOLDS_KIND));
+  return new Set(rows.map(row => row.runId));
 }
 
 export function disposition(row: Request): ResourceStartDisposition {
@@ -85,10 +94,14 @@ export interface AdmissionTransaction {
   read<S extends z.ZodType>(path: string, schema: S): Promise<z.output<S> | null>;
   request(id: string): Promise<Request | null>;
   receipt(id: string): Promise<Receipt | null>;
+  /** The receipt with the bindings of its document that do not read (`readReceiptDocument`). */
+  receiptDocument(id: string): Promise<ReceiptDocument | null>;
   /** The slot document; a `declaredCapacity` replaces its recorded capacity. */
   slot(resource: string, declaredCapacity?: number): Promise<Slot>;
   /** The slot document with only its live holders, as occupancy counts them. */
   live(resource: string): Promise<Slot>;
+  /** The runs a run hold keeps (`setRunHold`): they occupy as live runs do after they ended. */
+  heldRuns(): Promise<ReadonlySet<string>>;
   occupancy(resource: string, launch?: Request['launch']): Promise<ResourceSlotOccupancy>;
   admit(
     intent: ResourceStartIntent,
@@ -97,10 +110,12 @@ export interface AdmissionTransaction {
   admitExisting(row: Request, runs: Map<string, WorkflowRun>): Promise<ResourceStartDisposition>;
   admitPending(
     resource: string,
-    capacity: number,
+    declaredCapacity: number | undefined,
     launch: Request['launch']
   ): Promise<StartBlocker | null>;
   binding(input: BindingIdentity): Promise<Binding | undefined>;
+  /** `binding` as stored, whether or not it reads; a change through it is written. */
+  storedBinding(input: BindingIdentity): Promise<StoredReceipt['bindings'][number] | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
   /**
@@ -120,18 +135,26 @@ export function createAdmissionTransaction(
   const documents: Record<string, unknown> = {};
   const events: WorkflowEventRow[] = [];
   const slots = new Map<string, Slot>();
-  const receipts = new Map<string, z.infer<typeof receiptSchema>>();
+  const receipts = new Map<string, ReceiptDocument>();
   async function read<S extends z.ZodType>(path: string, schema: S): Promise<z.output<S> | null> {
     const raw = path in documents ? documents[path] : await readJson(join(root, path));
     return raw === undefined ? null : schema.parse(raw);
   }
   const request = (id: string): Promise<Request | null> =>
     read(pathFor('requests', id), requestSchema);
-  async function receipt(id: string): Promise<Receipt | null> {
-    const row = receipts.get(id) ?? (await read(pathFor('receipts', id), receiptSchema));
+  async function receiptDocument(id: string): Promise<ReceiptDocument | null> {
+    const path = pathFor('receipts', id);
+    const row =
+      receipts.get(id) ??
+      (await read(
+        path,
+        z.unknown().transform(raw => readReceiptDocument(raw, path))
+      ));
     if (row) receipts.set(id, row);
     return row;
   }
+  const receipt = async (id: string): Promise<Receipt | null> =>
+    (await receiptDocument(id))?.receipt ?? null;
   async function slot(resource: string, declaredCapacity?: number): Promise<Slot> {
     const path = pathFor('slots', resource);
     const schema = slotSchema(join(root, path));
@@ -148,15 +171,22 @@ export function createAdmissionTransaction(
     slots.set(resource, row);
     return row;
   }
+  let held: Promise<ReadonlySet<string>> | undefined;
+  /** Read once per transaction; only the engine writes run holds, never inside admission. */
+  function heldRuns(): Promise<ReadonlySet<string>> {
+    held ??= readHeldRuns(root);
+    return held;
+  }
   async function live(resource: string): Promise<Slot> {
     const row = await slot(resource);
     const holders: typeof row.holders = [];
+    const kept = await heldRuns();
     for (const holder of row.holders) {
       if (holder.kind === 'attempt') {
         if (!isOwnerProvablyGone(holder.owner)) holders.push(holder);
       } else {
         const run = await readSnapshot(root, holder.id);
-        if (run && !isTerminalRunStatus(run.status)) holders.push(holder);
+        if (run && (!isTerminalRunStatus(run.status) || kept.has(run.id))) holders.push(holder);
       }
     }
     row.holders = holders;
@@ -184,7 +214,7 @@ export function createAdmissionTransaction(
     return false;
   }
   async function occupancyRun(
-    run: WorkflowRun,
+    run: WorkflowRun & { held: boolean },
     resource: string,
     local: boolean,
     checkouts: ReadonlySet<string>,
@@ -231,7 +261,7 @@ export function createAdmissionTransaction(
     return false;
   }
   async function nonlocalOccupancyRun(
-    run: WorkflowRun,
+    run: WorkflowRun & { held: boolean },
     resource: string,
     raw: unknown,
     checkouts: ReadonlySet<string>,
@@ -255,7 +285,13 @@ export function createAdmissionTransaction(
         kind: 'unknown' as const,
         run: { ...run, launch: preparedWorkflowLaunchSchema.parse(envelope.launch) },
       };
-    if (!holdsCheckout({ status: run.status, admitted: knownForeign || envelope !== null }))
+    if (
+      !holdsCheckout({
+        status: run.status,
+        admitted: knownForeign || envelope !== null,
+        held: run.held,
+      })
+    )
       return null;
     const launch = envelope ? preparedWorkflowLaunchSchema.parse(envelope.launch) : undefined;
     return {
@@ -265,11 +301,11 @@ export function createAdmissionTransaction(
     };
   }
   function corruptForeignOccupancy(
-    run: WorkflowRun,
+    run: WorkflowRun & { held: boolean },
     knownForeign: boolean,
     error: z.ZodError | SyntaxError
   ) {
-    if (!holdsCheckout({ status: run.status, admitted: knownForeign })) return null;
+    if (!holdsCheckout({ status: run.status, admitted: knownForeign, held: run.held })) return null;
     // A released paused run may still be local. Only proven foreign membership
     // permits the corruption fallback, which allows read-only concurrency.
     if (!knownForeign) throw error;
@@ -328,10 +364,12 @@ export function createAdmissionTransaction(
       (a, b) => a.started_at.getTime() - b.started_at.getTime() || compareCodeUnits(a.id, b.id)
     );
     let unknownForeignCheckoutHolder: string | undefined;
+    const kept = await heldRuns();
     for (const run of runs) {
-      if (isTerminalRunStatus(run.status)) continue;
+      // An ended run occupies while a run hold keeps it, as a live one does.
+      if (isTerminalRunStatus(run.status) && !kept.has(run.id)) continue;
       const holder = await occupancyRun(
-        run,
+        { ...run, held: kept.has(run.id) },
         resource,
         row.admitted.includes(run.id) ||
           row.holders.some(holder => holder.kind === 'run' && holder.id === run.id),
@@ -395,7 +433,7 @@ export function createAdmissionTransaction(
       (await isRunArchived(root, row.id))
     )
       throw new Error(`Run already exists: ${row.id}`);
-    await createTransactionView(runs, [], async () => null, new Map()).createWorkflowRun(
+    await createTransactionView(runs, [], async () => null, new Map(), heldRuns).createWorkflowRun(
       row.launch.run
     );
     row.status = 'admitted';
@@ -448,7 +486,7 @@ export function createAdmissionTransaction(
   }
   async function admitPending(
     resourceName: string,
-    declaredCapacity: number,
+    declaredCapacity: number | undefined,
     launch: Request['launch']
   ): Promise<StartBlocker | null> {
     const id = launch.run.id;
@@ -464,7 +502,10 @@ export function createAdmissionTransaction(
       resource: {
         slot: {
           ...(await occupancy(resourceName, launch, true)),
-          capacity: admissionCapacity(await resourceCapacity(resourceName), declaredCapacity).limit,
+          capacity: admissionCapacity(
+            await resourceCapacity(resourceName),
+            recordedResourceCapacity(resource.capacity, declaredCapacity)
+          ).limit,
         },
         launch,
         hostId: DIRECT_START_HOST_ID,
@@ -516,7 +557,7 @@ export function createAdmissionTransaction(
       )
         return;
       runs.set(notice.runId, state.run);
-      const view = createTransactionView(runs, history, async () => null, new Map());
+      const view = createTransactionView(runs, history, async () => null, new Map(), heldRuns);
       await view.persistWorkflowEvent({
         workflow_run_id: notice.runId,
         event_type: 'workflow_notice',
@@ -525,11 +566,19 @@ export function createAdmissionTransaction(
       events.push(...history.slice(-1));
     }
   }
-  async function binding(input: BindingIdentity): Promise<Binding | undefined> {
-    const row = await receipt(input.receiptId);
-    const item = row?.bindings.find(item => item.bindingId === input.bindingId);
-    if (row && item) documents[pathFor('receipts', row.id)] = row;
+  async function storedBinding(
+    input: BindingIdentity
+  ): Promise<StoredReceipt['bindings'][number] | undefined> {
+    const row = await receiptDocument(input.receiptId);
+    const item = row?.document.bindings.find(item => item.bindingId === input.bindingId);
+    // The document, not the readable view: a write keeps a damaged sibling as stored.
+    if (row && item) documents[pathFor('receipts', input.receiptId)] = row.document;
     return item;
+  }
+  async function binding(input: BindingIdentity): Promise<Binding | undefined> {
+    const stored = await storedBinding(input);
+    // A readable binding is the same object in the document and in the view.
+    return (await receipt(input.receiptId))?.bindings.find(item => item === stored);
   }
   async function owned(input: PreparationOwner): Promise<Binding | undefined> {
     const item = await binding(input);
@@ -602,8 +651,10 @@ export function createAdmissionTransaction(
     documents,
     changedDocuments,
     read,
+    heldRuns,
     request,
     receipt,
+    receiptDocument,
     slot,
     live,
     occupancy,
@@ -611,6 +662,7 @@ export function createAdmissionTransaction(
     admitExisting,
     admitPending,
     binding,
+    storedBinding,
     owned,
     canClaim,
     resume,

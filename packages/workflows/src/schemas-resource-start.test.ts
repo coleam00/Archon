@@ -408,6 +408,37 @@ describe('item mapping', () => {
     expect(timer.error?.issues.map(issue => issue.message)).toEqual([
       'A timer binding maps no item: a tick is about no item',
     ]);
+    // `order` needs `item`, so the file it is on is fire-only too.
+    const order = { kind: 'issue', item: { field: 'subject.number' } };
+    expect(triggerConfigSchema.safeParse({ ...fireOnly, order }).success).toBe(true);
+    const { item: _item, ...unmapped } = fireOnly;
+    for (const start of [
+      { ...fireOnly, schedule: { intervalSeconds: 60, runAtLoad: false } },
+      { ...unmapped, schedule: { intervalSeconds: 60, runAtLoad: false } },
+      { ...unmapped, on: { runEnded: { workflowName: 'w', outcome: 'done' } } },
+    ])
+      expect(triggerConfigSchema.safeParse({ ...start, order }).success).toBe(false);
+  });
+
+  test('an order fills the inputs a fire by hand gives, all as text', async () => {
+    const { orderEntrySchema, orderInputs } = await import('./schemas/order-entry');
+    const order = orderEntrySchema.parse({
+      kind: 'pr',
+      item: { field: 'subject.number', prefix: 'change-' },
+      inputs: { link: { event: 'subject.url' }, number: { event: 'subject.number' } },
+      accepts: ['note'],
+    });
+    const binding = { order, item: { field: 'ref' } };
+    const subject = { kind: 'pr' as const, number: 12, url: 'https://git.example.com/a/b/pull/12' };
+    expect(orderInputs(binding, subject, { note: 'n' })).toEqual({
+      ok: true,
+      inputs: { note: 'n', ref: 'change-12', link: subject.url, number: '12' },
+    });
+    // What the subject fills is not the operator's to give.
+    expect(orderInputs(binding, subject, { ref: 'mine', note: 'n' })).toEqual({
+      ok: false,
+      undeclared: ['ref'],
+    });
   });
 });
 

@@ -10,7 +10,7 @@ import {
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockSendQuery,
   operator,
 } from '../../test/orchestrator-agent-harness';
@@ -211,7 +211,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
         if (entry === 'slash command')
           mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
         else {
-          mockListCodebases.mockResolvedValue([makeCodebase()]);
+          mockListCodebaseClaims.mockResolvedValue([makeCodebase()]);
           platform.getStreamingMode.mockReturnValue(
             entry === 'stream invocation' ? 'stream' : 'batch'
           );
@@ -257,7 +257,31 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     }
   }
 
-  test('a plain workflow run offers an operator-paused run instead of continuing it', async () => {
+  test.each([
+    {
+      why: 'an operator-paused run',
+      metadata: {
+        pause_cause: 'operator',
+        operator_pause: {
+          requested: { by: null, via: 'cli', at: '2026-10-05T12:00:00.000Z' },
+          pausedAt: '2026-10-05T12:01:00.000Z',
+        },
+      },
+    },
+    {
+      why: 'a paused run asked to stop',
+      metadata: {
+        stop_requested: { at: '2026-10-05T12:00:00.000Z', by: null },
+        wait: {
+          owner: 'node',
+          nodeId: 'later',
+          kind: 'time',
+          waitingSince: '2026-10-05T11:00:00.000Z',
+          resumeAt: '2026-10-05T13:00:00.000Z',
+        },
+      },
+    },
+  ])('a plain workflow run offers $why instead of continuing it', async ({ metadata }) => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
@@ -265,13 +289,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       Promise.resolve([
         makeResumableRun({
           status: 'paused',
-          metadata: {
-            pause_cause: 'operator',
-            operator_pause: {
-              requested: { by: null, via: 'cli', at: '2026-10-05T12:00:00.000Z' },
-              pausedAt: '2026-10-05T12:01:00.000Z',
-            },
-          },
+          metadata,
         }),
       ])
     );

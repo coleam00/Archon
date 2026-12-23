@@ -346,6 +346,7 @@ describe('startGitCredentialSource', () => {
               name: 'acme/factory',
               repository_url: 'https://github.com/acme/factory',
               default_cwd: '/tmp/factory',
+              storage_key: null,
               kind: 'repo' as const,
             }
           : null

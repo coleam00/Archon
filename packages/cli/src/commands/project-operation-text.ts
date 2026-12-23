@@ -17,7 +17,7 @@ export const PROJECT_OPERATION_TEXT: {
         ? 'No projects registered.'
         : [
             'ID\tKIND\tNAME\tKEY\tPATH',
-            ...projects.map(p => `${p.id}\t${p.kind}\t${p.name}\t${p.key}\t${p.path}`),
+            ...projects.map(p => `${p.id}\t${p.kind}\t${p.name}\t${p.key ?? '-'}\t${p.path}`),
             // A row that cannot be used as stored is still listed; its repair follows the table.
             ...projects.flatMap(p => (p.problem ? ['', p.problem.message] : [])),
           ].join('\n'),

@@ -34,6 +34,28 @@ export const itemLinkSchema = z.object({
 });
 export type ItemLink = z.infer<typeof itemLinkSchema>;
 
+/**
+ * A link as the read of one of its two items shows it: `outgoing` when that item is the link's
+ * `from` (it depends on, is part of, or is a duplicate of `other`), `incoming` when `other`
+ * points at it. An ended link stays, with `ended` set.
+ */
+export const itemReadLinkSchema = z.object({
+  id: z.string(),
+  kind: itemLinkKindSchema,
+  direction: z.enum(['outgoing', 'incoming']),
+  other: workflowItemSchema,
+  ...itemActFields,
+  ended: z.object(itemActFields).nullable(),
+});
+export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
+
+export function itemReadLink(itemId: string, link: ItemLink): ItemReadLink {
+  const { from, to, ...rest } = link;
+  // A link joins two different items, so exactly one side is this item.
+  const outgoing = from.id === itemId;
+  return { ...rest, direction: outgoing ? 'outgoing' : 'incoming', other: outgoing ? to : from };
+}
+
 /** A link row the store could not read; the rest of the item still reads. */
 export const itemLinkDegradedSchema = z.object({
   type: z.literal('degraded'),

@@ -22,6 +22,7 @@ const mockExecFileAsync = mock(
 );
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
@@ -66,6 +67,7 @@ import * as subprocess from './subprocess';
 function createMockStore(): IWorkflowStore {
   return workflowStoreDouble<IWorkflowStore>({
     listSkippedItemStarts: mock<IWorkflowStore['listSkippedItemStarts']>(async () => []),
+    listWithdrawnItemStarts: mock<IWorkflowStore['listWithdrawnItemStarts']>(async () => []),
     listUnfinishedRuns: mock<IWorkflowStore['listUnfinishedRuns']>(async () => []),
     releasePausedRunSlot: mock<IWorkflowStore['releasePausedRunSlot']>(() =>
       Promise.resolve({ released: false })
@@ -336,12 +338,10 @@ describe('script node deps field — command construction', () => {
     mockExecFileAsync.mockClear();
     mockSendQuery.mockClear();
     mockGetAgentProvider.mockClear();
-    // On Windows a script node runs through the owned process group so its deadline can end
-    // the whole tree; route that path into the same mock.
-    if (process.platform === 'win32')
-      ownedGroupSpy = spyOn(subprocess, 'execOwnedProcessGroup').mockImplementation(
-        (cmd, args, options) => mockExecFileAsync(cmd, args, options)
-      );
+    // A script node runs through its own owned process group; route that into the same mock.
+    ownedGroupSpy = spyOn(subprocess, 'execOwnedProcessGroup').mockImplementation(
+      (cmd, args, options) => mockExecFileAsync(cmd, args, options)
+    );
   });
 
   afterEach(async () => {

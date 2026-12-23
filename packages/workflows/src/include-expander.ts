@@ -38,6 +38,7 @@
  * the composed fan-out suspension proof (`suspension.ts`).
  */
 import type {
+  AuthoredNode,
   WorkflowDefinition,
   WorkflowLoadError,
   DagNode,
@@ -45,12 +46,12 @@ import type {
   WorkflowRequirement,
   ResolvedWorkflow,
   ComposeFanOutNode,
-  LoopGroupNode,
+  AuthoredLoopGroupNode,
 } from './schemas';
 import { validateTypedOutputOrder } from './loader/typed-output-order';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isIncludeDirective, isLoopGroupNode, isComposeFanOutNode } from './schemas';
-import { validateDagStructure } from './loader/dag-structure';
+import { checkNodeIds, validateDagStructure } from './loader/dag-structure';
 import { sessionInputNames } from './workflow-inputs';
 import { validateSessionArguments } from './include/inputs-macro';
 import { validateRunBudgetShape, validateWorkflowResultContract } from './loader/contracts';
@@ -229,6 +230,7 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
     validateDagStructure(expanded.nodes, {
       includeAliases: expanded.includeAliases,
       commandContents: expansion.commandContents,
+      sessionInputs: sessionInputNames(collapsed.inputs),
     }) ||
     // Only here: a producer inside an included block is invisible before flattening.
     validateTypedOutputOrder(expanded.nodes);
@@ -316,10 +318,11 @@ function missingTargetError(
  */
 function expandNodeList(
   expansion: IncludeExpansion,
-  nodes: (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   workflowName: string,
   stack: string[],
-  declarationScope = ''
+  declarationScope = '',
+  enclosingIds: ReadonlySet<string> = new Set()
 ): ExpandedNodeList {
   const list: NodeListExpansion = {
     expandedNodes: [],
@@ -331,6 +334,7 @@ function expandNodeList(
   const includer = expansion.rawByName.get(workflowName);
   const includerPack = includer?.pack;
   const sessionInputs = sessionInputNames(includer?.inputs);
+  const authoredIds = new Set([...enclosingIds, ...nodes.map(node => node.id)]);
   for (const node of nodes) {
     if (isComposeFanOutNode(node)) {
       expandComposeFanOut(expansion, list, node, [...stack, workflowName], includerPack);
@@ -342,10 +346,19 @@ function expandNodeList(
         [...stack, workflowName],
         declarationScope,
         includerPack,
-        sessionInputs
+        sessionInputs,
+        authoredIds
       );
     } else if (isLoopGroupNode(node)) {
-      expandLoopGroupBody(expansion, list, node, workflowName, stack, declarationScope);
+      expandLoopGroupBody(
+        expansion,
+        list,
+        node,
+        workflowName,
+        stack,
+        declarationScope,
+        authoredIds
+      );
     } else {
       // Already a private clone — `collapseWorkflowScope` cloned every node before
       // writing this workflow's config onto it, so the second pass below can mutate
@@ -353,6 +366,12 @@ function expandNodeList(
       list.expandedNodes.push(node);
     }
   }
+  // Binding replaces each include id with its returned node's id in every reference that
+  // names it, so this is the last point where a clash with another node's id is visible.
+  // Refuse it: a caller's `with:` text is already inside the block, so a reference there
+  // cannot be told apart from the block's own.
+  const idError = checkNodeIds([...nodes.filter(isIncludeDirective), ...list.expandedNodes]);
+  if (idError !== null) throw new IncludeExpansionError(idError);
   return bindIncludeRefs(list);
 }
 
@@ -388,6 +407,12 @@ function expandComposeFanOut(
   includerPack: PackIdentity
 ): void {
   const child = expandTarget(expansion, node, stack);
+  const sessions = [...sessionInputNames(child.inputs)];
+  if (sessions.length > 0) {
+    throw new IncludeExpansionError(
+      `Node '${node.id}': session input ${sessions.map(name => `'${name}'`).join(', ')} of block '${child.name}' cannot cross a fan-out include`
+    );
+  }
   const suspensionPaths = collectComposedSuspensionPaths(
     expansion.rawByName.get(node.include) ?? child,
     [...expansion.rawByName.values()]
@@ -445,10 +470,11 @@ function expandIncludeDirective(
   stack: string[],
   declarationScope: string,
   includerPack: PackIdentity,
-  sessionInputs: ReadonlySet<string>
+  sessionInputs: ReadonlySet<string>,
+  authoredIds: ReadonlySet<string>
 ): void {
   const child = expandTarget(expansion, node, stack);
-  validateSessionArguments(node, child, sessionInputs);
+  validateSessionArguments(node, child, sessionInputs, authoredIds);
   warnDroppedWorkflowLevelFields(node, child);
   list.includedRequirements.push(...(child.requires ?? []));
   const inlined = instantiateResolvedInclude(node, child, {
@@ -465,17 +491,19 @@ function expandIncludeDirective(
 function expandLoopGroupBody(
   expansion: IncludeExpansion,
   list: NodeListExpansion,
-  node: LoopGroupNode,
+  node: AuthoredLoopGroupNode,
   workflowName: string,
   stack: string[],
-  declarationScope: string
+  declarationScope: string,
+  authoredIds: ReadonlySet<string>
 ): void {
   const body = expandNodeList(
     expansion,
     node.loop_group.nodes,
     workflowName,
     stack,
-    `${declarationScope}${boundaryIdComponent(node.id)}.`
+    `${declarationScope}${boundaryIdComponent(node.id)}.`,
+    authoredIds
   );
   list.includedRequirements.push(...body.includedRequirements);
   for (const [sink, alias] of body.includeAliases) list.includeAliases.set(sink, alias);

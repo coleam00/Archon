@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getArchonTempPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { summarizeOverlayChanges, applyOverlayChanges, daemonWriteOwner } from './overlay';
+import { WriteBackApplyUncertainError } from '@archon/workflows/container-context';
+import { inspectOverlayChanges, applyOverlayChanges, daemonWriteOwner } from './overlay';
 import { extractDockerError, type DockerRunner, type DockerExecResult } from './docker-exec';
 import { IsolationFailure, isKnownIsolationError } from '../errors';
 
@@ -29,10 +30,10 @@ function records(...recs: [string, string][]): string {
   return recs.map(([tag, path]) => `${tag}\t${path}`).join('\0') + (recs.length ? '\0' : '');
 }
 
-describe('summarizeOverlayChanges', () => {
+describe('inspectOverlayChanges', () => {
   test('mounts the volume + host root read-only, runs bash, and is capability-hardened', async () => {
     const docker = fakeDocker({ stdout: '', stderr: '' });
-    await summarizeOverlayChanges(docker, TARGET);
+    await inspectOverlayChanges(docker, TARGET, false);
     const joined = docker.calls[0]?.join(' ') ?? '';
     expect(joined).toContain('run --rm');
     expect(joined).toContain('archon-x-upper:/upper:ro');
@@ -45,7 +46,7 @@ describe('summarizeOverlayChanges', () => {
     const recs: [string, string][] = [];
     for (let i = 0; i < 250; i++) recs.push(['A', `f${i}.txt`]);
     const docker = fakeDocker({ stdout: records(...recs), stderr: '' });
-    const summary = await summarizeOverlayChanges(docker, TARGET);
+    const { summary } = await inspectOverlayChanges(docker, TARGET, false);
     expect(summary.added.length).toBe(200);
     expect(summary.totalCount).toBe(250);
     expect(summary.truncated).toBe(true);
@@ -60,7 +61,9 @@ describe('summarizeOverlayChanges', () => {
     const docker = fakeDocker(() => {
       throw failure;
     });
-    const error = await summarizeOverlayChanges(docker, TARGET).catch((error: unknown) => error);
+    const error = await inspectOverlayChanges(docker, TARGET, false).catch(
+      (error: unknown) => error
+    );
     expect(error).toBeInstanceOf(Error);
     if (!(error instanceof Error)) throw new Error('expected inspection failure');
     expect(error.message).toContain(cause.stderr);
@@ -100,6 +103,7 @@ describe('applyOverlayChanges', () => {
       const error = await applyOverlayChanges(docker, TARGET, undefined).catch(
         (error: unknown) => error
       );
+      expect(error).toBeInstanceOf(WriteBackApplyUncertainError);
       expect(error).toBeInstanceOf(Error);
       if (!(error instanceof Error)) throw new Error('expected partial apply failure');
       expect(error.message).toContain(`${count} path(s) confirmed completed`);
@@ -143,7 +147,7 @@ function hardening(argv: string[], image = TARGET.image): Record<string, string[
 test.each([
   [
     'summary',
-    (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET),
+    (docker: DockerRunner) => inspectOverlayChanges(docker, TARGET, false),
     ['DAC_READ_SEARCH'],
   ],
   [
@@ -164,19 +168,39 @@ test.each([
   });
 });
 
-test.each([
-  ['summary', (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET)],
-  ['apply', (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined)],
-] as const)(
-  'the %s helper propagates unexpected runner failures unchanged',
-  async (_mode, operation) => {
-    const failure = new ReferenceError('broken runner');
-    const docker = fakeDocker(() => {
-      throw failure;
-    });
-    await expect(operation(docker)).rejects.toBe(failure);
-  }
-);
+test('the summary helper propagates unexpected runner failures unchanged', async () => {
+  const failure = new ReferenceError('broken runner');
+  const docker = fakeDocker(() => {
+    throw failure;
+  });
+  await expect(inspectOverlayChanges(docker, TARGET, false)).rejects.toBe(failure);
+});
+
+// The writable helper may already have touched the live root when the runner fails, so the
+// apply says the attempt may have written: the caller must not retry it or discard the overlay.
+test('the apply helper marks an unexpected runner failure as one that may have written', async () => {
+  const failure = new ReferenceError('broken runner');
+  const docker = fakeDocker(() => {
+    throw failure;
+  });
+  const error = await applyOverlayChanges(docker, TARGET, undefined).catch(
+    (error: unknown) => error
+  );
+  expect(error).toBeInstanceOf(WriteBackApplyUncertainError);
+  expect((error as Error).cause).toBe(failure);
+});
+
+// Nothing is written before the reviewed-state check, so a failure there is provably empty and
+// stays retryable: the apply must not mark it as an attempt that may have written.
+test('a failed reviewed-state check stays an ordinary failure', async () => {
+  const failure = new ReferenceError('broken runner');
+  const docker = fakeDocker(() => {
+    throw failure;
+  });
+  await expect(applyOverlayChanges(docker, TARGET, undefined, 'reviewed-digest')).rejects.toBe(
+    failure
+  );
+});
 
 describe('daemonWriteOwner', () => {
   const trackTempRoot = trackTempRoots();

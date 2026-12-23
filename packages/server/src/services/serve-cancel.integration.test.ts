@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { execFileAsync } from '@archon/git';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 
@@ -99,8 +100,7 @@ nodes:
       },
     });
   }
-  const configPath = join(root, 'sources.json');
-  await writeFile(configPath, JSON.stringify({ version: 1, sources }));
+  await writeEventFiles(sources, join(home, 'events'));
 
   const server = spawn(
     process.execPath,
@@ -115,7 +115,8 @@ nodes:
         ARCHON_TELEMETRY_DISABLED: '1',
         HOST: '127.0.0.1',
         ARCHON_TRIGGER_HOST: 'server-host',
-        ARCHON_WEBHOOK_SOURCES: configPath,
+        // A machine that runs the tests may still name an old sources file.
+        ARCHON_WEBHOOK_SOURCES: '',
       },
     }
   );

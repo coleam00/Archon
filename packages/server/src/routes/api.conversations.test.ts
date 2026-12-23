@@ -99,6 +99,7 @@ mock.module('@archon/core/db/conversations', () => ({
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
@@ -119,7 +120,7 @@ mock.module('@archon/core/db/messages', () => ({
   addMessage: mockAddMessage,
 }));
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => [{ default_cwd: '/tmp/project' }]),
+  listCodebaseClaims: mock(async () => [{ default_cwd: '/tmp/project' }]),
   getCodebase: mock(async () => null),
 }));
 

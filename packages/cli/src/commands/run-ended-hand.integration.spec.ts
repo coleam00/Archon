@@ -11,7 +11,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {

@@ -11,6 +11,7 @@
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
+import { CardResults, type ActedCard, type KeepResult } from '../lib/action-results';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
 import { useNow } from '../lib/use-now';
@@ -43,6 +44,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
   unread_trigger_files: 'Unread trigger files',
+  event_sources: 'Event sources',
   container_leaked: 'Container left behind',
 };
 
@@ -234,17 +236,26 @@ function cardKey(entry: AttentionEntry): string {
     : entry.ref;
 }
 
+/** An entry's card, as its actions' results name it. */
+export function entryCard(entry: AttentionEntry): ActedCard {
+  return { key: cardKey(entry), item: entry.item, projectName: entry.project?.name ?? null };
+}
+
 export function AttentionEntryList({
   entries,
   showProject,
+  keep,
 }: {
   entries: readonly AttentionEntry[];
   showProject: boolean;
+  keep: KeepResult;
 }): ReactElement {
   return (
     <>
       {entries.map(entry => (
-        <EntryCard key={cardKey(entry)} entry={entry} showProject={showProject} />
+        <CardResults key={cardKey(entry)} card={entryCard(entry)} keep={keep}>
+          <EntryCard entry={entry} showProject={showProject} />
+        </CardResults>
       ))}
     </>
   );

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -279,6 +280,35 @@ describe('a bun test process never inherits a parent Claude Code session', () =>
           CLAUDE_CODE_OAUTH_TOKEN: 'operator-token',
         },
       });
+    },
+    testTimeout(30_000)
+  );
+});
+
+describe('no process of a test run flushes a file handle', () => {
+  // On a closed handle the real sync() rejects with EBADF; the skipped one resolves.
+  it('skips the flush in the test process, also after mock.restore()', async () => {
+    mock.restore();
+    const handle = await open(import.meta.path, 'r');
+    await handle.close();
+    expect(await handle.sync()).toBeUndefined();
+  });
+
+  it(
+    'skips the flush in a Bun child',
+    () => {
+      const probe = `
+      const handle = await require('node:fs/promises').open(process.execPath, 'r');
+      await handle.close();
+      await handle.sync();
+      console.log('flush skipped');
+    `;
+      const child = Bun.spawnSync([process.execPath, '-e', probe]);
+      expect({ code: child.exitCode, stderr: child.stderr.toString() }).toEqual({
+        code: 0,
+        stderr: '',
+      });
+      expect(child.stdout.toString().trim()).toBe('flush skipped');
     },
     testTimeout(30_000)
   );

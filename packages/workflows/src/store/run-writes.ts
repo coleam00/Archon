@@ -17,6 +17,11 @@ import {
 } from '../schemas/operator-pause';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowRunStatus } from '../schemas/run-status';
+import {
+  STOP_REQUEST_METADATA_KEY,
+  readRunStopRequest,
+  type RunStopRequest,
+} from '../schemas/run-stop-request';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
 import {
   SOURCE_RELEASE_METADATA_KEY,
@@ -42,6 +47,7 @@ export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codeb
  */
 export const RUN_FILES_KEPT_REASONS = [
   'not_ended',
+  'run_hold',
   'open_asks_or_waits',
   'live_sub_run',
   'live_continuation',
@@ -244,6 +250,22 @@ export function operatorPauseRequestWrite(
     request: { requested, alreadyRequested: false },
     metadata: { [OPERATOR_PAUSE_METADATA_KEY]: record },
   };
+}
+
+/**
+ * What every store's `requestRunStop` does to `run`, decided under its lock: nothing when no
+ * executor can be running its nodes, nothing but report the pending request when one is,
+ * otherwise write `requested` as the run's request. A paused run counts: a gate pauses the row
+ * while the nodes beside it still run, and the caller asked the run's process, not its row.
+ */
+export function runStopRequestWrite(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  requested: RunStopRequest
+): { request: RunStopRequest; metadata?: Record<string, unknown> } | undefined {
+  if (run.status !== 'running' && run.status !== 'paused') return undefined;
+  const pending = readRunStopRequest(run.metadata);
+  if (pending !== undefined) return { request: pending };
+  return { request: requested, metadata: { [STOP_REQUEST_METADATA_KEY]: requested } };
 }
 
 /**

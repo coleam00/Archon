@@ -2,24 +2,35 @@
 /**
  * The landing branch a bound start takes when it runs: the one its preparation recorded
  * while the item still records it, else the item's branch read again as the run's own
- * user. Real SQLite and real git, with a remote that answers only a GitHub token.
+ * user; and the worktree then cut, as that user too. Real SQLite and real git, with a remote that
+ * answers only a GitHub token.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { toBranchName } from '@archon/git';
 import { projectKeyForCodebase } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
+import {
+  disposeWorkflowSource,
+  preparedWorkflowSourceRecord,
+  prepareWorkflowSource,
+} from '@archon/workflows/run-source';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { createCodebase } from '../db/codebases';
 import { closeDatabase, resetDatabase } from '../db/connection';
 import { saveUserGithubToken } from '../db/user-github-token-store';
 import { findOrCreateUserByPlatformIdentity } from '../db/users';
+import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import type { Codebase } from '../schemas/codebase';
+import { definitionsStartCommit } from './binding-definitions';
 import { LandingBranchRefusedError } from './item-landing';
 import { landingLane } from './resource-start-landing';
+import { executionLane } from './resource-start-lanes';
 import { createSqlWorkflowHost } from './sql-host';
+import { registerGitHubAppAuthProvider } from './store-adapter';
 
 // Per-user GitHub mode. The host's own token can read the remote, so a read made with it
 // instead of the run user's credential succeeds where it must be refused.
@@ -34,12 +45,13 @@ const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[k
 let root: string;
 let codebase: Codebase;
 
-function git(cwd: string, args: string[]): void {
+function git(cwd: string, args: string[]): string {
   const done = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
     cwd,
     env: process.env,
   });
   if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+  return done.stdout.toString().trim();
 }
 
 beforeEach(async () => {
@@ -81,9 +93,9 @@ afterEach(async () => {
   await removeTempTree(root);
 });
 
-async function itemLandingOn(branch: string): Promise<WorkflowItem> {
+async function itemLandingOn(branch: string, on = codebase): Promise<WorkflowItem> {
   const { store } = createSqlWorkflowHost().deps;
-  const projectKey = projectKeyForCodebase(codebase, codebase.default_cwd);
+  const projectKey = projectKeyForCodebase(on, on.default_cwd);
   await store.recordItemLanding({ projectKey, key: 'WO-1', branch, fromRun: null });
   const found = await store.getItemRuns(projectKey, 'WO-1');
   if (!found) throw new Error('item was not recorded');
@@ -185,10 +197,191 @@ test("an operator's explicit base outranks the landing branch; a binding's stati
     metadata: startedBy(bindingId),
   });
 
+  // One path carries the base to isolation: the lane's own, or `landing`, never both.
   expect(
     await landingLane(createSqlWorkflowHost(), codebase, run(OPERATOR_START_BINDING_ID), lane)
-  ).toMatchObject({ baseOverride: 'feat/other' });
-  expect(
-    await landingLane(createSqlWorkflowHost(), codebase, run('binding-1'), lane)
-  ).toMatchObject({ baseOverride: 'feat/order' });
+  ).toEqual({
+    lane,
+    baseOverride: 'feat/other',
+    landing: undefined,
+    remoteEnv: expect.any(Function),
+  });
+  expect(await landingLane(createSqlWorkflowHost(), codebase, run('binding-1'), lane)).toEqual({
+    lane: { kind: 'worktree', landing: 'feat/order' },
+    baseOverride: 'feat/order',
+    landing: toBranchName('feat/order'),
+    remoteEnv: expect.any(Function),
+  });
+});
+
+describe('the worktree cut for a start', () => {
+  let remote: string;
+  let clone: string;
+  let managed: Codebase;
+  let landingCommit: string;
+
+  // An Archon-managed clone on `main`, made before the landing branch got its commit.
+  beforeEach(async () => {
+    remote = join(root, 'remote.git');
+    clone = join(root, 'home', 'workspaces', 'acme', 'widgets', 'source');
+    await mkdir(join(clone, '..'), { recursive: true });
+    git(root, ['clone', '-q', remote, clone]);
+    const project = codebase.default_cwd;
+    git(project, ['commit', '-q', '--allow-empty', '-m', 'on the landing branch']);
+    landingCommit = git(project, ['rev-parse', 'HEAD']);
+    git(project, ['push', '-q', 'origin', 'HEAD:refs/heads/feat/order']);
+    managed = await createCodebase({
+      name: 'acme/widgets',
+      default_cwd: clone,
+      default_branch: 'main',
+    });
+  });
+
+  /** The remote answers the run user's token and refuses the host's, which this process holds. */
+  function answerOnlyTheRunUser(): void {
+    git(clone, ['config', 'protocol.ext.allow', 'always']);
+    git(clone, [
+      'remote',
+      'set-url',
+      'origin',
+      `ext::sh -c test% "$GH_TOKEN"% =% user-token% &&% exec% %S% '${remote}'`,
+    ]);
+    expect(() => git(clone, ['ls-remote', 'origin'])).toThrow();
+  }
+
+  /** The start as the host lays it out: the base is decided, then the lane is cut. */
+  async function start(fields: { metadata?: Record<string, unknown>; fromBranch?: string } = {}) {
+    const item = await itemLandingOn('feat/order', managed);
+    return layOut(
+      item.id,
+      {
+        kind: 'worktree',
+        landing: 'feat/order',
+        baseOverride: 'main',
+        ...(fields.fromBranch ? { fromBranch: fields.fromBranch } : {}),
+      },
+      fields.metadata
+    );
+  }
+
+  async function layOut(
+    itemId: string | null,
+    prepared: Parameters<typeof landingLane>[3],
+    metadata: Record<string, unknown> = {}
+  ) {
+    const host = createSqlWorkflowHost();
+    const run = {
+      id: crypto.randomUUID(),
+      workflow_name: 'build',
+      item_id: itemId,
+      user_id: await user('connected', 'user-token'),
+      files_retired_at: null,
+      metadata,
+    };
+    const { lane, landing, baseOverride, remoteEnv } = await landingLane(
+      host,
+      managed,
+      run,
+      prepared
+    );
+    return executionLane(host, {
+      run,
+      lane,
+      landing,
+      remoteEnv,
+      startCommit: await definitionsStartCommit(run, managed, baseOverride, remoteEnv),
+      codebase: managed,
+      cwd: clone,
+      platformType: 'cli',
+      setupExecutor: async () => undefined,
+    });
+  }
+
+  test("leaves a managed clone's own checkout where it was", async () => {
+    const before = git(clone, ['rev-parse', 'HEAD']);
+
+    const lane = await start();
+
+    expect(lane).toMatchObject({ cutFromCommit: landingCommit, resolvedBaseBranch: 'feat/order' });
+    expect(git(clone, ['rev-parse', 'HEAD'])).toBe(before);
+    expect(git(clone, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('main');
+  }, 30_000);
+
+  test("reads the remote with the run user's credential, not the process's", async () => {
+    answerOnlyTheRunUser();
+
+    expect((await start()).cutFromCommit).toBe(landingCommit);
+  }, 30_000);
+
+  test('a start on no landing branch, for a connected user, needs neither the host token nor the App', async () => {
+    // No default branch, so the base is also read from the remote, before the cut.
+    managed = {
+      ...managed,
+      default_branch: null,
+      repository_url: 'https://github.com/acme/widgets',
+    };
+    const commit = git(clone, ['rev-parse', 'HEAD']);
+    const captured = join(root, 'captured');
+    await mkdir(join(captured, '.archon', 'workflows'), { recursive: true });
+    await writeFile(join(captured, '.archon', 'workflows', 'build.yaml'), 'name: build\n');
+    const loadConfig = async () => ({
+      assistant: 'claude' as const,
+      assistants: { claude: {}, codex: {} },
+      commands: {},
+    });
+    const source = await prepareWorkflowSource(
+      { loadConfig },
+      {
+        sourceRoot: captured,
+        definitions: {
+          from: 'base',
+          remote: 'origin',
+          branch: 'main',
+          commit,
+          merge_base: commit,
+          checkout: clone,
+          local_files: [],
+        },
+      }
+    );
+    answerOnlyTheRunUser();
+    const getInstallationToken = mock(async (): Promise<string> => {
+      throw new Error('the App is not installed on acme/widgets');
+    });
+    registerGitHubAppAuthProvider({ getInstallationToken } as unknown as IGitHubAppAuthProvider);
+    try {
+      const lane = await layOut(
+        null,
+        { kind: 'worktree' },
+        { workflow_source: preparedWorkflowSourceRecord(source) }
+      );
+
+      expect(lane).toMatchObject({ cutFromCommit: commit, resolvedBaseBranch: 'main' });
+      expect(getInstallationToken).not.toHaveBeenCalled();
+    } finally {
+      registerGitHubAppAuthProvider(null);
+      await disposeWorkflowSource({ captureRoot: source.anchor.root });
+    }
+  }, 30_000);
+
+  test("fetches a pull request's head with the run user's credential", async () => {
+    const project = codebase.default_cwd;
+    git(project, ['commit', '-q', '--allow-empty', '-m', 'contributor work']);
+    const head = git(project, ['rev-parse', 'HEAD']);
+    git(project, ['push', '-q', 'origin', 'HEAD:refs/pull/7/head']);
+    answerOnlyTheRunUser();
+
+    const lane = await start({
+      fromBranch: head,
+      metadata: {
+        pr_head: {
+          pr: { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 },
+          commit: head,
+          ref: 'refs/pull/7/head',
+        },
+      },
+    });
+
+    expect(git(lane.cwd, ['rev-parse', 'HEAD'])).toBe(head);
+  }, 30_000);
 });

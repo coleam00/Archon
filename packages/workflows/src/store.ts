@@ -15,6 +15,7 @@ import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { LiveRunStatus } from './schemas/workflow-run';
+import type { RunStopRequest } from './schemas/run-stop-request';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
@@ -48,6 +49,7 @@ import type {
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
 import type { IConversationResetStore } from './store/conversation-reset-store';
+import type { IProjectStore } from './store/projects';
 import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
@@ -72,6 +74,7 @@ export * from './store/continuation-cursors';
 export * from './store/errors';
 export * from './store/event-feed';
 export * from './store/event-types';
+export * from './store/projects';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
 export * from './store/stopped-items';
@@ -174,6 +177,7 @@ export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
     IConversationResetStore,
+    IProjectStore,
     ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
@@ -558,10 +562,10 @@ export interface IWorkflowStore
    */
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
-   * Return at most `limit` due continuations, defaulting to 25: time waits past their
-   * deadline, signaled event waits with a pause id, due quota resumes, answered attention
-   * waits (`answeredPauseContinuation`), and runs released for an unreadable source
-   * (`readSourceRelease`). Timed ones come earliest first, answered pauses after.
+   * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
+   * their deadline, usage limits a credential switch released, signaled event waits with a pause
+   * id, due quota resumes, answered attention waits (`answeredPauseContinuation`), and runs with
+   * an unreadable source (`readSourceRelease`). Timed ones earliest first, answered pauses after.
    */
   listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
   /** Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes nothing. */
@@ -719,10 +723,10 @@ export interface IWorkflowStore
    * outcome in place, so the caller must not announce its own failure. Missing runs and
    * other start states reject unless a supplied failure condition mismatches.
    * `pendingOnly` refuses claimed, settled, or missing runs without writing.
-   * `exitReason` is recorded on that event as the run's categorical failure cause, and — with
-   * `signal`, when a signal arriving at the owning process is what stopped the run —
-   * on the run row as `metadata.stop_reason`, which is what the operator surfaces
-   * read (#3479). Reports terminal telemetry after a won commit (see completeWorkflowRun).
+   * `exitReason` is the run's categorical failure cause, recorded with `preflightRefusal` on that
+   * event and, with the `signal` that stopped the run at its owning process, on the run row as
+   * `metadata.stop_reason`, which the operator surfaces read (#3479). Reports terminal telemetry
+   * after a won commit (see completeWorkflowRun).
    */
   failWorkflowRun(
     id: string,
@@ -757,6 +761,13 @@ export interface IWorkflowStore
    */
   pauseWorkflowRunForOperator(id: string, claimId: string | null): Promise<{ paused: boolean }>;
   /**
+   * Record an operator's stop request on a run a live process executes (`runStopRequestWrite`),
+   * checked and written atomically: a request already pending is returned unchanged. Undefined
+   * when the run is missing, or neither running nor paused. The run keeps its status until its
+   * executor records the cancel.
+   */
+  requestRunStop(id: string, requested: RunStopRequest): Promise<RunStopRequest | undefined>;
+  /**
    * Pause a running run on a wait, committing `wait_started` for a new wait or
    * `wait_continued` (`waitContinuedEvent`) for one a resume reached again.
    */
@@ -787,8 +798,8 @@ export interface IWorkflowStore
   claimWriteback(id: string): Promise<{ claimed: boolean }>;
 
   /**
-   * Release a claimed write-back apply after the apply FAILED, so a later resume can
-   * re-claim and retry. Best-effort (never throws in the caller's critical path).
+   * Release a claimed write-back apply that provably wrote nothing, so a resume can retry; a
+   * failure that may have written keeps the claim. Best-effort: never throws in the caller's path.
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**
@@ -838,19 +849,6 @@ export interface IWorkflowStore
    * `attemptId`. Throws on storage error.
    */
   listProviderEvents(runId: string, query?: ProviderEventQuery): Promise<ProviderEventRecord[]>;
-
-  // Per-codebase env vars for workflow node injection
-  getCodebaseEnvVars(codebaseId: string): Promise<Record<string, string>>;
-
-  // Codebase lookup (for path resolution)
-  getCodebase(id: string): Promise<{
-    id: string;
-    name: string;
-    repository_url: string | null;
-    default_cwd: string;
-    /** Project kind — 'folder' routes path resolution to _folder/<slug>/ storage. */
-    kind: 'repo' | 'folder';
-  } | null>;
 
   // Per-node provider sessions persisted across workflow re-runs (opt-in via
   // `persist_session: true` on a node, `persist_sessions: true` at workflow root, or

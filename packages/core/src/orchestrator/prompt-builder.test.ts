@@ -172,6 +172,7 @@ describe('buildOrchestratorSystemAppend', () => {
       id: 'cb-1',
       name: 'my-project',
       default_cwd: '/path/to/project',
+      storage_key: null,
       ai_assistant_type: 'claude',
       repository_url: null,
       default_branch: 'main',
@@ -350,19 +351,28 @@ describe('buildOrchestratorSystemAppend', () => {
   });
 });
 
+const app: Codebase = {
+  id: 'cb-1',
+  name: 'app',
+  default_cwd: '/app',
+  storage_key: null,
+  ai_assistant_type: null,
+  repository_url: 'https://user:synthetic-secret@git.example/acme/app',
+  default_branch: null,
+  kind: 'repo',
+  commands: {},
+  created_at: new Date(),
+  updated_at: new Date(),
+};
+
+test('a stored path that is not absolute reaches the prompt as its repair, not as a directory', () => {
+  const section = formatProjectSection({ ...app, default_cwd: 'code/app' });
+  expect(section).toContain('archon project move --project app');
+  expect(section).not.toContain('- Directory:');
+});
+
 test('the prompt shows a project address without its credential', () => {
-  const section = formatProjectSection({
-    id: 'cb-1',
-    name: 'app',
-    default_cwd: '/app',
-    ai_assistant_type: null,
-    repository_url: 'https://user:synthetic-secret@git.example/acme/app',
-    default_branch: null,
-    kind: 'repo',
-    commands: {},
-    created_at: new Date(),
-    updated_at: new Date(),
-  });
+  const section = formatProjectSection(app);
   expect(section).toContain('git.example/acme/app');
   expect(section).not.toContain('synthetic-secret');
 });
@@ -383,6 +393,7 @@ describe('workspaces root in the prompt', () => {
     id: 'cb-1',
     name: 'my-project',
     default_cwd: '/path/to/project',
+    storage_key: null,
     ai_assistant_type: 'claude',
     repository_url: null,
     default_branch: 'main',
@@ -478,7 +489,7 @@ describe('buildRunManagementSection', () => {
     }
     expect(section).toContain('--json');
     expect(section).toContain('--no-follow');
-    expect(section).toContain('has that process stopped first');
+    expect(section).toContain('its process is stopped first');
     expect(section).toContain('discard a run whose owner is gone');
   });
 

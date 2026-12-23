@@ -1,5 +1,9 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
+import {
+  runStopRequestSchema,
+  STOP_REQUEST_METADATA_KEY,
+} from '@archon/workflows/schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
@@ -105,6 +109,10 @@ export const workflowRunMetadataSchema = z
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
+    [STOP_REQUEST_METADATA_KEY]: runStopRequestSchema.optional().openapi({
+      description:
+        'The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping.',
+    }),
     [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),
     [START_WAIT_METADATA_KEY]: startWaitSchema.optional(),
     ...runCostMetadataShape,
@@ -134,7 +142,7 @@ const nullableRunAttentionSchema = z.union([runAttentionSchema, z.literal(null)]
 
 const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
   description:
-    "What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.",
+    "What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.",
 });
 
 const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
@@ -152,6 +160,11 @@ const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
     "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
 });
 
+const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({
+  description:
+    'Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it.',
+});
+
 const resumeRefusalFieldSchema = recordedResumeRefusalSchema.nullable().openapi({
   description:
     "Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.",
@@ -165,6 +178,7 @@ export const workflowRunSchema = engineWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     resume_refusal: resumeRefusalFieldSchema,
     started_at: z.string(),
@@ -349,6 +363,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     resume_refusal: resumeRefusalFieldSchema,
     owner_observation: ownerObservationSchema,

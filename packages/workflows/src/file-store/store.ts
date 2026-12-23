@@ -1,6 +1,10 @@
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
-import { createAdmissionTransaction, type AdmissionTransaction } from './admission-transaction';
+import {
+  createAdmissionTransaction,
+  readHeldRuns,
+  type AdmissionTransaction,
+} from './admission-transaction';
 import { claimCheckout, listCheckoutPaths, type CheckoutClaim } from './checkout-claim';
 import { decideStart } from '../start-admission';
 import {
@@ -70,6 +74,7 @@ const log = createLogger('file-store');
 export interface FileWorkflowStoreOptions {
   root: string;
   getCodebase?: IWorkflowStore['getCodebase'];
+  getProjectByKey?: IWorkflowStore['getProjectByKey'];
   getCodebaseEnvVars?: IWorkflowStore['getCodebaseEnvVars'];
   /** Called under the commit lock; must not enter store recovery or call this store. */
   listReusableCheckouts?: () => Promise<readonly ReusableCheckout[]>;
@@ -117,7 +122,8 @@ export async function createFileWorkflowStore(
         runs,
         events ? await eventsFor([...runs.keys()]) : [],
         getCodebase,
-        new Map()
+        new Map(),
+        () => readHeldRuns(root)
       )
     );
   }
@@ -160,7 +166,7 @@ export async function createFileWorkflowStore(
         options.resourceCapacity
       );
       const result = await call(
-        createTransactionView(runs, events, getCodebase, artifacts),
+        createTransactionView(runs, events, getCodebase, artifacts, admission.heldRuns),
         admission
       );
       const next = byRun(events);
@@ -244,6 +250,9 @@ export async function createFileWorkflowStore(
   const store: IWorkflowStore = {
     ...createFileEventFeed(root),
     getCodebase,
+    // The host's codebase document is validated whole, so this read has no laxer form.
+    getProjectIdentity: getCodebase,
+    getProjectByKey: options.getProjectByKey ?? (async () => null),
     getCodebaseEnvVars,
     listCheckoutPaths: () =>
       listCheckoutPaths(
@@ -357,6 +366,7 @@ export async function createFileWorkflowStore(
       write([id], view => view.releaseRunForUnreadableSource(id, release, beforePublish)),
     requestOperatorPause: (id, requested) =>
       write([id], view => view.requestOperatorPause(id, requested)),
+    requestRunStop: (id, requested) => write([id], view => view.requestRunStop(id, requested)),
     pauseWorkflowRunForOperator: (id, claimId) =>
       write([id], view => view.pauseWorkflowRunForOperator(id, claimId)),
     clearWorkflowWaitContext: (id, wait, completion) =>

@@ -10,7 +10,6 @@ import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import {
   ConversationNotFoundError,
   handleMessage,
-  classifyAndFormatError,
   toError,
   onConversationClosed,
   type ConversationLockManager,
@@ -22,6 +21,7 @@ import * as userDb from '@archon/core/db/users';
 import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
+import { formatPublicFailure, PublicMessageError } from '@archon/core/utils/public-message';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
 import { getLog } from './log';
@@ -41,10 +41,14 @@ import {
 
 type ConversationLocker = Pick<ConversationLockManager, 'acquireLock'>;
 type CommentEvent = Extract<ParsedWebhookEvent, { kind: 'comment' }>;
+type ForgeProject = Awaited<ReturnType<typeof getOrCreateCodebaseForRepo>>;
+
+const PROJECT_LOOKUP_FAILED = 'Archon could not find or register the project for this repository.';
 
 export class GitHubAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
+    publicThreads: true,
   } as const;
   /**
    * PAT-mode Octokit: a singleton constructed at startup. Null in App mode —
@@ -403,31 +407,21 @@ export class GitHubAdapter implements IPlatformAdapter {
     if (actor.kind === 'unresolved') {
       // Before the project is registered or cloned and the conversation is stored.
       const refusal = new UserLookupFailedError(actor.error);
-      await this.reportFailure(conversationId, refusal, 'github.sender_lookup_failed');
+      await this.reportFailure(
+        conversationId,
+        refusal,
+        PROJECT_LOOKUP_FAILED,
+        'github.sender_lookup_failed'
+      );
       return;
     }
 
-    const {
-      codebase,
-      repoPath,
-      isNew: isNewCodebase,
-    } = await getOrCreateCodebaseForRepo(this.github.webUrl, owner, repo);
+    const project = await this.findProject(owner, repo, conversationId);
+    if (project === undefined) return;
     const defaultBranch = await this.fetchDefaultBranch(owner, repo, conversationId);
     if (defaultBranch === undefined) return;
 
-    // Clone if needed, sync if new conversation
-    await ensureRepoReady(
-      this.github.webUrl,
-      this.auth,
-      owner,
-      repo,
-      defaultBranch,
-      codebase,
-      isNewCodebase
-    );
-    await linkConversationToCodebase(conversationId, codebase.id, repoPath);
-    // Defaults are loaded at runtime, not copied
-    if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
+    if (!(await this.prepareProject(owner, repo, defaultBranch, conversationId, project))) return;
 
     // A run a comment on a pull request starts works on its head; one on an issue works in
     // the conversation's own checkout.
@@ -462,10 +456,34 @@ export class GitHubAdapter implements IPlatformAdapter {
             operatorDeps: this.operatorDeps,
           });
         } catch (error) {
-          await this.reportFailure(conversationId, error, 'github.message_handling_error');
+          await this.reportFailure(
+            conversationId,
+            error,
+            'Archon could not handle this comment.',
+            'github.message_handling_error'
+          );
         }
       })
     );
+  }
+
+  /** The repository's project, or undefined after telling the user why it cannot be used. */
+  private async findProject(
+    owner: string,
+    repo: string,
+    conversationId: string
+  ): Promise<ForgeProject | undefined> {
+    try {
+      return await getOrCreateCodebaseForRepo(this.github.webUrl, owner, repo);
+    } catch (error) {
+      await this.reportFailure(
+        conversationId,
+        error,
+        PROJECT_LOOKUP_FAILED,
+        'github.project_lookup_failed'
+      );
+      return undefined;
+    }
   }
 
   /** The repository's default branch, or undefined after telling the user the lookup failed. */
@@ -480,25 +498,68 @@ export class GitHubAdapter implements IPlatformAdapter {
       );
       return repoData.default_branch;
     } catch (error) {
-      await this.reportFailure(conversationId, error, 'github.repo_metadata_fetch_failed', {
-        owner,
-        repo,
-      });
+      await this.reportFailure(
+        conversationId,
+        error,
+        "Archon could not read this repository's default branch from GitHub.",
+        'github.repo_metadata_fetch_failed',
+        { owner, repo }
+      );
       return undefined;
     }
   }
 
-  /** Log a failure and post its user-facing explanation to the thread. */
+  /** Make the checkout and the conversation ready; false after telling the user what failed. */
+  private async prepareProject(
+    owner: string,
+    repo: string,
+    defaultBranch: string,
+    conversationId: string,
+    { codebase, repoPath, isNew }: ForgeProject
+  ): Promise<boolean> {
+    try {
+      // Clones a missing checkout; syncs an existing one only for a new project.
+      await ensureRepoReady(
+        this.github.webUrl,
+        this.auth,
+        owner,
+        repo,
+        defaultBranch,
+        codebase,
+        isNew
+      );
+      await linkConversationToCodebase(conversationId, codebase.id, repoPath);
+      // Defaults are loaded at runtime, not copied
+      if (isNew) await autoDetectAndLoadCommands(repoPath, codebase.id);
+      return true;
+    } catch (error) {
+      // The public text leaves the path out, so the log names it.
+      await this.reportFailure(
+        conversationId,
+        error,
+        'Archon could not prepare this repository.',
+        'github.repository_prepare_failed',
+        { owner, repo, repoPath }
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Log a failure in full and post what may be public about it to the thread: the error's own
+   * public message, else `failed`, the sentence for the step.
+   */
   private async reportFailure(
     conversationId: string,
     error: unknown,
+    failed: string,
     event: string,
     context: Record<string, string> = {}
   ): Promise<void> {
     const err = toError(error);
     getLog().error({ err, ...context, conversationId }, event);
     try {
-      await this.sendMessage(conversationId, classifyAndFormatError(err));
+      await this.sendMessage(conversationId, formatPublicFailure(err, failed));
     } catch (sendError) {
       getLog().error(
         { err: toError(sendError), conversationId },
@@ -544,7 +605,8 @@ async function linkConversationToCodebase(
         'github.conversation_codebase_link_failed'
       );
       // Re-throw as this is a critical setup step
-      throw new Error('Failed to set up GitHub conversation - please try again');
+      const message = 'Failed to set up GitHub conversation - please try again.';
+      throw new PublicMessageError(message, { cause: updateError, publicMessage: message });
     }
     throw updateError;
   }

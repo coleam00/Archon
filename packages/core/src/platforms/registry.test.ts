@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { beforeEach, describe, expect, test } from 'bun:test';
 import {
+  acceptsResultCards,
   clearPlatformPolicies,
   getRegisteredPlatformPolicies,
   retainsWorkspace,
@@ -20,6 +21,21 @@ describe('platform policies', () => {
     expect(retainsWorkspace('new-forge')).toBe(false);
     expect(retainsWorkspace('unknown')).toBe(false);
     expect(retainsWorkspace(null)).toBe(false);
+  });
+
+  test('result-card capability is declared independently of a bundled platform name', () => {
+    expect(acceptsResultCards(null)).toBe(false);
+    expect(acceptsResultCards(undefined)).toBe(false);
+    expect(() => acceptsResultCards('matrix-chat')).toThrow('Platform policies are not configured');
+    setPlatformPolicies([
+      { id: 'custom-headless', workspaceRetention: 'age-based', resultCards: false },
+      { id: 'matrix-chat', workspaceRetention: 'retain' },
+    ]);
+    expect(acceptsResultCards('custom-headless')).toBe(false);
+    expect(acceptsResultCards('matrix-chat')).toBe(true);
+    expect(acceptsResultCards('unknown')).toBe(true);
+    expect(acceptsResultCards(null)).toBe(false);
+    expect(acceptsResultCards(undefined)).toBe(false);
   });
 
   test('retention fails until the host configures policies', () => {

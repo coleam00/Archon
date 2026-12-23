@@ -647,7 +647,9 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
       ...inheritedChildOptions(launch, plan.source),
       ...(runConfig ? { runConfig } : {}),
       resolvedBaseBranch: childBaseBranch(isolationEnv, parentBaseBranch),
-      ...(isolationEnv ? { worktreeEnvId: isolationEnv.envId } : {}),
+      ...(isolationEnv
+        ? { worktreeEnvId: isolationEnv.envId, creationWarnings: isolationEnv.creationWarnings }
+        : {}),
       ...(isolationEnv?.cutFromCommit !== undefined
         ? { cutFromCommit: isolationEnv.cutFromCommit }
         : {}),

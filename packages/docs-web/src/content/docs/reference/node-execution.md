@@ -530,6 +530,38 @@ Presence is relative to the containing object: a required child of an optional p
 | --- | --- | --- | --- |
 | `sessionId` | `string` | optional | — |
 
+#### sessionRecord
+
+| Field path | Type / values | Presence | Alternative |
+| --- | --- | --- | --- |
+| `sessionRecord` | `object` | optional | — |
+| `sessionRecord.lineage` | `array<object>` | required | — |
+| `sessionRecord.lineage[]` | `object` | item | — |
+| `sessionRecord.lineage[].key` | `string` | required | — |
+| `sessionRecord.lineage[].sessionId` | `string` | required | — |
+| `sessionRecord.lineage[].provider` | `string` | required | — |
+| `sessionRecord.lineage[].model` | `string` | optional | — |
+| `sessionRecord.resolves` | `array<string>` | optional | — |
+| `sessionRecord.resolves[]` | `string` | item | — |
+
+#### sessionExports
+
+| Field path | Type / values | Presence | Alternative |
+| --- | --- | --- | --- |
+| `sessionExports` | `object` | optional | — |
+| `sessionExports.*` | `object` | entry | — |
+| `sessionExports.*.sessionId` | `string` | required | — |
+| `sessionExports.*.provider` | `string` | required | — |
+| `sessionExports.*.model` | `string` | optional | — |
+| `sessionExports.*.lineage` | `array<object>` | optional | — |
+| `sessionExports.*.lineage[]` | `object` | item | — |
+| `sessionExports.*.lineage[].key` | `string` | required | — |
+| `sessionExports.*.lineage[].sessionId` | `string` | required | — |
+| `sessionExports.*.lineage[].provider` | `string` | required | — |
+| `sessionExports.*.lineage[].model` | `string` | optional | — |
+| `sessionExports.*.resolves` | `array<string>` | optional | — |
+| `sessionExports.*.resolves[]` | `string` | item | — |
+
 ### Execution metadata
 
 #### runId
@@ -1449,5 +1481,27 @@ Presence is relative to the containing object: a required child of an optional p
 | `skills_unavailable[].name` | `string` | required | — |
 | `skills_unavailable[].reason` | `"provider_unsupported" \| "not_installed"` | required | — |
 | `session_id` | `string` | optional | — |
+| `session_record` | `object` | optional | — |
+| `session_record.lineage` | `array<object>` | required | — |
+| `session_record.lineage[]` | `object` | item | — |
+| `session_record.lineage[].key` | `string` | required | — |
+| `session_record.lineage[].sessionId` | `string` | required | — |
+| `session_record.lineage[].provider` | `string` | required | — |
+| `session_record.lineage[].model` | `string` | optional | — |
+| `session_record.resolves` | `array<string>` | optional | — |
+| `session_record.resolves[]` | `string` | item | — |
+| `session_exports` | `object` | optional | — |
+| `session_exports.*` | `object` | entry | — |
+| `session_exports.*.sessionId` | `string` | required | — |
+| `session_exports.*.provider` | `string` | required | — |
+| `session_exports.*.model` | `string` | optional | — |
+| `session_exports.*.lineage` | `array<object>` | optional | — |
+| `session_exports.*.lineage[]` | `object` | item | — |
+| `session_exports.*.lineage[].key` | `string` | required | — |
+| `session_exports.*.lineage[].sessionId` | `string` | required | — |
+| `session_exports.*.lineage[].provider` | `string` | required | — |
+| `session_exports.*.lineage[].model` | `string` | optional | — |
+| `session_exports.*.resolves` | `array<string>` | optional | — |
+| `session_exports.*.resolves[]` | `string` | item | — |
 
 <!-- END GENERATED NODE EXECUTION TABLES -->

@@ -1,4 +1,5 @@
-import { getArchonHome, BUNDLED_IS_BINARY } from '@archon/paths';
+import { getArchonHome } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { dirname, join } from 'node:path';
 import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -39,35 +40,23 @@ function detachedStartupExitError(
 }
 
 /**
- * Build the argv for the detached re-invoke. Pure (no spawn / no process reads)
- * so both the dev (bun + entry script) and compiled-binary (execPath only)
- * branches are unit-testable — the binary branch is otherwise unreachable in
- * tests because `BUNDLED_IS_BINARY` is a module-level const. Appends `--cwd <cwd>`
- * (last-wins) plus any extra flags.
+ * The argv of a resumed run's detached owner: `program` (`archonCliInvocation`) resuming
+ * `runId` from `cwd`. Of this process's own Bun flags (`execArgv`) only the escape broker's
+ * config is kept, which disables project startup hooks and names no path in the project. A
+ * caller's config path belongs to the directory the caller started in.
  */
 export function buildDetachedRunCmd(
-  isBinary: boolean,
-  execPath: string,
-  argv: string[],
+  [executable, ...entry]: readonly [string, ...string[]],
+  execArgv: readonly string[],
   cwd: string,
-  extraArgs: string[],
-  execArgv: readonly string[] = []
-): string[] {
-  // The escape broker disables project startup hooks with an explicit Bun config.
-  // Keep only that cwd-independent config; caller config paths belong to the launch cwd.
-  const baseCmd = isBinary
-    ? [execPath]
-    : [execPath, ...execArgv.filter(arg => arg === RUN_JOB_ESCAPE_BUN_CONFIG_ARG), argv[1]];
-  // User args always start at argv[2] in BOTH modes. A Bun single-file
-  // executable does have an argv[1] — the virtual entry path
-  // (`/$bunfs/root/<name>`, `B:/~BUN/root/<name>.exe` on Windows) — so slicing
-  // from 1 in binary mode leaked that path in as the child's first token and
-  // the child died with `Unknown command: B:/~BUN/root/archon-...exe` (#2248).
-  // cli.ts's own parser reads `process.argv.slice(2)` unconditionally, which is
-  // the contract this must match.
-  // --cwd is appended after them (parseArgs last-wins) so the child resolves the same
-  // absolute working dir regardless of any relative --cwd the caller passed.
-  return [...baseCmd, ...argv.slice(2), '--cwd', cwd, ...extraArgs];
+  runId: string
+): [string, ...string[]] {
+  return [
+    executable,
+    ...execArgv.filter(arg => arg === RUN_JOB_ESCAPE_BUN_CONFIG_ARG),
+    ...entry,
+    ...['workflow', 'run', '--cwd', cwd, '--internal-resume-run', runId],
+  ];
 }
 
 function closeDetachedRunLog(logFd: number | undefined): void {
@@ -144,15 +133,7 @@ async function confirmDetachedResume(
  */
 export function cliContinueRun(cwd: string): RunOperationDeps['continueRun'] {
   return async run => {
-    const argv = [process.argv[0], process.argv[1], 'workflow', 'run'];
-    const cmd = buildDetachedRunCmd(
-      BUNDLED_IS_BINARY,
-      process.execPath,
-      argv,
-      cwd,
-      ['--internal-resume-run', run.id],
-      process.execArgv
-    );
+    const cmd = buildDetachedRunCmd(archonCliInvocation(), process.execArgv, cwd, run.id);
     return spawnDetachedOwner(
       cmd,
       cwd,

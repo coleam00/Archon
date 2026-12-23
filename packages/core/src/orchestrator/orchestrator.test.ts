@@ -79,13 +79,16 @@ mock.module('../db/conversations', () => ({
 }));
 
 const mockGetCodebase = mock<typeof CodebaseDb.getCodebase>(() => Promise.resolve(null));
-const mockListCodebases = mock<typeof CodebaseDb.listCodebases>(() => Promise.resolve([]));
+const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
+  Promise.resolve([])
+);
 const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
   Promise.resolve({
     id: 'new-codebase-id',
     name: 'test-project',
     repository_url: 'https://github.com/user/repo',
     default_cwd: '/workspace/test-project',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -99,9 +102,9 @@ const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.
 const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase | null> => null);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
-  listCodebases: mockListCodebases,
+  listCodebaseClaims: mockListCodebaseClaims,
   listCodebaseRegistrations: async () =>
-    (await mockListCodebases()).map(row => ({
+    (await mockListCodebaseClaims()).map(row => ({
       id: row.id,
       name: row.name,
       kind: row.kind,
@@ -415,6 +418,7 @@ mock.module('../credentials/selection', () => ({
 // exercise the resume path. The default null return keeps execution on the "fresh run" branch.
 mock.module('../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
@@ -461,6 +465,7 @@ const mockCodebase: Codebase = {
   name: 'test-project',
   repository_url: 'https://github.com/user/repo',
   default_cwd: '/workspace/test-project',
+  storage_key: null,
   default_branch: null,
   ai_assistant_type: 'claude',
   kind: 'repo',
@@ -510,7 +515,7 @@ function clearAllMocks(): void {
   mockUpdateConversation.mockClear();
   mockTouchConversation.mockClear();
   mockGetCodebase.mockClear();
-  mockListCodebases.mockClear();
+  mockListCodebaseClaims.mockClear();
   mockCreateCodebase.mockClear();
   mockGetActiveSession.mockClear();
   mockCreateSession.mockClear();
@@ -550,7 +555,7 @@ describe('orchestrator-agent handleMessage', () => {
 
     // Default mocks
     mockGetOrCreateConversation.mockResolvedValue(mockConversation);
-    mockListCodebases.mockResolvedValue([]);
+    mockListCodebaseClaims.mockResolvedValue([]);
     mockGetActiveSession.mockResolvedValue(null);
     mockCreateSession.mockResolvedValue(mockSession);
     mockTransitionSession.mockResolvedValue(mockSession);

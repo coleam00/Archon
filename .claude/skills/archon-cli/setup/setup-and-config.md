@@ -120,11 +120,15 @@ skill. Once the pack is installed (`archon plugin add
 dynamous-community/archon-software-factory`), add its skill the same way:
 `archon skill add ~ --pack dynamous-community/archon-software-factory`.
 
-When you write the factory's bindings (`archon pack bindings <pack> --repo
-<host>/<owner>/<name>`), ask who may start work by adding a label, and propose the
+When you register the factory's bindings (`archon pack bindings <pack> --repo
+<host>/<owner>/<name> --apply`), ask who may start work by adding a label, and propose the
 operator's own forge login (`gh api user --jq .login`). Pass the answer as
 `--labellers <login,...>`. Without it, anyone who can label an issue or pull request
 in the repository starts work on this machine, with its accounts.
+Every later apply keeps the answer, so do not repeat the flag; `archon event set
+<binding-id> --labellers <login,...>` changes it. The apply adds the GitHub event
+source when the install has none. Confirm that a watcher uses the bindings with
+`archon trigger check`, and run the same command for each further repository.
 
 ## Shared installs
 

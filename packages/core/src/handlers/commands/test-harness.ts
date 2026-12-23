@@ -52,6 +52,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo.git',
     default_cwd: '/workspace/owner/repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -204,7 +205,9 @@ export const mockUpdateCodebaseCommands = mock<typeof CodebaseDb.updateCodebaseC
   Promise.resolve()
 );
 export const mockDeleteCodebase = mock<typeof CodebaseDb.deleteCodebase>(() => Promise.resolve());
-export const mockListCodebases = mock<typeof CodebaseDb.listCodebases>(() => Promise.resolve([]));
+export const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
+  Promise.resolve([])
+);
 export const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() =>
   Promise.resolve(null)
 );
@@ -291,7 +294,7 @@ mock.module('../../db/codebases', () => ({
   getCodebaseCommands: mockGetCodebaseCommands,
   updateCodebaseCommands: mockUpdateCodebaseCommands,
   deleteCodebase: mockDeleteCodebase,
-  listCodebases: mockListCodebases,
+  listCodebaseClaims: mockListCodebaseClaims,
 }));
 
 mock.module('../../db/sessions', () => ({
@@ -301,6 +304,7 @@ mock.module('../../db/sessions', () => ({
 
 mock.module('../../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -541,7 +545,7 @@ export function clearAllMocks(): void {
   mockGetCodebaseCommands.mockClear();
   mockUpdateCodebaseCommands.mockClear();
   mockDeleteCodebase.mockClear();
-  mockListCodebases.mockClear();
+  mockListCodebaseClaims.mockClear();
   mockGetActiveSession.mockClear();
   mockDeactivateSession.mockClear();
   // Workflow db mocks

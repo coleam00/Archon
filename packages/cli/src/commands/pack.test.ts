@@ -7,12 +7,24 @@ import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
+import { basename, dirname, join, relative } from 'node:path';
+import { githubSourceBinding } from '@archon/adapters/forge/github/source-config';
+import { getEventsPath } from '@archon/core/workflows/event-files';
+import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { readOrderBindings } from '@archon/core/workflows/trigger-files';
 import { readAsksSettledBindings, readOnBindings } from '@archon/core/workflows/run-ended';
 
 /** The run-ended bindings that read in `directory`. */
@@ -21,11 +33,12 @@ const runEndedIn = async (directory: string) =>
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parseArgs } from 'node:util';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
-import { appliedJson, fileText } from './pack-apply';
+import { appliedJson } from './pack-apply';
+import { fileText } from './pack-generated';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
@@ -37,7 +50,15 @@ import {
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import { installTimer } from './trigger-schedule';
+import { captureCli } from '../test-support/command';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
+
+/** The binding of a generated event file as the GitHub source plugin runs it. */
+async function acceptedBinding(id: string) {
+  const accepted = githubSourceBinding((await readJson(await fileFor(id))) as ConfiguredBinding);
+  if ('refused' in accepted) throw new Error(JSON.stringify(accepted.refused));
+  return accepted.binding;
+}
 
 const DECLARATION = `bindings:
   sweep:
@@ -212,10 +233,6 @@ async function readJson(name: string): Promise<unknown> {
 }
 
 /** The plugin binding an event binding's file holds. */
-async function bindingOf(id: string): Promise<unknown> {
-  return ((await readJson(await fileFor(id))) as { binding: unknown }).binding;
-}
-
 /** The one written file for a binding id; its name carries a digest of the identity. */
 async function fileFor(id: string): Promise<string> {
   const [file, ...others] = (await readdir(out)).filter(name => name.includes(`-${id}-`));
@@ -316,7 +333,12 @@ describe('archon pack bindings', () => {
       },
       schedule: { intervalSeconds: 600, runAtLoad: false },
       // A folder copy of a pack has no recorded commit, so no version.
-      pack: { key: 'fixture', repository: 'git.example.com/acme/widgets', binding: 'sweep' },
+      pack: {
+        key: 'fixture',
+        repository: 'git.example.com/acme/widgets',
+        binding: 'sweep',
+        digest: expect.any(String),
+      },
     });
     const after = triggerConfigSchema.parse(await readJson(await fileFor('after')));
     expect(after.binding.resource).toBe('fixture:host-1:after');
@@ -357,14 +379,10 @@ describe('archon pack bindings', () => {
       key: 'fixture',
       repository: 'github.com/acme/widgets',
       binding: 'opened',
+      digest: expect.any(String),
     });
-    const config = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [written.binding],
-    });
-    expect(config.bindings[0]).toMatchObject({
+    const accepted = await acceptedBinding('opened');
+    expect(accepted).toMatchObject({
       bindingId: file.replace(/\.json$/, ''),
       resource: 'fixture:github.com/acme/widgets:opened',
       launch: { workflowName: 'fixture-sweep', inputs: { mode: 'slow' } },
@@ -375,7 +393,7 @@ describe('archon pack bindings', () => {
       },
       inputMapping: { number: { source: 'field', field: 'subject.number' } },
     });
-    expect(config.bindings[0]?.item).toEqual({ field: 'subject.number', prefix: 'issue-' });
+    expect(accepted.item).toEqual({ field: 'subject.number', prefix: 'issue-' });
   });
 
   it('writes an event binding that wakes a wait, with the met wait as an input', async () => {
@@ -394,19 +412,14 @@ describe('archon pack bindings', () => {
 `;
     await writePack(WAKE);
     await packCommand('bindings', ['fixture'], options({ repo: 'github.com/acme/widgets' }));
-    const [binding] = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [await bindingOf('checks-done')],
-    }).bindings;
-    expect(binding?.wake).toEqual({
+    const binding = await acceptedBinding('checks-done');
+    expect(binding.wake).toEqual({
       workflow: 'fixture-plan',
       wait: 'checks',
       about: { field: 'check.revision' },
       input: 'plan',
     });
-    expect(binding?.inputMapping).toEqual({
+    expect(binding.inputMapping).toEqual({
       issue: { source: 'field', field: 'check.revision' },
     });
 
@@ -436,20 +449,15 @@ describe('archon pack bindings', () => {
     const github = () => options({ repo: 'github.com/acme/widgets' });
     await writePack(WAKE);
     await packCommand('bindings', ['fixture'], github());
-    const [binding] = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [await bindingOf('checks-done')],
-    }).bindings;
-    expect(binding?.wake).toEqual({
+    const binding = await acceptedBinding('checks-done');
+    expect(binding.wake).toEqual({
       workflow: 'fixture-plan',
       wait: 'checks',
       about: { field: 'check.revision' },
       inputs: { issue: { input: 'issue' }, plan: { item: 'answers' } },
       checkout: 'waiting-run',
     });
-    expect(binding?.inputMapping).toEqual({});
+    expect(binding.inputMapping).toEqual({});
 
     // The read is of the waiting run, so the started workflow's declaration does not count.
     await writePack(WAKE.replace('issue: { input: issue }', 'mode: { input: mode }'));
@@ -482,13 +490,8 @@ describe('archon pack bindings', () => {
     const github = () => options({ repo: 'github.com/acme/widgets' });
     await writePack(INSPECT);
     await packCommand('bindings', ['fixture'], github());
-    const [binding] = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [await bindingOf('inspect')],
-    }).bindings;
-    expect(binding?.checkout).toBe('pr-head');
+    const binding = await acceptedBinding('inspect');
+    expect(binding.checkout).toBe('pr-head');
 
     await writePack(
       INSPECT.replace('      predicates: [{ field: subject.kind, equals: pr }]\n', '')
@@ -633,6 +636,29 @@ describe('archon pack bindings', () => {
     await run({ force: true });
   });
 
+  it("reads a checkout on the forge's alternate SSH address as its repository, through the CLI", async () => {
+    const clone = join(cwd, 'clone');
+    await mkdir(clone, { recursive: true });
+    await writePack(DECLARATION);
+    git(cwd, 'init', '-q');
+    git(cwd, 'remote', 'add', 'origin', 'ssh://git@ssh.github.com:443/acme/widgets.git');
+    git(clone, 'init', '-q');
+    git(clone, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    // No alias source is set here: the route loader supplies the installed plugins'.
+    const added = await captureCli(['project', 'add', '--path', cwd, '--cwd', cwd]);
+    expect(added.status).toBe(0);
+    const second = await captureCli(['project', 'add', '--path', clone, '--cwd', cwd]);
+    expect(second.status).not.toBe(0);
+    expect(second.output).toContain('a different clone of the same remote');
+
+    const flags = '--repo github.com/acme/widgets --host h --run-as u --apply --dry-run'.split(' ');
+    const bindings = await inDirectory(cwd, () =>
+      captureCli(['pack', 'bindings', 'fixture', ...flags])
+    );
+    expect(bindings.output).toContain(`--cwd defaulted to ${await realpath(cwd)}`);
+    expect(bindings.status).toBe(0);
+  });
+
   it("defaults --host to the server's ARCHON_TRIGGER_HOST when the install names one", async () => {
     await writePack(DECLARATION);
     process.env.ARCHON_TRIGGER_HOST = 'server-host';
@@ -672,6 +698,56 @@ describe('archon pack bindings', () => {
     await expect(
       inDirectory(cwd, () => packCommand('bindings', ['fixture'], rest))
     ).rejects.toThrow('Pass --cwd <checkout of github.com/acme/widgets>: no remote of');
+  });
+
+  it('refuses the live triggers directory (and a symlink to it) as --out without writing or deleting anything', async () => {
+    await writePack(DECLARATION);
+    const triggersDir = join(root, 'home', 'triggers');
+
+    // Before triggersDir exists: every flag combination refuses and creates nothing.
+    for (const extra of [
+      {},
+      { force: true },
+      { apply: true },
+      { apply: true, force: true },
+      { apply: true, dryRun: true },
+    ] satisfies Partial<PackBindingsOptions>[]) {
+      await expect(
+        packCommand('bindings', ['fixture'], options({ out: triggersDir, ...extra }))
+      ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
+      expect(existsSync(triggersDir)).toBe(false);
+    }
+
+    // With an existing file in triggersDir (and via a symlink to triggersDir): refuses and leaves it untouched.
+    await mkdir(triggersDir, { recursive: true });
+    const existing = join(triggersDir, 'hand-written.json');
+    await writeFile(existing, '{"hand":true}\n');
+    const linkDir = join(root, 'triggers-link');
+    await symlink(triggersDir, linkDir);
+
+    for (const targetOut of [triggersDir, linkDir]) {
+      for (const extra of [
+        {},
+        { force: true },
+        { apply: true },
+        { apply: true, force: true },
+        { apply: true, dryRun: true },
+      ] satisfies Partial<PackBindingsOptions>[]) {
+        await expect(
+          packCommand('bindings', ['fixture'], options({ out: targetOut, ...extra }))
+        ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
+      }
+    }
+    // A relative symlink starting with `~` must be resolved against cwd (matching outDir), not expanded as $HOME.
+    const tildeLink = join(root, '~bindings');
+    await symlink(triggersDir, tildeLink);
+    await inDirectory(root, async () => {
+      await expect(
+        packCommand('bindings', ['fixture'], options({ out: '~bindings' }))
+      ).rejects.toThrow(/active at once.*--apply.*archon trigger add/);
+    });
+    expect(await readdir(triggersDir)).toEqual(['hand-written.json']);
+    expect(await readFile(existing, 'utf8')).toBe('{"hand":true}\n');
   });
 
   it('refuses a pack that is not found or declares no bindings', async () => {
@@ -846,6 +922,7 @@ describe('archon pack bindings --apply', () => {
         key: 'fixture',
         repository: 'git.example.com/acme/widgets',
         binding: 'build',
+        digest: expect.any(String),
       });
     }
     const blocked = first.find(entry => entry.runEnded.outcome === 'blocked');
@@ -862,8 +939,67 @@ describe('archon pack bindings --apply', () => {
     const printed = logSpy.mock.calls.flat().join('\n');
     expect(printed).toContain(`  remove    ${basename(blocked?.file ?? '')}`);
     expect(printed).toContain(
-      '0 to add, 0 to replace, 0 to take over, 0 to rewrite, 1 to remove, 1 unchanged.'
+      '0 to add, 0 to replace, 0 to take over, 0 to rewrite, 1 to remove, 0 edited and kept, 1 unchanged.'
     );
+  });
+
+  it('registers every fire-only binding, and one takes orders only while it declares them', async () => {
+    const order = `    item: { field: ref }
+    order:
+      kind: issue
+      item: { field: subject.number, prefix: ticket- }
+      inputs: { link: { event: subject.url } }
+`;
+    const pack = (extra: string) => `bindings:
+  drain:
+    workflow: fixture-sweep
+    resource: drain
+    overlap: queue
+  intake:
+    workflow: fixture-sweep
+    resource: intake
+    overlap: queue
+${extra}`;
+    const apply = async (extra: string) => {
+      await writePack(pack(extra));
+      await packCommand('bindings', ['fixture'], options({ apply: true }));
+      return existsSync(triggers()) ? registered() : [];
+    };
+    const orders = async () => (await readOrderBindings(triggers())).bindings;
+    // Registered, so `event list` can show the command that fires each.
+    const files = await apply('');
+    expect(files).toHaveLength(2);
+    expect(await orders()).toEqual([]);
+    expect(await apply(order)).toEqual(files);
+    const file = files.find(name => name.includes('-intake-'));
+    expect(await orders()).toMatchObject([
+      {
+        file: join(triggers(), file ?? ''),
+        config: {
+          order: { kind: 'issue', accepts: [] },
+          pack: { repository: 'git.example.com/acme/widgets', binding: 'intake' },
+        },
+      },
+    ]);
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('archon item order --url <url>');
+    expect(await apply('')).toEqual(files);
+    expect(await orders()).toEqual([]);
+  });
+
+  it('records the host of a file it removes when no earlier command had', async () => {
+    const triggerHost = join(root, 'home', 'trigger-host.json');
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand('bindings', ['fixture'], options({ apply: true, host: 'elsewhere' }));
+    expect(await registered()).toHaveLength(2);
+    // As an Archon from before the hosts were kept left it.
+    await writeFile(triggerHost, JSON.stringify({ hostId: 'machine', adoptedHostIds: [] }));
+
+    await writePack('bindings: {}\n');
+    await packCommand('bindings', ['fixture'], options({ apply: true, host: 'elsewhere' }));
+    expect(await registered()).toEqual([]);
+    expect(JSON.parse(await readFile(triggerHost, 'utf8'))).toMatchObject({
+      fileHostIds: ['elsewhere'],
+    });
   });
 
   it('leaves another repository of the same pack alone', async () => {
@@ -899,6 +1035,102 @@ describe('archon pack bindings --apply', () => {
 
     await packCommand('bindings', ['fixture'], options({ apply: true, force: true }));
     expect((await runEndedIn(triggers())).map(entry => basename(entry.file))).toContain(target);
+  });
+
+  it('rewrites run-ended and asks-settled trigger files from before pack without --force', async () => {
+    const declaration = `${RUN_ENDED_DECLARATION}${ASKS_SETTLED_DECLARATION.replace('bindings:\n', '')}`;
+    await writePack(declaration);
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    const triggerDir = triggers();
+    const names = (await readdir(triggerDir)).sort();
+    expect((await readdir(out)).sort()).toEqual(names);
+    const stripPack = async (dir: string) => {
+      for (const name of names) {
+        const file = join(dir, name);
+        const { pack: _pack, ...document } = JSON.parse(await readFile(file, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        await writeFile(file, fileText(document));
+      }
+    };
+    await stripPack(triggerDir);
+    await stripPack(out);
+    const hasLine = (printed: string, text: string) =>
+      printed.split('\n').some(entry => entry.trim().replace(/ +/g, ' ') === text);
+
+    logSpy.mockClear();
+    await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
+    const preview = logSpy.mock.calls.flat().join('\n');
+    for (const name of names) {
+      expect(hasLine(preview, `rewrite ${name} (same binding)`)).toBe(true);
+      expect(hasLine(preview, `rewrite (out) ${name} (same binding)`)).toBe(true);
+      expect(JSON.parse(await readFile(join(triggerDir, name), 'utf8'))).not.toHaveProperty('pack');
+      expect(JSON.parse(await readFile(join(out, name), 'utf8'))).not.toHaveProperty('pack');
+    }
+
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    for (const dir of [triggerDir, out]) {
+      for (const name of names) {
+        const written = JSON.parse(await readFile(join(dir, name), 'utf8')) as {
+          pack: { key: string; repository: string };
+        };
+        expect(written.pack).toMatchObject({
+          key: 'fixture',
+          repository: 'git.example.com/acme/widgets',
+        });
+      }
+    }
+    expect((await readOnBindings(triggerDir)).bindings).toHaveLength(names.length);
+
+    logSpy.mockClear();
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('0 to rewrite');
+  });
+
+  it('refuses a trigger file from before pack that differs, naming the differing fields', async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    const triggerDir = triggers();
+    const names = (await readdir(triggerDir)).sort();
+    const edited = names[0] ?? '';
+    const unchanged = names[1] ?? '';
+    for (const dir of [triggerDir, out]) {
+      for (const name of names) {
+        const file = join(dir, name);
+        const { pack: _pack, ...document } = JSON.parse(await readFile(file, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        if (name === edited) {
+          const on = document.on as { runEnded: { inputs?: Record<string, unknown> } };
+          delete on.runEnded.inputs?.issue;
+        }
+        await writeFile(file, fileText(document));
+      }
+    }
+    const hasLine = (message: string, text: string) =>
+      message.split('\n').some(entry => entry.trim().replace(/ +/g, ' ') === text);
+    const attempt = (dryRun: boolean) =>
+      packCommand('bindings', ['fixture'], options({ apply: true, dryRun })).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+    for (const dryRun of [true, false]) {
+      const message = await attempt(dryRun);
+      expect(message).toContain(edited);
+      expect(message).toContain('on.runEnded.inputs.issue');
+      expect(hasLine(message, `rewrite ${unchanged} (same binding)`)).toBe(true);
+      expect(hasLine(message, `rewrite (out) ${unchanged} (same binding)`)).toBe(true);
+      expect(JSON.parse(await readFile(join(triggerDir, edited), 'utf8'))).not.toHaveProperty(
+        'pack'
+      );
+      expect(JSON.parse(await readFile(join(out, edited), 'utf8'))).not.toHaveProperty('pack');
+    }
+
+    await packCommand('bindings', ['fixture'], options({ apply: true, force: true }));
+    expect(JSON.parse(await readFile(join(triggerDir, edited), 'utf8'))).toHaveProperty('pack');
+    expect(JSON.parse(await readFile(join(out, edited), 'utf8'))).toHaveProperty('pack');
   });
 
   it('previews run-ended files without opening the install database', async () => {
@@ -1021,7 +1253,11 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
    */
   async function tree(dir: string): Promise<Record<string, Buffer>> {
     if (!existsSync(dir)) return {};
-    const names = (await readdir(dir)).sort();
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    const names = entries
+      .filter(entry => entry.isFile())
+      .map(entry => relative(dir, join(entry.parentPath, entry.name)))
+      .sort();
     return Object.fromEntries(
       await Promise.all(names.map(async name => [name, await readFile(join(dir, name))]))
     );
@@ -1109,27 +1345,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     return printed.split('\n').some(entry => entry.trim().replace(/ +/g, ' ') === line);
   }
 
-  /** A sources file whose GitHub source holds `bindingId` second, as the operator copied it. */
-  async function sourcesWith(bindingId: string): Promise<string> {
-    const sources = join(root, 'sources.json');
-    await writeFile(
-      sources,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          {
-            sourceInstanceId: 'github',
-            module: 'archon:github',
-            config: { bindings: [{ bindingId: 'other' }, { bindingId }] },
-          },
-        ],
-      })
-    );
-    process.env.ARCHON_WEBHOOK_SOURCES = sources;
-    return sources;
-  }
-
-  it('unschedules and removes a dropped timer, reschedules a changed one, and names a dropped event binding, leaving hand-written ones', async () => {
+  it('unschedules and removes a dropped timer, reschedules a changed one and removes a dropped event binding, leaving hand-written ones', async () => {
     const { calls, definitions, schedules, unregister } = scheduler();
     await writePack(PACK);
     await apply(schedules, { schedule: true });
@@ -1143,11 +1359,12 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const handConfig = join(root, 'hand.json');
     await installCopy(schedules, sweep, handConfig, 'hand', null);
     await writeFile(join(out, 'mine.json'), '{"hand":true}\n');
-    const openedId = (
-      JSON.parse(await readFile(opened, 'utf8')) as { binding: { bindingId: string } }
-    ).binding.bindingId;
-    const sources = await sourcesWith(openedId);
-    const sourcesBytes = await readFile(sources, 'utf8');
+    const openedId = basename(opened, '.json');
+    const events = await tree(getEventsPath());
+    expect(Object.keys(events)).toEqual([
+      join('bindings', `${openedId}.json`),
+      join('sources', 'github.json'),
+    ]);
 
     await writePack(UPDATED);
     const before = { out: await tree(out), definitions: await tree(definitions) };
@@ -1165,9 +1382,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(hasLine(planned, `replace (out) ${basename(sweep)}`)).toBe(true);
     for (const dropped of [nightly, followUp, opened])
       expect(hasLine(planned, `remove (out) ${basename(dropped)}`)).toBe(true);
-    expect(planned).toContain(
-      `event binding dropped: ${openedId} (${opened}) at ${sources} sources[0] ('github') config.bindings[1]`
-    );
+    expect(hasLine(planned, `remove (events) ${openedId}`)).toBe(true);
+    expect(await tree(getEventsPath())).toEqual(events);
     expect(planned).toContain('run-as user not checked');
     expect(
       (await appliedOf(() => apply(schedules, { dryRun: true, json: true }))).unchecked
@@ -1192,8 +1408,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await intervalFiring(schedules, sweep)).toBe(600);
     expect(await jobFilesFiring(schedules, definitions, handConfig)).toEqual(handJob);
     expect(await readFile(join(out, 'mine.json'), 'utf8')).toBe('{"hand":true}\n');
-    // Archon reads the plugin config and never writes it.
-    expect(await readFile(sources, 'utf8')).toBe(sourcesBytes);
+    expect(Object.keys(await tree(getEventsPath()))).toEqual([join('sources', 'github.json')]);
     expect(applied.out.removed.sort()).toEqual(
       [nightly, followUp, opened].map(file => basename(file)).sort()
     );
@@ -1203,13 +1418,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       scheduled: [],
       notScheduled: [],
     });
-    expect(applied.events.removed).toEqual([
-      {
-        bindingId: openedId,
-        file: opened,
-        location: `${sources} sources[0] ('github') config.bindings[1]`,
-      },
-    ]);
+    expect(applied.events.removed).toEqual([openedId]);
   });
 
   it("touches no file or timer of another pack or repository, and finds this pack's timer by the job, whatever its file is named", async () => {
@@ -1250,6 +1459,33 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await readFile(otherRepo, 'utf8')).toBe(before.other);
     expect(await jobFilesFiring(schedules, definitions, foreign)).toEqual(jobs.foreign);
     expect(await jobFilesFiring(schedules, definitions, otherRepo)).toEqual(jobs.other);
+  });
+
+  it('keeps a timer file someone edited, with its job at that interval, also when the pack drops it', async () => {
+    const { schedules } = scheduler();
+    await writePack(UPDATED);
+    await apply(schedules, { schedule: true });
+    const sweep = join(out, await fileFor('sweep'));
+    const edited = (await readFile(sweep, 'utf8')).replace(
+      '"intervalSeconds": 600',
+      '"intervalSeconds": 1200'
+    );
+    await writeFile(sweep, edited);
+
+    await writePack(UPDATED.replace('overlap: skip', 'overlap: queue'));
+    const kept = await appliedOf(() => apply(schedules, { json: true }));
+    expect(kept.out.edited).toMatchObject([{ file: sweep, dropped: false }]);
+    expect(await intervalFiring(schedules, sweep)).toBe(1200);
+
+    await writePack('bindings: {}\n');
+    const dropped = await appliedOf(() => apply(schedules, { json: true }));
+    expect(dropped.out.edited).toMatchObject([{ file: sweep, dropped: true }]);
+    expect(await firedFiles(schedules)).toEqual([sweep]);
+    expect(await readFile(sweep, 'utf8')).toBe(edited);
+
+    await writePack(UPDATED);
+    await writeFile(sweep, edited.replace('1200', '"often"'));
+    await expect(apply(schedules)).rejects.toThrow('does not read as a timer');
   });
 
   it('leaves the schedule of a kept timer whose file changed at the same interval', async () => {
@@ -1313,15 +1549,12 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await readdir(out)).toEqual([]);
   });
 
-  it('names an event binding the update turned into a timer under the same id', async () => {
+  it('removes an event binding the update turned into a timer under the same id', async () => {
     const { schedules } = scheduler();
     await writePack(PACK);
     await apply(schedules);
     const opened = join(out, await fileFor('opened'));
-    const openedId = (
-      JSON.parse(await readFile(opened, 'utf8')) as { binding: { bindingId: string } }
-    ).binding.bindingId;
-    const sources = await sourcesWith(openedId);
+    const openedId = basename(opened, '.json');
 
     await writePack(
       PACK.replace(
@@ -1330,13 +1563,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       )
     );
     const applied = await appliedOf(() => apply(schedules, { json: true }));
-    expect(applied.events.removed).toEqual([
-      {
-        bindingId: openedId,
-        file: opened,
-        location: `${sources} sources[0] ('github') config.bindings[1]`,
-      },
-    ]);
+    expect(applied.events.removed).toEqual([openedId]);
+    expect(Object.keys(await tree(getEventsPath()))).toEqual([join('sources', 'github.json')]);
   });
 
   it('refuses a hand-written file at a path it writes in --out, and takes it over with --force', async () => {
@@ -1437,6 +1665,32 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await intervalFiring(schedules, sweep)).toBe(600);
   });
 
+  it('keeps the labellers a label binding was written with when an apply fails before registering it', async () => {
+    const { schedules, register } = scheduler();
+    await writePack(`${UPDATED}  intake:
+    workflow: fixture-sweep
+    resource: intake
+    overlap: queue
+    event: { kind: label.changed, actions: [added] }
+`);
+    const written = { repo: 'github.com/acme/widgets', labellers: 'Wirasm' };
+    await packCommand('bindings', ['fixture'], options(written), schedules);
+    const recording = schedules.runCommand;
+    schedules.runCommand = async (_executable, args) => {
+      if (args[0] === register) throw new Error('no scheduler here');
+    };
+    await expect(apply(schedules, { schedule: true })).rejects.toThrow('no scheduler here');
+
+    schedules.runCommand = recording;
+    const { events } = await appliedOf(() => apply(schedules, { json: true }));
+    expect(events).toMatchObject({ added: [expect.any(String)], open: [] });
+    const file = join(getEventsPath(), 'bindings', await fileFor('intake'));
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      settings: { labellers: ['Wirasm'] },
+    });
+    expect(await readJson(await fileFor('intake'))).not.toHaveProperty('settings');
+  });
+
   it("moves a kept timer's job that fires another file of its binding onto the binding's own file", async () => {
     const { schedules } = scheduler();
     await writePack(UPDATED);
@@ -1495,7 +1749,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
         .sort();
       const before = await tree(out);
       const rewritten = (printed: string) =>
-        names.every(name => hasLine(printed, `rewrite (out) ${name} (old format, same binding)`));
+        names.every(name => hasLine(printed, `rewrite (out) ${name} (same binding)`));
 
       logSpy.mockClear();
       await apply(schedules, { dryRun: true });
@@ -1508,7 +1762,13 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       for (const [id, file] of Object.entries(files))
         expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
           version: 1,
-          pack: { key: 'fixture', repository: 'github.com/acme/widgets', binding: id },
+          pack: {
+            key: 'fixture',
+            repository: 'github.com/acme/widgets',
+            binding: id,
+            digest: expect.any(String),
+            applied: true,
+          },
           binding: JSON.parse(before[basename(file)]?.toString() ?? 'null') as unknown,
         });
 
@@ -1541,9 +1801,9 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
         expect(refusal).toContain('no pack provenance');
         expect(refusal).toContain('resource');
         expect(refusal).toContain('selector.added');
-        expect(
-          hasLine(message, `rewrite (out) ${basename(files.closed)} (old format, same binding)`)
-        ).toBe(true);
+        expect(hasLine(message, `rewrite (out) ${basename(files.closed)} (same binding)`)).toBe(
+          true
+        );
         expect(message).not.toMatch(new RegExp(`rewrite .*${basename(files.opened)}`));
         // Its unchanged sibling is not rewritten either.
         expect({ out: await tree(out), triggers: await tree(triggers) }).toEqual(before);
@@ -1736,11 +1996,6 @@ describe('archon pack bindings: --labellers', () => {
         )
       )
     );
-  // An event file holds the plugin's binding under `binding`.
-  const selectorOf = (document: Record<string, unknown> | undefined) =>
-    (document?.binding as { selector?: Record<string, unknown> } | undefined)?.selector;
-  const predicatesOf = (document: Record<string, unknown> | undefined): unknown =>
-    selectorOf(document)?.predicates;
   /** `archon pack bindings fixture …` as the CLI parses and routes it. */
   const cli = async (...flags: string[]): Promise<void> => {
     const args = [
@@ -1770,44 +2025,24 @@ describe('archon pack bindings: --labellers', () => {
     });
   };
 
-  it('adds the actor predicate to every label binding, and changes nothing else', async () => {
+  it("keeps the labellers beside each label binding's generated part, which it leaves unchanged", async () => {
     await writePack(LABELLED);
     await cli('--cwd', cwd);
     const before = await documents();
-    // Without the flag each label selector holds exactly what the pack declares.
-    expect(predicatesOf(before[await fileFor('ordered')])).toEqual([
-      { field: 'label.name', equals: 'factory' },
-      { field: 'label.actor.login', in: ['Wirasm'] },
-    ]);
-    expect(predicatesOf(before[await fileFor('any-label')])).toBeUndefined();
-    expect(predicatesOf(before[await fileFor('relabelled')])).toBeUndefined();
-
     await cli('--cwd', cwd, '--labellers', 'Wirasm, octo,wirasm', '--force');
 
-    const after = await documents();
-    const actor = { field: 'label.actor.login', in: ['Wirasm', 'octo'] };
     const expected = { ...before };
     for (const id of LABEL_BINDINGS) {
       const file = await fileFor(id);
-      const document = before[file] ?? {};
-      expected[file] = {
-        ...document,
-        binding: {
-          ...(document.binding as object),
-          selector: {
-            ...selectorOf(document),
-            predicates: [...((predicatesOf(document) as unknown[] | undefined) ?? []), actor],
-          },
-        },
-      };
+      expected[file] = { ...before[file], settings: { labellers: ['Wirasm', 'octo'] } };
     }
     // Every other file is what the command writes without the flag.
-    expect(after).toEqual(expected);
+    expect(await documents()).toEqual(expected);
     // The pack's own, narrower labeller list stays beside the operator's.
-    expect(predicatesOf(after[await fileFor('ordered')])).toEqual([
+    expect((await acceptedBinding('ordered')).selector.predicates).toEqual([
       { field: 'label.name', equals: 'factory' },
       { field: 'label.actor.login', in: ['Wirasm'] },
-      actor,
+      { field: 'label.actor.login', in: ['Wirasm', 'octo'] },
     ]);
   });
 
@@ -1998,6 +2233,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
       repository: 'git.example.com/acme/widgets',
       binding: 'sweep',
       version: 'a'.repeat(40),
+      digest: expect.any(String),
     });
   });
 

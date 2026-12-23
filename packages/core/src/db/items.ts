@@ -1,5 +1,4 @@
 /** Items: the durable thing runs are about. A row holds a key, its project and nothing else. */
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import {
   assertItemKey,
@@ -7,8 +6,10 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { RUN_DISPATCH_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
+import { codebaseProjectKey, readProjectsByKey } from './codebase-project-key';
 import type { TransactionQuery } from './resource-slots';
 import {
   normalizeWorkflowRun,
@@ -66,19 +67,6 @@ export async function ensureItemInProject(
   return found.rows[0].id;
 }
 
-/** The engine's project key of a registered codebase; null when there is none. */
-async function codebaseProjectKey(
-  query: TransactionQuery,
-  codebaseId: string | undefined
-): Promise<string | null> {
-  const codebases = await query<{ kind: string | null; name: string; default_cwd: string }>(
-    'SELECT kind, name, default_cwd FROM remote_agent_codebases WHERE id = $1',
-    [codebaseId ?? null]
-  );
-  const codebase = codebases.rows[0];
-  return codebase ? projectKeyForCodebase(codebase, codebase.default_cwd) : null;
-}
-
 /**
  * The item of the run a continuation adopts or supersedes: the same row, by id, so a fix
  * round or a rerun stays on its item. Null when that run has none. An item belongs to one
@@ -97,10 +85,13 @@ export async function continuedItem(
   const item = continued.rows[0];
   if (!item) return null;
   const project = await codebaseProjectKey(query, codebaseId);
-  if (project !== item.project_key)
+  if (project !== item.project_key) {
+    const projects = await readProjectsByKey(query);
+    const named = (key: string) => `project '${projectLabel(key, projects.get(key) ?? null)}'`;
     throw new ContinuedItemProjectError(
-      `Run ${continuedRunId} is on item '${item.key}' in project '${item.project_key}', but its continuation runs in ${project ? `project '${project}'` : 'no registered project'}. An item belongs to one project, so the continuation has to name its own item.`
+      `Run ${continuedRunId} is on item '${item.key}' in ${named(item.project_key)}, but its continuation runs in ${project ? named(project) : 'no registered project'}. An item belongs to one project, so the continuation has to name its own item.`
     );
+  }
   return item.id;
 }
 
@@ -167,7 +158,7 @@ export async function descendantRunIds(query: TransactionQuery, itemId: string):
   return found.rows.map(run => run.id);
 }
 
-/** The item `key` names in project `projectKey`, or null when no start has made it yet. */
+/** The item `key` names in project `projectKey`, or null when nothing has written it yet. */
 export async function findItem(projectKey: string, key: string): Promise<WorkflowItem | null> {
   const result = await pool.query<{ id: string; project_key: string; key: string }>(
     'SELECT id, project_key, key FROM remote_agent_items WHERE project_key = $1 AND key = $2',

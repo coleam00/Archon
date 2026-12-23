@@ -9,7 +9,7 @@
  * `selectCredential`'s (`../credentials/selection`); this module only writes and reads it.
  */
 import { z } from 'zod';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectsByKey } from '../db/codebase-project-key';
 import type * as namedCredentials from '../db/named-credentials';
 import { isConnectableVendor, listConnectableVendors } from '../credentials/catalog';
 import { normalizeCredentialVendor } from '../credentials/delivery';
@@ -31,7 +31,7 @@ export type CredentialDeps = {
       typeof namedCredentials,
       'findCredential' | 'listCredentials' | 'listDefaults' | 'setDefault' | 'clearDefault'
     >;
-    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
+    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
 };
 
@@ -176,12 +176,7 @@ const credentialList = operation(operatorDeclarations.credentialList, {
   run: async deps => {
     const { store, codebases } = deps.credentials;
     const credentials = await store.listCredentials();
-    const projectNames = new Map(
-      (await codebases.listCodebases()).map(codebase => [
-        projectKeyForCodebase(codebase, codebase.default_cwd),
-        codebase.name,
-      ])
-    );
+    const projects = projectsByKey(await codebases.listCodebaseClaims());
     const stored = new Set(credentials.map(entry => `${entry.vendor}/${entry.name}`));
     return {
       ok: true,
@@ -190,7 +185,7 @@ const credentialList = operation(operatorDeclarations.credentialList, {
         defaults: (await store.listDefaults()).map(entry => ({
           ...entry,
           projectName:
-            entry.projectKey === null ? null : (projectNames.get(entry.projectKey) ?? null),
+            entry.projectKey === null ? null : (projects.get(entry.projectKey)?.name ?? null),
           missing: !stored.has(`${entry.vendor}/${entry.name}`),
         })),
       },

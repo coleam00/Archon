@@ -18,6 +18,7 @@ export const TEST_ARCHON_HOME = '/test/.archon';
 const {
   isPathInside,
   parseOwnerRepo,
+  resolveProjectStorageKey,
   resolveRepoProjectIdentity,
   getArchonHome,
   getProjectWorktreesPath,
@@ -41,6 +42,7 @@ mock.module('@archon/paths', () => ({
     join(TEST_ARCHON_HOME, relative(getArchonHome(), getProjectWorktreesPath(owner, repo))),
   isDocker: () => false,
   parseOwnerRepo,
+  resolveProjectStorageKey,
   resolveRepoProjectIdentity,
 }));
 
@@ -125,6 +127,7 @@ export const syncResult = (
 export const REPO = git.toRepoPath('/workspace/repo');
 export const issueRequest: IsolationRequest = {
   codebaseId: 'cb-123',
+  project: { name: 'repo', storage_key: null },
   canonicalRepoPath: REPO,
   workflowType: 'issue',
   identifier: '42',
@@ -134,11 +137,19 @@ export const FORK_HEAD = { commit: 'abc123', ref: 'refs/pull/42/head' };
 /** Git's answer to "is the fork head here", for a mock that answers other commands itself. */
 export const forkHeadPresent = (args: string[]): boolean =>
   args.includes(`${FORK_HEAD.commit}^{commit}`);
+/** The commit every start point names, unless a test answers the read itself. */
+export const START_COMMIT = 'c'.repeat(40);
+/** Git's default answers: a start point and the fork head name a commit, all else prints nothing. */
+export const gitAnswer = (args: string[]): { stdout: string; stderr: string } => {
+  const commit = forkHeadPresent(args) ? FORK_HEAD.commit : START_COMMIT;
+  return { stdout: args.at(-1)?.endsWith('^{commit}') ? `${commit}\n` : '', stderr: '' };
+};
 export const prRequest = (
   isForkPR: boolean,
   extra: Partial<PRIsolationRequest> = {}
 ): PRIsolationRequest => ({
   codebaseId: 'cb-123',
+  project: { name: 'repo', storage_key: null },
   canonicalRepoPath: REPO,
   workflowType: 'pr',
   identifier: '42',
@@ -205,10 +216,7 @@ export function resetWorktreeMocks(): void {
   mockRm.mockResolvedValue(undefined);
 
   addSafeDirectorySpy.mockResolvedValue(false);
-  execSpy.mockImplementation(async (_cmd, args) => ({
-    stdout: forkHeadPresent(args) ? `${FORK_HEAD.commit}\n` : '',
-    stderr: '',
-  }));
+  execSpy.mockImplementation(async (_cmd, args) => gitAnswer(args));
   mkdirSpy.mockResolvedValue(undefined);
   worktreeExistsSpy.mockResolvedValue(false);
   listWorktreesSpy.mockResolvedValue([]);

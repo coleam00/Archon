@@ -32,7 +32,7 @@ describe('run-paths', () => {
       expect(
         resolveRunStorageRoot(
           { output_root: root },
-          { kind: 'repo', name: 'acme/renamed', default_cwd: '/repos/renamed' }
+          { kind: 'repo', name: 'acme/renamed', default_cwd: '/repos/renamed', storage_key: null }
         )
       ).toBe(root);
     });
@@ -41,9 +41,16 @@ describe('run-paths', () => {
       expect(
         resolveRunStorageRoot(
           { output_root: '/previous/archon/home/workspaces/_local/workspace' },
-          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/workspace' }
+          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/workspace', storage_key: null }
         )
       ).toBe(join(CUSTOM_HOME, 'workspaces', '_local', 'workspace'));
+    });
+
+    test("derives nothing from a row stored as `.`, which would name this process's directory", () => {
+      const dot = { kind: 'repo', name: 'dot', default_cwd: '.', storage_key: null };
+      expect(resolveRunStorageRoot({}, dot)).toBeNull();
+      const root = join(CUSTOM_HOME, 'workspaces', 'acme', 'dot');
+      expect(resolveRunStorageRoot({ output_root: root }, dot)).toBe(root);
     });
 
     test('rejects an untrusted root when no codebase can re-derive it', () => {

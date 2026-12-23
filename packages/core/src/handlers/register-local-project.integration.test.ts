@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
+import { clearRemoteAliasSource, setRemoteAliasSource } from '../services/remote-aliases';
 import { cloneRepository, ProjectRegistrationError } from './clone';
 import { inspectLocalProject, registerLocalProject } from './register-local-project';
 import { moveProjectRemedy } from '../utils/codebase-path';
@@ -19,6 +20,7 @@ import { parseSlashCommand } from '../utils/command-args';
 const trackTempRoot = trackTempRoots();
 const initialArchonHome = process.env.ARCHON_HOME;
 afterEach(() => {
+  clearRemoteAliasSource();
   if (initialArchonHome === undefined) delete process.env.ARCHON_HOME;
   else process.env.ARCHON_HOME = initialArchonHome;
 });
@@ -48,11 +50,11 @@ describe('registerLocalProject', () => {
       status: 'not_a_repository',
       path: notes,
     });
-    expect(await codebases.listCodebases()).toEqual([]);
+    expect(await codebases.listCodebaseClaims()).toEqual([]);
 
     const chosen = await registerLocalProject(codebases, { path: notes, folder: true });
     expect(chosen.status === 'registered' && chosen.result.defaultCwd).toBe(notes);
-    expect((await codebases.listCodebases()).map(row => row.kind)).toEqual(['folder']);
+    expect((await codebases.listCodebaseClaims()).map(row => row.kind)).toEqual(['folder']);
   });
 
   test('registers a repository subdirectory at the repository root', async () => {
@@ -60,11 +62,11 @@ describe('registerLocalProject', () => {
     const repo = await repository(join(root, 'repo'));
     const registered = await registerLocalProject(codebases, { path: join(repo, 'pkg') });
     expect(registered.status === 'registered' && registered.result.defaultCwd).toBe(repo);
-    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([repo]);
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([repo]);
 
     const again = await registerLocalProject(codebases, { path: join(repo, 'pkg') });
     expect(again.status === 'registered' && again.result.alreadyExisted).toBe(true);
-    expect(await codebases.listCodebases()).toHaveLength(1);
+    expect(await codebases.listCodebaseClaims()).toHaveLength(1);
   });
 
   test('a subdirectory registered before keeps its row when registered again', async () => {
@@ -81,7 +83,7 @@ describe('registerLocalProject', () => {
       codebaseId: existing.id,
       alreadyExisted: true,
     });
-    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([pkg]);
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([pkg]);
   });
 
   test('the root or another directory of that checkout answers with the old subdirectory row', async () => {
@@ -102,7 +104,7 @@ describe('registerLocalProject', () => {
         alreadyExisted: true,
       });
     }
-    expect(await codebases.listCodebases()).toHaveLength(1);
+    expect(await codebases.listCodebaseClaims()).toHaveLength(1);
   });
 
   test('a local url registers the root as before, beside an old subdirectory row', async () => {
@@ -128,7 +130,7 @@ describe('registerLocalProject', () => {
     await expect(registerLocalProject(codebases, { path: repo })).rejects.toThrow(
       'registered as several projects'
     );
-    expect(await codebases.listCodebases()).toHaveLength(2);
+    expect(await codebases.listCodebaseClaims()).toHaveLength(2);
   });
 
   test('an exact registration answers unchanged even when its checkout is unavailable', async () => {
@@ -209,7 +211,7 @@ describe('registerLocalProject from linked worktrees', () => {
 
     git(repo, 'worktree', 'remove', wt1);
     expect(await codebaseId(codebases, wt2)).toBe(id);
-    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([repo]);
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([repo]);
 
     // A separate clone of the same remote has its own Git directory: still not this project.
     const clone = await repository(join(root, 'clone'));
@@ -236,7 +238,7 @@ describe('registerLocalProject from linked worktrees', () => {
     const refusal = registerLocalProject(codebases, { path: wt2 });
     await expectRemovedRowRefusal(refusal, 'repro/origin', repo);
     await expect(refusal).rejects.not.toThrow(wt2);
-    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([wt1]);
   });
   test('a worktree of a separate clone of the same remote is refused beside a live worktree row', async () => {
     const { root, codebases } = await setup();
@@ -257,7 +259,7 @@ describe('registerLocalProject from linked worktrees', () => {
     await expect(registerLocalProject(codebases, { path: otherWorktree })).rejects.toBeInstanceOf(
       ProjectRegistrationError
     );
-    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([wt1]);
   });
 
   test("registration from a worktree, and its preview, read the primary checkout's settings", async () => {
@@ -334,7 +336,7 @@ describe('registerLocalProject from linked worktrees', () => {
       'repro/origin',
       repo
     );
-    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([wt1]);
   });
 
   /** A primary on `origin` with a sibling worktree that selected `fork`, as wt1. */
@@ -370,7 +372,7 @@ describe('registerLocalProject from linked worktrees', () => {
         'repro/fork',
         repo
       );
-      expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+      expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([wt1]);
 
       // The way out the file store has, which offers neither slash command: restore the checkout.
       git(repo, 'worktree', 'prune');
@@ -392,7 +394,7 @@ describe('registerLocalProject from linked worktrees', () => {
     await mkdir(volume);
     const refusal = registerLocalProject(codebases, { path: repo });
     await expect(refusal).rejects.toThrow('mount it and retry');
-    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([clone]);
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([clone]);
 
     await rm(volume, { recursive: true });
     await rename(join(root, 'offline'), volume);
@@ -433,3 +435,54 @@ async function expectRemovedRowRefusal(
   expect(message).not.toContain('a different clone');
   expect(message).not.toContain('git worktree add');
 }
+
+describe('a remote written with an address the forge declares as an alias', () => {
+  const canonical = 'https://github.com/acme/widgets.git';
+  const alternate = 'ssh://git@ssh.github.com:443/acme/widgets.git';
+
+  async function clone(path: string, remoteUrl: string): Promise<string> {
+    await repository(path);
+    execFileSync('git', ['-C', path, 'remote', 'add', 'origin', remoteUrl]);
+    return path;
+  }
+
+  test.each([
+    [alternate, canonical],
+    [canonical, alternate],
+  ])('registered from %s, a clone of %s is refused as a second clone', async (first, second) => {
+    const { root, codebases } = await setup();
+    setRemoteAliasSource(async () => ({ 'ssh.github.com:443': 'github.com' }));
+    const registered = await clone(join(root, 'first'), first);
+    await registerLocalProject(codebases, { path: registered });
+
+    const refusal = registerLocalProject(codebases, {
+      path: await clone(join(root, 'second'), second),
+    });
+    await expect(refusal).rejects.toThrow('a different clone of the same remote');
+    expect((await codebases.listCodebaseClaims()).map(row => row.default_cwd)).toEqual([
+      registered,
+    ]);
+
+    // A port no plugin declares is another server.
+    const undeclared = await clone(join(root, 'third'), alternate.replace(':443', ':2222'));
+    expect((await registerLocalProject(codebases, { path: undeclared })).status).toBe('registered');
+    expect(await codebases.listCodebaseClaims()).toHaveLength(2);
+  });
+
+  test('forge plugins that cannot be read refuse a repository, and not a folder', async () => {
+    const { root, codebases } = await setup();
+    setRemoteAliasSource(async () => {
+      throw new Error('duplicate host github.com');
+    });
+    const repo = await clone(join(root, 'repo'), canonical);
+    await expect(registerLocalProject(codebases, { path: repo })).rejects.toThrow(
+      /the forge plugins could not be read: duplicate host github\.com/
+    );
+    expect(await codebases.listCodebaseClaims()).toEqual([]);
+
+    const notes = join(root, 'notes');
+    await mkdir(notes);
+    const folder = await registerLocalProject(codebases, { path: notes, folder: true });
+    expect(folder.status).toBe('registered');
+  });
+});

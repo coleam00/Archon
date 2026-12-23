@@ -9,6 +9,7 @@ import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import type { Codebase } from '../types';
 import { resolveProjectReference } from '../services/project-reference';
+import { defaultCwdProblem } from '../utils/codebase-path';
 import { toError } from '../utils/error';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -55,7 +56,7 @@ export const INVOKE_WORKFLOW_SCHEMA = defineNativeToolInputSchema({
 export interface InvokeWorkflowContext {
   workflows: readonly WorkflowWithSource[];
   /** Read at call time, so a project `projectAdd` registered earlier in the turn resolves. */
-  listCodebases: () => Promise<readonly Codebase[]>;
+  listCodebaseClaims: () => Promise<readonly Codebase[]>;
   /**
    * Queue the launch for dispatch after the turn ends. Returns `null` when accepted, or
    * the launch already queued this turn, which is kept and named in the refusal.
@@ -152,7 +153,7 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
           const names = ctx.workflows.map(w => w.workflow.name).join(', ');
           return `No workflow named "${workflowName}". Available: ${names || '(none)'}`;
         }
-        const codebases = await ctx.listCodebases();
+        const codebases = await ctx.listCodebaseClaims();
         const reference = resolveProjectReference(codebases, projectName);
         if (reference.kind === 'not_found') {
           const names = codebases.map(c => c.name).join(', ');
@@ -163,6 +164,8 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
           return `"${projectName}" names more than one registered project: ${candidates}. Call invoke_workflow again with the project id. Nothing was launched.`;
         }
         const codebase = reference.project;
+        const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
+        if (problem) return `${problem.message} Nothing was launched.`;
 
         const resolved = resolveLaunchInputs(entry, input.inputs);
         if ('refusal' in resolved) return resolved.refusal;

@@ -8,7 +8,7 @@ import {
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockSelectConversationProject,
   operator,
 } from '../../test/orchestrator-agent-harness';
@@ -23,14 +23,14 @@ export function registerNoProjectTests() {
 
     beforeEach(() => {
       mockGetOrCreateConversation.mockReset();
-      mockListCodebases.mockReset();
+      mockListCodebaseClaims.mockReset();
       mockHandleCommand.mockReset();
       mockSelectConversationProject.mockClear();
 
       mockGetOrCreateConversation.mockImplementation(() =>
         Promise.resolve(makeConversation({ codebase_id: null }))
       );
-      mockListCodebases.mockImplementation(() => Promise.resolve([makeCodebaseForSync()]));
+      mockListCodebaseClaims.mockImplementation(() => Promise.resolve([makeCodebaseForSync()]));
     });
 
     test('asks for a project even when only one is registered', async () => {

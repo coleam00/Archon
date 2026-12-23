@@ -20,6 +20,7 @@ const noHistory: UsageCoverage = {
 
 const read: ItemRead = {
   item: { id: 'item-row', projectKey: 'acme/web', key: 'issue-7' },
+  project: { id: 'cb-1', name: 'acme/renamed' },
   spend: { usd: 0.5, inputTokens: 100, outputTokens: 20, coverage: noHistory },
   standing: { runId: null, state: 'resting', pack: null },
   runs: [
@@ -66,6 +67,7 @@ const read: ItemRead = {
     },
   ],
   skipped: [],
+  withdrawn: [],
   holds: [],
   held: [],
   preparing: [],
@@ -169,7 +171,7 @@ const read: ItemRead = {
       id: 'link-out',
       kind: 'depends_on',
       direction: 'outgoing',
-      other: { id: 'other-row', projectKey: 'acme/api', key: 'issue-3' },
+      other: { id: 'other-row', projectKey: 'acme/web', key: 'issue-3' },
       at: '2026-11-01T08:10:00.000Z',
       via: 'cli',
       by: null,
@@ -234,7 +236,7 @@ const read: ItemRead = {
 };
 
 test('a work order prints its state and names the members that keep it open', () => {
-  const member = (key: string, projectKey = 'acme/web') => ({ id: `${key}-row`, projectKey, key });
+  const member = (key: string) => ({ id: `${key}-row`, projectKey: 'acme/web', key });
   const workOrderText = (workOrder: ItemRead['workOrder']) =>
     itemReadLines({ ...read, workOrder }, SERVED).find(line => line.startsWith('Work order'));
   expect(
@@ -242,11 +244,11 @@ test('a work order prints its state and names the members that keep it open', ()
       state: 'open',
       members: [
         { item: member('issue-a'), state: 'open' },
-        { item: member('issue-b', 'acme/api'), state: 'open' },
+        { item: member('issue-b'), state: 'open' },
         { item: member('issue-c'), state: 'merged' },
       ],
     })
-  ).toBe('Work order: open, 2 of 3 members open: issue-a, acme/api/issue-b');
+  ).toBe('Work order: open, 2 of 3 members open: issue-a, issue-b');
   expect(
     workOrderText({ state: 'done', members: [{ item: member('issue-a'), state: 'ended' }] })
   ).toStartWith('Work order: done');
@@ -260,18 +262,18 @@ test('a work order prints its state and names the members that keep it open', ()
 });
 
 test('an item names the items it depends on with their states', () => {
-  const item = (key: string, projectKey = 'acme/web') => ({ id: `${key}-row`, projectKey, key });
+  const item = (key: string) => ({ id: `${key}-row`, projectKey: 'acme/web', key });
   const lines = itemReadLines(
     {
       ...read,
       dependsOn: [
         { item: item('issue-a'), state: 'open' },
-        { item: item('issue-b', 'acme/api'), state: 'merged' },
+        { item: item('issue-b'), state: 'merged' },
       ],
     },
     SERVED
   );
-  expect(lines).toContain('Depends on: issue-a (open), acme/api/issue-b (merged)');
+  expect(lines).toContain('Depends on: issue-a (open), issue-b (merged)');
 });
 
 test('an unreadable member part prints under an open work order too, naming the member', () => {
@@ -620,6 +622,21 @@ test('an item read prints a start waiting for capacity with the id that withdraw
   expect(empty[empty.indexOf('Waiting to start:') + 1]).toBe('  none');
 });
 
+test('a withdrawn start is listed on its own, not as waiting', () => {
+  const start = {
+    receiptId: 'receipt-1',
+    bindingId: 'build',
+    workflow: 'build',
+    receivedAt: '2026-11-01T09:40:00.000Z',
+  };
+  const lines = itemReadLines({ ...read, queued: [], withdrawn: [start] }, SERVED);
+  expect(lines[lines.indexOf('Waiting to start:') + 1]).toBe('  none');
+  expect(lines[lines.indexOf('Withdrawn starts:') + 1]).toBe(
+    '  receipt receipt-1  build  binding build, received 2026-11-01T09:40Z'
+  );
+  expect(itemReadLines(read, SERVED)).not.toContain('Withdrawn starts:');
+});
+
 test('an unprepared start names what prepares it: the install hold, or its host', () => {
   const start = {
     receiptId: 'receipt-1',
@@ -634,7 +651,11 @@ test('an unprepared start names what prepares it: the install hold, or its host'
   expect(waiting).toContain('archon trigger drain --host host');
   const hold = {
     id: 'hold-1',
-    target: { scope: 'project', projectKey: 'acme/web' },
+    target: {
+      scope: 'project',
+      projectKey: 'acme/web',
+      project: { id: 'cb-1', name: 'acme/renamed' },
+    },
     setBy: 'operator',
     setAt: '2026-11-01T09:30:00.000Z',
     reason: 'deploy',
@@ -643,7 +664,7 @@ test('an unprepared start names what prepares it: the install hold, or its host'
   const held = itemReadLines({ ...read, queued: [], held: [start], holds: [hold] }, SERVED).join(
     '\n'
   );
-  expect(held).toContain('Held: new starts wait for the hold on project acme/web');
+  expect(held).toContain('Held: new starts wait for the hold on project acme/renamed');
   expect(held).toContain('waits for the holds above');
   expect(held).not.toContain('archon trigger drain');
 });
@@ -682,13 +703,13 @@ test('an item read prints each link with the other item, kind and direction', ()
   const section = lines.slice(lines.indexOf('Links:') + 1, lines.indexOf('Open questions:'));
   const line = (id: string) => section.find(row => row.includes(id)) ?? '';
   expect(line('link-out')).toContain('depends_on');
-  expect(line('link-out')).toContain('acme/api/issue-3');
+  expect(line('link-out')).toContain('issue-3');
   expect(line('link-in')).toContain('duplicate_of');
   expect(line('link-in')).toContain('issue-9');
   // A link reads from its `from` to its `to`: the other item follows the kind on an
   // outgoing link and precedes it on an incoming one.
   const out = line('link-out');
-  expect(out.indexOf('acme/api/issue-3')).toBeGreaterThan(out.indexOf('depends_on'));
+  expect(out.indexOf('issue-3')).toBeGreaterThan(out.indexOf('depends_on'));
   const inc = line('link-in');
   expect(inc.indexOf('issue-9')).toBeLessThan(inc.indexOf('duplicate_of'));
   expect(line('link-ended')).toContain('part_of');

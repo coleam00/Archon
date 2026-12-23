@@ -517,6 +517,10 @@ describe('executeDagWorkflow -- script nodes', () => {
         }),
         suspend: mock(async () => undefined),
         finalize: mock(async () => ({ requiresApproval: false })),
+        finalizeForApproval: mock(async () => ({
+          requiresApproval: false,
+          reviewDigest: 'summary-digest',
+        })),
         applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
         discardChanges: mock(async () => undefined),
         destroy: mock(async () => undefined),

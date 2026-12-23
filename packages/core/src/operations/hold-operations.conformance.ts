@@ -121,6 +121,7 @@ export function holdConformance(host: ConformanceHost): void {
           stillHeld: [],
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
@@ -157,7 +158,11 @@ export function holdConformance(host: ConformanceHost): void {
 
     test('a project is named by its name, its id or its project key', async () => {
       const key = await projectKey();
-      const project = held({ scope: 'project', projectKey: key });
+      const project = held({
+        scope: 'project',
+        projectKey: key,
+        project: { id: host.codebaseId, name: 'conformance' },
+      });
       expect(await call('holdSet', { project: 'conformance' })).toEqual({
         ok: true,
         result: { hold: project, alreadySet: false },
@@ -178,6 +183,7 @@ export function holdConformance(host: ConformanceHost): void {
       const item = held({
         scope: 'item',
         item: expect.objectContaining({ projectKey: key, key: 'hold-item' }),
+        project: { id: host.codebaseId, name: 'conformance' },
       });
       const set = await call('holdSet', { project: 'conformance', item: 'hold-item' });
       expect(set).toEqual({
@@ -208,6 +214,7 @@ export function holdConformance(host: ConformanceHost): void {
           stillHeld: [],
           waitingHosts: expect.arrayContaining([hostId]),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
@@ -225,7 +232,11 @@ export function holdConformance(host: ConformanceHost): void {
         result: {
           allows: [
             {
-              target: { scope: 'project', projectKey: key },
+              target: {
+                scope: 'project',
+                projectKey: key,
+                project: { id: host.codebaseId, name: 'conformance' },
+              },
               setBy: expect.any(String),
               setAt: expect.any(String),
               reason: null,
@@ -236,6 +247,7 @@ export function holdConformance(host: ConformanceHost): void {
           stillHeld: [],
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
@@ -265,13 +277,18 @@ export function holdConformance(host: ConformanceHost): void {
           ]),
           waitingHosts: expect.not.arrayContaining([hostId]),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
 
       const allow = {
-        target: { scope: 'item', item: expect.objectContaining({ projectKey: key, key: 'a' }) },
+        target: {
+          scope: 'item',
+          item: expect.objectContaining({ projectKey: key, key: 'a' }),
+          project: { id: host.codebaseId, name: 'conformance' },
+        },
         setBy: expect.any(String),
         setAt: expect.any(String),
         reason: null,
@@ -285,6 +302,7 @@ export function holdConformance(host: ConformanceHost): void {
           stillHeld: [],
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
@@ -309,6 +327,7 @@ export function holdConformance(host: ConformanceHost): void {
           stillHeld: [],
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
@@ -325,6 +344,7 @@ export function holdConformance(host: ConformanceHost): void {
           stillHeld: [],
           waitingHosts: expect.arrayContaining([hostId]),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
@@ -378,6 +398,7 @@ export function holdConformance(host: ConformanceHost): void {
         result: {
           waitingHosts: expect.arrayContaining([host.hostId]),
           drainedHosts: [host.hostId],
+          refusedStarts: [],
           failures: [],
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },

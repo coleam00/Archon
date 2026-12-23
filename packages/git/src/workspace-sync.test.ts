@@ -508,7 +508,7 @@ describe('git utilities', () => {
       expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream');
     });
 
-    // Any positive exit status takes the same retry path; each retry waits 250 ms more.
+    // Exit 1 and 128 take the same retry path; each retry waits 250 ms more.
     test.each([128])(
       'bounds fetch retries for exit %s and preserves the final failure',
       async code => {

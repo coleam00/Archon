@@ -9,7 +9,7 @@ import {
   persistedEvents,
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
-import { dagNodeSchema } from '../../../../schemas';
+import { makeTestResolvedNode } from '../../../../test-utils';
 import type { IWorkflowStore } from '../../../../store';
 import { waitCompletionEvents } from '../../../../store';
 import { foldDagResumeSnapshot } from '../../../../dag-resume-snapshot';
@@ -22,13 +22,15 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     const nodes = fixture.sameBodyWorkflow();
     const group = nodes[0];
     if (group?.kind !== 'loop_group') throw new Error('missing group');
-    group.loop_group.nodes.push(
-      dagNodeSchema.parse({
-        id: 'pause',
-        depends_on: ['b'],
-        wait: { duration_ms: 3600000 },
-      })
-    );
+    const pause = makeTestResolvedNode({
+      id: 'pause',
+      depends_on: ['b'],
+      wait: { duration_ms: 3600000 },
+    });
+    nodes[0] = {
+      ...group,
+      loop_group: { ...group.loop_group, nodes: [...group.loop_group.nodes, pause] },
+    };
     let store = createEscalationStore('addressable-run');
     const history: WorkflowEventRow[] = [];
     await fixture.runAddressableWorkflow(nodes, store);
@@ -139,16 +141,15 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     const nodes = fixture.ownerWorkflow();
     const group = nodes[1];
     if (group?.kind !== 'loop_group') throw new Error('missing group');
-    group.loop_group.until_bash = 'test $review.output.done = true';
-    group.loop_group.nodes = [
-      dagNodeSchema.parse({
+    const body = [
+      makeTestResolvedNode({
         id: 'a',
         prompt: 'a',
         context: { resume: 'source' },
         when: '$LOOP_PREV.review.output.skip != true',
       }),
-      dagNodeSchema.parse({ id: 'b', prompt: 'b', context: { resume: 'source' } }),
-      dagNodeSchema.parse({
+      makeTestResolvedNode({ id: 'b', prompt: 'b', context: { resume: 'source' } }),
+      makeTestResolvedNode({
         id: 'review',
         prompt: 'review',
         context: 'fresh',
@@ -161,6 +162,14 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
         },
       }),
     ];
+    nodes[1] = {
+      ...group,
+      loop_group: {
+        ...group.loop_group,
+        until_bash: 'test $review.output.done = true',
+        nodes: body,
+      },
+    };
     let reviews = 0;
     const turns: Record<string, number> = { a: 0, b: 0 };
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session) {
@@ -217,7 +226,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
         ...(session ? { resumed: true } : {}),
       };
     });
-    const outer = dagNodeSchema.parse({
+    const outer = makeTestResolvedNode({
       id: 'outer',
       loop_group: {
         max_iterations: 2,

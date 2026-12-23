@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { isPluginId, type PluginManifest } from '@archon/plugin-manifest';
+import type { InstallKind } from '@archon/paths/install-kind';
 import type { BrokenReceipt } from '@archon/plugin-manifest/store';
 
 export interface PluginEnvironment {
@@ -14,6 +15,10 @@ export interface PluginEnvironment {
   /** Replaced only by tests, which serve a GitHub fixture from local HTTP and a file URL. */
   githubUrl?: string;
   rawUrl?: string;
+  /** Replaced only by tests, like the two above. */
+  catalogUrl?: string;
+  /** Replaced only by tests; the running install's own kind otherwise. */
+  installKind?: InstallKind;
 }
 
 /** What `archon plugin` needs beyond an install. */
@@ -51,13 +56,30 @@ export async function pathExists(path: string): Promise<boolean> {
   }
 }
 
+/** An update never changes what kind of plugin an id is. */
+export function assertSameKind(
+  id: string,
+  installed: PluginManifest['kind'],
+  resolved: PluginManifest['kind']
+): void {
+  if (installed === resolved) return;
+  throw new Error(
+    `${id} is now a ${resolved} plugin, not ${installed}. Remove it, then install it again.`
+  );
+}
+
+/** Whether a manifest's `compatibility.archon` range, if it has one, holds this Archon. */
+export function acceptsArchon(range: string | null | undefined, archonVersion: string): boolean {
+  return !range || Bun.semver.satisfies(archonVersion, range);
+}
+
 export function assertCompatible(
   label: string,
   manifest: PluginManifest,
   archonVersion: string
 ): void {
   const range = manifest.compatibility?.archon;
-  if (range && !Bun.semver.satisfies(archonVersion, range)) {
+  if (!acceptsArchon(range, archonVersion)) {
     throw new Error(`${label} requires Archon ${range}; this is Archon ${archonVersion}`);
   }
 }

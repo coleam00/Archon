@@ -137,7 +137,12 @@ describe('plugins the config runs, in doctor and plugin list', () => {
         doctorCommand([() => checkForgeConfig(env), () => checkChatConfig(env)])
       ),
       await captureCommand(env, () =>
-        listPlugins({ configPath: join(home, 'config.yaml'), pluginsDir: join(home, 'plugins') })
+        listPlugins({
+          configPath: join(home, 'config.yaml'),
+          pluginsDir: join(home, 'plugins'),
+          archonVersion: '0.0.0',
+          projectDir: home,
+        })
       ),
     ];
     for (const { stdout, output } of results) {
@@ -155,6 +160,7 @@ describe('checkCwdEnvIsolation', () => {
       files: ['.env', '.env.local'],
       keys: ['LOCAL_KEY', 'OTHER_KEY', 'SECRET_KEY'],
       installKeys: [],
+      telemetryKeys: [],
     });
     expect(result).toEqual({
       label: 'Target repo .env',
@@ -171,6 +177,7 @@ describe('checkCwdEnvIsolation', () => {
       files: ['.env'],
       keys: [],
       installKeys: ['ARCHON_HOME', 'GITHUB_APP_ID'],
+      telemetryKeys: [],
     });
     expect(result.status).toBe('pass');
     expect(result.message).toBe(
@@ -179,24 +186,33 @@ describe('checkCwdEnvIsolation', () => {
     );
   });
 
-  it('reports stripped and install-only keys together', () => {
+  it('reports stripped, install-only and telemetry keys together', () => {
     const { message } = checkCwdEnvIsolation({
       cwd: '/repo',
       files: ['.env'],
       keys: ['API_KEY'],
       installKeys: ['ARCHON_HOME'],
+      telemetryKeys: ['DO_NOT_TRACK'],
     });
     expect(message).toBe(
       `1 key from ${join('/repo', '.env')} is kept out of runs, so the target repo's secrets ` +
         "cannot reach Archon's processes: API_KEY. " +
         `ARCHON_HOME named in ${join('/repo', '.env')} only the install env sets; ` +
-        "Archon never loads the repo's value"
+        "Archon never loads the repo's value. " +
+        `DO_NOT_TRACK named in ${join('/repo', '.env')} cannot turn telemetry on or choose where ` +
+        'it goes; set your own in ~/.archon/.env'
     );
   });
 
   it('skips when nothing was stripped', () => {
     expect(
-      checkCwdEnvIsolation({ cwd: '/repo', files: [], keys: [], installKeys: [] }).status
+      checkCwdEnvIsolation({
+        cwd: '/repo',
+        files: [],
+        keys: [],
+        installKeys: [],
+        telemetryKeys: [],
+      }).status
     ).toBe('skip');
   });
 });

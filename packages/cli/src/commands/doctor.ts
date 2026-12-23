@@ -22,6 +22,7 @@ import {
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
 import { checkFolderProject } from './doctor-folder-project';
+import { checkMovedRepositories } from './doctor-moved-repositories';
 import { checkConnectedProviders } from './doctor-connected-providers';
 import {
   checkBundledDefaults,
@@ -62,6 +63,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkAssistantLogin(env, workflows.selection),
     checkDatabase(),
     checkFolderProject(),
+    checkMovedRepositories(),
     checkConnectedProviders(),
     checkInstallKind(),
     checkWorkspaceWritable(),

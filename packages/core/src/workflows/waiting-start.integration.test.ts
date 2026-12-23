@@ -33,7 +33,9 @@ import * as codebaseDb from '../db/codebases';
 import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
-import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
+import { drainResourceStartHost } from './resource-start-host';
+import { ResourceStartDrainError } from './resource-start-drain-error';
+import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
@@ -152,6 +154,7 @@ async function setup(kind: 'folder' | 'repo' = 'folder') {
         ).id
       : (await registerFolder(host.records.codebases, project, 'project')).codebaseId;
   const started: string[] = [];
+  const refusedStarts: RefusedStartFields[] = [];
   const pass = (hostId = 'host') =>
     drainResourceStartHost({
       ...host,
@@ -160,6 +163,7 @@ async function setup(kind: 'folder' | 'repo' = 'folder') {
         started.push(id);
         return null;
       },
+      startRefused: start => void refusedStarts.push(start),
     });
   const runs = { codebase_id: codebaseId, user_message: '', item_key: 'issue-1' };
   const projectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
@@ -168,7 +172,7 @@ async function setup(kind: 'folder' | 'repo' = 'folder') {
     getItem: store.getItem.bind(store),
     projectKeyOf,
   };
-  return { host, store, codebaseId, started, pass, runs, onDeps };
+  return { host, store, codebaseId, started, refusedStarts, pass, runs, onDeps };
 }
 
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -179,7 +183,11 @@ async function endA(
   issue: string,
   metadata: Record<string, unknown> = {},
   asks: readonly ItemAsk[] = [],
-  retries?: string
+  receiptOptions: {
+    retries?: string;
+    /** A second binding written on the same receipt, as the first with these fields. */
+    sibling?: { bindingId: string };
+  } = {}
 ): Promise<string> {
   const run = await store.createWorkflowRun({
     ...runs,
@@ -209,9 +217,19 @@ async function endA(
   });
   const [receipt] = starts.receipts;
   if (!receipt) throw new Error('no start matched');
+  const { retries, sibling } = receiptOptions;
+  const accepted =
+    retries === undefined ? receipt : { ...receipt, receipt: { ...receipt.receipt, retries } };
+  const [first] = receipt.bindings;
   return (
     await store.acceptStartReceipt(
-      retries === undefined ? receipt : { ...receipt, receipt: { ...receipt.receipt, retries } }
+      sibling && first
+        ? {
+            receipt: accepted.receipt,
+            outcome: 'matched',
+            bindings: [first, { ...first, ...sibling }],
+          }
+        : accepted
     )
   ).receiptId;
 }
@@ -248,9 +266,13 @@ test('a pending start whose trigger file now reads an input the ended workflow d
 
   // As the completion refuses it: the read would map nothing on every start.
   await trigger(afterA({ issue: { input: 'ticket' } }));
+  // The refusal fails no pass, so its host is told of it.
   await setupped.pass();
 
   expect(setupped.started).toEqual([]);
+  expect(setupped.refusedStarts).toMatchObject([
+    { receiptId, reason: 'inputs_unmapped', retryable: false },
+  ]);
   expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
     status: 'rejected',
     error: expect.stringContaining("reads 'ticket', which 'stage-a' does not declare"),
@@ -349,26 +371,67 @@ for (const damage of ['malformed', 'retyped'] as const) {
   });
 }
 
+test('a readable start beside an unreadable sibling of its receipt is prepared, and the sibling stays reported', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  // A run's end writes one binding per receipt; a fire or webhook receipt carries several.
+  const receiptId = await endA(setupped, 'Fix the login page', {}, [], {
+    sibling: { bindingId: 'sibling' },
+  });
+  await getDatabase().query(
+    "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1 AND binding_id = 'sibling'",
+    [receiptId]
+  );
+
+  for (const _pass of [1, 2]) {
+    const error = await setupped.pass().catch((caught: unknown) => caught);
+    if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
+    expect(error.failures).toHaveLength(1);
+    expect(String(error.failures[0]?.error)).toContain(
+      `Unreadable start binding 'sibling' of receipt '${receiptId}'`
+    );
+  }
+  expect(setupped.started).toHaveLength(1);
+  const receipt = await setupped.store.getStartReceipt(receiptId);
+  expect(receipt?.bindings).toMatchObject([
+    { bindingId: 'stage-b', disposition: { status: 'admitted' } },
+  ]);
+  expect(receipt?.damagedBindings).toMatchObject([{ bindingId: 'sibling' }]);
+  expect(
+    (
+      await getDatabase().query(
+        "SELECT preparation_status FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = 'sibling'",
+        [receiptId]
+      )
+    ).rows
+  ).toEqual([{ preparation_status: 'pending' }]);
+});
+
+/** A launch no receipt made, and its start on the capacity-1 `pool`. */
+const poolLaunch = (codebaseId: string, name: string): PreparedWorkflowLaunch => ({
+  version: 2,
+  run: {
+    id: crypto.randomUUID(),
+    workflow_name: name,
+    codebase_id: codebaseId,
+    user_message: '',
+    metadata: {},
+  },
+  execution: { cwd: project, conversationId: name, isolation: { kind: 'in-place' } },
+});
+const poolStart = (launch: PreparedWorkflowLaunch) => ({
+  resource: 'pool',
+  capacity: 1,
+  hostId: 'host',
+  overlap: 'queue' as const,
+  launch,
+});
+
 /** Fill the capacity-1 `pool` with a holder, and the release that frees it. */
 async function holdPool({ store, codebaseId }: Setup): Promise<() => Promise<void>> {
-  const holder: PreparedWorkflowLaunch = {
-    version: 2,
-    run: {
-      id: crypto.randomUUID(),
-      workflow_name: 'holder',
-      codebase_id: codebaseId,
-      user_message: '',
-      metadata: {},
-    },
-    execution: { cwd: project, conversationId: 'holder', isolation: { kind: 'in-place' } },
-  };
-  await store.admitResourceStart({
-    resource: 'pool',
-    capacity: 1,
-    hostId: 'host',
-    overlap: 'queue',
-    launch: holder,
-  });
+  const holder = poolLaunch(codebaseId, 'holder');
+  await store.admitResourceStart(poolStart(holder));
   return async () => {
     await store.claimPendingWorkflowRun(holder.run.id);
     await store.completeWorkflowRun(holder.run.id, { duration_ms: 1 });
@@ -391,6 +454,43 @@ async function queueB(
   expect(binding?.disposition?.status).toBe('queued');
   return { receiptId, release, requestId: String(binding?.disposition?.requestId) };
 }
+
+test.each([
+  ['unchanged', async () => undefined],
+  ['removed', () => rm(join(getTriggersPath(), 'stage-b.json'))],
+])(
+  'a queued start whose binding does not read never runs and is reported on every pass, its trigger file %s',
+  async (_case, act) => {
+    const setupped = await setup();
+    const { receiptId, release, requestId } = await queueB(setupped);
+    // Queued behind it on the same resource, and readable: it is not held up.
+    const next = poolLaunch(setupped.codebaseId, 'next');
+    await setupped.store.admitResourceStart(poolStart(next));
+    await getDatabase().query(
+      "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1",
+      [receiptId]
+    );
+    await act();
+
+    // While the slot is held, and once it is free.
+    for (const free of [async () => undefined, release]) {
+      await free();
+      const error = await setupped.pass().catch((caught: unknown) => caught);
+      if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
+      expect(error.failures).toMatchObject([{ receiptId }]);
+      expect(String(error.failures[0]?.error)).toContain(
+        `Unreadable start binding 'stage-b' of receipt '${receiptId}'`
+      );
+      expect(await setupped.store.listFailedHostDrains()).toMatchObject([{ hostId: 'host' }]);
+    }
+    expect(setupped.started).toEqual([next.run.id]);
+    expect(await stageRuns()).toEqual([]);
+    expect((await setupped.store.getResourceStartRequest(requestId))?.status).toBe('withdrawn');
+    expect((await setupped.store.getStartReceipt(receiptId))?.damagedBindings).toMatchObject([
+      { bindingId: 'stage-b' },
+    ]);
+  }
+);
 
 const stageRuns = async () =>
   (
@@ -552,7 +652,9 @@ test.each([
     await trigger(afterA({ issue: { input: 'issue' } }), 1);
     const release = await holdPool(setupped);
     // A retry of an earlier refused receipt, queued behind the held pool.
-    const receiptId = await endA(setupped, 'Fix the login page', {}, [], crypto.randomUUID());
+    const receiptId = await endA(setupped, 'Fix the login page', {}, [], {
+      retries: crypto.randomUUID(),
+    });
     await setupped.pass();
     expect(
       (await setupped.store.getStartReceipt(receiptId))?.bindings[0]?.disposition?.status

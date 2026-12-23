@@ -6,13 +6,13 @@ import {
   toRepoPath,
 } from '@archon/git';
 import { resolveRepoLocalOverride } from '@archon/isolation';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { loadRepoConfig } from '../config/config-loader';
 import type { Codebase } from '../schemas/codebase';
 
-export async function getProjectLocations(
-  project: Pick<Codebase, 'name' | 'kind' | 'default_cwd'>
-): Promise<string[]> {
+type ProjectLocationIdentity = Pick<Codebase, 'name' | 'kind' | 'default_cwd' | 'storage_key'>;
+
+export async function getProjectLocations(project: ProjectLocationIdentity): Promise<string[]> {
   const storageRoot = getProjectStoragePaths(
     resolveProjectStorageKey(project, project.default_cwd)
   ).root;
@@ -28,7 +28,7 @@ export async function getProjectLocations(
   const worktreeBase = async (path: string): Promise<string> => {
     const config = await loadRepoConfig(path);
     const repoLocal = resolveRepoLocalOverride(config.worktree?.path, path);
-    return resolve(getWorktreeBase(toRepoPath(path), project.name, { repoLocal }).base);
+    return resolve(getWorktreeBase(toRepoPath(path), project, { repoLocal }).base);
   };
   const registeredBase = await worktreeBase(project.default_cwd);
   const primaryBase =
@@ -37,17 +37,19 @@ export async function getProjectLocations(
 }
 
 /**
- * The first managed location (storage root, then worktree bases) that `requested` would move
- * from where `current` keeps it, or null when every location stays. The one rule for whether a
- * change of a project's name or path moves its Archon storage or worktrees; a project keeps its
- * kind, so both have the same locations to compare.
+ * The first managed location (storage root, then worktree bases) that registering `current` at
+ * `defaultCwd` would move, or null when every location stays. A project with a storage identity
+ * moves none but a repo-local worktree directory, which sits inside the checkout. A `current`
+ * whose stored path is not absolute names no checkout, so no location of it is known that could
+ * move; resolving it would read git and config in this process's directory.
  */
 export async function projectLocationMove(
-  current: Pick<Codebase, 'name' | 'kind' | 'default_cwd'>,
-  requested: Pick<Codebase, 'name' | 'default_cwd'>
+  current: ProjectLocationIdentity,
+  defaultCwd: string
 ): Promise<{ from: string; to: string } | null> {
+  if (!isAbsolute(current.default_cwd)) return null;
   const from = await getProjectLocations(current);
-  const to = await getProjectLocations({ ...requested, kind: current.kind });
+  const to = await getProjectLocations({ ...current, default_cwd: defaultCwd });
   const moved = from.findIndex((path, i) => path !== to[i]);
   return moved === -1 ? null : { from: from[moved], to: to[moved] };
 }

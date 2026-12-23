@@ -5,9 +5,10 @@ import {
   type IsolationEnvironmentRow,
 } from '@archon/isolation';
 import {
+  chooseRemote,
   countCommitsNotReachedBy,
   execFileAsync,
-  getDefaultRemote,
+  fetchWithRetry,
   localBranchExists,
   readRemovalWork,
   readUncommittedWork,
@@ -16,8 +17,7 @@ import {
   toWorktreePath,
   worktreeExists,
 } from '@archon/git';
-import type { RepoPath } from '@archon/git';
-import { GIT_FETCH_TIMEOUT_MS } from '@archon/git/git-timeouts';
+import type { RemoteChoice, RepoPath } from '@archon/git';
 import { isConversationCheckout, readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { retainsWorkspace } from '../../platforms/registry';
@@ -165,8 +165,8 @@ export type RemoteTipsReader = (repo: RepoPath) => Promise<string[]>;
  * does. Network: never call in a claim.
  */
 export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readCleanupRemote(repo);
-  return remote ? listAdvertisedTips(repo, remote) : [];
+  const choice = await readCleanupRemote(repo);
+  return choice.kind === 'remote' ? listAdvertisedTips(repo, choice.name) : [];
 }
 
 /**
@@ -176,7 +176,7 @@ export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
  * remote-tracking base, and the objects of the advertised branch tips, without which a
  * published commit would read as unpushed. A sweep reads it before it judges a
  * repository's environments, so a failed fetch or listing keeps them all and reports why.
- * A failure is not retried within the sweep.
+ * A failure that outlasts the fetch's own repeats is not retried within the sweep.
  */
 export function sweepRemoteTips(): RemoteTipsReader {
   const read = new Map<RepoPath, Promise<string[]>>();
@@ -191,23 +191,23 @@ export function sweepRemoteTips(): RemoteTipsReader {
 }
 
 async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readCleanupRemote(repo);
-  if (!remote) return [];
+  const choice = await readCleanupRemote(repo);
+  if (choice.kind !== 'remote') return [];
+  const remote = choice.name;
   // `--no-prune` overrides a configured fetch.prune or remote.<name>.prune: cleanup never deletes refs.
-  await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--no-prune', '--', remote], {
-    timeout: GIT_FETCH_TIMEOUT_MS,
-  });
+  await fetchWithRetry(repo, ['--quiet', '--no-prune', '--', remote]);
   return listAdvertisedTips(repo, remote);
 }
 
 /**
- * The remote cleanup reads tips from and reports a kept branch against: `worktree.remote`,
- * else `origin` or the only remote. A repository with no remote, or several and none
- * chosen, has no tips to read: its unpushed commits stay counted, so the worktree is
- * retained for them.
+ * The remote cleanup reads tips from and reports a kept branch against, and the one
+ * completion checks a branch against (`readCompletionBlockers`): `worktree.remote`, else
+ * `chooseRemote`. A repository with no remote, or several and none chosen, has no tips to
+ * read: its unpushed commits stay counted, so a sweep retains the worktree for them.
  */
-export async function readCleanupRemote(repo: RepoPath): Promise<string | null> {
-  return (await loadRepoConfig(repo)).worktree?.remote ?? (await getDefaultRemote(repo));
+export async function readCleanupRemote(repo: RepoPath): Promise<RemoteChoice> {
+  const configured = (await loadRepoConfig(repo)).worktree?.remote;
+  return configured ? { kind: 'remote', name: configured } : chooseRemote(repo);
 }
 
 async function listAdvertisedTips(repo: RepoPath, remote: string): Promise<string[]> {

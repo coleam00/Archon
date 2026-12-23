@@ -135,6 +135,7 @@ mock.module('@archon/core/db/conversations', () => ({
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
@@ -158,6 +159,7 @@ function codebaseAt(dir: string): Codebase {
     name: dir,
     repository_url: null,
     default_cwd: realpathSync(dir),
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     kind: 'repo',
@@ -184,7 +186,6 @@ mock.module('@archon/core/db/codebases', () => ({
       )
       .sort((a, b) => b.default_cwd.length - a.default_cwd.length)[0] ?? null,
   listCodebaseClaims: async () => registered,
-  listCodebases: async () => registered,
 }));
 
 /** Registers `dirs` beside the default project while `act` runs. */
@@ -205,6 +206,20 @@ function makeApp(): OpenAPIHono {
   registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
   return app;
 }
+
+test('pack discovery is warmed for every project beside one whose stored path is not absolute', async () => {
+  const app = createTestApp();
+  const api = registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+  const previous = registered;
+  registered = [{ ...codebaseAt(defaultProject), default_cwd: 'code/broken' }, ...previous];
+  mockDiscoverWorkflows.mockClear();
+  try {
+    await api.warmPackDiscovery();
+  } finally {
+    registered = previous;
+  }
+  expect(mockDiscoverWorkflows.mock.calls.map(call => call[0])).toEqual([defaultProject]);
+});
 
 function sendJson(method: string, body: unknown): RequestInit {
   return {

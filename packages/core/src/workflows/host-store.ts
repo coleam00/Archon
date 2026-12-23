@@ -1,11 +1,7 @@
 import type { IIsolationStore, IsolationEnvironmentRow } from '@archon/isolation';
 import type { Codebase, CreateCodebaseInput, UpdateCodebaseInput } from '../schemas/codebase';
 import type { User, IdentityPlatform } from '../schemas/user';
-import type {
-  Conversation,
-  ConversationCheckout,
-  UpdateConversationInput,
-} from '../schemas/conversation';
+import type { Conversation, ConversationCheckout } from '../schemas/conversation';
 import type { MessageRow } from '../schemas/message';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import type { WorkflowOperations } from '../operations/workflow-operations';
@@ -18,20 +14,29 @@ export interface IWorkflowHostStore {
     findCodebaseByDefaultCwd(cwd: string): Promise<Codebase | null>;
     findCodebaseByPathPrefix(cwd: string): Promise<Codebase | null>;
     findCodebaseByRepoUrl(url: string): Promise<Codebase | null>;
-    listCodebases(): Promise<readonly Codebase[]>;
-    /** Rows for name, storage and remote-ownership scans; an unreadable row must not fail the scan. */
-    listCodebaseClaims(): Promise<readonly Codebase[]>;
-    createCodebase(data: CreateCodebaseInput): Promise<Codebase>;
     /**
-     * Under the registration lock, check ownership and move an unregistered checkout aside.
-     * `remove` receives the moved path and runs after the lock is released, also when the
-     * locked step fails after the move; a registered checkout is left in place and `remove`
-     * is not called.
+     * Every row as stored, for finding a project: an unusable stored path must not fail the
+     * scan. Read a row with `getCodebase`, or check it with `assertAbsoluteDefaultCwd`, before
+     * using its `default_cwd`.
      */
-    removeUnregisteredCheckout(
-      path: string,
-      remove: (detached: string) => Promise<void>
-    ): Promise<void>;
+    listCodebaseClaims(): Promise<readonly Codebase[]>;
+    /**
+     * `place` puts the project's checkout at its `default_cwd`. It runs at most once, under the
+     * registration lock, after the registration is found available and before the row is
+     * written; a throw refuses the registration. The store does not undo it when the write then
+     * fails: the caller removes the checkout with `removeCheckoutUnlessRegistered`.
+     */
+    createCodebase(
+      data: CreateCodebaseInput,
+      options?: { place?: () => Promise<void> }
+    ): Promise<Codebase>;
+    /**
+     * Run `work` under the lock that registrations, renames and checkout placement share, with
+     * every row as stored, read once the lock is held. PostgreSQL can run `work` again after a
+     * conflict, so it must be safe to repeat. Keep it short, never a clone or a recursive
+     * delete: other writers wait for it. It must not call the store, whose lock it holds.
+     */
+    withRegistrationLock<T>(work: (registered: readonly Codebase[]) => Promise<T>): Promise<T>;
     updateCodebase(target: Pick<Codebase, 'id' | 'name'>, data: UpdateCodebaseInput): Promise<void>;
     getCodebaseCommands(id: string): Promise<Codebase['commands']>;
     updateCodebaseCommands(id: string, commands: Codebase['commands']): Promise<void>;
@@ -48,7 +53,6 @@ export interface IWorkflowHostStore {
   };
   conversations: {
     getConversationById(id: string): Promise<Conversation | null>;
-    updateConversation(id: string, updates: UpdateConversationInput): Promise<void>;
     /** Bind a checkout only while the conversation is on `project`; false when it is not. */
     bindConversationCheckout(
       id: string,
@@ -93,7 +97,6 @@ export interface WorkflowHostRecordsReader {
     | 'findCodebaseByDefaultCwd'
     | 'findCodebaseByPathPrefix'
     | 'findCodebaseByRepoUrl'
-    | 'listCodebases'
     | 'listCodebaseClaims'
     | 'getCodebaseCommands'
   >;

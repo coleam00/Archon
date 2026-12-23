@@ -5,6 +5,7 @@
  * the table's to check, from its declaration (`operator-permissions.conformance`).
  */
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { join } from 'node:path';
 import type { CredentialRefusal } from './credential-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 
@@ -105,6 +106,29 @@ export function credentialConformance(host: ConformanceHost): void {
           ]),
         },
       });
+    });
+
+    test('the list names each default beside a project whose stored path is not absolute', async () => {
+      const { createCodebase, deleteCodebase } = await import('../db/codebases');
+      const { getDatabase } = await import('../db/connection');
+      const broken = await createCodebase({
+        name: 'broken-path',
+        default_cwd: join(host.home, 'broken-path'),
+      });
+      try {
+        await getDatabase().query(
+          "UPDATE remote_agent_codebases SET default_cwd = 'code/broken' WHERE id = $1",
+          [broken.id]
+        );
+        await stored('work');
+        await call('credentialUse', { vendor: 'anthropic', name: 'work', project: 'conformance' });
+        expect(await call('credentialList', {})).toMatchObject({
+          ok: true,
+          result: { defaults: [{ projectName: 'conformance', name: 'work' }] },
+        });
+      } finally {
+        await deleteCodebase(broken.id);
+      }
     });
 
     test('a default whose credential was removed stays, marked missing; clearing it says what it was', async () => {

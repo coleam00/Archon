@@ -206,17 +206,10 @@ export async function drain(host: WorkflowHost, hostId: string): Promise<string[
 
 /**
  * Hands an admitted start to a real detached `trigger execute` process, as the CLI's own
- * fire does. `spawnAdmitted` starts the program this process runs, which under `bun test`
- * is the test runner, so the CLI's entry stands in for it while it spawns.
+ * fire does.
  */
 export async function detach(host: WorkflowHost, requestId: string, hostId: string): Promise<void> {
-  const argv = process.argv;
-  process.argv = [process.execPath, cliPath];
-  try {
-    await spawnAdmitted(host, requestId, hostId);
-  } finally {
-    process.argv = argv;
-  }
+  await spawnAdmitted(host, requestId, hostId);
 }
 
 /** The identity a node of run `runId` hands the commands it runs. */

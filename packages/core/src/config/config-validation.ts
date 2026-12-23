@@ -6,21 +6,40 @@ import {
   isRegisteredProvider,
   processScopedProviderSettings,
 } from '@archon/providers';
+import { PublicMessageError } from '../utils/public-message';
+import type { ConfigFileScope } from './config-schema';
 import type { GlobalConfig } from './config-types';
 import { providerCapsOf, unknownProvidersDetail } from './provider-concurrency';
+
+/** The repository's config file, relative to the repository. */
+const REPO_CONFIG_FILE = '.archon/config.yaml';
 
 /**
  * A config value the validators refuse. `updateGlobalConfig` throws it before
  * writing, which is how the settings API tells a refused value (the caller's to
  * fix) from a server fault. `summary` names the refused key without the
  * server's filesystem path, so it is safe to return to a web client; `message`
- * adds the path for logs and the CLI.
+ * adds the path for logs and the CLI. With `scope: 'repo'` the value is in the
+ * repository's own file, so the refusal is public too, naming the file relative
+ * to the repository. The operator's own config marks nothing public.
  */
-export class InvalidConfigError extends Error {
+export class InvalidConfigError extends PublicMessageError {
   readonly summary: string;
 
-  constructor(label: string, configPath: string, detail: string, options?: ErrorOptions) {
-    super(`${label} in '${configPath}': ${detail}`, options);
+  constructor(
+    label: string,
+    configPath: string,
+    detail: string,
+    { scope, ...options }: ErrorOptions & { scope?: ConfigFileScope } = {}
+  ) {
+    super(`${label} in '${configPath}': ${detail}`, {
+      ...options,
+      ...(scope === 'repo'
+        ? {
+            publicMessage: `${label} in '${REPO_CONFIG_FILE}': ${detail.endsWith('.') ? detail : `${detail}.`}`,
+          }
+        : {}),
+    });
     this.name = 'InvalidConfigError';
     this.summary = `${label}: ${detail}`;
   }
@@ -32,13 +51,16 @@ export type ConfigFileLabel = 'Global config' | 'Project config';
 /**
  * A config file that is not valid YAML or whose top level is not a map. Like
  * `InvalidConfigError`, `summary` leaves out the server's filesystem path; its
- * label says which file it is.
+ * label says which file it is, and only the repository's file is named in public.
  */
-export class ConfigParseError extends Error {
+export class ConfigParseError extends PublicMessageError {
   readonly summary: string;
 
   constructor(label: ConfigFileLabel, configPath: string, detail: string, options?: ErrorOptions) {
-    super(`'${configPath}' ${detail}`, options);
+    super(`'${configPath}' ${detail}`, {
+      ...options,
+      ...(label === 'Project config' ? { publicMessage: `'${REPO_CONFIG_FILE}' ${detail}` } : {}),
+    });
     this.name = 'ConfigParseError';
     this.summary = `${label} ${detail}`;
   }
@@ -60,7 +82,11 @@ export function isConfigRecord(value: unknown): value is Record<string, unknown>
  * Entries for unregistered providers pass through untouched. There is no owner
  * to validate them and their current handling is to be ignored, not rejected.
  */
-export function validateAssistantDefaults(parsed: unknown, configPath: string): void {
+export function validateAssistantDefaults(
+  parsed: unknown,
+  configPath: string,
+  scope: ConfigFileScope
+): void {
   if (!isConfigRecord(parsed)) return;
   const { assistants } = parsed;
   // A key written with nothing under it parses to null, which YAML gives no way
@@ -71,20 +97,28 @@ export function validateAssistantDefaults(parsed: unknown, configPath: string): 
     throw new InvalidConfigError(
       label,
       configPath,
-      "'assistants' must be a map of provider settings."
+      "'assistants' must be a map of provider settings.",
+      { scope }
     );
   }
   for (const [provider, defaults] of Object.entries(assistants)) {
     if (defaults === undefined || defaults === null) continue;
     if (!isRegisteredProvider(provider)) continue;
-    validateProviderDefaults(provider, defaults, configPath);
+    validateProviderDefaults(provider, defaults, configPath, scope);
   }
 }
 
-function validateProviderDefaults(provider: string, defaults: unknown, configPath: string): void {
+function validateProviderDefaults(
+  provider: string,
+  defaults: unknown,
+  configPath: string,
+  scope: ConfigFileScope
+): void {
   const label = 'Invalid assistants config';
   if (!isConfigRecord(defaults)) {
-    throw new InvalidConfigError(label, configPath, `'assistants.${provider}' must be an object.`);
+    throw new InvalidConfigError(label, configPath, `'assistants.${provider}' must be an object.`, {
+      scope,
+    });
   }
   try {
     getRegistration(provider).parseConfig(defaults, 'install');
@@ -94,7 +128,8 @@ function validateProviderDefaults(provider: string, defaults: unknown, configPat
     throw new InvalidConfigError(
       label,
       configPath,
-      `'assistants.${provider}${suffix}': ${error.message}.`
+      `'assistants.${provider}${suffix}': ${error.message}.`,
+      { scope }
     );
   }
 }
@@ -109,7 +144,7 @@ function validateProviderDefaults(provider: string, defaults: unknown, configPat
  */
 export function validateRepositoryAssistantDefaults(parsed: unknown, configPath: string): void {
   refuseProcessScopedSettings(parsed, configPath);
-  validateAssistantDefaults(parsed, configPath);
+  validateAssistantDefaults(parsed, configPath, 'repo');
 }
 
 /**
@@ -138,7 +173,8 @@ function refuseProviderProcessSettings(
     throw new InvalidConfigError(
       'Invalid assistants config',
       configPath,
-      `'assistants.${provider}.${key}': ${reason}.`
+      `'assistants.${provider}.${key}': ${reason}.`,
+      { scope: 'repo' }
     );
   }
 }

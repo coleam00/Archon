@@ -19,6 +19,7 @@ import {
   runProject,
   type AttentionQueueItem,
   type AttentionQueueSource,
+  type CodebaseCache,
   type RunAttentionQueueItem,
   heldRunOf,
   itemOccurrence,
@@ -105,7 +106,7 @@ export type AttentionWatchStore = Pick<
   | 'listAttentionQueueRows'
   | 'getWorkflowRun'
   | 'getWorkflowRunForAttention'
-  | 'getCodebase'
+  | 'getProjectIdentity'
   | 'getItem'
   | 'getItemPriority'
   | 'getItemAsk'
@@ -376,11 +377,11 @@ export async function watchAttentionQueue(
   // 3. The tail. Caches live for one page: a run is read once per page, after the page
   // was read, so the row reflects at least every event in it.
   let views = new Map<string, Promise<RunView | null>>();
-  let codebases = new Map<string, ReturnType<IWorkflowStore['getCodebase']>>();
+  let codebases: CodebaseCache = new Map();
   let answers = new Map<string, AnswerOrigin>();
   const projectRun = async (
     runId: string,
-    cache = new Map<string, ReturnType<IWorkflowStore['getCodebase']>>()
+    cache: CodebaseCache = new Map()
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
@@ -544,21 +545,23 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Close the stalls of runs whose own owner this stream reported gone. A dead owner commits no
-   * event that would reconcile its run, so this runs each time the tail reaches the head. A run
-   * that cannot be read keeps its stalls until a later pass, and an event still to be delivered
-   * owns any other change to the run.
+   * Close the items of runs whose own owner this stream reported gone: a stall or a stop, and
+   * the question a run asked before it was cancelled, since the cancel commits no event. A dead
+   * owner commits none either, so this runs each time the tail reaches the head. A run that
+   * cannot be read keeps its items until a later pass, and an event still to be delivered owns
+   * any other change to the run.
    */
-  const closeLostStalls = async (): Promise<void> => {
+  const closeLostRunItems = async (): Promise<void> => {
     for (const item of [...open.values()]) {
-      if (item.kind !== 'stalled' || !lost.has(item.run.id)) continue;
+      if (!isHeldByRun(item) || !lost.has(item.run.id)) continue;
       try {
         const run = await store.getWorkflowRun(item.run.id);
-        if (run?.status === 'running' && isOwnerLost(run)) await resolve(item, position(), run);
+        if (run !== null && isOwnerLost(run) && (await needsOwnProcess(store, run)))
+          await resolve(item, position(), run);
       } catch (error) {
         getLog().warn(
           { err: error as Error, runId: item.run.id },
-          'workflow.attention_watch_stalled_run_read_failed'
+          'workflow.attention_watch_lost_run_read_failed'
         );
       }
     }
@@ -750,7 +753,7 @@ export async function watchAttentionQueue(
             );
             await refreshPriorities();
           }
-          await closeLostStalls();
+          await closeLostRunItems();
         } finally {
           await armUnfinished(true);
         }

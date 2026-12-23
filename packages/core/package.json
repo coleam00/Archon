@@ -39,6 +39,8 @@
     "./github-auth/credential-helper-install": "./src/github-auth/credential-helper-install.ts",
     "./github-auth/git-credential-source": "./src/github-auth/git-credential-source.ts",
     "./handlers/clone": "./src/handlers/clone.ts",
+    "./handlers/forge-auth": "./src/handlers/forge-auth.ts",
+    "./handlers/managed-checkout": "./src/handlers/managed-checkout.ts",
     "./handlers/register-local-project": "./src/handlers/register-local-project.ts",
     "./config/config-loader": "./src/config/config-loader.ts",
     "./config/store-selection": "./src/config/store-selection.ts",

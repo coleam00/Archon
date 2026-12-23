@@ -66,7 +66,7 @@ export async function handleWorkflowRunCommand(
     return;
   }
 
-  const codebases = await codebaseDb.listCodebases();
+  const codebases = await codebaseDb.listCodebaseClaims();
 
   if (codebases.length === 0) {
     await platform.sendMessage(

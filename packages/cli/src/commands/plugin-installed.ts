@@ -9,6 +9,8 @@ import {
   type ConfiguredPlugin,
 } from './configured-plugins';
 import type { PluginRef } from './plugin-source';
+import { pluginUpdates, updateLabel } from './plugin-updates';
+import { writeJsonLine } from '../utils/stdout';
 import {
   brokenReceiptNote,
   pathExists,
@@ -64,30 +66,74 @@ export async function copyPlugin(ref: PluginRef, env: PluginEnvironment): Promis
   );
 }
 
-/** A config that cannot be read becomes one line, so the installed plugins are still listed. */
-async function configuredLines(
-  kind: 'forge' | 'chat',
+/** A plugin the config runs from a command, or why it cannot be used. */
+type ConfiguredRow = { kind: 'forge' | 'chat' } & (
+  | ConfiguredPlugin
+  // The config block itself could not be read, so no entry can be named.
+  | { problem: string }
+);
+
+/** A config that cannot be read becomes one row, so the installed plugins are still listed. */
+async function configuredRows(
+  kind: ConfiguredRow['kind'],
   read: Promise<ConfiguredPlugin[]>
-): Promise<string[]> {
+): Promise<ConfiguredRow[]> {
   try {
-    return (await read).map(entry =>
-      'problem' in entry
-        ? `-  ${kind}  unavailable  ${entry.source}: ${entry.problem}`
-        : `${entry.plugin}  ${kind}  from config  ${entry.source}  command ${entry.command}`
-    );
+    return (await read).map(entry => ({ kind, ...entry }));
   } catch (error) {
-    return [`-  ${kind}  unavailable  ${(error as Error).message}`];
+    return [{ kind, problem: (error as Error).message }];
   }
 }
 
+function configuredLine(row: ConfiguredRow): string {
+  if ('problem' in row) {
+    const source = 'source' in row ? `${row.source}: ` : '';
+    return `-  ${row.kind}  unavailable  ${source}${row.problem}`;
+  }
+  return `${row.plugin}  ${row.kind}  from config  ${row.source}  command ${row.command}`;
+}
+
+export interface ListOptions {
+  json?: boolean;
+  /** Also ask GitHub what `update` would install for each plugin. */
+  updates?: boolean;
+}
+
 export async function listPlugins(
-  env: Pick<PluginCommandEnvironment, 'configPath' | 'pluginsDir'>
+  env: PluginCommandEnvironment,
+  { json = false, updates = false }: ListOptions = {}
 ): Promise<void> {
-  const { receipts, broken } = await scanReceipts(env.pluginsDir);
-  const configured = [
-    ...(await configuredLines('forge', configuredForgePlugins(env.configPath))),
-    ...(await configuredLines('chat', configuredChatPlugins(env.configPath, env.pluginsDir))),
-  ];
+  const scan = await scanReceipts(env.pluginsDir);
+  const { receipts, broken } = scan;
+  const [configured, updateOf] = await Promise.all([
+    Promise.all([
+      configuredRows('forge', configuredForgePlugins(env.configPath)),
+      configuredRows('chat', configuredChatPlugins(env.configPath, env.pluginsDir)),
+    ]).then(rows => rows.flat()),
+    updates ? pluginUpdates(scan, env) : undefined,
+  ]);
+  const brokenRows = broken.map(entry => ({
+    id: entry.id,
+    state: entry.unavailableReason ? 'unavailable' : 'unreadable',
+    message: brokenReceiptNote(entry),
+  }));
+  if (json) {
+    await writeJsonLine({
+      plugins: receipts.map(receipt => ({
+        id: receipt.id,
+        kind: receipt.manifest.kind,
+        name: receipt.manifest.name,
+        tag: receipt.tag ?? null,
+        commit: receipt.commit,
+        archon: receipt.manifest.compatibility?.archon ?? null,
+        ...(isBinaryReceipt(receipt) ? { executable: receipt.manifest.executable } : {}),
+        ...(updateOf ? { update: updateOf.get(receipt.id) } : {}),
+      })),
+      broken: brokenRows,
+      configured,
+    });
+    return;
+  }
   if (receipts.length === 0 && broken.length === 0 && configured.length === 0) {
     console.log('No plugins installed.');
     return;
@@ -97,14 +143,11 @@ export async function listPlugins(
     // A forge refusal names the executable that refused; this ties it to its receipt id.
     const executable =
       receipt.manifest.kind === 'forge' ? `  executable ${receipt.manifest.executable}` : '';
+    const update = updateOf?.get(receipt.id);
     console.log(
-      `${receipt.id}  ${receipt.manifest.kind}  ${receipt.tag ?? '-'}  ${receipt.commit.slice(0, 12)}  archon ${archon}${executable}`
+      `${receipt.id}  ${receipt.manifest.kind}  ${receipt.tag ?? '-'}  ${receipt.commit.slice(0, 12)}  archon ${archon}${executable}${update ? `  ${updateLabel(update)}` : ''}`
     );
   }
-  for (const entry of broken) {
-    console.log(
-      `${entry.id}  ${entry.unavailableReason ? 'unavailable' : 'unreadable'}  ${brokenReceiptNote(entry)}`
-    );
-  }
-  for (const line of configured) console.log(line);
+  for (const { id, state, message } of brokenRows) console.log(`${id}  ${state}  ${message}`);
+  for (const row of configured) console.log(configuredLine(row));
 }

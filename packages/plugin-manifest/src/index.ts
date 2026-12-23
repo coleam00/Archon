@@ -18,6 +18,7 @@ import { releaseAsset } from '@archon/paths/release-asset';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
 import { isRecord } from '@archon/paths/record';
 import { PLUGIN_NAME_PATTERN, pluginNameSchema } from '@archon/paths/plugin-command';
+import { GITHUB_OWNER, isPluginId, isPluginPathSegment } from '@archon/paths/plugin-id';
 
 export function maintainedProviderPluginId(id: (typeof MAINTAINED_PROVIDER_IDS)[number]): string {
   return `${FIRST_PARTY_PLUGIN_REPO}/plugins/provider-${id}`;
@@ -32,19 +33,9 @@ export function isMaintainedProviderPlugin(
 
 export const PLUGIN_MANIFEST_FILE = 'archon-plugin.json';
 
-export function isPluginPathSegment(segment: string): boolean {
-  return /^[A-Za-z0-9._-]+$/.test(segment) && segment !== '.' && segment !== '..';
-}
+export { isPluginId, isPluginPathSegment };
 
-/** A GitHub owner: the first segment of a plugin id. */
-export const pluginOwner = z
-  .string()
-  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/, 'must be a GitHub owner such as acme');
-
-export function isPluginId(id: string): boolean {
-  const [owner = '', repo = '', ...path] = id.split('/');
-  return pluginOwner.safeParse(owner).success && [repo, ...path].every(isPluginPathSegment);
-}
+export const pluginOwner = z.string().regex(GITHUB_OWNER, 'must be a GitHub owner such as acme');
 
 /** A plugin's executable file name, without the Windows `.exe` suffix forge discovery also accepts. */
 function executableSchema(kind: 'forge' | 'provider' | 'chat') {

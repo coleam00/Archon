@@ -6,6 +6,7 @@ import { eventWaitRef, signalWaitCommand } from './run-queue-items';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
+import { runStatusText, runStopRequest } from './schemas/run-stop-request';
 
 /** Spell a workflow action the way the surface rendering the message accepts it. */
 export function formatRunCommand(
@@ -14,6 +15,14 @@ export function formatRunCommand(
   shortId?: string
 ): string {
   return spellWorkflowCommand(platform, shortId ? `${action} ${shortId}` : action);
+}
+
+/** A paused run mostly has no process, but a node beside its gate may still run: then cancel ends it. */
+export function endPausedRunCommands(platform: IWorkflowPlatform, runId: string): string {
+  return (
+    `\`${spellRunCommand(platform, 'abandon', runId)}\`, or ` +
+    `\`${spellRunCommand(platform, 'cancel', runId)}\` while a process still runs it`
+  );
 }
 
 /** Explain which run holds the checkout and what the user can do about it. */
@@ -29,8 +38,7 @@ export function checkoutInUseMessage(
   if (activeWorkflow.status === 'paused') {
     ({ stateLine, actionLines } = pausedCheckoutState(platform, activeWorkflow));
     actionLines +=
-      // Cancel stops live work, and a paused run has none: abandon discards it.
-      `• Discard it: \`${spellRunCommand(platform, 'abandon', activeWorkflow.id)}\`\n` +
+      `• Discard it: ${endPausedRunCommands(platform, activeWorkflow.id)}\n` +
       '• Use a different branch: `--branch <other>`';
   } else {
     const verb = activeWorkflow.status === 'pending' ? 'starting' : 'running';
@@ -72,7 +80,11 @@ function pausedCheckoutState(
   const attention = runAttention(activeWorkflow);
   const wait = pendingWorkflowWaitDeadline(activeWorkflow);
   const pause = operatorPause(activeWorkflow);
-  if (pause !== null) {
+  if (runStopRequest(activeWorkflow) !== undefined) {
+    // Its executor ends it; any question or wait left on the row is withdrawn.
+    stateLine = `${runStatusText(activeWorkflow)} (run \`${shortId}\`)`;
+    actionLines = `• Inspect it: \`${formatRunCommand(platform, 'get', activeWorkflow.id)}\`\n`;
+  } else if (pause !== null) {
     // An operator pause asks nothing; a wait left on the row is history.
     stateLine = `${describeOperatorPause(pause)} (run \`${shortId}\`)`;
     actionLines = `• Resume it: \`${spellRunCommand(platform, 'resume', activeWorkflow.id)}\`\n`;

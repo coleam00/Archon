@@ -51,6 +51,7 @@ describe('setProjectBaseBranch', () => {
       name: 'acme/widget',
       kind,
       default_cwd,
+      storage_key: null,
       default_branch,
       repository_url: null,
       ai_assistant_type: null,

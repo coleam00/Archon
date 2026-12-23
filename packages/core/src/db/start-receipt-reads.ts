@@ -1,13 +1,15 @@
 /**
  * Decoding a stored start: a binding row's intent (`readStoredIntent`) and a request row's
  * disposition, which admission and the receipt reads share, and the receipt reads themselves
- * (`archon trigger list` and `trigger inspect`). The host's pending-binding list decodes each
- * row on its own, so one unreadable row cannot hide every pending start on the host.
+ * (`archon trigger list` and `trigger inspect`). Both the receipt read and the host's
+ * pending-binding list decode each binding row on its own (`readBindingRow`), so one unreadable
+ * row cannot hide its siblings or every pending start on the host.
  */
 import { z } from 'zod';
 import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
-import { validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
+import { startWithdrawn, validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
 import type {
+  DamagedStartReceipt,
   PendingStartBindingInspection,
   ResourceStartRequestInspection,
   StartBindingInspection,
@@ -29,6 +31,7 @@ import {
 import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
+import { isNotAUuid } from './not-a-uuid';
 import { sqlInList } from './sql-in-list';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
@@ -160,6 +163,7 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     intent: row.intent == null ? null : readStoredIntent(row),
     requestStatus,
     disposition: requestDisposition,
+    withdrawn: startWithdrawn({ withdrawnAt: row.withdrawn_at, requestStatus }),
     retriedBy: typeof row.retried_by === 'string' ? row.retried_by : null,
     ...refusalOf(row.refusal),
   };
@@ -191,13 +195,35 @@ export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS r
          ON r.receipt_id = b.receipt_id AND r.binding_id = b.binding_id
       WHERE b.receipt_id = $1 ORDER BY b.binding_id`;
 
+type ReceiptRow = Record<string, unknown> & {
+  received_at: string | Date;
+  occurred_at: string | Date | null;
+};
+
+async function receiptRow(id: string): Promise<ReceiptRow | undefined> {
+  try {
+    const receipt = await getDatabase().query<ReceiptRow>(
+      'SELECT * FROM remote_agent_start_receipts WHERE id = $1',
+      [id]
+    );
+    return receipt.rows[0];
+  } catch (error) {
+    if (isNotAUuid(error)) return undefined;
+    throw error;
+  }
+}
+
 export async function getStartReceipt(id: string): Promise<StartReceiptInspection | null> {
-  const receipt = await getDatabase().query<
-    Record<string, unknown> & { received_at: string | Date; occurred_at: string | Date | null }
-  >('SELECT * FROM remote_agent_start_receipts WHERE id = $1', [id]);
-  if (!receipt.rows[0]) return null;
+  const row = await receiptRow(id);
+  if (!row) return null;
   const bindings = await getDatabase().query<Record<string, unknown>>(receiptBindingsSql, [id]);
-  const row = receipt.rows[0];
+  const readable: StartBindingInspection[] = [];
+  const damagedBindings: StartReceiptInspection['damagedBindings'] = [];
+  for (const entry of bindings.rows.map(readBindingRow)) {
+    if ('document' in entry)
+      damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
+    else readable.push(entry);
+  }
   return {
     id: String(row.id),
     sourceInstanceId: String(row.source_instance_id),
@@ -216,7 +242,8 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
         : bindingSourceSchema.parse(parseStoredJson(row.fired_source)),
     outcome: row.outcome as StartReceiptInspection['outcome'],
     reason: typeof row.reason === 'string' ? row.reason : null,
-    bindings: bindings.rows.map(inspectBinding),
+    bindings: readable,
+    damagedBindings,
   };
 }
 
@@ -286,7 +313,7 @@ export async function listPendingStartBindings(options: {
       params
     );
     for (const row of rows) {
-      const entry = pendingBinding(row);
+      const entry = readBindingRow(row);
       if (!('document' in entry)) bindings += 1;
       listed.push(entry);
     }
@@ -296,7 +323,10 @@ export async function listPendingStartBindings(options: {
   return listed;
 }
 
-function pendingBinding(row: Record<string, unknown>): PendingStartBindingInspection {
+/** One binding row, or the damaged entry naming it when it does not read. */
+function readBindingRow(
+  row: Record<string, unknown>
+): StartBindingInspection | (DamagedStartReceipt & { bindingId: string }) {
   try {
     return inspectBinding(row);
   } catch (cause) {

@@ -27,13 +27,14 @@ import {
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
 import { existsSync } from 'node:fs';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import type {
   HeldItemStart,
   PreparingStart,
   RefusedStart,
 } from '@archon/workflows/resource-start-store';
 import * as refusedStartsDb from '../db/refused-starts';
+import { createStartWithdrawals } from '../db/withdrawn-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
 import * as holdsDb from '../db/holds';
@@ -60,7 +61,7 @@ import {
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
-import { acceptStartReceipt } from '../db/start-receipt-writes';
+import { acceptStartReceipt, countItemStartReceipts } from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import {
@@ -82,6 +83,7 @@ import {
   listWorkflowRunNodeSessions,
   upsertWorkflowRunNodeSession,
 } from '../db/workflow-run-node-sessions';
+import { getProjectByKey, getProjectIdentity } from '../db/codebase-project-key';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import * as isolationEnvironmentsDb from '../db/isolation-environments';
@@ -144,9 +146,8 @@ const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(c
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
 /**
- * The project a waiting binding's holds are read in. A checkout that matches more than one
- * registered project is logged and read in none, so one such checkout cannot fail every read
- * of the waiting starts; its preparation refuses it, and only then can it start.
+ * The project a waiting or withdrawn binding is read in. A checkout that matches more than one is
+ * logged and read in none, so it cannot fail every read; its preparation refuses such a start.
  */
 async function heldStartProjectKey(cwd: string): Promise<string | null> {
   try {
@@ -386,14 +387,12 @@ async function placeRefusedStart(
 ): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
   const codebase =
     (await bindingProject(start.cwd)) ??
-    (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
+    (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId));
+  const projectKey = codebase && storageKeyToRecord(codebase);
   const item =
-    codebase === null || start.itemKey === null
+    projectKey === null || start.itemKey === null
       ? null
-      : await itemsDb.findItem(
-          projectKeyForCodebase(codebase, codebase.default_cwd),
-          start.itemKey
-        );
+      : await itemsDb.findItem(projectKey, start.itemKey);
   return { codebase, item };
 }
 
@@ -447,6 +446,7 @@ export function createWorkflowStore(): IWorkflowStore {
     setToolCallAttention: workflowDb.setToolCallAttention,
     listHolds: holdsDb.listHolds,
     setHold: holdsDb.setHold,
+    setRunHold: holdsDb.setRunHold,
     allowHold: holdsDb.allowHold,
     withdrawHold: holdsDb.withdrawHold,
     holdsKeeping: holdsDb.holdsKeeping,
@@ -466,7 +466,10 @@ export function createWorkflowStore(): IWorkflowStore {
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
     acceptGrantedRetry: (input, grant) =>
-      acceptStartReceipt(input, launchProjectKeyOf, wakes, grant),
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { grant }),
+    countItemStartReceipts,
+    acceptStartReceiptIfUnmoved: (input, startsSeen) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { startsSeen }),
     refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
@@ -478,7 +481,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listResourceSlots: resourceStarts.listResourceSlots,
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
-    withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
+    ...createStartWithdrawals(heldStartProjectKey),
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
     recordHostDrain: resourceStarts.recordHostDrain,
@@ -581,6 +584,7 @@ export function createWorkflowStore(): IWorkflowStore {
     releaseRunForUnreadableSource: workflowDb.releaseRunForUnreadableSource,
     pauseWorkflowRunForOperator: workflowDb.pauseWorkflowRunForOperator,
     requestOperatorPause: workflowDb.requestOperatorPause,
+    requestRunStop: workflowDb.requestRunStop,
     answerAttentionWait: workflowDb.answerAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
     listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),
@@ -623,6 +627,8 @@ export function createWorkflowStore(): IWorkflowStore {
     listUsageHistories: workflowEventDb.listUsageHistories,
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
+    getProjectByKey,
+    getProjectIdentity,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
     listWorkflowNodeSessions: workflowNodeSessionDb.listWorkflowNodeSessions,
     upsertWorkflowNodeSession: workflowNodeSessionDb.upsertWorkflowNodeSession,
@@ -717,7 +723,6 @@ export function createWorkflowDeps(
 ): Omit<WorkflowDeps, 'loadConfig'> & {
   loadConfig: typeof loadMergedConfig;
 } {
-  const provider = registeredGitHubAppAuthProvider;
   const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
@@ -751,17 +756,17 @@ export function createWorkflowDeps(
     // Outside the database-only block: a file store's native runs still list with the
     // install's own login.
     listRunModels,
-    // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
-    // undefined → engine falls back to env inheritance, preserving legacy
-    // behaviour for solo installs.
-    githubApp: provider
-      ? {
-          resolveInstallationToken: (owner, repo): Promise<string> =>
-            provider.getInstallationToken(owner, repo),
-          installCliShim: installGitHubCliShim,
-          installCredentialHelper: installCredentialHelperScript,
-        }
-      : undefined,
+    // A function, not a getter: hosts spread these deps, which would freeze a getter's value.
+    githubApp: () => {
+      const provider = registeredGitHubAppAuthProvider;
+      if (!provider) return undefined;
+      return {
+        resolveInstallationToken: (owner, repo): Promise<string> =>
+          provider.getInstallationToken(owner, repo),
+        installCliShim: installGitHubCliShim,
+        installCredentialHelper: installCredentialHelperScript,
+      };
+    },
     // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.

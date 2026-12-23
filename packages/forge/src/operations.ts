@@ -59,9 +59,11 @@ import {
   repoOverviewRequestSchema,
   repoOverviewSchema,
 } from './repo-overview';
+import { repoIdentityRequestSchema, repoIdentitySchema } from './repo-identity';
 
 export * from './lifecycle';
 export * from './repo-overview';
+export * from './repo-identity';
 export * from './checks';
 import {
   checkLogSchema,
@@ -311,6 +313,7 @@ export const forgeRequestSchema = z.discriminatedUnion('op', [
   checksLogsRequestSchema,
   ...lifecycleReadRequestSchemas,
   repoOverviewRequestSchema,
+  repoIdentityRequestSchema,
   ...mutationRequestSchemas,
 ]);
 export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
@@ -356,6 +359,7 @@ export const forgeResponseSchema = z.discriminatedUnion('ok', [
       z.object({ op: checksLogsRequestSchema.shape.op, value: checksLogsSchema }),
       ...lifecycleReadResultSchemas,
       z.object({ op: repoOverviewRequestSchema.shape.op, value: repoOverviewSchema }),
+      z.object({ op: repoIdentityRequestSchema.shape.op, value: repoIdentitySchema }),
       ...mutationResultSchemas,
     ]),
   }),
@@ -428,6 +432,7 @@ const auditResponseSchema = z.discriminatedUnion('ok', [
       }),
       z.object({ op: workItemOpenedRequestSchema.shape.op, value: workItemOpenedSchema }),
       z.object({ op: actorSelfRequestSchema.shape.op, value: actorSelfSchema }),
+      z.object({ op: repoIdentityRequestSchema.shape.op, value: repoIdentitySchema }),
       z.object({
         op: repoOverviewRequestSchema.shape.op,
         value: repoOverviewSchema.omit({ description: true }).extend({

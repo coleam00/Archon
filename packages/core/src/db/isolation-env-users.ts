@@ -41,7 +41,7 @@ import {
 } from '@archon/isolation/types';
 import { getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
-import { liveRunCondition } from './workflow-run-reads';
+import { occupyingRunsSql } from './workflow-run-reads';
 import { readWorkflowRunStatus } from './workflow-run-status';
 import { sqlInList } from './sql-in-list';
 
@@ -159,8 +159,9 @@ export const SETTLEABLE_WORKFLOW_STATUSES = TERMINAL_WORKFLOW_STATUSES.filter(st
  * references pinned every environment forever (#2868).
  *
  * "Owns" means the run can still act on the estate: it is running, pending or
- * paused, or it failed and remains resumable. With `release`, a failed run whose
- * outcome the caller has settled no longer owns it; every other claimable run
+ * paused, or it failed and remains resumable, or a run hold keeps it because its
+ * host commands may still run there. With `release`, a failed run whose outcome
+ * the caller has settled no longer owns it unless held; every other claimable run
  * still does, whatever else shares the environment.
  *
  * Run metadata, conversation links, and same-codebase checkout paths all pin
@@ -199,9 +200,10 @@ function liveRunOwnerSql(
     excludeRunId === undefined
       ? ''
       : `AND ${postgres ? 'r.id::text' : 'r.id'} <> $${String(params.push(excludeRunId))}`;
+  // A run hold keeps an ended run's checkout whatever its status: its commands may still run.
   return `${claimantRunsSql('r.id, r.status')}
-       AND r.status NOT IN (${unclaimable})
-       ${releaseFilter}
+       AND ((r.status NOT IN (${unclaimable}) ${releaseFilter})
+            OR EXISTS (SELECT 1 FROM remote_agent_run_holds rh WHERE rh.run_id = r.id))
        ${exclusion}
      ORDER BY r.started_at DESC, r.id
      LIMIT 1`;
@@ -215,16 +217,21 @@ function claimantRunsSql(columns: string, join = ''): string {
 }
 
 /**
- * The start policy's statement: every live run, oldest first. `checkoutHolderIds` picks those at
- * a path, because SQL cannot tell that two spellings name one checkout (`pathCheckout`). The
- * launch is read only of a run that records no path yet: it says where that run will work.
+ * The start policy's statement: every live run, then every ended run a run hold keeps
+ * (`occupyingRunsSql`), oldest first. `checkoutHolderIds` picks those at a path, because SQL
+ * cannot tell that two spellings name one checkout (`pathCheckout`). The launch is read only of
+ * a run that records no path yet: it says where that run will work.
  */
-export const startHoldersSql = (): string => `SELECT r.id, r.status, r.working_path,
-            CASE WHEN r.working_path IS NULL THEN q.launch END AS launch, q.id AS request_id
-       FROM remote_agent_workflow_runs r
-       LEFT JOIN remote_agent_resource_start_requests q ON q.id = r.id AND q.status = 'admitted'
-      WHERE ${liveRunCondition('r')}
-      ORDER BY r.started_at, r.id`;
+export const startHoldersSql = (): string =>
+  occupyingRunsSql(
+    'r',
+    (held, from) => `SELECT r.id AS id, r.status, r.working_path, ${held} AS held,
+            CASE WHEN r.working_path IS NULL THEN q.launch END AS launch, q.id AS request_id,
+            r.started_at AS started_at
+       FROM ${from}
+       LEFT JOIN remote_agent_resource_start_requests q ON q.id = r.id AND q.status = 'admitted'`,
+    'started_at, id'
+  );
 
 /**
  * The runs that hold the checkout `at` against a start (`checkoutHolderIds`), oldest first.
@@ -238,6 +245,7 @@ export async function readStartHolders(
     id: string;
     status: string;
     working_path: string | null;
+    held: boolean | number;
     launch: unknown;
     request_id: string | null;
   }>(startHoldersSql());
@@ -245,6 +253,7 @@ export async function readStartHolders(
     id: String(row.id),
     status: readWorkflowRunStatus(String(row.id), row.status),
     working_path: row.working_path,
+    held: Boolean(row.held),
     admitted: row.request_id !== null,
     launch: (row.launch !== null && readableLaunch(row.launch)) || undefined,
   }));

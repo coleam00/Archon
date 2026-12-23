@@ -68,6 +68,7 @@ export {
   releaseRunForUnreadableSource,
   pauseWorkflowRunForOperator,
   requestOperatorPause,
+  requestRunStop,
 } from './workflow-run-transitions';
 export {
   updateWorkflowRun,
