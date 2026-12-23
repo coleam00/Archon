@@ -3,9 +3,9 @@
  * directory tree under `workspaces/` that every project kind gets.
  */
 
-import { join, basename, resolve, relative } from 'path';
+import { join, basename, isAbsolute, resolve, relative } from 'path';
 import { createHash } from 'node:crypto';
-import { mkdir, symlink, lstat, readdir, readlink, rm } from 'fs/promises';
+import { mkdir, symlink, lstat, readdir, readlink, rmdir } from 'fs/promises';
 import { sameDirectory } from './canonical-path';
 import { getArchonWorkspacesPath, isPathInside } from './home-paths';
 import { isMissingPathError } from './missing-path';
@@ -36,13 +36,10 @@ export function parseOwnerRepo(name: string): { owner: string; repo: string } | 
 }
 
 /**
- * Resolve the `{ owner, repo }` storage identity for a registered *repo*-kind
- * codebase. This is the single source of truth that keeps `registerRepository()`
- * (which creates the on-disk `owner/repo` tree), the log/artifact path
- * resolvers, and the worktree base (`getWorktreeBase()` in `@archon/git`) in
- * agreement — a mismatch between them dropped no-remote repos' logs/artifacts
- * into `<cwd>/.archon` instead of `ARCHON_HOME` (#2132), and later split
- * worktrees and storage across two different workspace trees (#2227).
+ * Derive the `{ owner, repo }` storage identity of a *repo*-kind project from its
+ * name and directory: how registration chooses the key it records, and how a row
+ * with no recorded key still resolves. A project's storage is never read from here
+ * directly; {@link resolveProjectStorageKey} prefers the recorded key.
  *
  * - A `name` in exact `owner/repo` form (clones, web-registered repos) → that
  *   owner/repo.
@@ -146,11 +143,26 @@ export interface ProjectStoragePaths {
 }
 
 /**
+ * What a project's storage resolves from. `storage_key` is the identity recorded
+ * with the project (`owner/repo`, `_local/<dir>`, `_folder/<slug>`); null means a
+ * row an older version wrote that nobody has renamed or moved since. It is required
+ * so that a caller reading only some project columns cannot omit it unnoticed.
+ */
+export interface ProjectStorageIdentity {
+  kind?: string | null;
+  name: string;
+  default_cwd: string;
+  storage_key: string | null;
+}
+
+/**
  * Resolve the {@link ProjectStorageKey} for a codebase row (or its absence).
  * This is the single source of truth that keeps the executor, both HTTP
- * artifact routes, and the CLI in agreement about where a run's output lives.
+ * artifact routes, the worktree base and the CLI in agreement about where a
+ * project's output lives.
  *
- * Branch order matches what registration writes to disk:
+ * A recorded `storage_key` alone decides, so a project's name is a label. Without
+ * one the identity is derived, in the order registration writes to disk:
  * - `kind: 'folder'` → `_folder/<slug>`, slugified from the display name
  *   ({@link slugifyFolderName}); folder projects never have an `owner/repo`
  *   name.
@@ -165,10 +177,11 @@ export interface ProjectStoragePaths {
  * `@archon/paths` has zero `@archon/*` dependencies and must stay that way.
  */
 export function resolveProjectStorageKey(
-  codebase: { kind?: string | null; name: string; default_cwd: string } | null | undefined,
+  codebase: ProjectStorageIdentity | null | undefined,
   cwd: string
 ): ProjectStorageKey {
   if (codebase) {
+    if (codebase.storage_key !== null) return recordedStorageKey(codebase, codebase.storage_key);
     if (codebase.kind === 'folder') {
       return { kind: 'folder', slug: slugifyFolderName(codebase.name) };
     }
@@ -178,6 +191,70 @@ export function resolveProjectStorageKey(
     }
   }
   return { kind: 'cwd', cwd };
+}
+
+/**
+ * Read a recorded key. It becomes a path, so anything but two plain directory names
+ * throws. `undefined` throws too: a SQL select can claim the column in its type and
+ * leave it out of its text, and falling back to the name would split the project.
+ */
+function recordedStorageKey(
+  project: ProjectStorageIdentity,
+  recorded: string | undefined
+): ProjectStorageKey {
+  if (recorded === undefined)
+    throw new Error(`Project "${project.name}" was read without its storage_key`);
+  const [owner, repo, ...rest] = recorded.split('/');
+  const isFolder = project.kind === 'folder';
+  if (
+    !isDirectoryName(owner) ||
+    !isDirectoryName(repo) ||
+    rest.length > 0 ||
+    (isFolder && owner !== FOLDER_OWNER)
+  )
+    throw new Error(`Project "${project.name}" has an invalid storage_key: ${recorded}`);
+  return isFolder ? { kind: 'folder', slug: repo } : { kind: 'repo', owner, repo };
+}
+
+/** One path component on this platform (a backslash separates only on Windows). */
+function isDirectoryName(segment: string | undefined): segment is string {
+  return !!segment && segment !== '.' && segment !== '..' && basename(segment) === segment;
+}
+
+/**
+ * The storage key a project's row records: the one it has, or for a project with none
+ * (`storage_key` null) exactly where it resolves today. Null for a legacy relative path
+ * such as `.`, which names no directory of its own; recording one would tie the project
+ * to this process's directory.
+ */
+export function storageKeyToRecord(project: ProjectStorageIdentity): string | null {
+  const key = resolveProjectStorageKey(project, project.default_cwd);
+  switch (key.kind) {
+    case 'repo':
+      return `${key.owner}/${key.repo}`;
+    case 'folder':
+      return `${FOLDER_OWNER}/${key.slug}`;
+    case 'cwd':
+      return isAbsolute(key.cwd)
+        ? projectKeyForStorageRoot(getProjectStoragePaths(key).root)
+        : null;
+  }
+}
+
+/**
+ * The managed `source/` a project's clone lives in, or null when it has none: a folder
+ * project, or a row with no recorded key whose name is not `owner/repo`. A `_local`
+ * source is a link to the registered checkout, so it counts only when the project is
+ * registered at that path; repairing another checkout onto it would hide the refusal
+ * that names `project move`.
+ */
+export function getManagedSourcePath(project: ProjectStorageIdentity): string | null {
+  if (project.storage_key === null && !parseOwnerRepo(project.name)) return null;
+  const key = resolveProjectStorageKey(project, project.default_cwd);
+  if (key.kind !== 'repo') return null;
+  const source = getProjectSourcePath(key.owner, key.repo);
+  if (key.owner === '_local' && resolve(project.default_cwd) !== resolve(source)) return null;
+  return source;
 }
 
 /**
@@ -228,7 +305,7 @@ export function projectKeyForStorageRoot(root: string): string {
 
 /** {@link projectKeyForStorageRoot} for a codebase row, or for an unregistered `cwd`. */
 export function projectKeyForCodebase(
-  codebase: { kind?: string | null; name: string; default_cwd: string } | null | undefined,
+  codebase: ProjectStorageIdentity | null | undefined,
   cwd: string
 ): string {
   return projectKeyForStorageRoot(
@@ -239,7 +316,7 @@ export function projectKeyForCodebase(
 /**
  * Compose the output roots from an already-resolved project root — the branch
  * taken when a run recorded its `output_root` at start and must NOT re-derive
- * identity (a renamed codebase would otherwise orphan its artifacts, #1192).
+ * identity (a project removed and registered again would otherwise orphan its artifacts, #1192).
  * Shares the layout rule with {@link getProjectStoragePaths} so a persisted root
  * and a freshly-derived one can never disagree about where `artifacts/` lives.
  *
@@ -268,8 +345,12 @@ export function getStoragePathsForRoot(root: string): ProjectStoragePaths {
 // log storage lives under a `_folder` pseudo-owner, mirroring the `_local`
 // pseudo-owner convention used for locally-registered repos.
 
+/** The pseudo-owner folder projects are stored under. */
+const FOLDER_OWNER = '_folder';
+
 /**
- * Slugify a folder-project display name into a filesystem-safe segment.
+ * Slugify the name a folder project is registered with into a filesystem-safe segment.
+ * Registration records the result, so a later rename does not change it.
  * Lowercases, keeps `[a-z0-9._-]`, collapses any other run of characters to a
  * single `-`, and trims leading/trailing `-`. The result always satisfies
  * {@link SAFE_NAME}. Falls back to `'folder'` when the name slugifies to empty
@@ -291,7 +372,7 @@ export function slugifyFolderName(name: string): string {
  * Returns: ~/.archon/workspaces/_folder/<slug>/
  */
 export function getFolderProjectRoot(slug: string): string {
-  return join(getArchonWorkspacesPath(), '_folder', slug);
+  return join(getArchonWorkspacesPath(), FOLDER_OWNER, slug);
 }
 
 /**
@@ -315,16 +396,24 @@ export class ProjectSourceOccupiedError extends Error {
   }
 }
 
+/** Create the directories every repo project has beside its source. */
+async function ensureDirsBesideSource(owner: string, repo: string): Promise<void> {
+  const { worktreesDir, artifactsRoot, logsDir } = getStoragePathsForRoot(
+    getProjectRoot(owner, repo)
+  );
+  await Promise.all(
+    [worktreesDir, artifactsRoot, logsDir].map(dir => mkdir(dir, { recursive: true }))
+  );
+}
+
 /**
- * Create the project directory structure (source/, worktrees/, artifacts/, logs/).
+ * Create the directory structure (source/, worktrees/, artifacts/, logs/) of a project whose
+ * source is a real directory, such as a managed clone. A project that links to a local
+ * checkout uses {@link createProjectSourceSymlink} alone.
  * Safe to call multiple times - uses recursive mkdir.
  */
 export async function ensureProjectStructure(owner: string, repo: string): Promise<void> {
   const source = getProjectSourcePath(owner, repo);
-  const { worktreesDir, artifactsRoot, logsDir } = getStoragePathsForRoot(
-    getProjectRoot(owner, repo)
-  );
-  const dirs = [worktreesDir, artifactsRoot, logsDir];
 
   await Promise.all([
     mkdir(source, { recursive: true }).catch((error: unknown) => {
@@ -336,15 +425,34 @@ export async function ensureProjectStructure(owner: string, repo: string): Promi
       }
       throw error;
     }),
-    ...dirs.map(dir => mkdir(dir, { recursive: true })),
+    ensureDirsBesideSource(owner, repo),
   ]);
 }
 
 /**
- * Create a symlink at the project source path pointing to a local directory.
+ * Create the storage directories a project resolves to. A project whose name and path
+ * resolve to no storage of its own is refused.
+ */
+export async function ensureProjectStorage(project: ProjectStorageIdentity): Promise<void> {
+  const key = resolveProjectStorageKey(project, project.default_cwd);
+  switch (key.kind) {
+    case 'cwd':
+      throw new Error(`Cannot derive project storage for ${project.default_cwd}`);
+    case 'folder':
+      return ensureFolderProjectStructure(key.slug);
+    case 'repo':
+      return ensureProjectStructure(key.owner, key.repo);
+  }
+}
+
+/**
+ * Create the directory structure of a project whose source is a link to a local directory.
+ * Do not call {@link ensureProjectStructure} first: it creates the directory the link replaces,
+ * which makes concurrent callers fail.
  * If the source already names the same directory as `targetPath` (a link to it, or that
  * directory itself, however either is spelled), it's a no-op; if it names another directory
- * or holds a file, it throws `ProjectSourceOccupiedError`.
+ * or holds a file, it throws `ProjectSourceOccupiedError`. Concurrent callers for the same
+ * target all succeed: a caller that finds the source changed under it inspects it again.
  */
 export async function createProjectSourceSymlink(
   owner: string,
@@ -352,7 +460,23 @@ export async function createProjectSourceSymlink(
   targetPath: string
 ): Promise<void> {
   const linkPath = getProjectSourcePath(owner, repo);
+  await ensureDirsBesideSource(owner, repo);
+  // Where a link appears in one step (POSIX), concurrent callers only move the source from a
+  // leftover empty directory to absent to a link. A pass that fails means another caller took
+  // one of those two steps, so the third pass finds the link, however many callers there are.
+  // Windows makes a junction from an empty directory, so this bound is not proven there.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await linkProjectSource(linkPath, targetPath);
+      return;
+    } catch (error) {
+      if (attempt >= 3 || !isConcurrentChangeError(error)) throw error;
+    }
+  }
+}
 
+/** One inspect-and-link pass; resolves once the source names `targetPath`. */
+async function linkProjectSource(linkPath: string, targetPath: string): Promise<void> {
   const stats = await lstat(linkPath).catch((error: unknown) => {
     if (!isMissingPathError(error)) throw error;
     return null;
@@ -380,9 +504,15 @@ export async function createProjectSourceSymlink(
         `Source directory at ${linkPath} already contains another checkout; expected ${targetPath}`
       );
     }
+    // Remove the empty directory an older registration or an unfinished clone left. rmdir, never
+    // a recursive rm: a concurrent caller may have replaced it with its link by now.
+    await rmdir(linkPath);
   }
-
-  // Remove the empty directory created by ensureProjectStructure (force handles ENOENT)
-  await rm(linkPath, { recursive: true, force: true });
   await symlink(targetPath, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/** A filesystem error a concurrent caller changing the source causes; the next pass sees why. */
+function isConcurrentChangeError(error: unknown): boolean {
+  if (!(error instanceof Error && 'code' in error)) return false;
+  return error.code === 'EEXIST' || error.code === 'ENOENT' || error.code === 'ENOTDIR';
 }

@@ -23,6 +23,7 @@ const site = {
   name: 'site',
   repository_url: null,
   default_cwd: '/repos/site',
+  storage_key: null,
   default_branch: null,
   ai_assistant_type: null,
   kind: 'repo' as const,

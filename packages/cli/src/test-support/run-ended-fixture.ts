@@ -1,5 +1,4 @@
 import { expect, setDefaultTimeout } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,6 +6,7 @@ import { type CommandOutput, captureCommand } from './command';
 import { runUnknownWorkflowSubcommand } from '../routes/workflow';
 import { type CliRoute, route, routeContext, runRoute, workflowRoute } from './cli-route';
 import { settle } from './in-process-executor';
+import { archonDbPath, readArchonDb } from './archon-db';
 
 // Every spec that imports this fixture runs its CLI commands in process, several runs per
 // test. That takes a few seconds on macOS and four to six times longer on Windows, past the
@@ -246,16 +246,9 @@ export async function makeFixture(
     ]);
     return { exitCode, stdout, stderr };
   };
-  const databasePath = join(archonHome, 'archon.db');
   const rows = <T>(sql: string): T[] => {
-    if (!existsSync(databasePath)) return [];
-    const database = new Database(databasePath, { readonly: true });
-    try {
-      database.run('PRAGMA busy_timeout = 5000');
-      return database.query<T, []>(sql).all();
-    } finally {
-      database.close();
-    }
+    if (!existsSync(archonDbPath(archonHome))) return [];
+    return readArchonDb(archonHome, database => database.query<T, []>(sql).all());
   };
   // The first database command creates the scratch schema and the CLI's own user.
   const { runAsUserId: userId } = JSON.parse(await cli(route.trigger, ['trigger', 'whoami'])) as {

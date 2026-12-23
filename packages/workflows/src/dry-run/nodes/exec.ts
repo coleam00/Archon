@@ -1,6 +1,6 @@
 import { scriptInvocation } from '../../script-invocation';
 import { bashInvocation } from '../../bash-invocation';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { resolveBashPath } from '@archon/git';
 import { certifyExecOutput, execNodeLabel } from '../../dag/nodes/exec/exec-output';
 import {
@@ -21,16 +21,25 @@ import {
   type RawSubprocessRejection,
 } from '../../subprocess';
 import { assertWorkflowSourceIntegrity } from '../../workflow-source';
-import { buildExecNodeEnvironment } from '../../exec-environment';
+import { buildExecNodeEnvironment, hostCliEnvironment } from '../../exec-environment';
+import { deliverNodeEnvironment } from '../../env-delivery';
+import type { ExecInputSource } from '../../exec-input-validation';
+import type { NodeInputEnvironment } from '../../dag/references';
 import { currentNodeScratchDir } from '../../workflow-variables';
 import type { NodeExecutionMetadata } from '../../schemas/node-execution';
 import type { ExecNode } from '../../schemas';
 import type { DryRunContext } from '../context';
 import type { InvocationListings } from '../../invocation-listings';
 
+/**
+ * The env a dry-run code execution runs with. Its engine-built part goes through the run's
+ * own {@link deliverNodeEnvironment}, so a dry run delivers and refuses large values
+ * exactly as the run does, and `archon` in it reaches this engine and home as in a run.
+ */
 export async function prepareCodeExecution(
   ctx: DryRunContext,
-  inputEnv: NodeJS.ProcessEnv,
+  inputs: NodeInputEnvironment,
+  target: { nodeId: string; source: ExecInputSource },
   execution?: NodeExecutionMetadata,
   probe?: InvocationListings & { loopPrevOutput: string | undefined }
 ): Promise<{ env: NodeJS.ProcessEnv; credentialValues: string[] }> {
@@ -44,26 +53,36 @@ export async function prepareCodeExecution(
     PYTHONDONTWRITEBYTECODE: '1',
     PWD: ctx.execWorkspace,
     OLDPWD: ctx.execWorkspace,
-    ...inputEnv,
-    ...buildExecNodeEnvironment({
-      artifactsDir: ctx.artifactsDir,
-      stateDir: ctx.stateDir,
-      logDir: ctx.logDir,
-      workflowId: 'dry-run',
-      baseBranch: 'dry-run-base',
-      userMessage: ctx.userMessage,
-      loopPrevOutput: probe?.loopPrevOutput ?? '',
-      issueContext: '',
-      typedArtifactsFile: probe?.typedArtifactsFile ?? '',
-      nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
-      nodeExecution: execution ?? null,
-      inputEnvKeys: Object.keys(inputEnv),
-    }),
+    ...(await deliverNodeEnvironment(
+      {
+        ...inputs.env,
+        ...buildExecNodeEnvironment({
+          artifactsDir: ctx.artifactsDir,
+          stateDir: ctx.stateDir,
+          logDir: ctx.logDir,
+          workflowId: 'dry-run',
+          baseBranch: 'dry-run-base',
+          userMessage: ctx.userMessage,
+          loopPrevOutput: probe?.loopPrevOutput ?? '',
+          issueContext: '',
+          typedArtifactsFile: probe?.typedArtifactsFile ?? '',
+          nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
+          nodeExecution: execution ?? null,
+          inputEnvKeys: Object.keys(inputs.env),
+        }),
+      },
+      { ...target, names: inputs.names, scratchDir: nodeScratchDir }
+    )),
+    ...hostCliEnvironment({ kind: 'host' }, ctx.envVars ?? {}),
   };
   if (probe && probe.loopPrevOutput === undefined) {
     delete env.LOOP_PREV_OUTPUT;
     const keys = JSON.parse(env.ARCHON_RUN_ENV_KEYS ?? '[]') as string[];
     env.ARCHON_RUN_ENV_KEYS = JSON.stringify(keys.filter(key => key !== 'LOOP_PREV_OUTPUT'));
+    const { LOOP_PREV_OUTPUT: _absent, ...files } = JSON.parse(
+      env.ARCHON_ENV_FILES ?? '{}'
+    ) as Record<string, string>;
+    env.ARCHON_ENV_FILES = JSON.stringify(files);
   }
   return {
     env,
@@ -83,12 +102,12 @@ export async function executeCodeNode(
   code: string,
   ctx: DryRunContext,
   /** The executor's own `INPUTS_<UPPER_SNAKE>` bag: run, composed and node-local inputs. */
-  inputEnv: NodeJS.ProcessEnv,
+  inputs: NodeInputEnvironment,
   execution?: NodeExecutionMetadata
 ): Promise<ReturnType<typeof certifyExecOutput> | { error: string }> {
   try {
-    const { command, args, input } = await resolveCodeInvocation(node, code, ctx);
-    const { env } = await prepareCodeExecution(ctx, inputEnv, execution);
+    const { command, args, input, source } = await resolveCodeInvocation(node, code, ctx);
+    const { env } = await prepareCodeExecution(ctx, inputs, { nodeId: node.id, source }, execution);
     let result: Awaited<ReturnType<typeof runSubprocess>>;
     try {
       result = await runSubprocess({ kind: 'host' }, command, args, {
@@ -124,7 +143,7 @@ function codeNodeFailure(
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
   const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
   if (spawnMessage !== undefined) return spawnMessage;
-  const { userMessage } = formatSubprocessFailure(err, label);
+  const { userMessage } = formatSubprocessFailure(err, label, command);
   return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;
 }
 
@@ -157,24 +176,29 @@ export async function scriptRuntimeMismatch(
     : undefined;
 }
 
+/** The command to run, and the body env delivery scans for literal reads. */
 async function resolveCodeInvocation(
   node: ExecNode,
   code: string,
   ctx: DryRunContext
-): Promise<{ command: string; args: string[]; input?: string }> {
+): Promise<{ command: string; args: string[]; input?: string; source: ExecInputSource }> {
   if (node.runtime === 'sh') {
-    return { command: resolveBashPath(), ...bashInvocation(code) };
+    const source = { text: code, label: 'bash', runtime: node.runtime };
+    return { command: resolveBashPath(), ...bashInvocation(code), source };
   }
   const resolved = await resolveDryRunScript(node, code, ctx);
   if (resolved === undefined) {
-    return scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir);
+    const source = { text: code, label: 'script', runtime: node.runtime };
+    return {
+      ...scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir),
+      source,
+    };
   }
   if (!resolved.ok && resolved.reason === 'runtime_mismatch') throw new Error(resolved.message);
   if (!resolved.ok) throw new Error(`Named script '${code}' was not found`);
-  return scriptInvocation(
-    resolved.script.runtime,
-    { kind: 'file', path: resolved.script.path },
-    node.deps,
-    ctx.artifactsDir
-  );
+  const { path, runtime } = resolved.script;
+  return {
+    ...scriptInvocation(runtime, { kind: 'file', path }, node.deps, ctx.artifactsDir),
+    source: { text: await readFile(path, 'utf8'), label: path, runtime },
+  };
 }

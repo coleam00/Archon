@@ -1,5 +1,5 @@
 import { dirname, join } from 'path';
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, renameSync, rmSync } from 'fs';
 import {
   createLogger,
   getWebDistDir,
@@ -14,6 +14,7 @@ import {
 } from '@archon/paths';
 
 import { bunTarget } from '@archon/paths/release-asset';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
   type ServerLaunchOptions,
   serverLaunchArgv,
@@ -163,16 +164,8 @@ export async function downloadServer(
   log.info({ version, serverPath, asset }, 'server_dist.download_started');
   const bytes = await fetchVerifiedAsset(version, asset, embeddedChecksum, 'server_dist');
   mkdirSync(dirname(serverPath), { recursive: true });
-  const staged = `${serverPath}.${process.pid}.tmp`;
-  try {
-    await Bun.write(staged, bytes);
-    log.info({ staged, bytes: bytes.byteLength }, 'server_dist.staged');
-    chmodSync(staged, 0o755);
-    renameSync(staged, serverPath);
-    log.info({ serverPath }, 'server_dist.installed');
-  } finally {
-    rmSync(staged, { force: true });
-  }
+  await replaceFileAsync(serverPath, new Uint8Array(bytes), { permissions: 'executable' });
+  log.info({ serverPath, bytes: bytes.byteLength }, 'server_dist.installed');
 }
 
 async function fetchVerifiedAsset(

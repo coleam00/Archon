@@ -2,6 +2,7 @@
  * The attention queue item's schema: one variant per kind, each named for the API, and the
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
+import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
@@ -232,11 +233,30 @@ const ownerLostItemSchema = z
      * host `archon trigger execute <requestId> --host <hostId>` runs it once with.
      */
     start: z.object({ requestId: z.string(), hostId: z.string() }).optional(),
+    /**
+     * Set when the run, running or paused, was asked to stop (`runStopRequestSchema`): its executor, which
+     * records the cancel, is gone, so only abandon (`runAbandon`) ends it.
+     */
+    stopRequested: runStopRequestSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueOwnerLostItem',
     description:
       'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is.',
+  });
+
+const stoppingItemSchema = z
+  .object({
+    kind: z.literal('stopping'),
+    ...itemBase,
+    run: z.object(heldRunFields),
+    /** The request; `pausedAt` is when it was made. */
+    stopRequested: runStopRequestSchema,
+  })
+  .meta({
+    id: 'AttentionQueueStoppingItem',
+    description:
+      'A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead.',
   });
 
 const overdueWaitItemSchema = z
@@ -255,6 +275,39 @@ const overdueWaitItemSchema = z
     description:
       'An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it.',
   });
+
+/**
+ * A binding start refused as its binding row records it (`bindingRefusalSchema`): what a
+ * `refused_start` item lists, and what a stop carries in `refusedStarts`.
+ */
+const refusedStartSchema = z
+  .object({
+    receiptId: z.string(),
+    bindingId: z.string(),
+    hostId: z.string().nullable(),
+    workflow: z.string().nullable(),
+    itemKey: z.string().nullable(),
+    ...bindingRefusalSchema.shape,
+    /**
+     * Why it was refused, in words (`refusalReasonText`): the binding's own reason, else the
+     * file setting's, else `reason` in words, or the code itself for one this binary does
+     * not know. Match on `reason`, never on this text.
+     */
+    reasonText: z.string(),
+    causedBy: refusalCauseSchema.optional(),
+    /**
+     * The run this start restarts, when `archon workflow restart` recorded it (its start
+     * cause is `restart`): it is started again by restarting that run, not by a trigger.
+     */
+    restartOf: z.string().optional(),
+    /**
+     * `archon trigger retry` can start it again: it recorded the start it would have made
+     * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
+     * for one its source refused while mapping its event, `route` names what starts it.
+     */
+    retryable: z.boolean(),
+  })
+  .meta({ id: 'AttentionQueueRefusedStart' });
 
 const stoppedItemSchema = z
   .object({
@@ -282,8 +335,17 @@ const stoppedItemSchema = z
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
     /**
+     * The refused starts on the item that this stop does not record (a fire, a schedule, a
+     * webhook, a linked start, or one an earlier run caused), oldest first, each with its reason
+     * and fix as a `refused_start` item carries it. Each is shown on this stop instead of as its
+     * own `refused_start` item while the stop is listed, so the item is one decision
+     * (`foldRefusedStartsOntoStops`). Assembled on each read; the run records none of it.
+     */
+    refusedStarts: z.array(refusedStartSchema).optional(),
+    /**
      * Why the stop needs someone, in words and without its run (`stopCause`): set exactly when
-     * `limit`, `refused` or `handOffIncomplete` is. Match on those fields, never on this text.
+     * `limit`, `refused`, `handOffIncomplete` or `refusedStarts` is. Match on those fields,
+     * never on this text.
      */
     cause: z.string().optional(),
     /** Set when the run failed. */
@@ -316,7 +378,8 @@ const runFailedItemSchema = z
     restart: z.enum(['record', 'binding']),
     /**
      * Whether the run's record lets `workflow resume` accept it (`recordedResumeRefusal`):
-     * not one whose files retention retired, or one that failed before its checkout was
+     * not one whose files retention retired, one that failed because its workflow source
+     * could not be used (it offers its restart), or one that failed before its checkout was
      * prepared, as a launch failure can.
      */
     resumable: z.boolean(),
@@ -336,40 +399,18 @@ const refusedStartItemSchema = z
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
      * that run's stop shows it too): one on another item, or one on this item once a later
      * step moved it on, or always when the binding itself cannot start, when `binding` names
-     * the file, why and the fix. `pausedAt` is when it was refused. A run on the item other
+     * the file, why and the fix. While a stop on its item is listed, it shows on that stop
+     * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.
+     * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
+     * start, shown once per binding; any later start of that binding, a retry included, closes it.
      */
-    start: z.object({
-      receiptId: z.string(),
-      bindingId: z.string(),
-      hostId: z.string().nullable(),
-      workflow: z.string().nullable(),
-      itemKey: z.string(),
-      ...bindingRefusalSchema.shape,
-      /**
-       * Why it was refused, in words (`refusalReasonText`): the binding's own reason, else the
-       * file setting's, else `reason` in words, or the code itself for one this binary does
-       * not know. Match on `reason`, never on this text.
-       */
-      reasonText: z.string(),
-      causedBy: refusalCauseSchema.optional(),
-      /**
-       * The run this start restarts, when `archon workflow restart` recorded it (its start
-       * cause is `restart`): it is started again by restarting that run, not by a trigger.
-       */
-      restartOf: z.string().optional(),
-      /**
-       * `archon trigger retry` can start it again: it recorded the start it would have made
-       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
-       * for one its source refused while mapping its event, `route` names what starts it.
-       */
-      retryable: z.boolean(),
-    }),
+    start: refusedStartSchema,
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding.',
   });
 
 const preparationLostItemSchema = z
@@ -389,6 +430,8 @@ const preparationLostItemSchema = z
       /** The item key the start names, also before a start has made the item. */
       itemKey: z.string().nullable(),
       ownerId: z.string(),
+      /** Why the binding does not read, naming what to repair; no drain prepares it until then. */
+      unread: z.string().optional(),
     }),
   })
   .meta({
@@ -449,7 +492,10 @@ const undrainedStartItemSchema = z
       'A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`).',
   });
 
-/** A start waiting on a host: a binding start not yet prepared, or a queued request. */
+/**
+ * A start waiting on a host: a binding start not yet prepared, a queued request, or a file-store
+ * receipt document that does not read.
+ */
 const drainFailedStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
@@ -458,6 +504,7 @@ const drainFailedStartSchema = z.discriminatedUnion('kind', [
     workflow: z.string().nullable(),
   }),
   z.object({ kind: z.literal('queued'), requestId: z.string(), resource: z.string() }),
+  z.object({ kind: z.literal('damaged_receipt'), document: z.string() }),
 ]);
 
 const drainFailedItemSchema = z
@@ -467,11 +514,14 @@ const drainFailedItemSchema = z
     /**
      * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on
      * it, at least one: binding starts not yet prepared (what a run end on a replaced engine
-     * leaves) and queued requests. They wait for the next drain or wake pass. `cause` is the
-     * failure as the drain reported it. A host with a queued request whose launch does not
-     * read is listed as that request's `unreadable_start` instead, which carries this failure.
-     * `drainWith` drains the host again once the cause is fixed. `pausedAt` is when the host
-     * started failing.
+     * leaves, or one whose stored row does not read, with `workflow` null) and queued
+     * requests. A file-store receipt document that does not read names no receipt or binding,
+     * so it is listed as `damaged_receipt` with `document`, its path under the store directory;
+     * it fails every host's drain, so it is listed on every host whose drain failed. They wait
+     * for the next drain or wake pass. `cause` is the failure as the drain
+     * reported it. A host with a queued request whose launch does not read is listed as that
+     * request's `unreadable_start` instead, which carries this failure. `drainWith` drains the
+     * host again once the cause is fixed. `pausedAt` is when the host started failing.
      */
     host: z.object({ hostId: z.string(), cause: z.string(), failedAt: z.string().datetime() }),
     starts: z.array(drainFailedStartSchema).min(1),
@@ -544,6 +594,24 @@ const unreadTriggerFilesItemSchema = z
       'Trigger files with `on` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
   });
 
+const eventSourcesItemSchema = z
+  .object({
+    kind: z.literal('event_sources'),
+    ...itemBase,
+    /**
+     * Each owned event source or binding file that does not load as it is, and each
+     * hand-written sources file the install still names, which Archon no longer reads: the
+     * file, why, and the command that fixes it. A file with an earlier good version keeps
+     * running that one in the watchers that had loaded it; every other source and binding runs.
+     */
+    files: z.array(triggerFileReportSchema).min(1),
+  })
+  .meta({
+    id: 'AttentionQueueEventSourcesItem',
+    description:
+      'Event source and binding files that do not load, or an old sources file the install still names. It closes once each file loads or is removed, or the old file is moved.',
+  });
+
 const containerLeakedItemSchema = z
   .object({
     kind: z.literal('container_leaked'),
@@ -580,6 +648,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   stalledItemSchema,
   unreadableItemSchema,
   ownerLostItemSchema,
+  stoppingItemSchema,
   overdueWaitItemSchema,
   stoppedItemSchema,
   runFailedItemSchema,
@@ -591,6 +660,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
+  eventSourcesItemSchema,
   containerLeakedItemSchema,
 ]);
 /** Named, so every API schema that holds an item refers to one component. */
@@ -608,6 +678,7 @@ export const attentionQueueItemVariants = {
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,
   owner_lost: ownerLostItemSchema,
+  stopping: stoppingItemSchema,
   overdue_wait: overdueWaitItemSchema,
   stopped: stoppedItemSchema,
   run_failed: runFailedItemSchema,
@@ -619,6 +690,7 @@ export const attentionQueueItemVariants = {
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,
+  event_sources: eventSourcesItemSchema,
   container_leaked: containerLeakedItemSchema,
 } satisfies {
   [Kind in AttentionQueueItem['kind']]: z.ZodType<Extract<AttentionQueueItem, { kind: Kind }>>;

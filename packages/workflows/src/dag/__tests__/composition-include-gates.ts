@@ -13,7 +13,6 @@ import {
 } from '../test-utils';
 import { executeDagWorkflow } from '../../dag-executor';
 import { checkComposedBlockBoundaries } from '../trigger-rule';
-import { resolvedBodyNodes } from '../../graph-plan';
 import { loopBodyScope } from '../loop-scope';
 import { dryRunWorkflow } from '../../dry-run';
 import { getWorkflowEventEmitter } from '../../event-emitter';
@@ -179,10 +178,10 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
       const workflow = expanded.workflows.get('nested-parent')!;
       const outer = workflow.nodes[0];
       if (outer?.kind !== 'loop_group') throw new Error('expected outer loop group');
-      const outerBody = resolvedBodyNodes(outer.loop_group);
+      const outerBody = outer.loop_group.nodes;
       const inner = outerBody.find(node => node.id === 'inc__inner');
       if (inner?.kind !== 'loop_group') throw new Error('expected inner loop group');
-      const innerBody = resolvedBodyNodes(inner.loop_group);
+      const innerBody = inner.loop_group.nodes;
       const outerPrevious = new Map<string, NodeOutput>([
         ['work', { state: 'completed', output: value }],
       ]);
@@ -258,7 +257,7 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
       const when = "$LOOP_PREV.work.output == 'go'";
       const group = fixture.loopGatedWorkflow(when).nodes[0];
       if (group?.kind !== 'loop_group') throw new Error('expected loop group');
-      const body = resolvedBodyNodes(group.loop_group);
+      const body = group.loop_group.nodes;
       const previousOutputs = new Map<string, NodeOutput>(
         previous ? [['work', { state: 'completed', output: previous }]] : []
       );
@@ -295,7 +294,7 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
     const workflow = fixture.loopGatedWorkflow(when);
     const group = workflow.nodes[0];
     if (group?.kind !== 'loop_group') throw new Error('expected loop group');
-    const entry = resolvedBodyNodes(group.loop_group).find(node => node.id === 'inc__entry');
+    const entry = group.loop_group.nodes.find(node => node.id === 'inc__entry');
     if (!entry) throw new Error('expected expanded entry');
     const outputs = new Map([['work', { state: 'completed' as const, output: 'current' }]]);
     expect(checkComposedBlockBoundaries(entry, outputs, undefined, {})).toEqual({

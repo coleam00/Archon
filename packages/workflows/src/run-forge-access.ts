@@ -24,6 +24,7 @@ import {
 } from '@archon/forge';
 import { execFileAsync, GitFailure } from '@archon/git';
 import { createLogger } from '@archon/paths';
+import { archonHomeEnv } from '@archon/paths/archon-paths';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 import { readArchonCliCommand } from '@archon/paths/cli-command';
 import type { WorkflowEnvironment } from './deps';
@@ -363,7 +364,8 @@ export type ForgeCliAnswer = { response: CliForgeResponse } | { unanswered: stri
  * holds the remote URL and the run's credential, and its stderr is unplanned output (a
  * crash, a plugin's or git's error) that can echo either. A call still running after
  * {@link CHECK_TIMEOUT_MS} is stopped, so the call is never a node's: `archon forge` does
- * not wait out a rate limit for it.
+ * not wait out a rate limit for it. Every engine forge call goes through here, so here the
+ * install's own home is laid over `env`, which carries the project's configured env.
  */
 export async function forgeThroughCli(
   subcommand: string,
@@ -380,7 +382,7 @@ export async function forgeThroughCli(
         cwd,
         // The engine calls, not a node: it gets a rate-limit refusal at once, because only a
         // node's call waits out the limit, and this one is stopped after 30 seconds.
-        env: { ...env, ARCHON_NODE_EXECUTION: '' },
+        env: { ...env, ...archonHomeEnv(), ARCHON_NODE_EXECUTION: '' },
         stdin: 'ignore',
         stdout: 'pipe',
         stderr: 'ignore',
@@ -407,7 +409,8 @@ export async function forgeThroughCli(
 export function readForgeAnswer(
   subcommand: string,
   stdout: string,
-  ended: { exitCode: number | null; signalCode: string | null }
+  // The signal type follows Bun's own Subprocess type, so it moves when Bun moves.
+  ended: { exitCode: number | null; signalCode: Bun.Subprocess['signalCode'] }
 ): ForgeCliAnswer {
   let raw: unknown;
   try {

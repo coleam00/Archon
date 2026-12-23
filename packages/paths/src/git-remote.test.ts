@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   maskRemoteCredentials,
   maskRemoteCredentialsInText,
+  mayHoldRemoteCredential,
   parseGitRemote,
+  withRepository,
   type GitRemote,
   type RemoteLocation,
 } from './git-remote';
@@ -155,7 +157,9 @@ describe('maskRemoteCredentials', () => {
     ['https://user:secret@git.example/acme/app', 'https://***@git.example/acme/app'],
     ['https://user:se/cr@et@git.example/acme/app', 'https://***@git.example/acme/app'],
     ['https://user:a#secret@git.example/acme/app', 'https://***'],
-    ['https://git.example/acme/app?token=a@secret', 'https://***'],
+    ['https://git.example/acme/app?token=a@secret', 'https://git.example/acme/app?***'],
+    // Documented over-mask: a port then a path `@` reads like an all-digit password with a `/`.
+    ['https://github.com:443/acme/one@v2.git', 'https://***@v2.git'],
     ['ssh://secret@git.example:2222/acme/app', 'ssh://***@git.example:2222/acme/app'],
     ['user:secret@git.example:acme/app', '***@git.example:acme/app'],
     ['git@git.example:acme/app?token=secret', 'git@git.example:acme/app?***'],
@@ -166,6 +170,7 @@ describe('maskRemoteCredentials', () => {
 
   test.each([
     'https://github.com/acme/app.git',
+    'https://github.com/acme/one@v2.git',
     'git@github.com:acme/app.git',
     'ssh://git@github.com/acme/app',
     'gh-work:acme/app',
@@ -199,6 +204,42 @@ describe('maskRemoteCredentialsInText', () => {
     );
   });
 
+  test('leaves links alone when a known address has an `@` in its path', () => {
+    const text = 'https://github.com/acme/one/issues/5';
+    expect(maskRemoteCredentialsInText(text, ['https://github.com/acme/one@v2.git'])).toBe(text);
+    expect(maskRemoteCredentialsInText(text)).toBe(text);
+  });
+
+  test('keeps a login the known address prints in its path, but masks the login', () => {
+    const address = 'https://acme@github.com/acme/repo.git';
+    expect(
+      maskRemoteCredentialsInText(
+        `clone ${address} failed; see https://github.com/acme/repo/issues/5`,
+        [address]
+      )
+    ).toBe(
+      'clone https://***@github.com/acme/repo.git failed; see https://github.com/acme/repo/issues/5'
+    );
+  });
+
+  test.each([
+    [
+      'https://user:se/cr@et@git.example/acme/app',
+      'pw se/cr@et and user:se/cr@et',
+      'pw *** and ***',
+    ],
+    [
+      'https://ghp_x@github.com/acme/app',
+      'token ghp_x rejected for https://ghp_x@github.com/acme/app',
+      'token *** rejected for https://***@github.com/acme/app',
+    ],
+    // git ends the login at the first `@` before the first `/`, so it sends `pass` and `tok`.
+    ['https://user:pass@host/one@v2.git', 'failed with pass here', 'failed with *** here'],
+    ['https://tok@en@host/r.git', 'token tok rejected', 'token *** rejected'],
+  ])('masks the login of known address %s everywhere', (address, text, expected) => {
+    expect(maskRemoteCredentialsInText(text, [address])).toBe(expected);
+  });
+
   test('masks a known address whose credential holds spaces and quotes', () => {
     const address = "https://user:my 'secret' word@git.example/a/b";
     expect(maskRemoteCredentialsInText(`git clone ${address} /target`, [address])).toBe(
@@ -210,5 +251,50 @@ describe('maskRemoteCredentialsInText', () => {
     const text =
       "git@github.com: Permission denied\nfatal: path 'a@b' not found\nsee https://docs.example/git#https-urls";
     expect(maskRemoteCredentialsInText(text)).toBe(text);
+  });
+
+  test('the cheap pre-check covers every character that can trigger a mask', () => {
+    for (const text of [
+      'https://user@git.example/a',
+      'https://git.example/a?token=secret',
+      'git.example:a/b#secret',
+    ]) {
+      expect(maskRemoteCredentialsInText(text)).not.toBe(text);
+      expect(mayHoldRemoteCredential(text)).toBe(true);
+    }
+  });
+
+  test('the cheap pre-check rejects text with no trigger character', () => {
+    for (const text of ['https://git.example/a', 'nothing to mask here']) {
+      expect(maskRemoteCredentialsInText(text)).toBe(text);
+      expect(mayHoldRemoteCredential(text)).toBe(false);
+    }
+  });
+});
+
+describe('withRepository', () => {
+  test.each([
+    ['https://github.com/acme/app.git', 'https://github.com/new/name.git'],
+    [
+      'https://user:tok@Git.Example.com:8080/group/sub/app/',
+      'https://user:tok@Git.Example.com:8080/new/name/',
+    ],
+    ['git@github.com:acme/app.git', 'git@github.com:new/name.git'],
+    ['git@github.com:/acme/app', 'git@github.com:/new/name'],
+    ['ssh://deploy@git.example.com:2222/acme/app', 'ssh://deploy@git.example.com:2222/new/name'],
+    [' gh-work:acme/app ', 'gh-work:new/name'],
+  ])('replaces only the path of %s', (url, expected) => {
+    expect(withRepository(url, 'new/name')).toBe(expected);
+  });
+
+  test.each([
+    'file:///srv/acme/app',
+    '/srv/acme/app',
+    'C:/acme/app',
+    's3://bucket/app',
+    'https://github.com/acme/app?app',
+    'https://github.com/acme/app#acme/app',
+  ])('refuses %s, whose path is not a repository on a host', url => {
+    expect(withRepository(url, 'new/name')).toBeNull();
   });
 });

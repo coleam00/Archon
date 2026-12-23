@@ -35,6 +35,7 @@ import type {
   ProviderChunk,
   ProviderEvent,
   ProviderDefaultsMap,
+  ProviderModelCatalog,
   UserCredentialDelivery,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
@@ -327,6 +328,26 @@ export interface RunEndedStarts {
   unread: readonly TriggerFileReport[];
 }
 
+/** What a run gets from the process's GitHub App. */
+export interface GitHubAppInstallations {
+  /**
+   * Resolve an installation token for (owner, repo), limited to the repositories the
+   * install config lets that project reach, refreshed transparently from the cache.
+   * Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push` inside worktrees
+   * authenticate. Must throw on resolution failure so
+   * execution fails before a node can use another credential.
+   */
+  resolveInstallationToken: (owner: string, repo: string) => Promise<string>;
+  /**
+   * Install the `gh` shim that fetches a current installation token per call
+   * from the server's loopback endpoint; returns the directory to put first
+   * on PATH. Throws when installation fails.
+   */
+  installCliShim: () => string;
+  /** Install Archon's git credential helper script; returns its path. Throws on failure. */
+  installCredentialHelper: () => string;
+}
+
 export interface WorkflowDeps {
   /**
    * Releases a terminal run's recorded verification images; retains live writers and returns
@@ -405,28 +426,11 @@ export interface WorkflowDeps {
     defaults: ProviderDefaults
   ) => ProviderDefaults;
   /**
-   * Optional: GitHub App mode. Absent in PAT mode / when not configured: the
-   * subprocess inherits whatever GITHUB_TOKEN already lives on `process.env`
-   * (the legacy behaviour), so solo installs see zero functional change.
+   * GitHub App mode, looked up when a run needs it: the App can be registered after a host
+   * builds its deps, so do not keep the answer beyond the run that asked. Undefined in PAT
+   * mode, where the subprocess inherits whatever GITHUB_TOKEN already lives on `process.env`.
    */
-  githubApp?: {
-    /**
-     * Resolve an installation token for (owner, repo), limited to the repositories the
-     * install config lets that project reach, refreshed transparently from the cache.
-     * Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push` inside worktrees
-     * authenticate. Must throw on resolution failure so
-     * execution fails before a node can use another credential.
-     */
-    resolveInstallationToken: (owner: string, repo: string) => Promise<string>;
-    /**
-     * Install the `gh` shim that fetches a current installation token per call
-     * from the server's loopback endpoint; returns the directory to put first
-     * on PATH. Throws when installation fails.
-     */
-    installCliShim: () => string;
-    /** Install Archon's git credential helper script; returns its path. Throws on failure. */
-    installCredentialHelper: () => string;
-  };
+  githubApp?: () => GitHubAppInstallations | undefined;
   /**
    * Optional: resolve the originating user's personal GitHub token (decrypted,
    * refreshed on read). Used by the per-user token policy to route a run's
@@ -472,6 +476,18 @@ export interface WorkflowDeps {
     providers: Record<string, UserCredentialDelivery>;
     protectedValues: string[];
   }>;
+  /**
+   * The provider's model listing for exactly the stored credentials preflight chose for it
+   * (`{ vendor, name }`; empty: the provider's native login and the host env). The host
+   * caches it, so a run start does not ask the provider every time, and caps how long a
+   * start waits: a listing that does not answer in time is `failed`, so the run starts
+   * unchecked and records the miss. Absent: the host cannot list, and preflight does not
+   * check efforts against the listed models.
+   */
+  listRunModels?: (
+    provider: string,
+    credentials: readonly { vendor: string; name: string }[]
+  ) => Promise<ProviderModelCatalog>;
   /**
    * Optional: resolve the originating user's personal AI preferences (model
    * tiers, `@custom` aliases, default assistant) from the DB. Folded into

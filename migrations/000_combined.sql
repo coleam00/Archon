@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_codebases (
   default_branch VARCHAR(255),
   ai_assistant_type VARCHAR(20) DEFAULT 'claude',
   kind VARCHAR(10) NOT NULL DEFAULT 'repo' CHECK (kind IN ('repo', 'folder')),
+  storage_key TEXT,
   allow_env_keys BOOLEAN NOT NULL DEFAULT FALSE,
   commands JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMP DEFAULT NOW(),
@@ -322,6 +323,11 @@ ALTER TABLE remote_agent_codebases
 ALTER TABLE remote_agent_codebases
   ADD COLUMN IF NOT EXISTS kind VARCHAR(10) NOT NULL DEFAULT 'repo';
 
+-- A project's recorded storage identity (owner/repo, _local/<dir>, _folder/<slug>).
+-- No backfill: NULL means it is derived from the project's name and path.
+ALTER TABLE remote_agent_codebases
+  ADD COLUMN IF NOT EXISTS storage_key TEXT;
+
 -- User identity foreign keys (nullable on the four primary tables).
 -- All FKs use ON DELETE SET NULL so future user deletion never cascades destructively.
 ALTER TABLE remote_agent_conversations
@@ -489,6 +495,13 @@ CREATE TABLE IF NOT EXISTS remote_agent_credential_adoptions (
   source_id UUID PRIMARY KEY,
   adopted_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
+-- `archon home recreate-tables` names the tables it recreates in archon.lost_tables, for this
+-- transaction. An empty adoptions table is then a lost record, not a first upgrade: every key
+-- counts as adopted, so a credential the operator removed does not come back.
+INSERT INTO remote_agent_credential_adoptions (source_id)
+SELECT k.id FROM remote_agent_user_provider_keys k
+ WHERE 'remote_agent_credential_adoptions' = ANY (
+   string_to_array(current_setting('archon.lost_tables', true), ','));
 INSERT INTO remote_agent_credentials
   (id, vendor, name, kind, api_key_encrypted, oauth_creds_encrypted)
 SELECT k.id, k.provider,
@@ -593,6 +606,19 @@ DROP TRIGGER IF EXISTS archon_workflow_event_archive ON remote_agent_workflow_ev
 CREATE TRIGGER archon_workflow_event_archive
   BEFORE DELETE ON remote_agent_workflow_events
   FOR EACH ROW EXECUTE FUNCTION archon_archive_workflow_event();
+
+-- An order is never given twice, also after one of these tables was lost and recreated: the
+-- head covers the archive, and the sequence, which goes with the events table that owns it,
+-- continues after the head. A complete store changes nothing here. The ALTER TABLE above
+-- locks out every writer that could draw from the sequence meanwhile.
+UPDATE remote_agent_workflow_event_sequence
+   SET value = archived.head
+  FROM (SELECT MAX(event_order) AS head FROM remote_agent_workflow_event_archive) archived
+ WHERE id = 1 AND value < archived.head;
+SELECT setval('remote_agent_workflow_events_event_order_seq', head.value)
+  FROM remote_agent_workflow_event_sequence head, remote_agent_workflow_events_event_order_seq seq
+ WHERE head.id = 1
+   AND (head.value > seq.last_value OR (head.value = seq.last_value AND NOT seq.is_called));
 
 -- Deferred on purpose: the global ordering lock is taken only after the writer
 -- has acquired its other locks, avoiding deadlocks with other event writers.
@@ -1196,9 +1222,13 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_landings (
 -- Before this table an item's config was the one its latest run started with. The upgrade
 -- copies that config in once: the statement before the table notes whether it is new, in
 -- this schema transaction, and the INSERT after it copies only then, so a later apply never
--- changes an item's config by itself.
+-- changes an item's config by itself. A lost table (archon.lost_tables, above) is not new: the
+-- config an item had may differ from its latest run's.
 SELECT set_config('archon.item_run_configs_new',
-  CASE WHEN to_regclass('remote_agent_item_run_configs') IS NULL THEN 'on' ELSE 'off' END, true);
+  CASE WHEN to_regclass('remote_agent_item_run_configs') IS NULL
+         AND 'remote_agent_item_run_configs' <> ALL (
+           string_to_array(COALESCE(current_setting('archon.lost_tables', true), ''), ','))
+       THEN 'on' ELSE 'off' END, true);
 CREATE TABLE IF NOT EXISTS remote_agent_item_run_configs (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
   run_config JSONB NOT NULL,
@@ -1276,6 +1306,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
 -- older binary wrote, or one against an install hold an older binary set, matches by
 -- excepts_install_at.
 ALTER TABLE remote_agent_hold_allows ADD COLUMN IF NOT EXISTS excepts_install_set_id TEXT;
+
+-- The engine's hold on one run that ended without its host process trees confirmed gone: its
+-- commands may still write its checkout, so admission keeps the run's resource slots and
+-- checkout occupied until an operator withdraws the hold (`archon hold withdraw --run`). An
+-- older binary does not read these rows: it releases the run's slots as it ends.
+CREATE TABLE IF NOT EXISTS remote_agent_run_holds (
+  run_id UUID PRIMARY KEY REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+  set_id TEXT NOT NULL,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT NOT NULL
+);
 
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline
@@ -1395,6 +1437,15 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
   after_position BIGINT NOT NULL,
   queued_ids TEXT NOT NULL
 );
+-- A recreated request table numbers from 1 again, and a start at or below after_position would
+-- not count against its limit. Continue after the highest reset; a complete store is already there.
+-- Ask the column for its sequence: after a partial restore that kept the old one, BIGSERIAL
+-- gave the new table a sequence of another name.
+SELECT setval(own.seq, reset.position)
+  FROM (SELECT MAX(after_position) AS position FROM remote_agent_start_limit_resets) reset,
+       (SELECT pg_get_serial_sequence('remote_agent_resource_start_requests', 'queue_position')
+                 ::regclass AS seq) own
+ WHERE reset.position > COALESCE(pg_sequence_last_value(own.seq), 0);
 
 -- Waits: what a completed run said its item now waits for outside Archon (returns.waits).
 -- A row opens in the write that completes the run and closes once: met by an accepted
@@ -1432,6 +1483,22 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTE
 -- text, but every match it makes requires subject_kind NULL, 'pr' or 'issue', so it never
 -- meets a branch wait, and it reads the unknown kind as no subject.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
+
+-- Bells: what a verified delivery says may have changed, for the source's observer, in
+-- whichever process it runs, to read now. One row per thing; ringing it again gives it a new
+-- ring_id. `name` is the commit, branch, pull request number or label, or '' for a
+-- repository's opened issues. A hint, not a record: rows are deleted minutes after they are
+-- rung, and the source's poll covers a bell nobody heard.
+CREATE TABLE IF NOT EXISTS remote_agent_source_bells (
+  source_instance_id TEXT NOT NULL,
+  repo_host TEXT NOT NULL,
+  repo_path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  ring_id TEXT NOT NULL,
+  rung_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  PRIMARY KEY (source_instance_id, repo_host, repo_path, kind, name)
+);
 
 -- The surface a state write outside a run came through (cli, api, ...). Nullable:
 -- rows written before it existed came through the CLI.
@@ -1708,6 +1775,9 @@ CREATE INDEX IF NOT EXISTS idx_resource_start_item
   ON remote_agent_resource_start_requests(item_id, status);
 CREATE INDEX IF NOT EXISTS idx_resource_start_receipt
   ON remote_agent_resource_start_requests(receipt_id, binding_id);
+-- Look up retries of a receipt without indexing unrelated deliveries.
+CREATE INDEX IF NOT EXISTS idx_start_receipts_retries_receipt_id
+  ON remote_agent_start_receipts(retries_receipt_id) WHERE retries_receipt_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_start_binding_preparation
   ON remote_agent_start_receipt_bindings(host_id, preparation_status, created_at);
 -- The start ledger's three reads — preparing bindings, held starts and refusals, run by the hold

@@ -11,7 +11,6 @@
  * pastes is what these cases prove.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -31,6 +30,7 @@ import { settle } from '../test-support/in-process-executor';
 import { loadWorkflowCommands, runUnknownWorkflowSubcommand } from '../routes/workflow';
 import { runWorkflowTry } from '../routes/workflow-run';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const tempRoots: string[] = [];
@@ -138,32 +138,24 @@ async function addProject(archonHome: string, path: string): Promise<string> {
 }
 
 function readRows(archonHome: string): Row[] {
-  const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
-  try {
-    // A detached child writes while a test polls; wait out its lock rather than fail.
-    database.exec('PRAGMA busy_timeout = 5000');
-    return database
+  return readArchonDb(archonHome, database =>
+    database
       .query<Row, []>(
         'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at'
       )
-      .all();
-  } finally {
-    database.close();
-  }
+      .all()
+  );
 }
 
 /** End a run as `status` now, keeping its checkout. */
 function endRun(archonHome: string, id: string, status: string): void {
-  const database = new Database(join(archonHome, 'archon.db'));
-  try {
+  writeArchonDb(archonHome, database =>
     database
       .query(
         "UPDATE remote_agent_workflow_runs SET status = ?, completed_at = datetime('now') WHERE id = ?"
       )
-      .run(status, id);
-  } finally {
-    database.close();
-  }
+      .run(status, id)
+  );
 }
 
 // What a start whose worktree could not be prepared leaves: failed, with no working path.
@@ -172,8 +164,7 @@ function failBeforeCheckout(
   id: string,
   metadataPatch: Record<string, unknown> = {}
 ): void {
-  const database = new Database(join(archonHome, 'archon.db'));
-  try {
+  writeArchonDb(archonHome, database => {
     const row = database
       .query<{ metadata: string }, [string]>(
         'SELECT metadata FROM remote_agent_workflow_runs WHERE id = ?'
@@ -185,9 +176,7 @@ function failBeforeCheckout(
         "UPDATE remote_agent_workflow_runs SET status = 'failed', working_path = NULL, metadata = ? WHERE id = ?"
       )
       .run(JSON.stringify(metadata), id);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** A registered git repo, a definitions source holding the probe and a scratch home. */

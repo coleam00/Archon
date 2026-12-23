@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
+import { clearRemoteAliasSource, setRemoteAliasSource } from '../services/remote-aliases';
 import { cloneRepository, ProjectRegistrationError } from './clone';
 import { inspectLocalProject, registerLocalProject } from './register-local-project';
 import { moveProjectRemedy } from '../utils/codebase-path';
@@ -19,6 +20,7 @@ import { parseSlashCommand } from '../utils/command-args';
 const trackTempRoot = trackTempRoots();
 const initialArchonHome = process.env.ARCHON_HOME;
 afterEach(() => {
+  clearRemoteAliasSource();
   if (initialArchonHome === undefined) delete process.env.ARCHON_HOME;
   else process.env.ARCHON_HOME = initialArchonHome;
 });
@@ -433,3 +435,52 @@ async function expectRemovedRowRefusal(
   expect(message).not.toContain('a different clone');
   expect(message).not.toContain('git worktree add');
 }
+
+describe('a remote written with an address the forge declares as an alias', () => {
+  const canonical = 'https://github.com/acme/widgets.git';
+  const alternate = 'ssh://git@ssh.github.com:443/acme/widgets.git';
+
+  async function clone(path: string, remoteUrl: string): Promise<string> {
+    await repository(path);
+    execFileSync('git', ['-C', path, 'remote', 'add', 'origin', remoteUrl]);
+    return path;
+  }
+
+  test.each([
+    [alternate, canonical],
+    [canonical, alternate],
+  ])('registered from %s, a clone of %s is refused as a second clone', async (first, second) => {
+    const { root, codebases } = await setup();
+    setRemoteAliasSource(async () => ({ 'ssh.github.com:443': 'github.com' }));
+    const registered = await clone(join(root, 'first'), first);
+    await registerLocalProject(codebases, { path: registered });
+
+    const refusal = registerLocalProject(codebases, {
+      path: await clone(join(root, 'second'), second),
+    });
+    await expect(refusal).rejects.toThrow('a different clone of the same remote');
+    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([registered]);
+
+    // A port no plugin declares is another server.
+    const undeclared = await clone(join(root, 'third'), alternate.replace(':443', ':2222'));
+    expect((await registerLocalProject(codebases, { path: undeclared })).status).toBe('registered');
+    expect(await codebases.listCodebases()).toHaveLength(2);
+  });
+
+  test('forge plugins that cannot be read refuse a repository, and not a folder', async () => {
+    const { root, codebases } = await setup();
+    setRemoteAliasSource(async () => {
+      throw new Error('duplicate host github.com');
+    });
+    const repo = await clone(join(root, 'repo'), canonical);
+    await expect(registerLocalProject(codebases, { path: repo })).rejects.toThrow(
+      /the forge plugins could not be read: duplicate host github\.com/
+    );
+    expect(await codebases.listCodebases()).toEqual([]);
+
+    const notes = join(root, 'notes');
+    await mkdir(notes);
+    const folder = await registerLocalProject(codebases, { path: notes, folder: true });
+    expect(folder.status).toBe('registered');
+  });
+});

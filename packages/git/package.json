@@ -1,6 +1,6 @@
 {
   "name": "@archon/git",
-  "version": "0.19.0",
+  "version": "0.20.2",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -8,7 +8,13 @@
     ".": "./src/index.ts",
     "./test-utils": "./src/test-utils.ts",
     "./archon-commit": "./src/archon-commit.ts",
-    "./credential-helper-env": "./src/credential-helper-env.ts"
+    "./credential-helper-env": "./src/credential-helper-env.ts",
+    "./delete-branch": "./src/delete-branch.ts",
+    "./exec": "./src/exec.ts",
+    "./git-timeouts": "./src/git-timeouts.ts",
+    "./lock-wait": "./src/lock-wait.ts",
+    "./remote-urls": "./src/remote-urls.ts",
+    "./worktree-command": "./src/worktree-command.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
@@ -25,6 +31,9 @@
     ],
     [
       "src/credential-helper-env.test.ts"
+    ],
+    [
+      "src/git-deadline.test.ts"
     ],
     [
       "src/exec.test.ts",
@@ -44,6 +53,12 @@
     ],
     [
       "src/worktree-operations.test.ts"
+    ],
+    [
+      "src/worktree-command.test.ts"
+    ],
+    [
+      "src/fetch.test.ts"
     ],
     [
       "src/branch.test.ts"

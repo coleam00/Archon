@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 
 import { mkdtemp, mkdir as realMkdir, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type * as Git from './index';
 import {
   clearLogger,
@@ -234,7 +235,7 @@ describe('git utilities', () => {
       expect(execSpy).toHaveBeenCalledWith(
         'git',
         ['-C', '/workspace/repo', 'worktree', 'remove', '/workspace/worktrees/issue-42'],
-        { timeout: 30000 }
+        { timeout: GIT_TREE_TIMEOUT_MS }
       );
     });
   });
@@ -287,6 +288,19 @@ describe('git utilities', () => {
       await run('worktree', 'lock', worktreePath);
 
       expect(await git.readWorktreeLock(worktreePath)).toEqual({ reason: '' });
+    });
+
+    test('the removal refusal names a command that unlocks the worktree as printed', async () => {
+      const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon worktree lock ')));
+      const spaced = worktree(join(root, 'wt'));
+      await run('worktree', 'add', '-q', '--lock', spaced, '-b', 'spaced');
+
+      const blocker = await git.worktreeRemovalBlocker(repoPath, spaced);
+      expect(blocker?.kind).toBe('locked');
+      const command = blocker?.message.split('; run ')[1] ?? '';
+      await git.execFileAsync(git.resolveBashPath(), ['-c', command], { cwd: root });
+
+      expect(await git.readWorktreeLock(spaced)).toBeNull();
     });
 
     test('git refuses to remove a locked worktree unless forced twice', async () => {

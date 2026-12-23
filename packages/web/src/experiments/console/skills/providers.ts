@@ -13,13 +13,18 @@ export type ProviderModelCatalog = components['schemas']['ProviderModelCatalog']
 
 /**
  * The models a provider's connection for `scope` offers: the install's own login, or the
- * signed-in user's connected credentials. A failed lookup is `failed` with its reason.
+ * install's chosen stored credentials. A failed lookup is `failed` with its reason. The
+ * server keeps a listing for a few minutes; `fresh` asks the provider again.
  */
 export function listProviderModels(
   id: string,
-  scope: components['schemas']['ModelCatalogScope']
+  scope: components['schemas']['ModelCatalogScope'],
+  fresh = false
 ): Promise<ProviderModelCatalog> {
-  return requestJson('/api/providers/{id}/models', 'get', { params: { id }, query: { scope } });
+  return requestJson('/api/providers/{id}/models', 'get', {
+    params: { id },
+    query: fresh ? { scope, fresh: 'true' } : { scope },
+  });
 }
 
 /** The provider's own answer about its native login (CLI login, auth file or env). */

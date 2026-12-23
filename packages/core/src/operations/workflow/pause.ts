@@ -1,12 +1,14 @@
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { OperatorPauseRequest } from '@archon/workflows/store';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
-import { readExecutionOwner, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { itemAct } from '../item-act';
 import type { RunActor } from '../run-authorization';
 import type { OperationContext } from './context';
 import { unreachableOwner } from './run-actions';
 import { rootRunIdOf } from './teardown';
+import { probeRunExecutor } from './run-executor-probe';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 /**
@@ -14,7 +16,7 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
  *
  * `not_running`: only a running run has a node boundary ahead of it.
  * `sub_run`: a sub-run executes inside its root run's node; the root is paused instead.
- * `no_owner_answered`: nothing answered at the run's live-owner endpoint on this host, so
+ * `no_owner_answered`: nothing answered for the run's executor on this host, so
  *   no executor would reach a boundary to honour the request.
  * `owner_unreachable`: the recorded owner runs on another host or as another user.
  */
@@ -78,7 +80,9 @@ function assertPausable(run: WorkflowRun): void {
       ? `it is already paused by an operator since ${paused.pausedAt ?? paused.requested.at}. ` +
         `Resume it with runResume (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\`).`
       : run.status === 'paused'
-        ? 'it is paused at a wait or a sub-run, not running. Answer it or let it continue first.'
+        ? runStopRequest(run) !== undefined
+          ? 'it was asked to stop.'
+          : 'it is paused at a wait or a sub-run, not running. Answer it or let it continue first.'
         : run.status === 'pending'
           ? 'it has not started.'
           : `it is ${run.status}. Only a running run can be paused.`;
@@ -86,14 +90,15 @@ function assertPausable(run: WorkflowRun): void {
 }
 
 /**
- * A pause is honoured only by the executor that owns the run, so it is recorded only
- * while that owner answers. Ownership is never guessed: a run whose owner is gone, or
- * cannot be asked from here, is refused unchanged.
+ * A pause is honoured only by the executor that runs the run, so it is recorded only
+ * while that executor answers, at whichever endpoint `runExecutor` finds it: a parent its
+ * finished sub-run's process continues has no endpoint of its own. Ownership is never
+ * guessed: a run whose owner is gone, or cannot be asked from here, is refused unchanged.
  */
 async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Promise<void> {
-  if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.probeRunOwner(run.id)) === 'answers')
-    return;
-  const recorded = readExecutionOwner(run.metadata);
+  const executor = await probeRunExecutor(ctx, run);
+  if (executor.kind === 'answers') return;
+  const [recorded] = executor.recordedOwners;
   const where = unreachableOwner(recorded);
   if (where !== undefined) {
     throw new PauseRefusedError(

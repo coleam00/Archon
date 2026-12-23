@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { isPathInside } from '@archon/paths';
+import { storageKeyToRecord, isPathInside } from '@archon/paths';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { IWorkflowHostStore, WorkflowHost } from '@archon/core/workflows/host-store';
 import { providerRegistry } from '@archon/providers';
@@ -39,7 +39,7 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
       findCodebaseByRepoUrl: async url =>
         [...codebases.values()].find(row => row.repository_url === url) ?? null,
-      removeUnregisteredCheckout: unsupported,
+      withRegistrationLock: work => work([...codebases.values()]),
       createCodebase: async (
         input
       ): ReturnType<IWorkflowHostStore['codebases']['createCodebase']> => {
@@ -47,6 +47,7 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
           id: randomUUID(),
           name: input.name,
           default_cwd: input.default_cwd,
+          storage_key: storageKeyToRecord({ ...input, storage_key: null }),
           repository_url: input.repository_url ?? null,
           default_branch: input.default_branch ?? null,
           ai_assistant_type: input.ai_assistant_type ?? null,

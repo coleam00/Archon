@@ -136,6 +136,32 @@ function location(parts: {
   };
 }
 
+/**
+ * `url` with its repository path replaced: transport, login, host, port and a trailing `.git`
+ * stay as written. Null when `url` names no repository on a host (a local path, or a remote the
+ * parser cannot read), when an http(s) query or fragment follows its path, or when
+ * `repository` would not read back as it was given.
+ */
+export function withRepository(url: string, repository: string): string | null {
+  const value = url.trim();
+  const parsed = parseGitRemote(value);
+  if (parsed.kind !== 'git' || parsed.remote.form === 'file') return null;
+  const { form, path, endpoint, repository: current } = parsed.remote;
+  if ((form === 'http' || form === 'https') && /[?#]/.test(value)) return null;
+  const segments = repository.split('/');
+  if (/[\s?#\\]/.test(repository) || segments.some(part => ['', '.', '..'].includes(part)))
+    return null;
+  const root = /^\/*/.exec(path)?.[0] ?? '';
+  const replaced =
+    value.slice(0, value.length - path.length) + root + repository + path.slice(current.length);
+  const read = parseGitRemote(replaced);
+  return read.kind === 'git' &&
+    read.remote.endpoint === endpoint &&
+    read.remote.repository === root + repository
+    ? replaced
+    : null;
+}
+
 /** An address split at its login, or null for a local path, which has none. */
 function splitLogin(address: string): { scheme: string; login: string; rest: string } | null {
   const url = /^([^/]*:\/\/)(.*)$/s.exec(address);
@@ -144,8 +170,13 @@ function splitLogin(address: string): { scheme: string; login: string; rest: str
     : /^[a-z]:[\\/]/i.test(address) || !/^[^/\\]*:/.test(address);
   if (isPath) return null;
   const [, scheme, body] = url ?? [address, '', address];
-  // A URL's password may hold an unescaped `/`, so its login runs to the last `@`.
-  const login = (url ? /^.*@/s : /^(?:[^/:]*|[^/]*)@/).exec(body)?.[0] ?? '';
+  // A `/` can sit in a URL's login only after its password's `:`, since a password may
+  // hold one unescaped: then the login runs to the last `@`. Otherwise it ends at the
+  // last `@` before the first `/`, where a URL parser ends it, so `host/one@v2.git` has
+  // none, and neither has `https://tok/en@host`, whose host git reads as `tok`.
+  // `host:443/path@x` still reads as a login and is over-masked, on purpose: from the
+  // text it cannot be told from an all-digit password with a `/`, `user:1234/5@host`.
+  const login = (url ? /^(?=[^/]*:).*@|^[^/]*@/s : /^(?:[^/:]*|[^/]*)@/).exec(body)?.[0] ?? '';
   return { scheme, login, rest: body.slice(login.length) };
 }
 
@@ -170,13 +201,28 @@ export function isMaskedRemote(address: string): boolean {
   return /(?:^|:\/\/)\*{3}(?:@|$)|[?#]\*{3}$/.test(address.trim());
 }
 
-/** The parts of an address that may be secret, also as ssh receives them: percent-decoded. */
+/**
+ * The parts of an address that may be secret, also as ssh receives them: percent-decoded.
+ * They cover every login a client may read from a URL, ending at any `@` before the
+ * first `/`, `?` or `#` (git takes the first, a URL parser the last), plus the wider
+ * login of {@link splitLogin}.
+ */
 function secretParts(address: string): string[] {
   const split = splitLogin(address);
   if (!split) return [];
-  const login = split.login.slice(0, -1);
+  const logins = [split.login.slice(0, -1)];
+  if (split.scheme !== '') {
+    const body = split.login + split.rest;
+    const end = body.search(/[/?#]/);
+    for (let at = body.indexOf('@'); at !== -1 && (end === -1 || at < end); ) {
+      logins.push(body.slice(0, at));
+      at = body.indexOf('@', at + 1);
+    }
+  }
   const parts = [
-    ...(login === 'git' ? [] : [login, login.slice(login.indexOf(':') + 1)]),
+    ...logins.flatMap(login =>
+      login === 'git' ? [] : [login, login.slice(login.indexOf(':') + 1)]
+    ),
     /[?#](.+)$/s.exec(split.rest)?.[1] ?? '',
   ];
   const decoded = parts.map(part => {
@@ -186,15 +232,37 @@ function secretParts(address: string): string[] {
       return part;
     }
   });
+  // A part the masked address still prints, such as an owner login that is also a path
+  // segment (`org@dev.azure.com/org/...`), is public: masking it elsewhere protects nothing.
+  const shown = maskRemoteCredentials(address);
   return [...new Set([...parts, ...decoded])]
-    .filter(part => part !== '')
+    .filter(part => part !== '' && shown.search(asWord(part)) === -1)
     .sort((a, b) => b.length - a.length);
+}
+
+/** `part` where it stands as a word: not inside a longer run of word characters. */
+function asWord(part: string): RegExp {
+  return new RegExp(`(?<!\\w)${escapeRegExp(part)}(?!\\w)`, 'g');
+}
+
+/**
+ * The characters {@link maskRemoteCredentialsInText} can act on with no addresses. The address
+ * rule needs no trigger, so do not gate a call that passes addresses on this. Callers that
+ * need a cheap gate before masking, such as a JSON log line before per-string decoding, use
+ * {@link mayHoldRemoteCredential} rather than restating this set.
+ */
+const REMOTE_CREDENTIAL_TRIGGER = /[@?#]/;
+
+/** Whether `text` holds a character a rule in {@link maskRemoteCredentialsInText} keys on with no addresses. */
+export function mayHoldRemoteCredential(text: string): boolean {
+  return REMOTE_CREDENTIAL_TRIGGER.test(text);
 }
 
 /**
  * `text`, such as a failed command and its output, with every remote address in it
  * masked by {@link maskRemoteCredentials}. `addresses` are ones the caller knows: their
- * secret parts are masked wherever they stand as a word, also outside the address.
+ * secret parts are masked wherever they stand as a word, also outside the address,
+ * unless the masked address prints them anyway.
  */
 export function maskRemoteCredentialsInText(
   text: string,
@@ -204,7 +272,7 @@ export function maskRemoteCredentialsInText(
   for (const address of addresses) {
     masked = masked.replaceAll(address, () => maskRemoteCredentials(address));
     for (const part of secretParts(address)) {
-      masked = masked.replace(new RegExp(`(?<!\\w)${escapeRegExp(part)}(?!\\w)`, 'g'), '***');
+      masked = masked.replace(asWord(part), '***');
     }
   }
   // The lookbehinds start a match only where a word starts, so a long line stays cheap.

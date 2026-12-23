@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
-import { shellWord } from '../shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
@@ -147,17 +147,20 @@ export function refusedBindingRetryable(binding: {
  * What starts a refused binding again when `archon trigger retry` cannot
  * (`refusedStartRetryable`): the route it recorded (`RecordedRoute`); `source` for a
  * source rejection that names none (one an older Archon recorded, or a plugin that names no
- * route), which only the source delivering the event again starts; and `cause` for any other,
- * which its cause happening again starts. Never a retry, and never a fire: a source's binding
- * is not a trigger file `trigger fire` reads.
+ * route), which only the source delivering the event again starts; `unkept` for a refusal
+ * made after its start was recorded (`refusalRecordsStart`) whose start is not kept (no
+ * intent, or a stop that recorded it not retryable); and `cause` for any other, refused while
+ * its inputs were mapped. Both are started again by their cause happening again. Never a
+ * retry, and never a fire: a source's binding is not a trigger file `trigger fire` reads.
  */
-type RefusalRoute = RecordedRoute | { kind: 'source' } | { kind: 'cause' };
+type RefusalRoute = RecordedRoute | { kind: 'source' } | { kind: 'cause' } | { kind: 'unkept' };
 
 function refusalRoute(
   refusal: { reason: string; route?: RecordedRoute } | null | undefined
 ): RefusalRoute {
   if (refusal?.route !== undefined) return refusal.route;
-  return refusalRedelivers(refusal) ? { kind: 'source' } : { kind: 'cause' };
+  if (refusalRedelivers(refusal)) return { kind: 'source' };
+  return refusal && refusalRecordsStart(refusal.reason) ? { kind: 'unkept' } : { kind: 'cause' };
 }
 
 /**
@@ -171,9 +174,8 @@ export function refusalRouteLine(
   refusal: { reason: string; route?: RecordedRoute } | null | undefined
 ): string {
   const route = refusalRoute(refusal);
-  // A process reads the sources file once, when it starts.
   const mapped =
-    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then";
+    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart; then";
   switch (route.kind) {
     case 'redeliver':
       return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;
@@ -187,6 +189,8 @@ export function refusalRouteLine(
       return "it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires";
     case 'cause':
       return 'it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
+    case 'unkept':
+      return 'it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
   }
 }
 
@@ -211,6 +215,7 @@ export function refusalStartsAgainText(
       return `its source delivers the event again and ${starts}`;
     case 'wake':
     case 'cause':
+    case 'unkept':
       return `binding ${start.bindingId} fires again and starts it`;
   }
 }
@@ -228,11 +233,9 @@ export function refusalRedelivers(refusal: { reason: string } | null | undefined
 
 /**
  * The refusal a rejected preparation records on its binding, the same in every store: its
- * reason and the detail that goes with it. Undefined for a failure that is prepared again
- * (`retryable`) and for a rejection that names no reason.
+ * reason and the detail that goes with it. Undefined for a rejection that names no reason.
  */
 export function rejectedPreparationRefusal(input: {
-  retryable: boolean;
   refusal?: BindingRefusalReason;
   fileSetting?: BindingRefusal['fileSetting'];
   checkoutHeld?: BindingRefusal['checkoutHeld'];
@@ -240,8 +243,8 @@ export function rejectedPreparationRefusal(input: {
   problem?: string;
   inputs?: string[];
 }): BindingRefusal | undefined {
-  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
-  if (retryable || refusal === undefined) return undefined;
+  const { refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
+  if (refusal === undefined) return undefined;
   return {
     reason: refusal,
     ...(fileSetting === undefined ? {} : { fileSetting }),

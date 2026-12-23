@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredNode } from '../schemas';
 import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
 import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { dagNodeSchema } from '../schemas/dag-node';
@@ -20,7 +20,7 @@ function formatNodeIssue(id: string, issue: z.ZodIssue): NodeLoadProblem {
 }
 
 function composedCheckoutError(
-  node: DagNode | IncludeDirective,
+  node: AuthoredNode,
   raw: Record<string, unknown>,
   id: string
 ): string | undefined {
@@ -41,7 +41,7 @@ function composedCheckoutError(
  * one is refused, in loop bodies too. Only an authored node is checked: an expanded or
  * resolved one carries the engine's property.
  */
-function authoredAsksPropertyError(node: DagNode | IncludeDirective): string | undefined {
+function authoredAsksPropertyError(node: AuthoredNode): string | undefined {
   if (isIncludeDirective(node)) return undefined;
   if (isLoopGroupNode(node)) {
     for (const body of node.loop_group.nodes) {
@@ -61,7 +61,7 @@ function authoredAsksPropertyError(node: DagNode | IncludeDirective): string | u
 }
 
 function collectIgnoredFieldWarnings(
-  node: DagNode | IncludeDirective,
+  node: AuthoredNode,
   raw: Record<string, unknown>,
   id: string,
   warnings: string[]
@@ -146,7 +146,7 @@ function parseDagNode(
   index: number,
   errors: NodeLoadProblem[],
   warnings: string[]
-): DagNode | IncludeDirective | null {
+): AuthoredNode | null {
   // Extract id early for error messages (may be empty/invalid — schema will catch it)
   const id = nodeIdForMessages(raw, index);
 
@@ -181,16 +181,14 @@ function parseDagNode(
 export function parseDagNodes(
   rawNodes: readonly unknown[],
   filename: string
-):
-  | { nodes: (DagNode | IncludeDirective)[]; warnings: string[] }
-  | { error: string; problems: NodeLoadProblem[] } {
+): { nodes: AuthoredNode[]; warnings: string[] } | { error: string; problems: NodeLoadProblem[] } {
   const validationErrors: NodeLoadProblem[] = [];
   const warnings: string[] = [];
   const nodes = rawNodes
     .map((n: unknown, i: number) =>
       parseDagNode(withNodeWords(n, i, '', warnings), i, validationErrors, warnings)
     )
-    .filter((n): n is DagNode | IncludeDirective => n !== null);
+    .filter((n): n is AuthoredNode => n !== null);
 
   if (nodes.length !== rawNodes.length) {
     getLog().debug({ filename, validationErrors }, 'dag_node_validation_failed');

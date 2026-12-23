@@ -14,8 +14,6 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   attentionLabelKeySchema,
   attentionLabelsSchema,
@@ -26,10 +24,7 @@ import {
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import {
-  bindingRefusalSchema,
-  refusedBindingRetryable,
-} from '@archon/workflows/schemas/binding-refusal';
+import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
   attentionClaimSchema,
@@ -37,6 +32,7 @@ import {
   type AttentionClaim,
 } from '@archon/workflows/schemas/attention-claim';
 import { z } from 'zod';
+import { startsOf } from './start-read-back';
 import {
   answerAttentionItem,
   labelAttentionItem,
@@ -56,6 +52,7 @@ import {
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
+import { stoppingRunRefusal } from './workflow/answer-admission';
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -71,6 +68,11 @@ import {
 } from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 import { DEFAULT_ATTENTION_POLL_INTERVAL_MS } from '../services/run-attention-watch';
+import {
+  answerContinuation,
+  answerContinuationSchema,
+  type AnswerDeps,
+} from './answer-continuation';
 
 const refSchema = z.string().min(1);
 // Every input schema is strict: a key an operation does not take is refused as
@@ -160,6 +162,7 @@ export const attentionRefusals = refusalSet({
 });
 
 const operation = operationOver<AttentionItemDeps>();
+
 const { refuse } = attentionRefusals;
 
 /** A close that changed the item: whether it settled its set, and the starts it wrote. */
@@ -176,7 +179,7 @@ async function closed(
     unchanged: false,
     settled: result.settled,
     ...(settledWithNothingStarted(result) ? { nothingStarted: true as const } : {}),
-    starts: await startsOf(deps, result.startReceipts),
+    starts: await startsOf(deps.queue.store.getStartReceipt, result.startReceipts),
   };
 }
 
@@ -219,7 +222,14 @@ export function claimHeld(ref: string, claim: AttentionClaim) {
 export function takesNoAnswerRefusal(ref: string, item: TakesNoAnswerItem) {
   return refuse({
     code: 'takes_no_answer',
-    message: `Item '${ref}' (${item.kind}) takes no answer.`,
+    message:
+      'stopRequested' in item && item.stopRequested !== undefined
+        ? stoppingRunRefusal(
+            item.run.id,
+            item.stopRequested,
+            item.kind === 'owner_lost' ? 'lost' : 'not_known_lost'
+          )
+        : `Item '${ref}' (${item.kind}) takes no answer.`,
     item,
   });
 }
@@ -286,7 +296,8 @@ export type AnswerAttentionItemInput = z.infer<typeof answerAttentionItemInputSc
  * The process that wrote it may already have prepared it, as the CLI does; a server
  * prepares only the starts on its trigger host, so a start on another host is `pending`
  * until that host drains. `unread` holds the error when the start was written but where it
- * stands could not be read back; the close stands either way.
+ * stands could not be read back, or a binding of it does not read, which is then not in
+ * `bindings` and never runs until repaired; the close stands either way.
  */
 export const attentionStartSchema = z.object({
   receiptId: z.string(),
@@ -319,46 +330,6 @@ export const attentionStartSchema = z.object({
 });
 export type AttentionStart = z.infer<typeof attentionStartSchema>;
 
-/** Where each binding of a start stands, as its receipt reads now. */
-export function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
-  return inspected.bindings.map(binding => ({
-    bindingId: binding.bindingId,
-    hostId: binding.hostId,
-    workflow: binding.intent?.launch.workflowName ?? null,
-    status: binding.status,
-    error: binding.error,
-    retryable: refusedBindingRetryable(binding),
-    refusal: binding.refusal ?? null,
-    disposition: binding.disposition,
-  }));
-}
-
-/**
- * Each start a settlement wrote, read back once the close returned: a refused one too, so its
- * bindings say whether a retry applies.
- */
-async function startsOf(
-  deps: AttentionItemDeps,
-  receipts: readonly SourceReceiptAcceptance[]
-): Promise<AttentionStart[]> {
-  return Promise.all(
-    receipts.map(async (accepted): Promise<AttentionStart> => {
-      const start = {
-        receiptId: accepted.receipt.id,
-        outcome: accepted.outcome,
-        ...(accepted.reason === undefined ? {} : { reason: accepted.reason }),
-      };
-      try {
-        const inspected = await deps.queue.store.getStartReceipt(accepted.receipt.id);
-        if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
-        return { ...start, bindings: startBindingsOf(inspected) };
-      } catch (error) {
-        return { ...start, bindings: [], unread: (error as Error).message };
-      }
-    })
-  );
-}
-
 /**
  * What a close of an ask (or of a run's waits) did. `unchanged` when it already was so;
  * `settled` when it closed the last open ask of its set, `starts` what that settlement wrote,
@@ -374,11 +345,8 @@ const closeFields = {
 
 /**
  * An answer's result, by what it answered. `ask`: an ask a completed run left, with what
- * its close did. `run`: the pause a run holds, named by `runId`, with `continues` (a
- * continuation host continues it). When it does not, nothing continues the run until the
- * operator does: `resumeCommand` is the
- * CLI command that does, which every surface prints as it is. `item` is the item answered,
- * as it was read.
+ * its close did. `run`: the pause a run holds, named by `runId`, with who continues the run
+ * (`continuation`). `item` is the item answered, as it was read.
  */
 export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', [
   z.object({
@@ -393,8 +361,7 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     action: z.literal('answer'),
     item: attentionQueueItemVariants.ask,
     runId: z.string(),
-    continues: z.boolean(),
-    resumeCommand: z.string().optional(),
+    continuation: answerContinuationSchema,
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -419,7 +386,7 @@ const ANSWER_REFUSALS = [
 ] as const;
 
 async function answerOutcome(
-  deps: AttentionItemDeps,
+  deps: AnswerDeps,
   ref: string,
   result: AttentionItemAnswerResult
 ): Promise<
@@ -448,12 +415,7 @@ async function answerOutcome(
           answered: 'run',
           item: result.item,
           runId: result.item.run.id,
-          continues: result.continues,
-          ...(result.continues
-            ? {}
-            : {
-                resumeCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', result.item.run.id),
-              }),
+          continuation: await answerContinuation(deps, result.item.run.id, result.continues),
         },
       };
     case 'unknown':
@@ -479,7 +441,7 @@ async function answerOutcome(
 }
 
 /** Answer the item a ref names, pinned to the pause the ref was handed out at. */
-const attentionAnswer = operation(operatorDeclarations.attentionAnswer, {
+const attentionAnswer = operationOver<AnswerDeps>()(operatorDeclarations.attentionAnswer, {
   input: answerAttentionItemInputSchema,
   result: answerAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ANSWER_REFUSALS },

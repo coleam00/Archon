@@ -1,4 +1,9 @@
-import type { ChatContext, ChatRunEvent, RunActionResult } from '@archon/chat-contract';
+import {
+  cascadeFailureWarning,
+  type ChatContext,
+  type ChatRunEvent,
+  type RunActionResult,
+} from '@archon/chat-contract';
 import type { BlockButtonAction, ButtonAction } from '@slack/bolt';
 import {
   REACTION_FAILURE,
@@ -266,8 +271,8 @@ export class SlackWorkflowBridge {
       const result = response.result;
       if (result.kind === 'stopped') {
         await this.postStoppedCancelNote(body, runId, result);
-      } else if (result.kind === 'cooperative') {
-        await this.postCooperativeCancelNote(body, runId, result);
+      } else if (result.kind === 'stopping') {
+        await this.postStoppingCancelNote(body, runId, result);
       } else if (result.kind === 'pending') {
         let note = `Cancelled run \`${runId}\` while it was pending, before its workflow started.`;
         for (const warning of result.cleanupWarnings ?? []) note += `\n:warning: ${warning}`;
@@ -290,22 +295,22 @@ export class SlackWorkflowBridge {
   ): Promise<void> {
     let note = `Stopped the run's live owner process (pid ${String(result.pid)}), then cancelled the run.`;
     for (const warning of result.cleanupWarnings ?? []) note += `\n:warning: ${warning}`;
-    if (result.cascadeFailures > 0)
-      note += `\n:warning: ${String(result.cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`;
+    const cascade = cascadeFailureWarning(result.cascadeFailures);
+    if (cascade) note += `\n:warning: ${cascade}`;
     if (result.blockedParentRunId)
       note += `\n:warning: Parent run \`${result.blockedParentRunId}\` was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`;
     await this.postActionNote(body, runId, note);
   }
 
-  private async postCooperativeCancelNote(
+  private async postStoppingCancelNote(
     body: BlockButtonAction,
     runId: string,
-    result: Extract<RunActionResult, { kind: 'cooperative' }>
+    result: Extract<RunActionResult, { kind: 'stopping' }>
   ): Promise<void> {
-    const note = result.cancelled
-      ? (result.cleanupWarnings ?? []).map(warning => `:warning: ${warning}`).join('\n')
-      : `:information_source: Run \`${runId}\` already finished — nothing to cancel.`;
-    if (note) await this.postActionNote(body, runId, note);
+    let note = `Stopping run \`${runId}\`: it stops at its next status check, then reads cancelled.`;
+    const cascade = cascadeFailureWarning(result.cascadeFailures);
+    if (cascade) note += `\n:warning: ${cascade}`;
+    await this.postActionNote(body, runId, note);
   }
 
   private async postActionNote(
@@ -362,7 +367,7 @@ export function resolutionNote(result: RunActionResult): string | undefined {
     case 'resumed':
       return result.resumed ? 'workflow resumed' : notResumedNote(result, false);
     case 'pending':
-    case 'cooperative':
+    case 'stopping':
     case 'stopped':
       return undefined;
   }

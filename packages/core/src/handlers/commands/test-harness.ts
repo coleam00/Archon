@@ -52,6 +52,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo.git',
     default_cwd: '/workspace/owner/repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -222,6 +223,9 @@ export const mockCancelWorkflowRun = mock<typeof WorkflowDb.cancelWorkflowRun>((
 export const mockCancelResumableRunsForConversation = mock<
   typeof WorkflowDb.cancelResumableRunsForConversation
 >(() => Promise.resolve([]));
+export const mockListResumableRunsForConversation = mock<
+  typeof WorkflowDb.listResumableRunsForConversation
+>(() => Promise.resolve([]));
 export const mockListDashboardRuns = mock<typeof WorkflowDb.listDashboardRuns>(() =>
   Promise.resolve({ runs: [], total: 0, counts: EMPTY_DASHBOARD_COUNTS })
 );
@@ -298,12 +302,14 @@ mock.module('../../db/sessions', () => ({
 
 mock.module('../../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   getActiveWorkflowRun: mockGetActiveWorkflowRun,
   cancelWorkflowRun: mockCancelWorkflowRun,
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
+  listResumableRunsForConversation: mockListResumableRunsForConversation,
   listDashboardRuns: mockListDashboardRuns,
   getWorkflowRun: mockGetWorkflowRun,
   getWorkflowRunForAttention: mockGetWorkflowRun,
@@ -403,6 +409,7 @@ const {
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
+  baseBranchFix: mock(() => ''),
   IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
@@ -543,6 +550,7 @@ export function clearAllMocks(): void {
   mockGetActiveWorkflowRun.mockClear();
   mockCancelWorkflowRun.mockClear();
   mockCancelResumableRunsForConversation.mockClear();
+  mockListResumableRunsForConversation.mockClear();
   mockListDashboardRuns.mockClear();
   mockGetWorkflowRun.mockClear();
   mockResumeWorkflowRun.mockClear();

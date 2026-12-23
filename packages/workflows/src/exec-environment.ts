@@ -1,6 +1,7 @@
 import type { ExecutionContext } from '@archon/provider-contract';
-import { getArchonHome, type AgentHomeEnv } from '@archon/paths/archon-paths';
+import { archonHomeEnv, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
+import { CHILD_TELEMETRY_OFF } from '@archon/paths/telemetry-env';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import { currentNodeScratchDir, currentPackDir, currentRunRepository } from './workflow-variables';
@@ -11,6 +12,13 @@ export type NodeExecutionIdentity = Pick<
   NodeExecutionMetadata,
   'runId' | 'path' | 'invocation' | 'attempt'
 >;
+
+/**
+ * The engine key mapping each run value (input, binding, user-controlled variable) to the
+ * file that holds it, as a JSON object (`env-delivery.ts`). Reserved here, empty, so project env cannot
+ * shadow it and load-time validation counts it as engine-provided.
+ */
+export const ENV_FILES_KEY = 'ARCHON_ENV_FILES';
 
 export interface ExecNodeEnvironmentContext {
   artifactsDir: string;
@@ -71,6 +79,8 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
     // From the run's scope too; empty outside it and in a container run.
     ARCHON_RUN_REPOSITORY: currentRunRepository() ?? '',
     ARCHON_RUN_ENV_KEYS: '',
+    // `{}` until env delivery writes the run values to their files (env-delivery.ts).
+    [ENV_FILES_KEY]: '{}',
     ARCHON_NODE_EXECUTION:
       context.nodeExecution === null ? '' : nodeExecutionEnvValue(context.nodeExecution),
     // Blanked so a run started from an agent's shell does not hand its exec nodes the mark.
@@ -125,7 +135,7 @@ export function buildAiNodeEnvironment(
  * run: `ARCHON_CLI_COMMAND`, and on the host a search path whose first entry is an
  * `archon` shim running that same argv (see `archonCliShimPath`), so `archon` typed in an
  * agent or bash shell cannot resolve to another install later on PATH (#6525), and the
- * engine's own `ARCHON_HOME`, so a bash or script node acts on the install the engine runs
+ * engine's own home (`archonHomeEnv`), so a bash or script node acts on the install the engine runs
  * on, also when the engine was started from an agent's shell, where ARCHON_HOME is blank
  * and the home is carried in ARCHON_INSTALL_HOME. An AI node lays `agentArchonHomeEnv`
  * over this. Spread after the configured project env, so a project value shadows none of
@@ -133,17 +143,20 @@ export function buildAiNodeEnvironment(
  * follows the shim.
  *
  * A container gets an empty command and no search path: the host executable is not
- * assumed to exist there.
+ * assumed to exist there. Telemetry is off in it: neither the operator's environment nor
+ * their `ARCHON_HOME/.env` reaches it, so an `archon` there cannot know their decision.
  */
 export function hostCliEnvironment(
   execContext: ExecutionContext,
   baseEnv: Readonly<Record<string, string | undefined>>
 ): Record<string, string> {
-  if (execContext.kind !== 'host') return { ARCHON_CLI_COMMAND: '' };
+  if (execContext.kind !== 'host') {
+    return { ARCHON_CLI_COMMAND: '', ...CHILD_TELEMETRY_OFF };
+  }
   const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
-    ARCHON_HOME: getArchonHome(),
+    ...archonHomeEnv(),
     ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }

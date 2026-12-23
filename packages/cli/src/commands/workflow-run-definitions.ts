@@ -26,6 +26,7 @@ export async function dryRunDefinitions(
     checkout,
     repoPath: codebase?.default_cwd ?? repoRoot ?? checkout,
     defaultBranch: codebase?.default_branch?.trim() || undefined,
+    ...(codebase ? { project: { id: codebase.id, name: codebase.name } } : {}),
   };
 }
 

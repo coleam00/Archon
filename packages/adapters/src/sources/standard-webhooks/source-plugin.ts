@@ -7,18 +7,25 @@ import {
   type ResourceStartBindingIntent,
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
+import { eventDerivedIntentMask } from '@archon/workflows/schemas/event-derived-intent';
 import type {
+  BindingProblem,
+  ConfiguredBinding,
+  SourceBindingDescription,
+  SplitSourceConfig,
   WebhookSourcePluginFactory,
   WebhookSourceRequest,
   WebhookSourceResult,
 } from '@archon/workflows/webhook-source-plugin';
 import { isJsonPointer, resolveJsonPointer } from '@archon/workflows/json-pointer';
 
-function decodeSigningSecret(secret: string | undefined): Buffer {
+function decodeSigningSecret(name: string, secret: string | undefined): Buffer {
   const encoded = secret?.startsWith('whsec_') ? secret.slice(6) : '';
   const decoded = Buffer.from(encoded, 'base64');
   if (decoded.length === 0 || decoded.toString('base64') !== encoded)
-    throw new Error('Standard Webhooks signing secret must be whsec_ followed by valid base64');
+    throw new Error(
+      `signingSecretEnv names ${name}, which must hold whsec_ followed by valid base64 in this process's environment`
+    );
   return decoded;
 }
 
@@ -48,9 +55,7 @@ function verifySignature(request: WebhookSourceRequest, secret: Buffer): boolean
 const bindingSchema = resourceStartBindingIntentSchema
   .omit({
     bindingRevision: true,
-    eventInputs: true,
-    checkoutFrom: true,
-    checkoutPr: true,
+    ...eventDerivedIntentMask,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.
@@ -65,42 +70,77 @@ const bindingSchema = resourceStartBindingIntentSchema
   .strict();
 
 export const standardWebhooksSourceConfigSchema = z
-  .object({
-    version: z.literal(1),
-    signingSecretEnv: z.string().min(1),
-    bindings: z.array(bindingSchema),
-  })
-  .strict()
-  .superRefine((config, context) => {
-    const seen = new Set<string>();
-    for (const [index, binding] of config.bindings.entries()) {
-      if (seen.has(binding.bindingId))
-        context.addIssue({
-          code: 'custom',
-          path: ['bindings', index, 'bindingId'],
-          message: 'Duplicate binding ID',
-        });
-      seen.add(binding.bindingId);
-      if (!isAbsolute(binding.launch.cwd))
-        context.addIssue({
-          code: 'custom',
-          path: ['bindings', index, 'launch', 'cwd'],
-          message: 'Expected an absolute execution path',
-        });
-    }
-  });
+  .object({ version: z.literal(1), signingSecretEnv: z.string().min(1) })
+  .strict();
+
+type StandardWebhooksBinding = z.infer<typeof bindingSchema>;
+
+/** One configured binding, checked alone, or every problem that refuses it. */
+function checkBinding({
+  binding,
+  settings,
+}: ConfiguredBinding): { binding: StandardWebhooksBinding } | { refused: BindingProblem[] } {
+  const parsed = bindingSchema.safeParse(binding);
+  const refused = [
+    ...(parsed.success
+      ? isAbsolute(parsed.data.launch.cwd)
+        ? []
+        : [{ path: 'binding.launch.cwd', message: 'Expected an absolute execution path' }]
+      : parsed.error.issues.map(issue => ({
+          path: ['binding', ...issue.path].map(String).join('.'),
+          message: issue.message,
+        }))),
+    ...Object.entries(settings ?? {}).flatMap(([name, value]) =>
+      value === undefined
+        ? []
+        : [{ path: `settings.${name}`, message: 'a Standard Webhooks message carries no label' }]
+    ),
+  ];
+  return parsed.success && refused.length === 0 ? { binding: parsed.data } : { refused };
+}
+
+function describe({ bindingId, launch }: StandardWebhooksBinding): SourceBindingDescription {
+  return {
+    bindingId,
+    event: 'webhook',
+    workflow: launch.workflowName,
+    cwd: launch.cwd,
+    reads: [],
+    delivered: true,
+    unserved: 'a Standard Webhooks message is not observed; it starts from its signed delivery',
+  };
+}
+
+export const splitConfig: SplitSourceConfig = raw => {
+  const { bindings, ...config } = z
+    .looseObject({ bindings: z.array(z.looseObject({ bindingId: z.string().min(1) })) })
+    .parse(raw);
+  return { config, bindings: bindings.map(binding => ({ binding })) };
+};
 
 const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
   sourceInstanceId,
   config: rawConfig,
+  bindings: configured,
+  observingOnly,
 }) => {
-  const parsed = standardWebhooksSourceConfigSchema.safeParse(rawConfig);
-  if (!parsed.success) throw new Error('Invalid Standard Webhooks source plugin configuration');
-  const config = parsed.data;
-  const secret = decodeSigningSecret(process.env[config.signingSecretEnv]);
+  const config = standardWebhooksSourceConfigSchema.parse(rawConfig);
+  const secret = observingOnly
+    ? undefined
+    : decodeSigningSecret(config.signingSecretEnv, process.env[config.signingSecretEnv]);
+  const checked = configured.map(entry => ({
+    bindingId: entry.binding.bindingId,
+    result: checkBinding(entry),
+  }));
+  const sourceBindings = checked.flatMap(({ result }) =>
+    'binding' in result ? [result.binding] : []
+  );
   return {
+    bindings: checked.map(({ bindingId, result }) =>
+      'binding' in result ? describe(result.binding) : { bindingId, refused: result.refused }
+    ),
     async receive(request): Promise<WebhookSourceResult> {
-      if (!verifySignature(request, secret))
+      if (secret === undefined || !verifySignature(request, secret))
         return { status: 'rejected', reason: 'unauthenticated' };
       const receipt: SourceReceiptInput = {
         id: randomUUID(),
@@ -124,7 +164,7 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
       const evaluatedBindings: NonNullable<
         Extract<WebhookSourceResult, { status: 'received' }>['acceptance']['evaluatedBindings']
       > = [];
-      for (const { inputMapping, ...binding } of config.bindings) {
+      for (const { inputMapping, ...binding } of sourceBindings) {
         const bindingRevision = createHash('sha256')
           .update(JSON.stringify({ ...binding, inputMapping }))
           .digest('hex');

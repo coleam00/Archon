@@ -22,7 +22,7 @@ const isolation = await import('@archon/isolation');
 const track = trackTempRoots();
 
 const HANDOFF = { runId: 'build-run', branch: 'archon/task-build', commit: 'c'.repeat(40) };
-const REPO = { kind: 'repo', name: 'acme/widgets' } as Codebase;
+const REPO = { kind: 'repo', name: 'acme/widgets', storage_key: null } as Codebase;
 const workflow = (fields: Partial<ResolvedWorkflow>) =>
   ({ name: 'stage', ...fields }) as ResolvedWorkflow;
 
@@ -129,6 +129,8 @@ describe('a continue hand-off', () => {
         metadata: { checkout_handoff: { ...handoff, lane: 'continue' } },
       },
       lane: { kind: 'worktree', branch: handoff.branch },
+      landing: undefined,
+      remoteEnv: async () => process.env,
       codebase: { ...REPO, id: 'codebase', default_cwd: repo } as Codebase,
       cwd: repo,
       platformType: 'cli',
@@ -182,6 +184,8 @@ describe("a start on a pull request's head", () => {
           metadata: { pr_head: prHead },
         },
         lane: { kind: 'worktree', fromBranch: read },
+        landing: undefined,
+        remoteEnv: async () => process.env,
         codebase: { ...REPO, id: 'codebase', default_cwd: repo } as Codebase,
         cwd: repo,
         platformType: 'cli',
@@ -362,6 +366,8 @@ describe("a conversation's checkout", () => {
         metadata: {},
       },
       lane: { kind: 'worktree', branch: 'thread-c1' },
+      landing: undefined,
+      remoteEnv: async () => process.env,
       codebase,
       cwd: codebase.default_cwd,
       platformType: 'slack',

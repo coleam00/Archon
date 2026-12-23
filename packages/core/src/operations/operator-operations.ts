@@ -9,16 +9,20 @@
  */
 import { attentionOperationEntries } from './attention-operations';
 import { attentionClaimOperationEntries } from './attention-claim-operations';
+import { eventOperationEntries } from './event-operations';
 import { eventWaitOperationEntries } from './event-wait-operations';
 import { projectOperationEntries } from './project-operations';
 import { capacityOperationEntries } from './capacity-operations';
 import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import { homeRestoreOperationEntries } from './home-restore';
+import { homeCompactOperationEntries } from './home-compact';
+import { databaseOperationEntries } from './database-operations';
 import { itemConfigOperationEntries } from './item-config-operations';
 import { itemOperationEntries } from './item-operations';
 import { itemRecordOperationEntries } from './item-record-operations';
 import { itemEndOperationEntries } from './item-end-operations';
+import { itemListOperationEntries } from './item-list-operations';
 import { rulingOperationEntries } from './ruling-operations';
 import { landingOperationEntries } from './landing-operations';
 import { linkOperationEntries } from './link-operations';
@@ -55,6 +59,7 @@ export const operatorOperations = operatorTable({
   ...eventWaitOperationEntries,
   ...projectOperationEntries,
   ...triggerOperationEntries,
+  ...eventOperationEntries,
   ...runOperationEntries,
   ...runCleanupOperationEntries,
   ...nodeSessionOperationEntries,
@@ -62,6 +67,7 @@ export const operatorOperations = operatorTable({
   ...itemOperationEntries,
   ...itemRecordOperationEntries,
   ...itemEndOperationEntries,
+  ...itemListOperationEntries,
   ...rulingOperationEntries,
   ...landingOperationEntries,
   ...linkOperationEntries,
@@ -70,6 +76,8 @@ export const operatorOperations = operatorTable({
   ...isolationOperationEntries,
   ...homeBackupOperationEntries,
   ...homeRestoreOperationEntries,
+  ...homeCompactOperationEntries,
+  ...databaseOperationEntries,
   ...holdOperationEntries,
   ...credentialOperationEntries,
   ...whoamiOperationEntries,

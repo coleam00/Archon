@@ -177,9 +177,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     try {
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      return c.json(
-        toSafeProjectConfig(await loadConfig(codebase.default_cwd, { readOnly: true }))
-      );
+      return c.json(toSafeProjectConfig(await loadConfig(codebase.default_cwd)));
     } catch (error) {
       // `summary` names what is wrong without the server-side file path.
       if (error instanceof InvalidConfigError || error instanceof ConfigParseError) {

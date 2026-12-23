@@ -14,13 +14,14 @@
  * of writes of this record the watcher could not make, carried into the next one it makes.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { currentProcessOwner, isPidProvablyGone } from '@archon/paths/process-owner';
+import { replaceFile, replaceFileAsync } from '@archon/paths/replace-file';
 import type { WakerAbsence } from '@archon/workflows/queue-items-without-run';
 
 const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z.string()) });
@@ -86,7 +87,10 @@ export const wakeLastPassSchema = z.object({
   lastRecordFailure: z
     .object({ since: z.string(), at: z.string(), path: z.string(), error: z.string() })
     .optional(),
-  /** The sources file the watcher loaded, so a reader can tell what the job observes. */
+  /**
+   * The hand-written sources file the watcher loaded. Only an older binary writes it: it shows
+   * that such a watcher still runs on that file (`oldSourcesUses`).
+   */
   sources: z.string().optional(),
   /**
    * Who wrote the record, so `archon update` and `wake schedule status` can tell the installed
@@ -162,10 +166,8 @@ export function recordWakeLastExit(path: string, lastExit: WakeLastExit): void {
   const record: WakeLastPass = pass
     ? { ...pass, lastExit }
     : { at: lastExit.at, pid: lastExit.pid, host: lastExit.host, ok: false, parts: {}, lastExit };
-  const temporary = `${path}.${String(process.pid)}.tmp`;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(temporary, `${JSON.stringify(record)}\n`);
-  renameSync(temporary, path);
+  replaceFile(path, `${JSON.stringify(record)}\n`);
 }
 
 /**
@@ -173,10 +175,8 @@ export function recordWakeLastExit(path: string, lastExit: WakeLastExit): void {
  * when it is missing: a lost `schedules/` directory comes back on the next write.
  */
 export async function writeWakeLastPass(path: string, pass: WakeLastPass): Promise<void> {
-  const temporary = `${path}.${String(process.pid)}.tmp`;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(temporary, `${JSON.stringify(pass)}\n`);
-  await rename(temporary, path);
+  await replaceFileAsync(path, `${JSON.stringify(pass)}\n`);
 }
 
 /** How often a recurring waker passes: a watch's wake loop and serve's scheduler. */

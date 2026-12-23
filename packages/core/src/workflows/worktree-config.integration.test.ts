@@ -60,7 +60,7 @@ afterEach(() => {
 async function createWorktree(): Promise<string> {
   const created = await getIsolationProvider().create({
     codebaseId: 'cb-link',
-    codebaseName: 'test/repo',
+    project: { name: 'test/repo', storage_key: null },
     canonicalRepoPath: toRepoPath(repo),
     workflowType: 'task',
     identifier: 'link',
@@ -97,7 +97,7 @@ test('a worktree.baseBranch written with spaces around it is the branch a worktr
 
   const created = await getIsolationProvider().create({
     codebaseId: 'cb-base',
-    codebaseName: 'test/repo',
+    project: { name: 'test/repo', storage_key: null },
     canonicalRepoPath: toRepoPath(repo),
     workflowType: 'task',
     identifier: 'base',

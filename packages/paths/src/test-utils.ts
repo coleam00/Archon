@@ -14,6 +14,9 @@ import { type LogDestination, rootLogger, setLogSink } from './logger';
 import { NETWORK_GUARD_ENV } from './network-guard';
 import { restoreWrite } from './writable-tree';
 
+/** Poll `processHasExited(pid)` to wait for an exit: `kill(pid, 0)` reads a zombie as alive. */
+export { processHasExited } from './plugin-process';
+
 /**
  * The default per-test budget on every platform: `bun test` runs there with `--timeout` set to this
  * instead of Bun's 5 s default (see `scripts/bun-test-command.ts`).

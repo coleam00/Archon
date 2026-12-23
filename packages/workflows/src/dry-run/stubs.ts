@@ -3,7 +3,6 @@ import Ajv from 'ajv';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { validateStructuredOutput } from '../structured-output';
-import { resolvedBodyNodes } from '../graph-plan';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
   isHaltNode,
@@ -388,7 +387,7 @@ export function createDryRunStubScaffold(workflow: ResolvedWorkflow): DryRunStub
           existing.consumers.push(node);
         }
       }
-      if (isLoopGroupNode(node)) visit(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
     }
   };
   visit(workflow.nodes);

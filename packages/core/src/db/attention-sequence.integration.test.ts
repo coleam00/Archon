@@ -250,10 +250,14 @@ test('the next attention deadline is the earliest of a wait, a claim and a usage
 
 /** The operator feed every surface runs, over the production store and its signal. */
 function operatorFeed(store: ReturnType<typeof createWorkflowStore>) {
-  const queue = operatorAttentionQueue(store, {
-    findLatestByCodebaseAndWorkingPath: async () => null,
-    listActive: async () => [],
-  });
+  const queue = operatorAttentionQueue(
+    store,
+    {
+      findLatestByCodebaseAndWorkingPath: async () => null,
+      listActive: async () => [],
+    },
+    'wakes_none'
+  );
   const deps = { queue, runTargets: { codebases: createWorkflowHostStore().codebases } };
   return (input: Record<string, unknown>) =>
     invokeOperation(attentionOperationEntries.attentionFeed, deps, input, operator, 'cli');
@@ -293,6 +297,40 @@ test("an unreadable trigger file wakes a blocked feed on the observer's pass, wi
   });
   expect(recorded).not.toBe(before);
   expect(recorded).toBe(await observeHostAttention(store));
+});
+
+test("a broken event file wakes a blocked feed on the observer's pass, with no write", async () => {
+  const store = createWorkflowStore();
+  const file = join(home, 'events', 'bindings', 'broken.json');
+  const { waited } = await blockedThen(store, async () => {
+    await mkdir(join(home, 'events', 'bindings'), { recursive: true });
+    await writeFile(file, '{ not json');
+  });
+  expect(waited).toMatchObject({
+    ok: true,
+    result: { outcome: 'changed', items: [{ kind: 'event_sources', files: [{ file }] }] },
+  });
+});
+
+test('attention names the move command while the environment names the old sources file', async () => {
+  process.env.ARCHON_WEBHOOK_SOURCES = '/srv/old-sources.json';
+  try {
+    const feed = await operatorFeed(createWorkflowStore())({ all: true });
+    const file = { file: '/srv/old-sources.json', fix: 'archon event move' };
+    expect(feed).toMatchObject({
+      ok: true,
+      result: {
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'event_sources',
+            files: expect.arrayContaining([expect.objectContaining(file)]),
+          }),
+        ]),
+      },
+    });
+  } finally {
+    process.env.ARCHON_WEBHOOK_SOURCES = '';
+  }
 });
 
 test("an owner gone wakes a blocked feed on the observer's pass, with no write", async () => {

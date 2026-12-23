@@ -1,4 +1,4 @@
-import { confirmProcessGroupsGone } from '@archon/paths/plugin-process';
+import { awaitProcessGroupsGone } from '@archon/paths/plugin-process';
 import type { RunOwnerPreparedStop } from './run-owner-preparation';
 import {
   requestRunLiveOwnerStop,
@@ -18,6 +18,7 @@ import { openWindowsRunJob, type WindowsRunJob } from './windows-run-job';
 const POLL_INTERVAL_MS = 50;
 
 export interface DetachedRunStopReport {
+  /** What the owner's process left that could not be confirmed gone, one line each. */
   warnings: string[];
 }
 
@@ -71,8 +72,7 @@ export async function requestDetachedRunStop(runId: string): Promise<DetachedRun
         const prepared = await lease.commit();
         if (prepared && process.platform !== 'win32')
           return await stopPreparedOwner(lease, prepared);
-        await terminateDetachedProcessTree(lease.pid, () => lease.isLive(), windowsJob);
-        return { warnings: [] };
+        return await terminateDetachedProcessTree(lease.pid, () => lease.isLive(), windowsJob);
       } finally {
         windowsJob?.close();
         lease.release();
@@ -151,18 +151,43 @@ async function terminateDetachedProcessTree(
   pid: number,
   ownsLiveLease: () => boolean,
   windowsJob: WindowsRunJob | undefined
-): Promise<void> {
+): Promise<DetachedRunStopReport> {
   assertTerminableOwner(pid, ownsLiveLease);
   if (windowsJob) {
-    await windowsJob.terminate();
-    return;
+    try {
+      await windowsJob.terminate();
+      return { warnings: [] };
+    } catch (error) {
+      await assertOwnerGone(pid);
+      return { warnings: [error instanceof Error ? error.message : String(error)] };
+    }
   }
 
-  if (!signalOwnerGroup(pid, 'SIGTERM')) return;
-  if (await waitUntilGone(() => processGroupExists(pid), TERMINATION_GRACE_MS)) return;
-  if (!signalOwnerGroup(pid, 'SIGKILL')) return;
-  if (!(await waitUntilGone(() => processGroupExists(pid), TERMINATION_CONFIRM_MS))) {
-    throw new Error(`Detached workflow process group ${String(pid)} is still running`);
+  const gone = { warnings: [] };
+  if (!signalOwnerGroup(pid, 'SIGTERM')) return gone;
+  if (await waitUntilGone(() => processGroupExists(pid), TERMINATION_GRACE_MS)) return gone;
+  if (!signalOwnerGroup(pid, 'SIGKILL')) return gone;
+  await assertOwnerGone(pid);
+  return { warnings: await unconfirmedGroups([pid]) };
+}
+
+/** A killed owner still there executes its run: the stop is refused, not recorded. */
+async function assertOwnerGone(pid: number): Promise<void> {
+  if (!(await waitUntilGone(() => processExists(pid), TERMINATION_CONFIRM_MS)))
+    throw new Error(`Detached workflow owner ${String(pid)} is still running`);
+}
+
+/**
+ * Each of `pgids` not confirmed gone, one line each. The owner is gone and cannot be stopped
+ * again, so a group that stays is reported for the run to be held, never thrown.
+ */
+async function unconfirmedGroups(pgids: readonly number[]): Promise<string[]> {
+  try {
+    const running = await awaitProcessGroupsGone(pgids, TERMINATION_CONFIRM_MS);
+    return running.map(pgid => `process group ${String(pgid)} (still running after SIGKILL)`);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return pgids.map(pgid => `process group ${String(pgid)} (${reason})`);
   }
 }
 
@@ -173,13 +198,7 @@ async function stopPreparedOwner(
   if (lease.pid === process.pid || !lease.isLive())
     throw new Error('Detached owner has no live termination lease');
   process.kill(-lease.pid, 'SIGKILL');
-  const live = prepared.groups.filter(group => !group.leaderReaped);
-  await confirmProcessGroupsGone(
-    [lease.pid, ...live.map(group => group.pgid)],
-    TERMINATION_CONFIRM_MS
-  );
-  const failed = live.find(group => group.signalError && group.signalError !== 'ESRCH');
-  if (failed)
-    throw new Error(`Could not signal node group ${String(failed.pgid)} (${failed.signalError})`);
-  return { warnings: prepared.warnings };
+  await assertOwnerGone(lease.pid);
+  const live = prepared.groups.filter(group => !group.leaderReaped).map(group => group.pgid);
+  return { warnings: [...(await unconfirmedGroups([lease.pid, ...live])), ...prepared.warnings] };
 }

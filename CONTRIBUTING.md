@@ -80,8 +80,8 @@ The isolation PR lookup conformance test requires `jq` on PATH to execute the pr
 
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,
-`format`, `installer` (POSIX only), `package-tests`, `cli-tests`, `core-tests`, and
-`script-tests`.
+`format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
+`core-tests`, and `script-tests`.
 The generated group checks the Pi vendor map, the capability matrix,
 provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
@@ -138,9 +138,9 @@ format, generated files, the ratchet), the Linux test jobs (`test`, `test-script
 job on every platform, and that run is the complete verification of a merge. On Windows a push
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
 below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
-`dev`, the whole suite on Windows and the scheduled-only test files on Linux (see "How a test
-joins the scheduled set" below), and no other job a change selects, when `dev` has a commit no
-completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
+`dev`, the whole suite on Windows and the scheduled-only checks (the scheduled-only test files
+on Linux, see "How a test joins the scheduled set" below, and the Windows schedule tick), and
+no other job a change selects, when `dev` has a commit no completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
 does not. A failed scheduled run comments on the open issue titled "Scheduled test suite fails
 on dev", or opens it, with the failed jobs and the failing tests their logs name. These jobs wait
 for the push:
@@ -149,9 +149,9 @@ for the push:
 | --- | --- |
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
 | `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
-| `scheduled-tests` (the scheduled-only test files) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its upgrade test runs |
-| `serve-binary` | `scripts/build-binaries.sh` or a smoke test the job runs |
+| `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
 
 A pull request runs every job, as a push does, when it changes `.github/workflows/`, the root
 `package.json`, `bun.lock`, `bunfig.toml`, `scripts/validate.ts`, `scripts/repo-tests.ts` or a
@@ -174,13 +174,25 @@ here and dispatch it. A break that only another platform shows otherwise appears
 run on `dev`, or, when no test in the Windows set reaches it, in the next scheduled run on `dev`,
 which opens or comments on the scheduled failure issue.
 
+A Windows schedule tick runs end to end in its own workflow, `windows-schedule-tick.yml`, on a
+pull request that changes a file the tick runs through, as its `paths:` list names them, and on
+dispatch. The Test Suite also runs it as `windows-schedule-tick` wherever it runs the
+scheduled-only checks: daily on `dev`, on a push to `main`, on a pull request whose change runs
+every job, and on a dispatch with `-f scheduled-tests=true`. That daily run catches a change to a
+file the hand-kept `paths:` list misses, and a failure there reaches the scheduled failure issue.
+It builds `archon.exe`, installs a one-node bash workflow on a timer and starts the binding one
+hop further from the terminal each time, up to `schtasks /Run`; its step summary names the first hop whose run failed.
+
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site
 count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `commands/` and
 `.shared/` documents). `BUILD_INPUTS` is the authoritative list of other exceptions, including
 Markdown read by tests, bundled skills, generated docs, and the docs manifest. A conformance test
-requires every tracked Markdown path with a directory named in a test file to run the suite,
-even when the mention is only in a comment. Bare filenames such as `README.md` are excluded.
+requires every tracked Markdown page a test file names to run the suite, even when the mention is
+only in a comment. The test may name the page by its repository path, relative to the test file, or
+by its path below `packages/`, below its own package, or below `packages/docs-web/src/content/docs/`.
+Bare filenames such as `README.md`, and paths split at any other folder
+(`join(root, 'docs', 'page.md')`), are not detected.
 `INERT_PATHS`
 lists the non-prose files no check reads. On a pull request, `workspaceTestInputs` in the same
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
@@ -257,7 +269,7 @@ with `bun run test --scheduled`. A marked file you name, `bun run test <path>`, 
 
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
-**macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
+**macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. The root test runner (`scripts/repo-tests.ts`) uses the same gate: elsewhere pack tests run a CLI compiled once per run by `scripts/compile-archon.ts`, the release recipe, and on macOS they run the source CLI. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
 
 #### What `bun run validate` deliberately leaves out
 
@@ -270,16 +282,18 @@ drop; never run destructive verification against a configured live database.
 | `schema-upgrade` | a scratch PostgreSQL you start; the SQLite half also reads every release tag | `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` (or a `DATABASE_URL` with a host); with no server named it refuses. Then `bun run check:sqlite-vintages` |
 | `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
-| Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and the unmodified release binary for initialization and missing-token smoke | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
-| `serve-binary` | compiled CLI and server artifacts; CI runs the build and smoke on Linux and Windows | CI only; no local compilation on macOS |
+| Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
+| `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |
 | `docs-build` | Node (Astro's CLI does not run under Bun); [PR paths](.github/workflows/docs-build.yml): `packages/docs-web/**`, `packages/web/src/lib/api.generated.d.ts`, `packages/plugin-manifest/**`, `bun.lock`, and `.github/workflows/docs-build.yml` | `NODE_OPTIONS="--import=\"$PWD/packages/docs-web/tests/github-preload.mjs\"" bun run build:docs`, then `node packages/docs-web/tests/check-build.mjs` — run it when you change the docs site. The preload answers the GitHub API from a fixture, so this needs no token; a build against the live plugin catalog needs `GITHUB_TOKEN` (for example `GITHUB_TOKEN=$(gh auth token) bun run build:docs`) |
 | `file-store-primitives-macos` | GitHub Actions for the compiled probe, and a macOS runner for process-group and filesystem behavior; ordinary tests also run under `validate` | On macOS, run the test commands from this job in [`.github/workflows/test.yml`](.github/workflows/test.yml); the compiled probe skips locally |
 
-The `serve-binary` CI job builds matching CLI and server executables on Linux and
-Windows, then checks `archon serve` against `/api/health` and the console. The
-release workflow runs the same smoke with its release artifacts. These compiled
-checks, and the server-free bundle assertion (including a restored-import
-negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
+The `serve-binary` CI job builds the release binaries (CLI, server and plugins) on Linux
+and Windows with `scripts/build-binaries.sh`, then runs `scripts/smoke-release-binaries.ts`
+against them: the one list of release smokes, from `archon version` and the missing-provider
+refusal to `archon serve` against `/api/health` and the console and each provider plugin. The
+release workflow runs the same script on every platform's release build, each on a runner of
+that platform. These compiled checks, and the server-free bundle assertion (including a
+restored-import negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
 policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
 
 **Schema changes**: if you touched `migrations/000_combined.sql`, run

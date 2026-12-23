@@ -175,17 +175,31 @@ export function runFilesRetiredMessage(
   );
 }
 
+/** What {@link recordedResumeRefusal} can answer; the run API serves it as `resume_refusal`. */
+export const recordedResumeRefusalSchema = z.enum([
+  'files_retired',
+  'source_unavailable',
+  'no_checkout',
+]);
+export type RecordedResumeRefusal = z.infer<typeof recordedResumeRefusalSchema>;
+
 /**
  * Why a run's record alone refuses a resume, in the order the resume route checks it:
- * retention retired its files (`runFilesRetiredMessage`), or it has no checkout to continue
- * in, as a run that failed before its checkout was prepared. Undefined when the record allows
- * one. The resume route and attention's `resumable` both read it, so attention offers resume
- * only where the route accepts the record; the route still checks status, owner and waits.
+ * retention retired its files (`runFilesRetiredMessage`); it failed because its workflow
+ * source could not be used (stop reason `source_unavailable`: a gone or unreadable source,
+ * or one that could not be captured; the link is never recreated, and a resume without a
+ * record would run live source); or it has no checkout to continue in, as a run that failed
+ * before its checkout was prepared. Undefined when the record allows one. The resume route,
+ * attention's `resumable`, chat's continuation candidates and the run API's `resume_refusal`
+ * all read it, so none offers a resume the route refuses from the record. The route still
+ * checks status, owner, waits and the source on disk.
  */
 export function recordedResumeRefusal(
-  run: Pick<WorkflowRun, 'files_retired_at' | 'working_path'>
-): 'files_retired' | 'no_checkout' | undefined {
+  run: Pick<WorkflowRun, 'files_retired_at' | 'working_path' | 'metadata'>
+): RecordedResumeRefusal | undefined {
   if (run.files_retired_at != null) return 'files_retired';
+  // A resume clears the stop reason, so only a failed run carries it.
+  if (readRunStopReason(run.metadata)?.reason === 'source_unavailable') return 'source_unavailable';
   return run.working_path ? undefined : 'no_checkout';
 }
 

@@ -6,6 +6,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fetchWithRetry } from '@archon/git';
 import type { CommandResult, UpdateDeps, UpdateFlags } from './update';
 import type { Check, Move, Planned, Steps } from './update-move';
 import { tail } from './update-move';
@@ -45,6 +46,27 @@ export class CheckoutMove implements Move {
     if (result.code !== 0)
       this.steps.fail(name, `git ${args.join(' ')} exited ${result.code}`, tail(result));
     return result.stdout.trim();
+  }
+
+  /** Fetch into the checkout; a failure that lasts is reported as `checked` reports any command. */
+  private async fetch(name: string, args: string[], env?: Record<string, string>): Promise<void> {
+    let failed = null as { argv: string[]; result: CommandResult } | null;
+    // `deps.exec` takes no time limit, so the bound the runner is handed goes unused.
+    const git = async (argv: string[]): Promise<CommandResult> => {
+      failed = null;
+      const result = await this.deps.exec(['git', ...argv], this.checkout, env);
+      if (result.code === 0) return result;
+      failed = { argv, result };
+      throw Object.assign(new Error(`git ${argv.join(' ')} exited ${result.code}`), {
+        code: result.code,
+      });
+    };
+    try {
+      await fetchWithRetry({ path: this.checkout, git }, args);
+    } catch (error) {
+      if (failed) this.checked(name, failed.argv, failed.result);
+      throw error;
+    }
   }
 
   /** Whether the checkout has local changes; `--no-optional-locks` keeps git from refreshing its index. */
@@ -120,16 +142,8 @@ export class CheckoutMove implements Move {
       .find(([, ref]) => ref === remoteRef)?.[0];
     if (!sha) return steps.fail('preflight', `${remote} has no ${remoteRef}`);
     return this.inQuarantine(async env => {
-      const fetch = [
-        'fetch',
-        '--quiet',
-        '--no-write-fetch-head',
-        '--no-auto-maintenance',
-        '--refmap=',
-        remote,
-        remoteRef,
-      ];
-      this.checked('preflight', fetch, await this.deps.exec(['git', ...fetch], this.checkout, env));
+      const quarantined = ['--no-write-fetch-head', '--no-auto-maintenance', '--refmap='];
+      await this.fetch('preflight', ['--quiet', ...quarantined, remote, remoteRef], env);
       return this.fastForwardOf({ sha, upstream: { remote, remoteRef } }, env);
     });
   }
@@ -217,13 +231,11 @@ export class CheckoutMove implements Move {
       );
     // The upstream's remote-tracking ref moves now, with the checkout, not in preflight.
     if (target.upstream)
-      await this.gitOut(
-        'fast-forward',
-        'fetch',
+      await this.fetch('fast-forward', [
         '--quiet',
         target.upstream.remote,
-        target.upstream.remoteRef
-      );
+        target.upstream.remoteRef,
+      ]);
     await this.gitOut('fast-forward', 'merge', '--ff-only', '--quiet', target.sha);
     this.steps.record('fast-forward', 'done', `now at ${target.sha.slice(0, 12)}`);
   }

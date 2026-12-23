@@ -40,10 +40,7 @@ import {
   capturedSourceRoots,
   WorkflowSourceUnavailableError,
 } from '../workflow-source';
-import { skipFsyncInThisFile } from '../file-store/test-utils';
 import { WriteBackApplyUncertainError, WriteBackDriftError } from '../container-context';
-
-skipFsyncInThisFile();
 
 // ---------------------------------------------------------------------------
 // Container write-back gate + suspend-on-pause (Phase C)

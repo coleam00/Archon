@@ -1,10 +1,10 @@
 /**
- * Reading the trigger files that hold run-ended, run-failed and asks-settled bindings, from
- * `ARCHON_HOME/triggers` only. Every file is read on its own (`readTriggerFiles`), so a file
+ * Reading the trigger files that hold run-ended, run-failed, asks-settled and order bindings,
+ * from `ARCHON_HOME/triggers` only. Every file is read on its own (`readTriggerFiles`), so a file
  * that does not read never stops a reader of the others: it is reported as an
  * `UnreadTriggerFile`, naming the file, why, and the command that fixes it. Readers are views
- * of that one read: the `on` bindings (`readOnBindings`), and the files by start and host
- * (`readStartFiles`).
+ * of that one read: the `on` bindings (`readOnBindings`), the bindings an operator orders items
+ * through (`readOrderBindings`), and the files by start and host (`readStartFiles`).
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -19,7 +19,7 @@ import {
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
 export function getTriggersPath(): string {
@@ -361,6 +361,48 @@ function ofKind<B extends OnBinding>(
   };
 }
 
+/** A trigger file an operator orders items through: a pack wrote it, for one repository. */
+export interface OrderBinding {
+  file: string;
+  config: TriggerConfig & Required<Pick<TriggerConfig, 'order' | 'item' | 'pack'>>;
+}
+
+/**
+ * Every binding in `directory` that takes orders, and the files without `on` that do not read,
+ * which may take them. A file without `pack` names no repository, so it is not one.
+ */
+export async function readOrderBindings(
+  directory: string
+): Promise<{ bindings: OrderBinding[]; unread: UnreadTriggerFile[] }> {
+  const files = (await readTriggerFiles(directory)) ?? [];
+  return {
+    bindings: files.flatMap(entry => {
+      if ('unread' in entry) return [];
+      const { order, item, pack } = entry.config;
+      return order && item && pack
+        ? [{ file: entry.file, config: { ...entry.config, order, item, pack } }]
+        : [];
+    }),
+    unread: files.flatMap(entry =>
+      'unread' in entry && entry.unread.loose.on === undefined ? [entry.unread] : []
+    ),
+  };
+}
+
+/**
+ * The files in `directory` nothing starts by itself: no `on`, no schedule. They are fired by an
+ * operator, a run or an order. A file that does not read is `trigger check`'s to report.
+ */
+export async function readFireOnlyBindings(
+  directory: string
+): Promise<{ file: string; config: TriggerConfig }[]> {
+  return ((await readTriggerFiles(directory)) ?? []).flatMap(entry =>
+    'unread' in entry || entry.config.on !== undefined || entry.config.schedule !== undefined
+      ? []
+      : [{ file: entry.file, config: entry.config }]
+  );
+}
+
 /** Every run-failed binding in `directory`, and the unread files that may be one. */
 export async function readRunFailedBindings(
   directory: string
@@ -384,10 +426,11 @@ export async function readAsksSettledBindings(
 }
 
 /**
- * The hosts this install serves: every distinct `binding.hostId` named by a trigger file
- * in `directory`, whatever its form (`on`, `schedule` or fire-only), in file-name order. A
- * host known only from queued work in a shared store is another machine's, so it is never
- * read from the store. A file that does not read is returned as a failure naming it, and
+ * The hosts the trigger files name now: every distinct `binding.hostId` named by a trigger
+ * file in `directory`, whatever its form (`on`, `schedule` or fire-only), in file-name order.
+ * Which hosts this install drains, these and the ones a removed file named, is
+ * `installHosts`'s decision. A host known only from queued work in a shared store is another
+ * machine's, so it is never read from the store. A file that does not read is returned as a failure naming it, and
  * the other files are still read: one broken file must not keep every other host waiting.
  */
 export async function readTriggerFileHosts(
@@ -404,13 +447,18 @@ export type StartFileEntry = { binding: OnBinding | undefined } | { unreadable: 
 export interface StartFiles {
   /**
    * The files by the `sourceInstanceId` and `binding.hostId` they name. A file whose JSON
-   * does not parse names nothing, so it is in no entry.
+   * does not parse names nothing, so it is in no entry (see `unnamed`).
    */
   byStart: Map<string, StartFileEntry[]>;
   /** The hosts the files whose schema reads name. */
   hosts: Set<string>;
   /** The files that did not read, each naming its file. */
   unread: TriggerFileError[];
+  /**
+   * The files that did not read and name no `sourceInstanceId` or no `binding.hostId`: they
+   * are in no `byStart` entry, so any start with no entry may be theirs.
+   */
+  unnamed: TriggerFileError[];
 }
 
 /** The `byStart` key of a start of `sourceInstanceId` on `hostId`. */
@@ -424,13 +472,17 @@ export function startFileKey(sourceInstanceId: string, hostId: string): string {
  * it registers waits on it.
  */
 export async function readStartFiles(directory: string): Promise<StartFiles> {
-  const read: StartFiles = { byStart: new Map(), hosts: new Set(), unread: [] };
+  const read: StartFiles = { byStart: new Map(), hosts: new Set(), unread: [], unnamed: [] };
   const add = (
     sourceInstanceId: string | undefined,
     hostId: string | undefined,
     entry: StartFileEntry
   ) => {
-    if (sourceInstanceId === undefined || hostId === undefined) return;
+    // Only a file that does not read can lack either id.
+    if (sourceInstanceId === undefined || hostId === undefined) {
+      if ('unreadable' in entry) read.unnamed.push(entry.unreadable);
+      return;
+    }
     const key = startFileKey(sourceInstanceId, hostId);
     read.byStart.set(key, [...(read.byStart.get(key) ?? []), entry]);
   };

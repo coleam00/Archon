@@ -5,7 +5,17 @@
  * (encrypted, in a scratch database) and the real delivery. Only the providers' listings
  * are recorders.
  */
-import { afterAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import type { IAgentProvider, ProviderModelCatalog } from '@archon/provider-contract';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
@@ -37,7 +47,9 @@ spyOn(paths, 'createLogger').mockImplementation(module =>
     : realCreateLogger(module)
 );
 const store = await import('../db/named-credentials');
-const { listProviderModels } = await import('./provider-models');
+const { listProviderModels, listRunModels, MODEL_LISTING_TTL_MS } = await import(
+  './provider-models'
+);
 
 const savedKey = process.env.TOKEN_ENCRYPTION_KEY;
 process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString('hex');
@@ -85,11 +97,9 @@ beforeEach(async () => {
   await db.query('DELETE FROM remote_agent_credentials', []);
   await db.query('DELETE FROM remote_agent_credential_defaults', []);
 });
-const list = (
-  providerId: string,
-  scope: 'install' | 'user',
-  signal = new AbortController().signal
-) => listProviderModels({ providerId, scope, signal });
+// Fresh, so each test reaches the provider whatever an earlier test cached.
+const list = (providerId: string, scope: 'install' | 'user') =>
+  listProviderModels({ providerId, scope, fresh: true });
 /** Sets env keys for one call, restoring what the process had. */
 async function withEnv<T>(values: Record<string, string>, run: () => Promise<T>): Promise<T> {
   const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
@@ -109,15 +119,14 @@ async function connect(vendor: string, apiKey: string): Promise<void> {
   await store.setDefault({ vendor, projectKey: null, name: 'work', setBy: 'test' });
 }
 
-test("the install scope reaches the provider with its config, the server env and the caller's signal, and no user delivery", async () => {
+test('the install scope reaches the provider with its config, the server env and a bounding signal, and no user delivery', async () => {
   await connect('anthropic', 'sk-user-anthropic');
-  const signal = new AbortController().signal;
-  expect(
-    await withEnv({ MODELS_TEST_ENV: 'present' }, () => list('claude', 'install', signal))
-  ).toEqual(MODELS);
+  expect(await withEnv({ MODELS_TEST_ENV: 'present' }, () => list('claude', 'install'))).toEqual(
+    MODELS
+  );
   expect(requests[0]).toMatchObject({ scope: 'install', assistantConfig: { model: 'sonnet' } });
   expect(requests[0]?.env.MODELS_TEST_ENV).toBe('present');
-  expect(requests[0]?.signal).toBe(signal);
+  expect(requests[0]?.signal.aborted).toBe(false);
   expect(requests[0]?.userCredentialEnvKeys).toBeUndefined();
   expect(requests[0]?.userCredentials).toBeUndefined();
 });
@@ -223,4 +232,59 @@ test("a provider's answer outside the shared schema is failed, not passed on", a
     reason: 'the model lookup failed unexpectedly',
   });
   expect(Bun.inspect(logged)).toContain('invalid model list');
+});
+
+describe('the listing cache', () => {
+  afterEach(() => setSystemTime());
+
+  test('answers again within the TTL without asking the provider, and asks after it', async () => {
+    await list('codex', 'install');
+    setSystemTime(new Date(Date.now() + MODEL_LISTING_TTL_MS - 1000));
+    expect(await listRunModels('codex', [])).toEqual(MODELS);
+    expect(requests).toHaveLength(1);
+    setSystemTime(new Date(Date.now() + 2000));
+    await listRunModels('codex', []);
+    expect(requests).toHaveLength(2);
+  });
+
+  test('concurrent callers on an expired entry share one lookup', async () => {
+    await list('pi', 'install');
+    setSystemTime(new Date(Date.now() + MODEL_LISTING_TTL_MS + 1000));
+    await Promise.all([listRunModels('pi', []), listRunModels('pi', [])]);
+    expect(requests).toHaveLength(2);
+  });
+
+  test('a run start waits only its cap, and the lookup that answers later fills the cache', async () => {
+    let release = (): void => {};
+    answer = () => new Promise(resolve => (release = () => resolve(MODELS)));
+    const settings = list('codex', 'install');
+    expect(await listRunModels('codex', [], 10)).toEqual({
+      state: 'failed',
+      reason: 'the model listing did not answer within 0.01s of run start',
+    });
+    release();
+    expect(await settings).toEqual(MODELS);
+    expect(await listRunModels('codex', [], 10)).toEqual(MODELS);
+    expect(requests).toHaveLength(1);
+  });
+
+  test('a failed answer is kept, and another credential selection is its own entry', async () => {
+    await connect('anthropic', 'sk-work');
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'team',
+      kind: 'api_key',
+      apiKey: 'sk-team',
+    });
+    answer = async () => ({ state: 'failed', reason: 'backend 503' });
+    await listProviderModels({ providerId: 'claude', scope: 'user', fresh: true });
+    expect(await listRunModels('claude', [{ vendor: 'anthropic', name: 'work' }])).toEqual({
+      state: 'failed',
+      reason: 'backend 503',
+    });
+    expect(requests).toHaveLength(1);
+    answer = async () => MODELS;
+    expect(await listRunModels('claude', [{ vendor: 'anthropic', name: 'team' }])).toEqual(MODELS);
+    expect(requests[1]?.env.ANTHROPIC_API_KEY).toBe('sk-team');
+  });
 });

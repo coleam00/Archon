@@ -17,6 +17,7 @@ interface PullState {
   state: 'open' | 'closed';
   draft: boolean;
   merged?: boolean;
+  merge_commit_sha?: string | null;
   created_at: string;
   merged_at: string | null;
   closed_at: string | null;
@@ -193,11 +194,12 @@ export function mergeGitHub(
     /** Headers on the `status` answer to the merge, such as a rate limit's. */
     headers?: Record<string, string>;
     lost?: boolean;
-    mismatch?: boolean;
     commitMismatch?: boolean;
     supplementalMissing?: boolean;
     mergedFalse?: boolean;
     readFailed?: boolean;
+    /** What the first pull reads after the merge show instead of it, one entry per read. */
+    readBacks?: Partial<PullState>[];
     /** Merged before the request, by hand. */
     alreadyMerged?: boolean;
     /** The forge reports no merge time for the merged pull request. */
@@ -205,6 +207,7 @@ export function mergeGitHub(
   } = {}
 ) {
   let wrote = options.alreadyMerged ?? false;
+  const readBacks = [...(options.readBacks ?? [])];
   const mergedAt = options.noMergeTime ? null : MERGED_AT;
   const writes: unknown[] = [];
   const mergePull = (init: RequestInit) => {
@@ -238,10 +241,11 @@ export function mergeGitHub(
       }),
       head: {
         ref: 'feature',
-        sha: options.stale || (wrote && options.mismatch) ? 'other' : 'headsha',
+        sha: options.stale ? 'other' : 'headsha',
         repo: { full_name: repo.path },
       },
       merge_commit_sha: wrote ? 'landed' : null,
+      ...(wrote ? readBacks.shift() : undefined),
     });
   };
   return { fetch, writes };

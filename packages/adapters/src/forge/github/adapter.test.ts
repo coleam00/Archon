@@ -10,8 +10,9 @@
  * implementation and quietly does real I/O. Two such gaps produced a real
  * `archon.db` and `bin/git-credential-archon`:
  *
- *   - `setupAppRepository` (step 8, App-mode clone)
- *     → installs the bundled helper script into ~/.archon/bin/
+ *   - `cloneMissingCheckout` (step 8, clone)
+ *     → takes the registration lock in the real SQLite database, and in App mode
+ *       installs the bundled helper script into ~/.archon/bin/
  *   - `handleMessage`           (step 13, orchestrator)
  *     → opens the real SQLite database and creates ~/.archon/workspaces/
  *
@@ -35,7 +36,7 @@ import type { Codebase } from '@archon/core';
 import type { Octokit } from '@octokit/rest';
 import { createHmac, randomUUID } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -104,13 +105,18 @@ mock.module('@archon/core/db/conversations', () => ({
 
 const mockUpdateCodebase = mock(async () => {});
 const mockFindCodebaseByRepoUrl = mock(
-  async (): Promise<Pick<Codebase, 'id' | 'repository_url' | 'default_cwd' | 'name'> | null> => null
+  async (): Promise<Pick<
+    Codebase,
+    'id' | 'repository_url' | 'default_cwd' | 'name' | 'storage_key'
+  > | null> => null
 );
-const mockCreateCodebase = mock(async () => ({
+const newCodebase = async () => ({
   id: 'codebase-test',
   name: 'testuser/testrepo',
   default_cwd: '/tmp/test',
-}));
+  storage_key: null,
+});
+const mockCreateCodebase = mock(newCodebase);
 
 mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
@@ -138,10 +144,6 @@ mock.module('@archon/core/db/users', () => ({
 }));
 
 // Mock @archon/git for the repository readiness the webhook flow reaches
-const mockCloneRepository = mock<typeof import('@archon/git')['cloneRepository']>(async () => ({
-  ok: true,
-  value: undefined,
-}));
 const mockSyncRepository = mock<typeof import('@archon/git')['syncRepository']>(async () => ({
   ok: true,
   value: undefined,
@@ -151,7 +153,7 @@ const mockAddSafeDirectory = mock(async () => undefined);
 // execFileAsync is exported by @archon/git and must exist on the mocked
 // namespace rather than be `undefined` (which would TypeError if reached).
 // Its only assertion is that the PR webhook path never execs `gh`:
-// setupAppRepository, which reaches it through the credential-helper install, is
+// cloneMissingCheckout, which reaches it through the credential-helper install, is
 // stubbed at file scope (see below), and that use of execFileAsync is covered in
 // @archon/core instead.
 const mockExecFileAsync = mock(async (_cmd: string, _args: string[]) => ({
@@ -160,8 +162,9 @@ const mockExecFileAsync = mock(async (_cmd: string, _args: string[]) => ({
 }));
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
-  cloneRepository: mockCloneRepository,
   syncRepository: mockSyncRepository,
   addSafeDirectory: mockAddSafeDirectory,
   findRepoRoot: mock(async () => null),
@@ -178,7 +181,7 @@ import type { WebhookEvent } from './types';
 // Namespace import so the dedup tests can spyOn(core, 'handleMessage') — the
 // orchestrator entry point the adapter calls after webhook setup succeeds.
 import * as core from '@archon/core';
-import * as clone from '@archon/core/handlers/clone';
+import * as managedCheckout from '@archon/core/handlers/managed-checkout';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as readiness from './repository-readiness';
 
@@ -205,16 +208,24 @@ const mockLockManager = {
  * SQLite database (#2305).
  */
 let handleMessageSpy: ReturnType<typeof spyOn<typeof core, 'handleMessage'>>;
-let setupAppRepositorySpy: ReturnType<typeof spyOn<typeof clone, 'setupAppRepository'>>;
+let cloneMissingCheckoutSpy: ReturnType<
+  typeof spyOn<typeof managedCheckout, 'cloneMissingCheckout'>
+>;
 
 beforeAll(() => {
-  handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => {});
-  setupAppRepositorySpy = spyOn(clone, 'setupAppRepository').mockResolvedValue(undefined);
+  handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => 'answered');
+  cloneMissingCheckoutSpy = stubCloneMissingCheckout();
 });
+
+function stubCloneMissingCheckout(): typeof cloneMissingCheckoutSpy {
+  return spyOn(managedCheckout, 'cloneMissingCheckout').mockImplementation(
+    async (_codebases, project) => project
+  );
+}
 
 afterAll(() => {
   handleMessageSpy.mockRestore();
-  setupAppRepositorySpy.mockRestore();
+  cloneMissingCheckoutSpy.mockRestore();
 });
 
 /**
@@ -765,6 +776,7 @@ describe('GitHubAdapter', () => {
         id: 'saved-project',
         name: 'testuser/testrepo-2',
         default_cwd: path,
+        storage_key: null,
         repository_url: 'https://github.com/testuser/testrepo',
       });
       mockGetOrCreateConversation.mockResolvedValueOnce({
@@ -774,19 +786,141 @@ describe('GitHubAdapter', () => {
         isolation_env_id: null,
       });
       handleMessageSpy.mockClear();
-      mockCloneRepository.mockClear();
-      mockCloneRepository.mockImplementationOnce(async () => {
+      cloneMissingCheckoutSpy.mockClear();
+      cloneMissingCheckoutSpy.mockImplementationOnce(async (_codebases, project) => {
         expect(handleMessageSpy).not.toHaveBeenCalled();
-        return { ok: true, value: undefined };
+        return project;
       });
 
       await adapter.handleWebhook(JSON.parse(createCommentPayload('@archon help', 'user123')));
-      expect(mockCloneRepository).toHaveBeenCalledTimes(1);
-      expect(mockCloneRepository.mock.calls[0]?.slice(0, 2)).toEqual([
+      expect(cloneMissingCheckoutSpy).toHaveBeenCalledTimes(1);
+      expect(cloneMissingCheckoutSpy.mock.calls[0]?.slice(1, 3)).toEqual([
+        expect.objectContaining({ id: 'saved-project', default_cwd: path }),
         'https://github.com/testuser/testrepo.git',
-        path,
       ]);
       expect(handleMessageSpy).toHaveBeenCalledTimes(1);
+    });
+
+    describe('whose repository cannot be prepared', () => {
+      const GIT_TOKEN = 'ghp_prepare_failure_token';
+      const savedToken = process.env.GH_TOKEN;
+      let checkout: string;
+
+      beforeEach(() => {
+        process.env.GH_TOKEN = GIT_TOKEN;
+        mockLogger.error.mockClear();
+        handleMessageSpy.mockClear();
+        checkout = unclonedPath();
+        mockCreateCodebase.mockResolvedValueOnce({
+          id: 'new-project',
+          name: 'testuser/testrepo',
+          default_cwd: checkout,
+          storage_key: null,
+        });
+      });
+
+      afterEach(async () => {
+        mockCreateCodebase.mockReset();
+        mockCreateCodebase.mockImplementation(newCodebase);
+        if (savedToken === undefined) delete process.env.GH_TOKEN;
+        else process.env.GH_TOKEN = savedToken;
+        await removeTempTree(checkout);
+      });
+
+      /** Delivers a mention and returns the comments it was answered with. */
+      async function mention(adapter = createSelfFilterAdapter()): Promise<string[]> {
+        const { createComment } = installOctokitStubs(adapter);
+        await adapter.handleWebhook(JSON.parse(createCommentPayload('@archon help', 'user123')));
+        expect(handleMessageSpy).not.toHaveBeenCalled();
+        return createComment.mock.calls.map(([{ body }]) => body);
+      }
+
+      function expectLogged(error: unknown): void {
+        expect(mockLogger.error.mock.calls).toContainEqual([
+          expect.objectContaining({ err: error, repoPath: checkout }),
+          'github.repository_prepare_failed',
+        ] as never);
+      }
+
+      test('is answered with the token advice when the clone is denied', async () => {
+        const denied = new managedCheckout.RepositoryCloneError(`denied at ${checkout}`, {
+          code: 'permission_denied',
+          path: 'https://github.com/testuser/testrepo.git',
+        });
+        cloneMissingCheckoutSpy.mockRejectedValueOnce(denied);
+        const posted = await mention();
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).toContain(
+          'Authentication failed for testuser/testrepo. Check GH_TOKEN permissions. The server log has the details.'
+        );
+        expect(posted[0]).not.toContain(GIT_TOKEN);
+        expect(posted[0]).not.toContain(checkout);
+        expectLogged(expect.objectContaining({ cause: denied }));
+      });
+
+      test.each([
+        {
+          publicReason: 'git timed out',
+          shown: 'Failed to sync testuser/testrepo: git timed out.',
+        },
+        { publicReason: undefined, shown: 'Failed to sync testuser/testrepo.' },
+      ])('is answered with "$shown" when the first sync fails', async ({ publicReason, shown }) => {
+        await mkdir(join(checkout, '.git'), { recursive: true });
+        const message = `Fetch failed: git -C ${checkout} fetch origin`;
+        mockSyncRepository.mockResolvedValueOnce({
+          ok: false,
+          error: { code: 'unknown', message, publicReason },
+        });
+        const posted = await mention();
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).toContain(`${shown} The server log has the details.`);
+        expect(posted[0]).not.toContain(checkout);
+        expect(posted[0]).not.toContain('/reset');
+        expectLogged(
+          expect.objectContaining({ message: `Failed to sync testuser/testrepo: ${message}` })
+        );
+      });
+
+      test('is answered with the public text of a refusal before the clone', async () => {
+        // The real refusal: the saved path is not a managed source/.
+        cloneMissingCheckoutSpy.mockRestore();
+        try {
+          const posted = await mention();
+          expect(posted).toHaveLength(1);
+          expect(posted[0]).toContain(
+            "This project's checkout is missing, and Archon does not manage it, so it was not cloned again."
+          );
+          expect(posted[0]).not.toContain(checkout);
+          expectLogged(
+            expect.objectContaining({ message: expect.stringContaining(checkout) as string })
+          );
+        } finally {
+          cloneMissingCheckoutSpy = stubCloneMissingCheckout();
+        }
+      });
+
+      test('is answered with a plain line when the error says nothing public', async () => {
+        const error = new Error(`EACCES: permission denied, open '${checkout}'`);
+        cloneMissingCheckoutSpy.mockRejectedValueOnce(error);
+        const posted = await mention();
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).toContain(
+          'Archon could not prepare this repository. The server log has the details.'
+        );
+        expect(posted[0]).not.toContain(checkout);
+        expectLogged(error);
+      });
+
+      test('is not answered for a sender outside the allowlist', async () => {
+        process.env.GITHUB_ALLOWED_USERS = 'someone-else';
+        cloneMissingCheckoutSpy.mockClear();
+        try {
+          expect(await mention()).toEqual([]);
+          expect(cloneMissingCheckoutSpy).not.toHaveBeenCalled();
+        } finally {
+          delete process.env.GITHUB_ALLOWED_USERS;
+        }
+      });
     });
 
     test('allocated checkout path reaches preparation and conversation storage', async () => {
@@ -796,6 +930,7 @@ describe('GitHubAdapter', () => {
         id: 'allocated',
         name: 'testuser/testrepo-2',
         default_cwd: path,
+        storage_key: null,
       });
       const prepare = spyOn(readiness, 'ensureRepoReady').mockResolvedValue(undefined);
       try {
@@ -1310,14 +1445,51 @@ describe('GitHubAdapter', () => {
     }
 
     beforeEach(() => {
-      mockCloneRepository.mockClear();
-      mockCloneRepository.mockResolvedValue({ ok: true, value: undefined });
       mockExecFileAsync.mockClear();
       mockGetOrCreateConversation.mockClear();
       mockFindCodebaseByRepoUrl.mockClear();
       mockCreateCodebase.mockClear();
       mockFindOrCreateUserByPlatformIdentity.mockClear();
-      setupAppRepositorySpy.mockClear();
+    });
+
+    test('a denied clone is answered with the App permission it needs', async () => {
+      const { adapter, provider } = createAppModeAdapter();
+      const checkout = unclonedPath();
+      mockCreateCodebase.mockResolvedValueOnce({
+        id: 'new-project',
+        name: 'acme/api',
+        default_cwd: checkout,
+        storage_key: null,
+      });
+      cloneMissingCheckoutSpy.mockRejectedValueOnce(
+        new managedCheckout.RepositoryCloneError('denied', { code: 'permission_denied', path: '' })
+      );
+      await adapter.handleWebhook({
+        action: 'created',
+        issue: {
+          number: 1,
+          title: 't',
+          body: '',
+          user: { login: 'someone' },
+          labels: [],
+          state: 'open',
+        },
+        comment: { body: '@archon help', user: { login: 'someone' } },
+        repository: {
+          owner: { login: 'acme' },
+          name: 'api',
+          full_name: 'acme/api',
+          html_url: 'https://github.com/acme/api',
+          default_branch: 'main',
+        },
+        sender: { login: 'someone' },
+      } satisfies WebhookEvent);
+      const { createComment } = (await provider.getOctokit('acme', 'api')).rest.issues;
+      expect(createComment).toHaveBeenCalledTimes(1);
+      const body = createComment.mock.calls[0]?.[0].body;
+      expect(body).toContain('Contents:Read permission. The server log has the details.');
+      expect(body).not.toContain('ghs_');
+      expect(body).not.toContain(checkout);
     });
 
     test('a reply is authored as the comment it answers, and as the bot without a known author', async () => {
@@ -1354,6 +1526,7 @@ describe('GitHubAdapter', () => {
       // The turn replies while it handles the comment, as the orchestrator does.
       handleMessageSpy.mockImplementation(async (platform, conversationId) => {
         await platform.sendMessage(conversationId, 'reply');
+        return 'answered';
       });
       try {
         await comment('known');
@@ -1371,7 +1544,7 @@ describe('GitHubAdapter', () => {
         expect(createComment).toHaveBeenCalledTimes(3);
         expect(postedAsUser).toHaveBeenCalledTimes(1);
       } finally {
-        handleMessageSpy.mockImplementation(async () => {});
+        handleMessageSpy.mockImplementation(async () => 'answered');
         postedAsUser.mockRestore();
       }
     });

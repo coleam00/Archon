@@ -4,22 +4,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { execFileAsync } from '@archon/git';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 
 const trackTempRoot = trackTempRoots();
 // Two in-place runs in one checkout serialize, so each run gets its own project and source.
 const SOURCES = ['first', 'second'] as const;
-
-/** Whether the process `pid` is still running; signal 0 only probes it. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function waitFor(check: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 30_000;
@@ -109,8 +100,7 @@ nodes:
       },
     });
   }
-  const configPath = join(root, 'sources.json');
-  await writeFile(configPath, JSON.stringify({ version: 1, sources }));
+  await writeEventFiles(sources, join(home, 'events'));
 
   const server = spawn(
     process.execPath,
@@ -125,7 +115,8 @@ nodes:
         ARCHON_TELEMETRY_DISABLED: '1',
         HOST: '127.0.0.1',
         ARCHON_TRIGGER_HOST: 'server-host',
-        ARCHON_WEBHOOK_SOURCES: configPath,
+        // A machine that runs the tests may still name an old sources file.
+        ARCHON_WEBHOOK_SOURCES: '',
       },
     }
   );
@@ -183,8 +174,11 @@ nodes:
 
     // Nothing releases the grandchildren yet, so the cancelled run's can only be gone
     // because the cancel ended its node's tree.
-    await waitFor(() => !alive(grandchildPid(cancelledRun)), 'the cancelled run tree to end');
-    expect(alive(grandchildPid(otherRun))).toBe(true);
+    await waitFor(
+      () => processHasExited(grandchildPid(cancelledRun)),
+      'the cancelled run tree to end'
+    );
+    expect(processHasExited(grandchildPid(otherRun))).toBe(false);
     await writeFile(release, '');
     await waitFor(() => finished(otherRun), 'the other run to finish');
     expect(finished(cancelledRun)).toBe(false);

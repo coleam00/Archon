@@ -132,12 +132,12 @@ gh release view vX.Y.Z
 ```
 
 > **Note:** With `TARGET` and `OUTFILE` unset, `scripts/build-binaries.sh` cross-compiles
-> the CLI and server executables for every target in its local `TARGETS` list into
+> the CLI, server and plugin executables for every target in its local `TARGETS` list into
 > `dist/binaries/`. That list has no Windows target.
 >
 > A manual release is therefore incomplete. It lacks the assets only the CI release
-> builds: the Windows binaries, the plugin executables (`archon plugin add`
-> downloads these), and `archon-web.tar.gz` (`archon serve` downloads it). The `files:`
+> builds: the Windows binaries and `archon-web.tar.gz` (`archon serve` downloads it). It
+> also skips the release smoke tests (`scripts/smoke-release-binaries.ts`). The `files:`
 > list of the release step in `.github/workflows/release.yml` is the full set CI publishes.
 
 ## Manual Build (for Testing)
@@ -162,12 +162,16 @@ The `.github/workflows/release.yml` workflow:
 
 1. **Triggers on**:
    - Push of tags matching `v*`
-   - Manual workflow dispatch with version input
+   - Manual workflow dispatch with a `version` input. Set `dry-run` to build and smoke-test every
+     platform's binaries without publishing; without it, the dispatch publishes a release
 
-2. **Build job** (runs in parallel for each platform):
+2. **Build job** (runs in parallel for each platform, on a runner of that platform):
    - Sets up Bun
    - Installs dependencies
-   - Compiles binary with `bun build --compile`
+   - Builds the binaries with `scripts/build-binaries.sh`, which compiles each one through
+     `scripts/compile-archon.ts` (build-time constants and embedded packs are substituted at
+     compile time; the checkout is never rewritten)
+   - Runs the release smoke tests (`scripts/smoke-release-binaries.ts`) on what it built
    - Uploads as artifact
 
 3. **Release job** (runs after all builds complete):

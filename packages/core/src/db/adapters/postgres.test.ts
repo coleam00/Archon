@@ -213,6 +213,24 @@ describe('PostgresAdapter', () => {
       expect(issued).not.toContain('COMMIT');
     });
 
+    test('a read-only transaction reads one snapshot the server refuses writes in', async () => {
+      const issued: string[] = [];
+      mockClient = {
+        query: async sql => {
+          issued.push(sql);
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {},
+      };
+
+      await adapter.withTransaction(async q => q('SELECT 1'), { readOnly: true });
+      expect(issued).toEqual([
+        'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY',
+        'SELECT 1',
+        'COMMIT',
+      ]);
+    });
+
     test('always releases client on success', async () => {
       let released = false;
       mockClient = {
@@ -498,7 +516,7 @@ describe('PostgresAdapter', () => {
       mockClient = {
         query: async sql => {
           issued.push(sql);
-          return { rows: [{ current: true }], rowCount: 1 };
+          return { rows: [{ completed: true, missing: [], current: true }], rowCount: 1 };
         },
         release: () => {},
       };
@@ -522,11 +540,14 @@ describe('PostgresAdapter', () => {
       mockClient = {
         query: async (sql: string, params?: unknown[]) => {
           issued.push(sql);
-          if (sql.includes('AS current'))
+          if (sql.includes('AS completed'))
             return {
-              rows: [{ current: recorded !== undefined && params?.[0] === recorded }],
+              rows: [
+                { completed: recorded !== undefined && params?.[1] === recorded, missing: [] },
+              ],
               rowCount: 1,
             };
+          if (sql.includes('AS current')) return { rows: [{ current: true }], rowCount: 1 };
           if (sql.startsWith('UPDATE remote_agent_schema_version SET schema_fingerprint'))
             recorded = params?.[0];
           return { rows: [], rowCount: 1 };
@@ -588,7 +609,7 @@ describe('PostgresAdapter', () => {
         mockClient = {
           query: async (sql: string) => {
             issued.push(sql);
-            if (sql.includes('AS current'))
+            if (sql.includes('AS completed'))
               throw Object.assign(new Error('missing schema object'), { code });
             return { rows: [], rowCount: 1 };
           },
@@ -614,7 +635,7 @@ describe('PostgresAdapter', () => {
         mockClient = {
           query: async sql => {
             issued.push(sql);
-            if (sql.includes('AS current')) throw error;
+            if (sql.includes('AS completed')) throw error;
             return { rows: [], rowCount: 1 };
           },
           release: () => {},
@@ -652,7 +673,7 @@ describe('PostgresAdapter', () => {
             query: async sql => {
               issued.push(sql);
               if (
-                (savepoint === 'schema_current' && sql.includes('AS current')) ||
+                (savepoint === 'schema_current' && sql.includes('AS completed')) ||
                 (savepoint === 'push_triggers' && sql.includes('archon_notify_workflow_event'))
               )
                 throw original;

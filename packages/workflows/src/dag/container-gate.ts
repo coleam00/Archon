@@ -752,13 +752,14 @@ async function recordTeardownWarning(
 /**
  * The executor's deps for a container run: the run releases its container before each
  * terminal write of its own row, so a reader that sees the run ended never finds its
- * container still there, whichever process drained it. Only the three methods that commit a
- * terminal status are wrapped, and only for this run's id, so a child run's writes pass
- * straight through; the executor's exit releases once for a run another writer ended. Both
- * share one release per execution, so the container is destroyed once.
+ * container still there, whichever process drained it. Only the three methods that commit
+ * a run's terminal status are wrapped, and only for this run's id: a child run's writes
+ * pass straight through. The executor's exit releases for a run another writer ended (a
+ * fan-out cancel) once its status reads terminal. Both share one release per
+ * execution, so the container is destroyed once.
  *
- * A container run always executes a pre-created row (start and resume both pass one), which
- * is how its id is known before any write that could end it.
+ * A container run always executes a pre-created row (the start drain and resume both pass
+ * one), which is how its id is known before any write that could end it.
  */
 export function withContainerRelease(
   deps: WorkflowDeps,

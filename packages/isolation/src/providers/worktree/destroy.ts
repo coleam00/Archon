@@ -3,6 +3,7 @@
  * it, confirm Git no longer tracks it, then delete its branches best-effort.
  */
 
+import { runWorktreeCommand, type RemovalForce } from '@archon/git/worktree-command';
 import { chmod, readdir, readFile, rm } from 'fs/promises';
 import { join } from 'path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -29,7 +30,6 @@ import type { DestroyResult, WorktreeDestroyOptions } from '../../types';
 import { deleteBranchTracked } from './branches';
 import {
   CREATION_MARKER,
-  GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
   SAFE_DIRECTORY_MARKER,
   getGitCommandAnchors,
@@ -119,11 +119,7 @@ async function releaseGuarded(
   // `lock` fails on an already locked worktree, so an operator's lock or an
   // unfinished setup refuses release. Adoption refuses this lock, so no new
   // run can pick the checkout up while beforeRemove checks for claimants.
-  await execFileAsync(
-    'git',
-    ['-C', repoPath, 'worktree', 'lock', '--reason', RELEASE_LOCK_REASON, path],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
-  );
+  await runWorktreeCommand(repoPath, { run: 'lock', path, reason: RELEASE_LOCK_REASON });
   try {
     await guardedRemoval.beforeRemove();
   } catch (error) {
@@ -136,14 +132,10 @@ async function releaseGuarded(
     });
     throw refusal;
   }
-  // Abandon discards the checkout: force removes uncommitted work and
-  // initialized submodules, and the second force passes our own lock.
+  // Abandon discards the checkout, uncommitted work and initialized submodules included,
+  // and the removal has to pass our own lock.
   try {
-    await execFileAsync(
-      'git',
-      ['-C', repoPath, 'worktree', 'remove', '--force', '--force', '--', path],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
-    );
+    await runWorktreeCommand(repoPath, { run: 'remove', path, force: 'locked' });
   } catch (error) {
     await finishFailedRelease(repoPath, path, error);
   }
@@ -229,36 +221,43 @@ async function verifyCreation(
   }
 }
 
+/**
+ * How much force the caller's options allow this removal, or a
+ * `WorktreeUncommittedChangesError` when the checkout holds work they do not give up.
+ */
+async function removalForce(
+  worktreePath: string,
+  options: WorktreeDestroyOptions
+): Promise<RemovalForce> {
+  if (options.removeLocked) return 'locked';
+  if (options.force) return 'uncommitted';
+  if (options.removeUntouchedCopies) {
+    const work = await readUncommittedWork(toWorktreePath(worktreePath));
+    if (work === 'status' || work === 'flagged_file') {
+      throw new WorktreeUncommittedChangesError(worktreePath, work);
+    }
+    // Git counts every untracked file as a change; this read has just proven they are
+    // untouched copies and that the index hides nothing. This force still leaves a lock
+    // to refuse the removal, and nothing in the checkout moves before Git decides.
+    return work === 'untouched-copies' ? 'uncommitted' : 'none';
+  }
+  // A caller that did not opt in never opens a copy: any untracked file is work.
+  const work = await readRemovalWork(toWorktreePath(worktreePath));
+  if (work !== 'none') throw new WorktreeUncommittedChangesError(worktreePath, work);
+  return 'none';
+}
+
 async function removeCheckout(
   repoPath: string,
   worktreePath: string,
   options: WorktreeDestroyOptions,
   result: DestroyResult
 ): Promise<void> {
-  const gitArgs = ['-C', repoPath, 'worktree', 'remove'];
-  // Git refuses a locked worktree even with one `--force`; the second one is
-  // its own opt-in for that, so a lock still protects every other caller.
-  if (options.removeLocked) {
-    gitArgs.push('--force', '--force');
-  } else if (options.force) {
-    gitArgs.push('--force');
-  } else if (options.removeUntouchedCopies) {
-    const work = await readUncommittedWork(toWorktreePath(worktreePath));
-    if (work === 'status' || work === 'flagged_file') {
-      throw new WorktreeUncommittedChangesError(worktreePath, work);
-    }
-    // Git counts every untracked file as a change; this read has just proven they are
-    // untouched copies and that the index hides nothing. One `--force` still leaves a
-    // lock to refuse the removal, and nothing in the checkout moves before Git decides.
-    if (work === 'untouched-copies') gitArgs.push('--force');
-  } else {
-    // A caller that did not opt in never opens a copy: any untracked file is work.
-    const work = await readRemovalWork(toWorktreePath(worktreePath));
-    if (work !== 'none') throw new WorktreeUncommittedChangesError(worktreePath, work);
-  }
-  gitArgs.push(worktreePath);
-
-  await execFileAsync('git', gitArgs, { timeout: GIT_OPERATION_TIMEOUT_MS });
+  await runWorktreeCommand(repoPath, {
+    run: 'remove',
+    path: worktreePath,
+    force: () => removalForce(worktreePath, options),
+  });
   result.worktreeRemoved = true;
   result.directoryClean = await leftPathGone(worktreePath, result.warnings);
 }

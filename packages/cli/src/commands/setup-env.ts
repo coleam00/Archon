@@ -21,6 +21,7 @@ import {
   getArchonEnvPath as pathsGetArchonEnvPath,
   getRepoArchonEnvPath as pathsGetRepoArchonEnvPath,
 } from '@archon/paths';
+import { archonEnvFiles } from '@archon/paths/env-loader';
 import type { SetupConfig } from './setup-shared';
 import { platformNames, SETUP_PLATFORMS } from './setup-platform-selection';
 import { PI_BACKENDS, piBackendEnvVar } from './setup-provider-auth';
@@ -200,13 +201,6 @@ export function generateEnvContent(config: SetupConfig): string {
     if (config.platforms[value]) platformWriters[value]();
   }
 
-  // Bot Display Name
-  if (config.botDisplayName !== 'Archon') {
-    lines.push('# Bot Display Name');
-    lines.push(['BOT_DISPLAY_NAME', config.botDisplayName]);
-    lines.push('');
-  }
-
   // Server
   // PORT is intentionally omitted: both the Hono server (packages/core/src/utils/port-allocation.ts)
   // and the Vite dev proxy (packages/web/vite.config.ts) default to 3090 when unset, which keeps
@@ -250,6 +244,17 @@ function appendClaudeEnv(lines: EnvLine[], ai: SetupConfig['ai']): void {
 export function resolveScopedEnvPath(scope: 'home' | 'project', repoPath: string): string {
   if (scope === 'project') return pathsGetRepoArchonEnvPath(repoPath);
   return pathsGetArchonEnvPath();
+}
+
+/**
+ * The env file of the scope setup is not writing: the install's file for `project`,
+ * `<repoPath>/.archon/.env` for `home`. Undefined when the project's `.archon/.env` is
+ * the install's own file, as the loader decides, so there is no other scope.
+ */
+export function otherScopeEnvPath(scope: 'home' | 'project', repoPath: string): string | undefined {
+  const { user, repo } = archonEnvFiles(repoPath);
+  if (repo === undefined) return undefined;
+  return scope === 'home' ? repo : user;
 }
 
 /**

@@ -76,4 +76,18 @@ export const backupDeclarations = declareOperations({
       failure: 'Failed to restore the install',
     },
   },
+  backupCompact: {
+    resource: 'backup',
+    action: 'compact',
+    permission: 'admin',
+    readOnly: false,
+    cli: { takesAs: true, command: ['home', 'compact'], input: {} },
+    // A server holds the store open, so over HTTP compact always refuses and names the server.
+    // The route exists so an HTTP caller gets that typed refusal, not a missing route.
+    http: {
+      method: 'post',
+      summary: 'Compact the SQLite store (refused while a server holds the store)',
+      failure: 'Failed to compact the store',
+    },
+  },
 });

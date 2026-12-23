@@ -176,7 +176,13 @@ async function recordExecFailure(
   // Always run the formatter so logs get sanitized fields regardless of which
   // user-facing branch we end up in — the timeout message also contains the
   // full `Command failed: <command> <args>` line and would otherwise leak.
-  const formatted = formatSubprocessFailure(err, label);
+  // A container ran `containerCommandName(command)`, not this host path, so only a host
+  // run names it.
+  const formatted = formatSubprocessFailure(
+    err,
+    label,
+    ctx.execContext.kind === 'host' ? command : undefined
+  );
   const spawnMessage = formatHostSpawnFailure(
     hostSpawnFailure(ctx.execContext, err),
     node.runtime,

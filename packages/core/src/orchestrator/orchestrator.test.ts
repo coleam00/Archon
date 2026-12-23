@@ -86,6 +86,7 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     name: 'test-project',
     repository_url: 'https://github.com/user/repo',
     default_cwd: '/workspace/test-project',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -379,7 +380,11 @@ mock.module('@archon/workflows/utils/tool-formatter', () => ({
 
 // fs mock for existsSync
 const mockExistsSync = mock<typeof import('fs').existsSync>(() => true);
+const realFs = await import('node:fs');
+
 mock.module('fs', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFs,
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key so getEncryptionKey() resolves
@@ -411,6 +416,8 @@ mock.module('../credentials/selection', () => ({
 // exercise the resume path. The default null return keeps execution on the "fresh run" branch.
 mock.module('../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -456,6 +463,7 @@ const mockCodebase: Codebase = {
   name: 'test-project',
   repository_url: 'https://github.com/user/repo',
   default_cwd: '/workspace/test-project',
+  storage_key: null,
   default_branch: null,
   ai_assistant_type: 'claude',
   kind: 'repo',
@@ -1039,10 +1047,12 @@ describe('orchestrator-agent handleMessage', () => {
     test('sends classified error message on failure', async () => {
       mockGetOrCreateConversation.mockRejectedValue(new Error('Database error'));
 
-      await handleMessage(platform, 'chat-456', 'hello', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
+      expect(
+        await handleMessage(platform, 'chat-456', 'hello', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        })
+      ).toBe('failed');
 
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '⚠️ Error: Database error');
     });

@@ -60,7 +60,7 @@ import {
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
-import { acceptStartReceipt } from '../db/start-receipt-writes';
+import { acceptStartReceipt, countItemStartReceipts } from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import {
@@ -82,6 +82,7 @@ import {
   listWorkflowRunNodeSessions,
   upsertWorkflowRunNodeSession,
 } from '../db/workflow-run-node-sessions';
+import { getProjectByKey } from '../db/codebase-project-key';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import * as isolationEnvironmentsDb from '../db/isolation-environments';
@@ -114,6 +115,7 @@ import { tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
+import { listRunModels } from '../services/provider-models';
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -338,7 +340,8 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
  * The refused starts listed on their own item that still stop it, each placed in its project
  * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
  * listed, not one the item moved on from, one that work on the item holds, or one an end holds
- * over. One whose item does not resolve has no standing and is listed. The project is the
+ * over. One whose item does not resolve has no standing and is listed, as is one that names no
+ * item, which the reader lists per binding (`listStoredRefusedStarts`). The project is the
  * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
@@ -386,7 +389,7 @@ async function placeRefusedStart(
     (await bindingProject(start.cwd)) ??
     (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
   const item =
-    codebase === null
+    codebase === null || start.itemKey === null
       ? null
       : await itemsDb.findItem(
           projectKeyForCodebase(codebase, codebase.default_cwd),
@@ -445,6 +448,7 @@ export function createWorkflowStore(): IWorkflowStore {
     setToolCallAttention: workflowDb.setToolCallAttention,
     listHolds: holdsDb.listHolds,
     setHold: holdsDb.setHold,
+    setRunHold: holdsDb.setRunHold,
     allowHold: holdsDb.allowHold,
     withdrawHold: holdsDb.withdrawHold,
     holdsKeeping: holdsDb.holdsKeeping,
@@ -464,7 +468,10 @@ export function createWorkflowStore(): IWorkflowStore {
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
     acceptGrantedRetry: (input, grant) =>
-      acceptStartReceipt(input, launchProjectKeyOf, wakes, grant),
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { grant }),
+    countItemStartReceipts,
+    acceptStartReceiptIfUnmoved: (input, startsSeen) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { startsSeen }),
     refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
@@ -488,6 +495,7 @@ export function createWorkflowStore(): IWorkflowStore {
     replaceStartBindingIntent: resourceStarts.replaceStartBindingIntent,
     returnQueuedStartToPreparation: resourceStarts.returnQueuedStartToPreparation,
     cancelResumableRunsForConversation: workflowDb.cancelResumableRunsForConversation,
+    listResumableRunsForConversation: workflowDb.listResumableRunsForConversation,
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     findOpenWorkRuns: workflowDb.findOpenWorkRuns,
@@ -578,6 +586,7 @@ export function createWorkflowStore(): IWorkflowStore {
     releaseRunForUnreadableSource: workflowDb.releaseRunForUnreadableSource,
     pauseWorkflowRunForOperator: workflowDb.pauseWorkflowRunForOperator,
     requestOperatorPause: workflowDb.requestOperatorPause,
+    requestRunStop: workflowDb.requestRunStop,
     answerAttentionWait: workflowDb.answerAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
     listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),
@@ -620,6 +629,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listUsageHistories: workflowEventDb.listUsageHistories,
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
+    getProjectByKey,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
     listWorkflowNodeSessions: workflowNodeSessionDb.listWorkflowNodeSessions,
     upsertWorkflowNodeSession: workflowNodeSessionDb.upsertWorkflowNodeSession,
@@ -714,7 +724,6 @@ export function createWorkflowDeps(
 ): Omit<WorkflowDeps, 'loadConfig'> & {
   loadConfig: typeof loadMergedConfig;
 } {
-  const provider = registeredGitHubAppAuthProvider;
   const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
@@ -745,17 +754,20 @@ export function createWorkflowDeps(
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
     readRecordedProviderDefaults: readRecordedRunDefaults,
-    // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
-    // undefined → engine falls back to env inheritance, preserving legacy
-    // behaviour for solo installs.
-    githubApp: provider
-      ? {
-          resolveInstallationToken: (owner, repo): Promise<string> =>
-            provider.getInstallationToken(owner, repo),
-          installCliShim: installGitHubCliShim,
-          installCredentialHelper: installCredentialHelperScript,
-        }
-      : undefined,
+    // Outside the database-only block: a file store's native runs still list with the
+    // install's own login.
+    listRunModels,
+    // A function, not a getter: hosts spread these deps, which would freeze a getter's value.
+    githubApp: () => {
+      const provider = registeredGitHubAppAuthProvider;
+      if (!provider) return undefined;
+      return {
+        resolveInstallationToken: (owner, repo): Promise<string> =>
+          provider.getInstallationToken(owner, repo),
+        installCliShim: installGitHubCliShim,
+        installCredentialHelper: installCredentialHelperScript,
+      };
+    },
     // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.

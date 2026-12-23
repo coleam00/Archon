@@ -68,17 +68,27 @@ function chatCommandOf(
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
 /**
+ * How handling one message ended, for a caller that reports it as a status (the CLI's exit
+ * code). 'failed': the message threw, or its chat turn ended in failure (`ChatTurn.failed`).
+ * The user has been told in a reply either way; refusals, questions and stopped turns are
+ * 'answered'.
+ */
+export type MessageOutcome = 'answered' | 'failed';
+
+/**
  * Handle a message through the orchestrator agent.
  * Single entry point for all platforms — routes slash commands deterministically,
  * and routes everything else through the AI orchestrator which knows all projects
  * and workflows upfront.
+ * It never throws: a failure is sent to the platform as a reply, and the returned
+ * `MessageOutcome` says whether the message failed.
  */
 export async function handleMessage(
   platform: IPlatformAdapter,
   conversationId: string,
   message: string,
   received: HandleMessageContext
-): Promise<void> {
+): Promise<MessageOutcome> {
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
@@ -101,7 +111,7 @@ export async function handleMessage(
         parentConversationId,
       });
       await platform.sendMessage(conversationId, result.message);
-      return;
+      return 'answered';
     }
 
     // 1. Get/create conversation and inherit thread context.
@@ -135,13 +145,15 @@ export async function handleMessage(
         context
       )
     ) {
-      return;
+      return 'answered';
     }
 
     // Runs before the persist below so a refused turn leaves no `user` row without its
     // `assistant` pair, and after the deterministic-command early-returns above so
     // the commands that get out of this state keep working.
-    if (await refuseMissingCwdOverride(platform, conversationId, conversation)) return;
+    if (await refuseMissingCwdOverride(platform, conversationId, conversation)) {
+      return 'answered';
+    }
 
     // 3. Load codebases, discover workflows, build prompt
     //
@@ -155,7 +167,7 @@ export async function handleMessage(
     // this ordering exists to prevent.
     const codebases = await codebaseDb.listCodebases();
     if (await refuseMissingProjectDirectory(platform, conversationId, conversation, codebases)) {
-      return;
+      return 'answered';
     }
 
     // Persist inbound turns only when core owns message storage.
@@ -275,6 +287,7 @@ export async function handleMessage(
     await reportSourceWork(platform, conversationId, conversation, discoveredCodebase);
 
     getLog().debug({ conversationId }, 'orchestrator_message_completed');
+    return turn.failed ? 'failed' : 'answered';
   } catch (error) {
     const err = toError(error);
     getLog().error({ err, conversationId }, 'orchestrator_message_failed');
@@ -284,6 +297,7 @@ export async function handleMessage(
     } catch (sendError) {
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
+    return 'failed';
   }
 }
 

@@ -733,6 +733,53 @@ nodes:
     expect(error).not.toContain('In a composed workflow');
   });
 
+  // A loop's own provider call never applies `agents:`, so the field is refused at load
+  // on every provider rather than warned about on one and honoured on another.
+  it.each(['claude', 'codex', 'pi'])(
+    'should reject agents: on a loop node that names provider %s',
+    provider => {
+      const error = parseError(
+        withNodes(`  - id: grind
+    provider: ${provider}
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop:
+      prompt: work
+      until_bash: "true"
+      max_iterations: 2
+`)
+      );
+      expect(error).toContain("Node 'grind': 'agents' is not supported on loop nodes");
+    }
+  );
+
+  describe('a loop that names agents:', () => {
+    const root = useTempWorkflowRoot();
+
+    it('is a load error discovery reports, which archon validate renders', async () => {
+      const result = await discoverFiles(root(), {
+        'loop-agents.yaml': `
+name: loop-agents
+description: A loop that names a role no provider starts for it
+nodes:
+  - id: grind
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop:
+      prompt: work
+      until_bash: "true"
+      max_iterations: 2
+`,
+      });
+      const error = result.errors.find(e => e.filename === 'loop-agents.yaml');
+      expect(error?.error).toContain("Node 'grind': 'agents' is not supported on loop nodes");
+    });
+  });
+
   describe('terminal sinks through include expansion', () => {
     const root = useTempWorkflowRoot();
     const block = `
@@ -1176,6 +1223,19 @@ nodes:
     const err = result.errors.find(e => e.filename === 'broken-include.yaml');
     expect(err).toBeDefined();
     expect(err?.error).toContain('not found');
+  });
+
+  it('reports why an include target failed to load instead of calling it missing', async () => {
+    const result = await discoverFiles(root(), {
+      'broken-block.yaml': withNodes('  - id: bad\n    depends_on: [nowhere]\n', 'broken-block'),
+      'includer.yaml': withNodes('  - id: sub\n    include: broken-block\n', 'includer'),
+    });
+    const blockError = result.errors.find(e => e.filename === 'broken-block.yaml');
+    expect(blockError?.workflowName).toBe('broken-block');
+    const err = result.errors.find(e => e.filename === 'includer.yaml');
+    expect(err?.error).toBe(
+      `Node 'sub': include target 'broken-block' failed to load from broken-block.yaml: ${blockError?.error}`
+    );
   });
 
   it('rejects a loop that reaches a budgeted workflow through include: (#2814)', async () => {

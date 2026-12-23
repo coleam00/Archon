@@ -4,7 +4,7 @@ import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeFailureKind } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import type { SendQueryOptions, ProviderFailure } from '@archon/provider-contract';
-import type { AgentNode, EffortLevel } from '../../../schemas';
+import type { AgentNode, EffortLevel, NamedSessionRecord } from '../../../schemas';
 import { isNodeContextResume } from '../../../schemas';
 import { createAttemptEventSequence } from '../../../provider-events';
 import { declaredOutputPathsFromSchema } from '../../../output-ref';
@@ -224,6 +224,7 @@ export async function executeAgentNode(
         numTurns: state.numTurns,
         resolvedModel: state.resolvedModel?.id,
         sessionId: result.sessionId,
+        sessionRecord: sessionStart.record,
         resumed: result.resumed,
         durationMs: duration,
         diagnostics: {
@@ -262,10 +263,14 @@ async function offerDeclaredTools(
   }
 }
 
-/** How an agent node starts its session: its intent, and for a named fork, the point it forks. */
+/**
+ * How an agent node starts its session: its intent, and for a named fork, the point it forks
+ * and what the session it completes in records (`namedStart`).
+ */
 export interface SessionStart {
   intent: SessionResumeIntent;
   fork?: ResumeFork;
+  record?: NamedSessionRecord;
 }
 
 /** The session the attempt resumes, and what it must prove about the session it ends on. */

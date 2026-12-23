@@ -1,5 +1,5 @@
 import { describe, it, expect, spyOn } from 'bun:test';
-import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { join, dirname, relative, resolve } from 'path';
 import { homedir } from 'os';
 import { generateKeyPairSync } from 'node:crypto';
@@ -17,7 +17,7 @@ import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
 
-import { GitHubSetupFixture } from './setup-github-fixture';
+import { BOT_MENTION_QUESTION, GitHubSetupFixture } from './setup-github-fixture';
 
 describe('generateWebhookSecret', () => {
   it('should generate a 64-character hex string', () => {
@@ -280,6 +280,22 @@ describe('GitHub setup wizard', () => {
     }
   );
 
+  it('writes the App at a repo path whose .archon/.env is the install env, reached through a link', async () => {
+    // The loader reads that file once, as the install's, so setup refuses nothing there.
+    const linkedRoot = join(fixture.root, 'linked-root');
+    symlinkSync(fixture.root, linkedRoot, 'junction');
+    process.env.ARCHON_HOME = join(linkedRoot, '.archon');
+    fixture.target = join(fixture.root, '.archon', '.env');
+    writeFileSync(
+      fixture.target,
+      `GITHUB_APP_ID=999\nGITHUB_APP_PRIVATE_KEY_PATH=${fixture.keyPath}\nCUSTOM_KEY=keep\n`
+    );
+    expect(await fixture.run()).toBe(0);
+    const env = fixture.read();
+    expect(env.GITHUB_APP_ID).toBe('999');
+    expect(env.CUSTOM_KEY).toBe('keep');
+  });
+
   it('project scope collects a PAT without offering App mode', async () => {
     fixture.scope = 'project';
     fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
@@ -395,6 +411,42 @@ describe('GitHub setup wizard', () => {
     }
   );
 
+  it.each(['app', 'pat'] as const)(
+    '%s setup writes a custom mention, and no mention or bot name when it is declined',
+    async mode => {
+      fixture.authMode = mode;
+      fixture.botMention = 'acme-helper';
+      expect(await fixture.run()).toBe(0);
+      expect(fixture.read().GITHUB_BOT_MENTION).toBe('acme-helper');
+      fixture.botMention = undefined;
+      expect(await fixture.run(true)).toBe(0);
+      expect(fixture.read().GITHUB_BOT_MENTION).toBeUndefined();
+      expect(fixture.read().BOT_DISPLAY_NAME).toBeUndefined();
+    }
+  );
+
+  it('asks for no mention when GitHub is not selected', async () => {
+    fixture.botMention = 'acme-helper';
+    const platforms = spyOn(prompts, 'multiselect').mockResolvedValue(['slack']);
+    try {
+      expect(await fixture.run()).toBe(0);
+      expect(prompts.confirm).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: BOT_MENTION_QUESTION })
+      );
+      expect(fixture.read().SLACK_BOT_TOKEN).toBe('xoxb-new-slack');
+      expect(fixture.read().GITHUB_BOT_MENTION).toBeUndefined();
+    } finally {
+      platforms.mockRestore();
+    }
+  });
+
+  it('keeps a BOT_DISPLAY_NAME saved by an earlier setup when the mention is declined', async () => {
+    writeFileSync(fixture.target, 'BOT_DISPLAY_NAME=Acme\n');
+    expect(await fixture.run()).toBe(0);
+    expect(fixture.read().BOT_DISPLAY_NAME).toBe('Acme');
+    expect(fixture.read().GITHUB_BOT_MENTION).toBeUndefined();
+  });
+
   it('App reruns retain an existing allowlist unless forced', async () => {
     fixture.allowedUsers = 'new-user';
     writeFileSync(fixture.target, 'GITHUB_ALLOWED_USERS=existing-user\n');
@@ -427,16 +479,16 @@ describe('GitHub setup wizard', () => {
     ["'", 'merge'],
     ['`', 'merge'],
   ] as const)(
-    'preserves a %s mixed-quote App secret and display name on %s writes',
+    'preserves a %s mixed-quote App secret and mention on %s writes',
     async (quote, path) => {
       fixture.webhookSecret =
         quote + ['"', "'", '`'].filter(q => q !== quote).join('middle') + 'tail';
-      fixture.botDisplayName = 'Bot' + quote;
+      fixture.botMention = 'Bot' + quote;
       if (path !== 'fresh') writeFileSync(fixture.target, 'CUSTOM_KEY=keep\n');
       expect(await fixture.run(path === 'force')).toBe(0);
       const env = fixture.read();
       expect(env.WEBHOOK_SECRET).toBe(fixture.webhookSecret);
-      expect(env.BOT_DISPLAY_NAME).toBe(fixture.botDisplayName);
+      expect(env.GITHUB_BOT_MENTION).toBe(fixture.botMention);
       expect(selectGitHubAuthMode(env).kind).toBe('app');
       expect(env.GITHUB_TOKEN).toBeUndefined();
       expect(env.GH_TOKEN).toBeUndefined();
@@ -448,7 +500,7 @@ describe('GitHub setup wizard', () => {
 
   it('rejects an unrepresentable complete env document before writing or reporting success', async () => {
     fixture.webhookSecret = '\"single\'back`tick';
-    fixture.botDisplayName = '\'name`end"';
+    fixture.botMention = '\'name`end"';
     expect(await fixture.run()).toBe(1);
     expect(existsSync(fixture.target)).toBe(false);
     const messages = fixture.output.join('\n');

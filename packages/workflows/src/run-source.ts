@@ -48,6 +48,7 @@ import { STAGED_SOURCE_TTL_MS } from './staged-source-ttl';
 // Re-exported so callers driving the capture-first sequence need only this module.
 
 export {
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   capturedSourceRoots,
@@ -559,6 +560,18 @@ async function failRunOnSource(run: SourceRun, message: string): Promise<RunPhas
   };
 }
 
+/**
+ * The error recorded on a run that failed because its captured source at `root` is missing or
+ * altered: by the executor, or by a resume's admission that found it gone.
+ */
+export function capturedSourceFailureMessage(root: string, error: Error): string {
+  return (
+    `This run's captured workflow source at ${root} is missing or altered ` +
+    `(${error.message}). The run cannot be resumed against different source; ` +
+    'start a fresh run to execute the current workflow.'
+  );
+}
+
 async function restoreRecordedSource(
   run: SourceRun,
   recordedSource: WorkflowSourceMetadata
@@ -576,9 +589,7 @@ async function restoreRecordedSource(
       return await releaseUnreadableSource(run, recordedSource, error);
     return await failRunOnSource(
       run,
-      `This run's captured workflow source at ${recordedSource.root} is missing or altered ` +
-        `(${(error as Error).message}). The run cannot be resumed against different source; ` +
-        'start a fresh run to execute the current workflow.'
+      capturedSourceFailureMessage(recordedSource.root, error as Error)
     );
   }
   getLog().debug(
