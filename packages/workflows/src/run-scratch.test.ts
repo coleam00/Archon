@@ -15,9 +15,11 @@ import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import {
   enterRunExecution,
   noExecutorCanWrite,
+  releaseEndedRun,
   releaseRunScratch,
   removeRunScratch,
 } from './run-scratch';
+import { makeRun } from './engine-contract-fixtures';
 import type { Hold } from './schemas/hold';
 import { NO_RUN_HOLDS } from './test-utils';
 
@@ -108,6 +110,63 @@ test('scratch is kept while a process on this host may still execute the run', a
 
   expect(existsSync(checkout)).toBe(true);
   expect(existsSync(cache)).toBe(true);
+});
+
+// A run another process resumed before the cancel names that process only in the row read after it.
+test('an ended run is released by the row as it reads after the end, its images after its scratch', async () => {
+  const { id, root, artifactsDir } = runStorage();
+  const scratch = getRunScratchDir(artifactsDir);
+  await mkdir(scratch, { recursive: true });
+  const scratchAtImageRelease: boolean[] = [];
+  const release = (pid: number): Promise<string[]> =>
+    releaseEndedRun(
+      {
+        store: {
+          ...NO_RUN_HOLDS,
+          getWorkflowRun: async () =>
+            makeRun({
+              id,
+              status: 'cancelled',
+              output_root: root,
+              working_path: null,
+              metadata: ownedBy(pid),
+            }),
+        },
+        releaseRunResources: async () => {
+          scratchAtImageRelease.push(existsSync(scratch));
+        },
+      },
+      id
+    );
+
+  expect(await release(process.ppid)).toEqual([]);
+  expect(await release(process.pid)).toEqual([]);
+  expect(scratchAtImageRelease).toEqual([true, false]);
+});
+
+test('an ended run whose holds cannot be read keeps its scratch and says so', async () => {
+  const { id, root, artifactsDir } = runStorage();
+  await mkdir(getRunScratchDir(artifactsDir), { recursive: true });
+  const run = makeRun({
+    id,
+    output_root: root,
+    working_path: null,
+    metadata: ownedBy(process.pid),
+  });
+
+  const lines = await releaseEndedRun(
+    {
+      store: {
+        ...NO_RUN_HOLDS,
+        getWorkflowRun: async () => run,
+        listHolds: () => Promise.reject(new Error('holds unreadable')),
+      },
+    },
+    id
+  );
+
+  expect(lines).toEqual([expect.stringMatching(/kept its scratch.*holds unreadable/)]);
+  expect(existsSync(getRunScratchDir(artifactsDir))).toBe(true);
 });
 
 test.each(['real', 'root-link', 'engine-link', 'scratch-link'] as const)(

@@ -1,6 +1,6 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { hostname } from 'node:os';
-import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { releaseEndedRun } from '@archon/workflows/run-scratch';
 import {
   CANCELLATION_NOOP_WORKFLOW_STATUSES,
   isContainerRun,
@@ -20,7 +20,7 @@ import { holdUnconfirmed } from '@archon/workflows/run-hold';
 import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
 import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import type { RunActor } from '../run-authorization';
-import { getLog, releaseRunResources, type OperationContext } from './context';
+import { getLog, type OperationContext } from './context';
 import { executorRefusal, probeRunExecutor } from './run-executor-probe';
 
 /**
@@ -198,21 +198,22 @@ function ownerNotStopped(
 }
 
 /**
- * Record one stopped sub-run `cancelled`. A lost cancel whose re-read shows the child already
- * settled (completed or cancelled meanwhile) is not a failure.
+ * Record one stopped sub-run `cancelled` and release what it used; `warnings` says what could not
+ * be released. A lost cancel whose re-read shows the child already settled (completed or
+ * cancelled meanwhile) is not a failure, and releases nothing: whoever recorded the end does.
  */
 async function recordSubrunCancelled(
   ctx: OperationContext,
   child: WorkflowRun
 ): Promise<
-  { kind: 'cancelled'; run: WorkflowRun; won: boolean } | { kind: 'completed' | 'failed' }
+  { kind: 'cancelled'; run: WorkflowRun; warnings: string[] } | { kind: 'completed' | 'failed' }
 > {
   const childId = child.id;
   try {
     if ((await cancelByOperator(ctx, childId)).cancelled)
-      return { kind: 'cancelled', run: child, won: true };
+      return { kind: 'cancelled', run: child, warnings: await releaseEndedRun(ctx, childId) };
     const current = await ctx.store.getWorkflowRun(childId);
-    if (current?.status === 'cancelled') return { kind: 'cancelled', run: current, won: false };
+    if (current?.status === 'cancelled') return { kind: 'cancelled', run: current, warnings: [] };
     if (current && CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(current.status))
       return { kind: 'completed' };
     getLog().warn({ childId }, 'operations.workflow_abandon_cascade_cancel_failed');
@@ -325,7 +326,7 @@ export async function cancelRunAndCleanup(
   };
 }
 
-/** Record the stopped sub-runs of `root` cancelled, and release what each of them used. */
+/** Record the stopped sub-runs of `root` cancelled (`recordSubrunCancelled`). */
 async function recordSubrunsCancelled(
   ctx: OperationContext,
   root: WorkflowRun,
@@ -339,9 +340,7 @@ async function recordSubrunsCancelled(
     if (outcome.kind === 'failed') failures++;
     if (outcome.kind !== 'cancelled') continue;
     cancelledDescendants.push(outcome.run);
-    if (!outcome.won) continue;
-    await releaseRunScratch(ctx.store, child);
-    warnings.push(...(await releaseRunResources(ctx, child.id)));
+    warnings.push(...outcome.warnings);
   }
   return { failures, cancelledDescendants, warnings };
 }
@@ -469,10 +468,13 @@ interface KeptRun {
   refusal: OwnerNotStopped;
 }
 
-/** Every live executor of the tree was asked to stop; `failures` counts sub-runs that were not. */
+/** Every live executor of the tree was asked to stop. */
 interface AskedRunTree {
   kind: 'asked';
+  /** How many sub-runs could be neither asked nor recorded cancelled. */
   failures: number;
+  /** What the sub-runs recorded cancelled here could not release. */
+  warnings: string[];
 }
 
 /**
@@ -624,8 +626,8 @@ async function findProcesses(ctx: OperationContext, leases: OwnerLeases): Promis
 
 /**
  * Leave `ask` on every live run of the tree, the root first: its executor stops the sub-runs a
- * request has not reached yet. A sub-run nobody executes is recorded cancelled here, except one
- * whose row reads running: only abandon calls that dead.
+ * request has not reached yet. A sub-run nobody executes is recorded cancelled here, which
+ * releases what it used, except one whose row reads running: only abandon calls that dead.
  */
 async function askMembers(
   ctx: OperationContext,
@@ -634,6 +636,7 @@ async function askMembers(
 ): Promise<AskedRunTree | { kind: 'ended' }> {
   if ((await ctx.store.requestRunStop(root.run.id, ask)) === undefined) return { kind: 'ended' };
   let failures = 0;
+  const warnings: string[] = [];
   for (const { run, process } of subruns) {
     try {
       if (run.status === 'pending' && (await cancelPending(ctx, run.id))) continue;
@@ -644,9 +647,11 @@ async function askMembers(
       failures++;
       continue;
     }
-    if ((await recordSubrunCancelled(ctx, run)).kind === 'failed') failures++;
+    const outcome = await recordSubrunCancelled(ctx, run);
+    if (outcome.kind === 'failed') failures++;
+    if (outcome.kind === 'cancelled') warnings.push(...outcome.warnings);
   }
-  return { kind: 'asked', failures };
+  return { kind: 'asked', failures, warnings };
 }
 
 /** Withdraw a run that has not started; false once an executor claimed it. */

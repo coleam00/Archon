@@ -53,6 +53,7 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
    */
   z.object({
     kind: z.literal('stopping'),
+    cleanupWarnings: z.array(z.string()).optional(),
     cascadeFailures: z.number().int().nonnegative(),
   }),
   z.object({

@@ -204,7 +204,11 @@ export function registerChatInbound(
         // A stop that lost the race to the run's end is a `not_running` refusal.
         return {
           status: 'done',
-          result: { kind: 'stopping', cascadeFailures: run.cascadeFailures ?? 0 },
+          result: {
+            kind: 'stopping',
+            cleanupWarnings: run.cleanupWarnings,
+            cascadeFailures: run.cascadeFailures ?? 0,
+          },
         };
       case 'stopped':
         return {

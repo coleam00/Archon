@@ -241,14 +241,15 @@ test('cancel renders stopped-owner cleanup and cascade facts', async () => {
   expect(notes).toContain('2 sub-run');
   expect(notes).toContain('parent');
 });
-test('cancel says the run is stopping, and the sub-runs it could not reach', async () => {
+test('cancel says the run is stopping, what it could not release, and the sub-runs it could not reach', async () => {
   await started();
   runAction.mockResolvedValue({
     status: 'done',
-    result: { kind: 'stopping', cascadeFailures: 2 },
+    result: { kind: 'stopping', cleanupWarnings: ['images kept'], cascadeFailures: 2 },
   });
   await click('cancel:run');
   expect(JSON.stringify(slack.posts)).toContain('Stopping run');
+  expect(JSON.stringify(slack.posts)).toContain('images kept');
   expect(JSON.stringify(slack.posts)).toContain('2 sub-run');
 });
 test('cancel after terminal uses clicked message as the fallback target', async () => {

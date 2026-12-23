@@ -308,6 +308,7 @@ export class SlackWorkflowBridge {
     result: Extract<RunActionResult, { kind: 'stopping' }>
   ): Promise<void> {
     let note = `Stopping run \`${runId}\`: it stops at its next status check, then reads cancelled.`;
+    for (const warning of result.cleanupWarnings ?? []) note += `\n:warning: ${warning}`;
     const cascade = cascadeFailureWarning(result.cascadeFailures);
     if (cascade) note += `\n:warning: ${cascade}`;
     await this.postActionNote(body, runId, note);
