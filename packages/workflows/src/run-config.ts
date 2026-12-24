@@ -1,6 +1,6 @@
 import type { WorkflowConfig } from './deps';
 import {
-  workflowRunConfigMetadataSchema,
+  workflowRunConfigMetadataRecordSchema,
   type WorkflowRunConfigLayer,
   type WorkflowRunConfigMetadata,
 } from './schemas/run-config';
@@ -47,7 +47,7 @@ export function readWorkflowRunConfigMetadata(
 ): WorkflowRunConfigMetadata | undefined {
   const value = metadata?.[WORKFLOW_RUN_CONFIG_METADATA_KEY];
   if (value === undefined) return undefined;
-  const parsed = workflowRunConfigMetadataSchema.safeParse(value);
+  const parsed = workflowRunConfigMetadataRecordSchema.safeParse(value);
   if (!parsed.success) {
     throw new Error('Workflow run has invalid run_config metadata.');
   }

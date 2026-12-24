@@ -62,6 +62,12 @@ describe('the runStart input', () => {
   test("refuses a config layer and a model binding by their parsers' rules", () => {
     expect(refusal({ ...start, config: { configPath: '/etc/x' } })).toBeDefined();
     expect(refusal({ ...start, model: { large: '' } })).toBeDefined();
+    expect(refusal({ ...start, config: { mystery: true } })).toContain(
+      "Unknown run config key 'mystery'."
+    );
+    expect(refusal({ ...start, config: { workflows: { laterPolicy: true } } })).toContain(
+      "Invalid run config at 'workflows'"
+    );
     expect(refusal({ ...start, config: { docs: { path: 'd' } }, model: { large: 'x/y' } })).toBe(
       undefined
     );
