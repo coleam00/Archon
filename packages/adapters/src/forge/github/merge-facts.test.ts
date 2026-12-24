@@ -266,10 +266,12 @@ describe('checks.commit at a named branch', () => {
   });
 
   test('a branch whose policy cannot be read never settles', async () => {
+    // A bare 403 beside a classic read that succeeded is the GitHub Free refusal, which now
+    // settles as no rulesets (operations.test.ts). Any other failure leaves the set unknown.
     const value = await read(
       branchGitHub(
         [checkRun('completed', 'success')],
-        Response.json({ message: 'Resource not accessible' }, { status: 403 })
+        Response.json({ message: 'Server Error' }, { status: 500 })
       )
     );
     expect(value.required).toBeNull();
