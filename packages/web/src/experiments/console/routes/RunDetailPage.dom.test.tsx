@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { shortRunId } from '../lib/format';
 import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
-const { mount, settle } = await installDom();
+const { dom, mount, settle } = await installDom();
 globalThis.ResizeObserver ??= class {
   observe(): void {}
   unobserve(): void {}
@@ -26,8 +26,8 @@ afterEach(async () => {
 
 type RawRun = Parameters<typeof toRun>[0];
 
-/** The page of `raw`, while the install's attention list holds `stuck`. */
-async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElement> {
+/** Puts the run of `raw` in the cache, as a read of it would. */
+function cacheRun(raw: Partial<RawRun>): void {
   const run = toRun({
     id: 'run-1',
     workflow_name: 'build',
@@ -36,8 +36,27 @@ async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElemen
     started_at: '2026-12-07T00:00:00.000Z',
     ...raw,
   });
-  set(K.run('run-1'), { run, events: [], nodes: [], knownPaths: [] });
-  set(K.artifacts('run-1'), []);
+  set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [] });
+  set(K.artifacts(run.id), []);
+}
+
+let navigate: NavigateFunction | undefined;
+
+/** Hands the test the router's `navigate`, for a jump the page itself has no link for. */
+function Navigator(): null {
+  navigate = useNavigate();
+  return null;
+}
+
+/** Opens a run already in the cache, on the page that is mounted. */
+async function open(runId: string): Promise<void> {
+  await act(async () => navigate?.(`/console/r/${runId}`));
+  await settle();
+}
+
+/** The page of `raw`, while the install's attention list holds `stuck`. */
+async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElement> {
+  cacheRun(raw);
   set(K.health, { is_docker: true });
   const attention: RunsAttention = {
     runs: [],
@@ -53,6 +72,7 @@ async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElemen
   set(K.railAttention, attention);
   const mounted = await mount(
     <MemoryRouter initialEntries={['/console/r/run-1']}>
+      <Navigator />
       <Routes>
         <Route path="/console/r/:runId" element={<RunDetailPage />} />
       </Routes>
@@ -238,4 +258,111 @@ test("a refused cancel stays on its own run's page when the operator opens anoth
     globalThis.fetch = original.fetch;
     globalThis.confirm = original.confirm;
   }
+});
+
+/** A run paused at the question `pauseId`. */
+const asking = (runId: string, pauseId: string, message: string): Partial<RawRun> => ({
+  id: runId,
+  status: 'paused',
+  attention: {
+    kind: 'attention',
+    runId,
+    nodeId: 'review',
+    message,
+    occurrence: pauseId,
+    ref: `${runId}:${pauseId}`,
+    form: 'approval',
+    options: [{ id: 'approve' }, { id: 'reject' }],
+  },
+});
+
+const answerBox = (root: HTMLElement): HTMLTextAreaElement => {
+  const box = root.querySelector('textarea');
+  if (box === null) throw new Error('the page shows no answer box');
+  return box;
+};
+
+async function draft(root: HTMLElement, text: string): Promise<void> {
+  const box = answerBox(root);
+  // React tracks the value through the prototype setter, so typing goes through it.
+  const setValue = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set;
+  await act(async () => {
+    setValue?.call(box, text);
+    box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  expect(answerBox(root).value).toBe(text);
+}
+
+const click = async (root: HTMLElement, label: string): Promise<void> => {
+  const button = [...root.querySelectorAll('button')].find(b => b.textContent === label);
+  if (button === undefined) throw new Error(`the page offers no ${label}`);
+  await act(async () => button.click());
+  await settle();
+};
+
+test("a draft answer to one run's question is not shown on, or sent with, another run's", async () => {
+  cacheRun(asking('run-2', 'p1', 'Delete it?'));
+  const root = await page(asking('run-1', 'p1', 'Ship it?'), []);
+  await draft(root, 'draft for run-1');
+
+  await open('run-2');
+  expect(root.textContent).toContain('Delete it?');
+  expect(answerBox(root).value).toBe('');
+
+  const originalFetch = globalThis.fetch;
+  const posted: unknown[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      if (String(input).endsWith('/api/attention/answer'))
+        posted.push(JSON.parse(String(init?.body)));
+      return Response.json({ error: 'refused by the test' }, { status: 409 });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    await click(root, 'approve');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  expect(posted).toEqual([{ ref: 'run-2:p1', choose: ['approve'] }]);
+});
+
+test("a draft answer does not carry over to the same run's next question", async () => {
+  const root = await page(asking('run-1', 'p1', 'Ship it?'), []);
+  await draft(root, 'draft for p1');
+  await act(async () => cacheRun(asking('run-1', 'p2', 'Delete the branch?')));
+  expect(root.textContent).toContain('Delete the branch?');
+  expect(answerBox(root).value).toBe('');
+});
+
+test('reading the same question again keeps the draft answer', async () => {
+  const root = await page(asking('run-1', 'p1', 'Ship it?'), []);
+  await draft(root, 'still typing');
+  await act(async () => cacheRun(asking('run-1', 'p1', 'Ship it?')));
+  expect(answerBox(root).value).toBe('still typing');
+});
+
+test("a refused resume stays on its own stuck run's page", async () => {
+  cacheRun({ id: 'run-2' });
+  const root = await page({}, [stuck({}), stuck({ runId: 'run-2' })]);
+  const message = 'Run run-1 cannot be resumed now.';
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    // Only the resume is answered: a failed read of the list would hide that the runs are stuck.
+    (input: RequestInfo | URL): Promise<Response> =>
+      String(input).endsWith('/resume')
+        ? Promise.resolve(Response.json({ error: message }, { status: 409 }))
+        : new Promise(() => undefined),
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    await click(root, 'Resume');
+    expect(root.textContent).toContain(message);
+    await open('run-2');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  expect(root.querySelector('header')?.textContent).toContain(shortRunId('run-2'));
+  expect(actions(root)).toEqual(['Resume', 'Abandon']);
+  expect(root.textContent).not.toContain(message);
 });
