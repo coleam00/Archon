@@ -40,10 +40,11 @@ const POLICY_READ_TIMEOUT_MS = 10_000;
  * failed or took longer than `timeoutMs`. The required set comes from the branch's rulesets
  * and its classic protection; with either unread it is not known, and reading it as empty
  * would settle a commit before a required check has reported. The one exception is a rulesets
- * read GitHub refuses with HTTP 403 and no rate-limit header while the classic branch read of
- * the same observation succeeds, which proves the repository cannot have rulesets; classic
- * protection still supplies any required contexts. Only settlement reads `required`, so
- * unknown never costs a caller of `checks.state` its checks.
+ * read GitHub refuses with an authorization HTTP 403, the kind `rateLimited` in `api.ts` does
+ * not claim, while the classic branch read of the same observation succeeds: the refusal is
+ * taken to mean the repository cannot have rulesets, so classic protection still supplies any
+ * required contexts. Only settlement reads `required`, so unknown never costs a caller of
+ * `checks.state` its checks.
  */
 export type RequiredContextsRead =
   | { contexts: string[]; reason: null }
@@ -81,7 +82,8 @@ export async function readRequiredContexts(
 /**
  * The contexts `branch` requires: its rulesets and its classic protection. The first of the
  * two reads to fail aborts the other, so the plugin process is not kept alive by a request
- * whose answer can no longer matter.
+ * whose answer can no longer matter; the exception is a rulesets refusal taken for no
+ * rulesets, which leaves the classic read running as the evidence for it.
  */
 async function requiredContexts(
   fetchImpl: Fetch,
@@ -132,8 +134,9 @@ async function requiredContexts(
 }
 
 /**
- * A rulesets refusal GitHub answers for a private repository on GitHub Free: HTTP 403 with no
- * rate-limit header, which is how `api.ts` classifies an authorization failure.
+ * A rulesets refusal taken to mean the repository is a private one on GitHub Free: an
+ * authorization HTTP 403, which is how `api.ts` classifies a 403 that `rateLimited` does not
+ * claim.
  */
 function refusedWithoutRateLimit(error: unknown): boolean {
   return (
