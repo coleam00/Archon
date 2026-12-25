@@ -39,7 +39,7 @@ describe('expandWorkflowIncludes — namespacing', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]?.error).toContain('/srv/secret');
     expect(errors[0]?.publicError).toBe(
-      'Script discovery failed: Duplicate script name "dup": two script files share this name.'
+      `Node 'sub': include target 'broken-child' failed to load: Script discovery failed: Duplicate script name "dup": two script files share this name.`
     );
   });
 
