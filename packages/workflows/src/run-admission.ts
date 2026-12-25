@@ -13,7 +13,12 @@ import {
 import { captureWorkflowTerminal, createLogger } from '@archon/paths';
 import { fanOutOf } from './checkout-rule';
 import { recordCheckoutSample, sampleCheckout, type CheckoutSample } from './checkout-observation';
-import type { IWorkflowPlatform, WorkflowDeps } from './deps';
+import {
+  isPublicThreadSurface,
+  publicFailureLine,
+  type IWorkflowPlatform,
+  type WorkflowDeps,
+} from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import { type RunPhase } from './executor-shared';
@@ -564,7 +569,12 @@ async function failRefusedClaim(
     }),
     { workflowRunId: refusal.runId, site: 'workflow.pending_claim_refused', failure: refusal }
   );
-  if (failed) await sendCriticalMessage(platform, conversationId, `❌ ${refusal.message}`);
+  if (failed) {
+    const shown = isPublicThreadSurface(platform)
+      ? publicFailureLine('Workflow could not start.')
+      : `❌ ${refusal.message}`;
+    await sendCriticalMessage(platform, conversationId, shown);
+  }
   return { success: false, workflowRunId: refusal.runId, error: refusal.message };
 }
 

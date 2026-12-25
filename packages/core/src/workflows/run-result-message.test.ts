@@ -215,4 +215,30 @@ describe('runResultMessage', () => {
     expect(message).toContain('Authored summary');
     expect(lines.at(-1)).toBe('View it: https://archon.example.com/console/r/run-1');
   });
+
+  test('a failed settled card hides error details on publicThreads surfaces', async () => {
+    const failed = {
+      success: false as const,
+      workflowRunId: 'run-1',
+      error: 'ENOENT: /srv/operator/secret/worktree/missing.txt',
+    };
+    const publicMessage = await runResultMessage(
+      store(settledRun(false, 'failed')),
+      'wf',
+      'run-1',
+      failed,
+      { capabilities: { publicThreads: true } }
+    );
+    expect(publicMessage).toContain('Workflow **wf** failed.');
+    expect(publicMessage).toContain('The server log has the details.');
+    expect(publicMessage).not.toContain('/srv/operator/secret');
+
+    const privateMessage = await runResultMessage(
+      store(settledRun(false, 'failed')),
+      'wf',
+      'run-1',
+      failed
+    );
+    expect(privateMessage).toContain('/srv/operator/secret/worktree/missing.txt');
+  });
 });

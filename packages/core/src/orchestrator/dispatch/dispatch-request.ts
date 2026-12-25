@@ -2,6 +2,7 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
 import type { RunStartRefusal, RunStarted } from '../../operations/run-start-operation';
+import { publicFailureLine, replyText, type ReplyText } from '../../utils/public-message';
 import { getLog } from '../agent-log';
 import { chatWriters } from '../chat-writers';
 import { inputsHeldBackByResume, sendRunStartNotices } from './gates';
@@ -47,7 +48,7 @@ export async function dispatchWorkflowRequest(target: DispatchTarget): Promise<v
  * Start a fresh run through the operator table's `runStart`, for this conversation, as this
  * message's actor. The table's drain validates the inputs, checks the forge and credentials,
  * picks the checkout (the conversation's, when it has one) and admits, queues or refuses the
- * start; a refusal is sent as the table words it (`refusalText`).
+ * start; a refusal is sent via `refusalReply` (with public-safe text on public threads).
  */
 async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promise<void> {
   const { platform, conversationId, conversation, codebase, options } = scope;
@@ -68,12 +69,22 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
   );
   if (!outcome.ok) {
     getLog().info(
-      { workflowName: workflow.name, conversationId, refusal: outcome.refusal.code },
+      {
+        workflowName: workflow.name,
+        conversationId,
+        refusal: outcome.refusal.code,
+        message: outcome.refusal.message,
+        ...(outcome.refusal.code === 'refused' ? { reason: outcome.refusal.reason } : {}),
+      },
       'orchestrator.run_start_refused'
     );
-    await platform.sendMessage(conversationId, refusalText(workflow.name, outcome.refusal), {
-      segment: 'new',
-    });
+    await platform.sendMessage(
+      conversationId,
+      replyText(platform, refusalReply(workflow.name, outcome.refusal)),
+      {
+        segment: 'new',
+      }
+    );
     return;
   }
   const started = outcome.result;
@@ -90,28 +101,55 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
  * start is retried by sending the command again, not through `runStart`, and a missing input
  * is supplied through the assistant, as the CLI adds its `--input` flag.
  */
-function refusalText(workflowName: string, refusal: RunStartRefusal): string {
+function refusalReply(workflowName: string, refusal: RunStartRefusal): ReplyText {
   const inspect = (receiptId: string): string =>
     `Inspect it: \`archon trigger inspect ${receiptId}\``;
   switch (refusal.code) {
     case 'refused':
-      return (
-        `The start of **${workflowName}** was refused: ${refusal.reason}\n` +
-        `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`
-      );
+      return {
+        message:
+          `The start of **${workflowName}** was refused: ${refusal.reason}\n` +
+          `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
+        publicMessage:
+          `${publicFailureLine(`The start of **${workflowName}** was refused.`)}\n` +
+          `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
+      };
     case 'missing_inputs': {
       const names = refusal.inputs.map(name => `'${name}'`).join(', ');
-      return (
-        `${refusal.message}\n` +
-        `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
-        '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was ' +
-        `incurred. ${inspect(refusal.receiptId)}`
-      );
+      return {
+        message:
+          `${refusal.message}\n` +
+          `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
+          '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was ' +
+          `incurred. ${inspect(refusal.receiptId)}`,
+      };
     }
     case 'unknown_workflow':
-      return `${refusal.message} ${inspect(refusal.receiptId)}`;
+      return {
+        message: `${refusal.message} ${inspect(refusal.receiptId)}`,
+        publicMessage:
+          `${publicFailureLine(`Workflow **${workflowName}** could not be found or loaded.`)} ` +
+          inspect(refusal.receiptId),
+      };
+    case 'start_unreadable':
+      return {
+        message: refusal.message,
+        publicMessage:
+          `${publicFailureLine(`The start of **${workflowName}** is recorded as receipt \`${refusal.receiptId}\`, but it could not be read, so nothing runs it. Repair the recorded start rather than starting it again.`)} ` +
+          inspect(refusal.receiptId),
+      };
+    case 'not_permitted':
+      return { message: refusal.message };
+    case 'continuation_refused':
+      return {
+        message: refusal.message,
+        publicMessage: publicFailureLine(`Cannot continue the prior run of **${workflowName}**.`),
+      };
     default:
-      return refusal.message;
+      return {
+        message: refusal.message,
+        publicMessage: publicFailureLine(`The start of **${workflowName}** was refused.`),
+      };
   }
 }
 

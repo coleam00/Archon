@@ -1,6 +1,7 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
+import { basename, isAbsolute } from 'node:path';
 import type { AuthoredNode, WorkflowDefinition, WorkflowLoadError } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
@@ -161,12 +162,17 @@ function parseWorkflowDocument(
   // `raw` is whatever the YAML held: the header rejects a document that is not an object.
   const declared = raw !== null && typeof raw === 'object' ? raw.name : undefined;
   const workflowName = typeof declared === 'string' && declared !== '' ? declared : undefined;
-  const reject = (error: string, problems?: WorkflowLoadError['problems']): ParseResult => ({
+  const reject = (
+    error: string,
+    problems?: WorkflowLoadError['problems'],
+    publicError: string | undefined = error
+  ): ParseResult => ({
     workflow: null,
     error: {
       filename,
       ...(workflowName !== undefined ? { workflowName } : {}),
       error,
+      ...(publicError !== undefined ? { publicError } : {}),
       errorType: 'validation_error',
       ...(problems !== undefined ? { problems } : {}),
     },
@@ -198,7 +204,7 @@ function parseWorkflowDocument(
   if (schemaError !== null) {
     // A surface that refuses the workflow (a definition validated through the API has
     // no pack to resolve names in) finds it by its declared name.
-    return reject(schemaError);
+    return reject(schemaError.error, undefined, schemaError.publicError);
   }
   const parsedNodes = parseDagNodes(header.nodes, filename);
   if ('error' in parsedNodes) return reject(parsedNodes.error, parsedNodes.problems);
@@ -430,10 +436,14 @@ function yamlParseFailure(filename: string, content: string, err: Error): ParseR
   getLog().debug({ filename, line: location?.line, col: location?.col }, 'workflow_parse_failed');
   // The two parsers can disagree. Bun decides whether a file loads, so when `yaml` accepts
   // what Bun rejected, report Bun's error without inventing a position.
+  const label = isAbsolute(filename) ? basename(filename) : filename;
   const error = location
     ? `${filename}:${location.line}:${location.col}: YAML syntax error: ${location.reason}\n  ${location.sourceLine}\n  ${' '.repeat(location.col - 1)}^`
     : `${filename}: YAML syntax error: ${err.message}`;
-  return { workflow: null, error: { filename, error, errorType: 'parse_error' } };
+  const publicError = location
+    ? `${label}:${location.line}:${location.col}: YAML syntax error: ${location.reason}`
+    : `${label}: YAML syntax error: ${err.message}`;
+  return { workflow: null, error: { filename, error, publicError, errorType: 'parse_error' } };
 }
 
 /**

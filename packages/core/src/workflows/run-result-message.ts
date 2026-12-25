@@ -6,6 +6,7 @@ import { USAGE_METRICS, type RunUsageReport } from '@archon/workflows/schemas/ru
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { consoleRunUrl } from '../utils/console-url';
+import { publicFailureLine, type PublicSurface } from '../utils/public-message';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -61,9 +62,10 @@ export async function runResultMessage(
   store: ResultMessageStore,
   workflowName: string,
   runId: string,
-  result: WorkflowExecutionResult
+  result: WorkflowExecutionResult,
+  surface?: PublicSurface
 ): Promise<string | undefined> {
-  const text = await resultText(store, workflowName, runId, result);
+  const text = await resultText(store, workflowName, runId, result, surface);
   if (text === undefined) return undefined;
   const card = `${text}${await usageBlock(store, runId, result)}`;
   const url = consoleRunUrl(runId);
@@ -103,7 +105,8 @@ async function resultText(
   store: Pick<IWorkflowStore, 'getWorkflowRunStatus'>,
   workflowName: string,
   runId: string,
-  result: WorkflowExecutionResult
+  result: WorkflowExecutionResult,
+  surface?: PublicSurface
 ): Promise<string | undefined> {
   if ('paused' in result || (result.success && 'handedOff' in result)) return undefined;
   if ('cancelledByNode' in result) return cancelledByNodeLabel(result.cancelledByNode);
@@ -111,7 +114,11 @@ async function resultText(
   if (result.workflowRunId === undefined) return undefined;
   const status =
     'handedOff' in result ? result.observedStatus : await store.getWorkflowRunStatus(runId);
-  return status === 'cancelled'
-    ? `Workflow **${workflowName}** was cancelled.`
-    : `Workflow **${workflowName}** failed: ${result.error}`;
+  if (status === 'cancelled') return `Workflow **${workflowName}** was cancelled.`;
+  const failed = `Workflow **${workflowName}** failed`;
+  if (surface?.capabilities?.publicThreads) {
+    getLog().warn({ workflowName, runId, error: result.error }, 'workflow_run_failed_public_reply');
+    return publicFailureLine(`${failed}.`);
+  }
+  return `${failed}: ${result.error}`;
 }

@@ -552,6 +552,22 @@ nodes:
       ]);
     });
 
+    it('sets publicError without the test directory for a duplicate script name', async () => {
+      await mkdir(join(testDir, '.archon', 'scripts'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'scripts', 'dup.ts'), 'console.log(1)\n');
+      await writeFile(join(testDir, '.archon', 'scripts', 'dup.py'), 'print(1)\n');
+      await writeWorkflowFile(
+        testDir,
+        'dupflow.yaml',
+        'name: dupflow\ndescription: dup\nnodes:\n  - id: run\n    script: dup\n    runtime: bun\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      const err = findWorkflowLoadError(result.errors, 'dupflow');
+      expect(err).toBeDefined();
+      expect(err?.publicError).toContain('dup');
+      expect(err?.publicError).not.toContain(testDir);
+    });
+
     it('still loads a workflow whose flat named script is missing', async () => {
       await writeWorkflowFile(
         testDir,

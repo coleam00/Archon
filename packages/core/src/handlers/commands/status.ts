@@ -11,6 +11,7 @@ import * as workflowDb from '../../db/workflows';
 import { getWorktreeStatusBreakdown } from '../../services/cleanup-service';
 import { statusDiagnostic } from '../../services/cleanup/status-diagnostic';
 import { getLog } from './log';
+import type { ReplyText } from '../../utils/public-message';
 
 /** Elapsed times of a workflow run, derived from its stored timestamps. */
 interface WorkflowTimingInfo {
@@ -112,27 +113,35 @@ export async function handleStatusCommand(
   conversation: Conversation,
   surface: WorkflowCommandSurface
 ): Promise<CommandReply> {
-  let msg = `## Orchestrator Status\n\n**Platform**: ${conversation.platform_type}\n**AI Assistant**: ${conversation.ai_assistant_type}`;
-  msg += await registeredProjectsSection();
+  const header = `## Orchestrator Status\n\n**Platform**: ${conversation.platform_type}\n**AI Assistant**: ${conversation.ai_assistant_type}`;
+  const projects = await registeredProjectsSection();
 
   // Show conversation context
   const codebase = conversation.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
-  msg += await conversationContextSection(conversation, codebase);
+  const context = await conversationContextSection(conversation, codebase);
 
   const session = await sessionDb.getActiveSession(conversation.id);
-  if (session?.id) {
-    msg += `\nActive Session: ${session.id.slice(0, 8)}...`;
-  }
+  const sessionText = session?.id ? `\nActive Session: ${session.id.slice(0, 8)}...` : '';
 
-  msg += await activeWorkflowSection(conversation, surface);
+  const activeWorkflow = await activeWorkflowSection(conversation, surface);
 
   // Add worktree breakdown if codebase is configured. Folder projects run in
   // place and have no worktrees — skip the breakdown entirely.
-  if (codebase && codebase.kind !== 'folder') msg += await worktreeSection(codebase);
+  const worktrees = codebase && codebase.kind !== 'folder' ? await worktreeSection(codebase) : '';
 
-  return { success: true, message: msg };
+  return {
+    success: true,
+    message: header + projects + context.message + sessionText + activeWorkflow + worktrees,
+    publicMessage:
+      header +
+      projects +
+      (context.publicMessage ?? context.message) +
+      sessionText +
+      activeWorkflow +
+      worktrees,
+  };
 }
 
 /** The host a project's remote names; the rest of a stored remote can embed credentials. */
@@ -159,24 +168,29 @@ async function registeredProjectsSection(): Promise<string> {
 async function conversationContextSection(
   conversation: Conversation,
   codebase: Codebase | null
-): Promise<string> {
+): Promise<ReplyText> {
   if (!codebase?.name)
-    return '\n\n## Conversation Context\n- Project: None — orchestrator will route as needed';
+    return {
+      message: '\n\n## Conversation Context\n- Project: None — orchestrator will route as needed',
+    };
   const repoContext = await formatRepoContext(codebase, conversation.isolation_env_id);
   // conversation.cwd is an explicit runtime override (set when a workflow run
   // binds this conversation to its worktree); when unset, the registered project root is the
   // effective working directory. Same fallback as the /workflow commands.
   const effectiveCwd = conversation.cwd ?? codebase.default_cwd;
-  let msg = `\n\n## Conversation Context\n- Project: ${repoContext}`;
-  msg += `\n- Working Directory: ${effectiveCwd}`;
+  const base = `\n\n## Conversation Context\n- Project: ${repoContext}`;
+  let suffix = '';
   // For a folder project, surface the git repos contained under its root.
   if (codebase.kind === 'folder') {
     const childRepos = await listChildRepos(codebase.default_cwd);
     if (childRepos.length > 0) {
-      msg += `\n- ${formatChildRepos(childRepos)}`;
+      suffix = `\n- ${formatChildRepos(childRepos)}`;
     }
   }
-  return msg;
+  return {
+    message: `${base}\n- Working Directory: ${effectiveCwd}${suffix}`,
+    publicMessage: `${base}${suffix}`,
+  };
 }
 
 async function activeWorkflowSection(

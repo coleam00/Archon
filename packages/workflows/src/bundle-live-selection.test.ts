@@ -274,7 +274,12 @@ test.each([false, true])(
         filename,
         errorType: 'parse_error',
         error: expect.stringContaining(`${filename}:2:14: YAML syntax error:`),
+        publicError: expect.stringContaining(`${filename}:2:14: YAML syntax error:`),
       });
+      const publicDiagnostic = result.errors.find(
+        entry => entry.filename === filename
+      )?.publicError;
+      expect(publicDiagnostic).not.toContain('ARCHON_BUNDLE_SECRET_SENTINEL');
       const diagnostic = result.errors.find(entry => entry.filename === filename)?.error;
       expect(diagnostic).toContain('ARCHON_BUNDLE_SECRET_SENTINEL');
       expect(lines.join('')).not.toContain('ARCHON_BUNDLE_SECRET_SENTINEL');

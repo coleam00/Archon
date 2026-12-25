@@ -9,6 +9,8 @@ import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { acceptsResultCards } from '../platforms/registry';
+import { toError } from '../utils/error';
+import { failureReply, replyText } from '../utils/public-message';
 import { runResultMessage, type ResultMessageStore } from './run-result-message';
 
 const log = createLogger('run-delivery');
@@ -107,7 +109,10 @@ function failureCard(platform: IWorkflowPlatform, run: WorkflowRun, error: unkno
       `with \`${get}\` before starting another.`
     );
   }
-  return `Workflow **${run.workflow_name}** failed: ${error instanceof Error ? error.message : String(error)}`;
+  return replyText(
+    platform,
+    failureReply(toError(error), `Workflow **${run.workflow_name}** failed`)
+  );
 }
 
 /**
@@ -135,7 +140,7 @@ export async function deliverSettled(
   const end = delivered();
   if (end)
     await surfaceEnd(end.destination, end.run, () =>
-      runResultMessage(store, end.run.workflow_name, end.run.id, result)
+      runResultMessage(store, end.run.workflow_name, end.run.id, result, end.destination?.platform)
     );
   return result;
 }

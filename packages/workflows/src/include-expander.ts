@@ -183,6 +183,7 @@ function expandRoot(expansion: IncludeExpansion, name: string): WorkflowLoadErro
       error: e.message,
       errorType: e.errorType,
       ...(e.cause !== undefined ? { cause: e.cause } : {}),
+      ...(e.publicError !== undefined ? { publicError: e.publicError } : {}),
     };
   }
 }
@@ -308,7 +309,18 @@ function missingTargetError(
       : unreadable === undefined
         ? missing
         : `${missing}; it may be declared in an unreadable source (${unreadable.filename}: ${unreadable.error})`;
-  return new IncludeExpansionError(message, unreadable?.errorType, { cause: unreadable?.cause });
+  const publicError =
+    unreadable?.publicError === undefined
+      ? undefined
+      : named !== undefined
+        ? `include target '${name}' failed to load: ${unreadable.publicError}`
+        : `${missing}; it may be declared in an unreadable source (${unreadable.publicError})`;
+  return new IncludeExpansionError(
+    message,
+    unreadable?.errorType,
+    { cause: unreadable?.cause },
+    publicError
+  );
 }
 
 /**
@@ -385,9 +397,12 @@ function expandTarget(
     return expandOne(expansion, node.include, stack);
   } catch (e) {
     if (e instanceof IncludeExpansionError) {
-      throw new IncludeExpansionError(`Node '${node.id}': ${e.message}`, e.errorType, {
-        cause: e,
-      });
+      throw new IncludeExpansionError(
+        `Node '${node.id}': ${e.message}`,
+        e.errorType,
+        { cause: e },
+        e.publicError === undefined ? undefined : `Node '${node.id}': ${e.publicError}`
+      );
     }
     throw e;
   }

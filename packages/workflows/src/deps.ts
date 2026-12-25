@@ -1,3 +1,4 @@
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import type { SETTING_SOURCES } from '@archon/paths/skills';
 import type { ResolvedWorkflowPolicy } from './schemas/run-config';
 import type { RunCredentialSource } from './run-preflight';
@@ -121,6 +122,37 @@ export interface IWorkflowPlatform {
   formatWorkflowChatCommand?(command: string): string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
   emitRetract?(conversationId: string): Promise<void>;
+  /** Set by surfaces whose threads anyone may read (such as GitHub issues/PRs). */
+  readonly capabilities?: WorkflowPlatformCapabilities;
+}
+
+/** Capabilities a platform surface declares to core and the workflow engine. */
+export interface WorkflowPlatformCapabilities {
+  /**
+   * Anyone may be able to read this platform's threads, so a failure or refusal shows only
+   * what its raiser marked public. Undeclared means private: the full message is shown.
+   */
+  readonly publicThreads?: true;
+  readonly [key: string]: unknown;
+}
+
+/** Whether a surface's threads may be read by anyone (such as GitHub issues/PRs). */
+export function isPublicThreadSurface(surface: Pick<IWorkflowPlatform, 'capabilities'>): boolean {
+  return surface.capabilities?.publicThreads === true;
+}
+
+/** A failure line for a thread anyone may read: `sentence`, masked, and where the rest is. */
+export function publicFailureLine(sentence: string): string {
+  return `⚠️ ${redactCredentialValues(sentence)} The server log has the details.`;
+}
+
+/** Format a failure message for `platform`, using `publicSentence` on public-thread surfaces. */
+export function formatFailureMessage(
+  platform: Pick<IWorkflowPlatform, 'capabilities'>,
+  fullMsg: string,
+  publicSentence: string
+): string {
+  return isPublicThreadSurface(platform) ? publicFailureLine(publicSentence) : `❌ ${fullMsg}`;
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */

@@ -588,6 +588,11 @@ export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>
    * schema validation and an empty command file. Other load errors name no node.
    */
   readonly problems?: readonly NodeLoadProblem[];
+  /**
+   * Public wording for threads anyone may read, such as a public GitHub thread: no server path.
+   * When omitted, public surfaces show a plain line pointing to the server log.
+   */
+  readonly publicError?: string;
 };
 
 /** Errors without a known workflow name keep their full path to avoid aliasing a bare target. */

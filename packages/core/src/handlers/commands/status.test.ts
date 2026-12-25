@@ -269,6 +269,10 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('owner/repo @ issue-42 (worktree)');
+        expect(result.message).toContain('Working Directory: /workspace/repo');
+        expect(result.publicMessage).toContain('owner/repo @ issue-42 (worktree)');
+        expect(result.publicMessage).not.toContain('Working Directory:');
+        expect(result.publicMessage).not.toContain('/workspace/repo');
       });
 
       test('should warn and fallback when isolation_env_id record not found', async () => {
