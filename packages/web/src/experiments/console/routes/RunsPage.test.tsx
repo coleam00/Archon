@@ -18,6 +18,7 @@ const action = toRun({
   codebase_id: null,
   status: 'paused',
   started_at: '2026-10-12T00:00:00.000Z',
+  operator_actions: { pause: false },
   attention: {
     kind: 'attention',
     runId: 'action-run',
@@ -100,6 +101,7 @@ test('the Running tab keeps a run that finished while the page was open, and onl
       codebase_id: null,
       status: 'completed',
       started_at: '2026-10-12T00:00:00.000Z',
+      operator_actions: { pause: false },
       completed_at,
     });
   const runs = [
@@ -119,6 +121,7 @@ test('search finds a run by what its card leads with: item title, item key or in
       codebase_id: null,
       status: 'running',
       started_at: '2026-10-12T00:00:00.000Z',
+      operator_actions: { pause: false },
       ...extra,
     });
   const runs = [
@@ -160,6 +163,8 @@ test.each([...RUNS_VIEWS])(
         codebase_id: null,
         status: 'running',
         started_at: '2026-10-12T00:00:00.000Z',
+
+        operator_actions: { pause: false },
       })
     );
     expect(renderFeed(running, false, view)).not.toContain('>Cancel<');
@@ -177,6 +182,7 @@ test('the cards view caps its width and the rows view does not', () => {
     codebase_id: null,
     status: 'running',
     started_at: '2026-10-12T00:00:00.000Z',
+    operator_actions: { pause: false },
   });
   expect(renderFeed([running], false, 'cards')).toContain('max-w-280');
   expect(renderFeed([running], false, 'rows')).not.toContain('max-w-280');
@@ -191,6 +197,8 @@ test('the runs page starts compact and offers one details switch', () => {
         codebase_id: null,
         status: 'running',
         started_at: '2026-10-12T00:00:00.000Z',
+
+        operator_actions: { pause: false },
       }),
     ],
     total: 1,
@@ -219,6 +227,8 @@ test.each([...RUNS_VIEWS])(
           codebase_id: null,
           status: 'running',
           started_at: '2026-10-12T00:00:00.000Z',
+
+          operator_actions: { pause: false },
         }),
         toRun({
           id: 'done-run',
@@ -227,6 +237,7 @@ test.each([...RUNS_VIEWS])(
           status: 'completed',
           completed_outcome: 'succeeded',
           started_at: '2026-10-12T00:00:00.000Z',
+          operator_actions: { pause: false },
           completed_at: '2026-10-12T00:04:12.000Z',
         }),
       ],

@@ -37,6 +37,7 @@ function stalledRun(lastActivityAt: string | null, calls: (typeof stalledCall)[]
     codebase_id: null,
     status: 'running',
     started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+    operator_actions: { pause: false },
     last_activity_at: lastActivityAt,
     metadata: { tool_call_attention: calls },
   });
@@ -219,6 +220,7 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
           codebase_id: null,
           status: 'running',
           started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+          operator_actions: { pause: false },
           last_activity_at: null,
           metadata: { tool_call_attention: [{ ...stalledCall, toolCallId: 'tool-2' }] },
         })
@@ -267,6 +269,7 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
           codebase_id: null,
           status: 'running',
           started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+          operator_actions: { pause: false },
           last_activity_at: null,
           metadata: { tool_call_attention: [] },
         })

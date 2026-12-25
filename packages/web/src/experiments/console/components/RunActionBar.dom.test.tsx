@@ -25,6 +25,7 @@ const run = toRun({
   codebase_id: null,
   status: 'failed',
   started_at: '2026-12-07T10:00:00.000Z',
+  operator_actions: { pause: false },
 });
 
 async function clickResume(): Promise<HTMLElement> {
@@ -110,6 +111,7 @@ const runningRun = toRun({
   codebase_id: null,
   status: 'running',
   started_at: '2026-12-07T10:00:00.000Z',
+  operator_actions: { pause: true },
 });
 
 /** Click the button labelled `label` in a mounted tree, answering its confirmation with yes. */
@@ -280,6 +282,7 @@ test('a running run whose pause is already requested offers no Pause', async () 
     codebase_id: null,
     status: 'running',
     started_at: '2026-12-07T10:00:00.000Z',
+    operator_actions: { pause: false },
     operator_pause: {
       state: 'requested',
       requested: {
@@ -344,6 +347,7 @@ test('a run asked to stop reads stopping and offers neither Pause nor Cancel', a
     codebase_id: null,
     status: 'running',
     started_at: '2026-12-07T10:00:00.000Z',
+    operator_actions: { pause: false },
     stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
   });
   expect(runStatusLabel(stopping)).toBe('Running · stopping');
@@ -364,6 +368,7 @@ test('a paused run asked to stop offers only Abandon, and only once its owner is
       codebase_id: null,
       status: 'paused',
       started_at: '2026-12-07T10:00:00.000Z',
+      operator_actions: { pause: false },
       stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
       owner_observation,
       metadata: {
@@ -404,6 +409,7 @@ const pausedRun = (raw: Partial<RawRun>): Run =>
     codebase_id: null,
     status: 'paused',
     started_at: '2026-12-07T10:00:00.000Z',
+    operator_actions: { pause: false },
     ...raw,
   });
 

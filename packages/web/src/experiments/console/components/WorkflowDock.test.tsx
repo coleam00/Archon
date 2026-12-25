@@ -18,6 +18,7 @@ const parallelRun: Run = {
   origin: 'cli',
   status: 'running',
   attention: null,
+  operatorActions: { pause: true },
   outcome: null,
   terminalRecord: null,
   resumeRefusal: null,

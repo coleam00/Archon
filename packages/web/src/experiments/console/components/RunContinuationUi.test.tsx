@@ -16,6 +16,7 @@ describe('Run continuation UI and lineage', () => {
       outcome: 'failed',
       completed_outcome: 'failed',
       started_at: '2026-11-24T10:00:00Z',
+      operator_actions: { pause: false },
       completed_at: '2026-11-24T10:08:00Z',
       terminal_record: terminalRecord({
         availability: 'available',
@@ -43,6 +44,7 @@ describe('Run continuation UI and lineage', () => {
       codebase_id: 'p1',
       status: 'completed',
       started_at: '2026-11-24T10:10:00Z',
+      operator_actions: { pause: false },
       continued_from_run_id: 'run-parent-111',
       adopted_by: ['run-next-333'],
     });
@@ -64,6 +66,7 @@ describe('Run continuation UI and lineage', () => {
       codebase_id: 'p1',
       status: 'completed',
       started_at: '2026-11-24T10:10:00Z',
+      operator_actions: { pause: false },
       continued_from_run_id: null,
       adopted_by: [],
     });
@@ -85,6 +88,7 @@ describe('Run continuation UI and lineage', () => {
       outcome: null,
       completed_outcome: null,
       started_at: '2026-11-24T10:00:00Z',
+      operator_actions: { pause: false },
       completed_at: '2026-11-24T10:08:00Z',
     });
     const html = renderToStaticMarkup(

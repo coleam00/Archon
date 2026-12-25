@@ -39,6 +39,7 @@ test('the Resume action on a provider-limit card dispatches one resume request',
     codebase_id: null,
     status: 'paused',
     started_at: '2026-10-12T00:00:00.000Z',
+    operator_actions: { pause: false },
     attention: {
       kind: 'usage_limit',
       runId: 'needs-resume',
@@ -95,6 +96,7 @@ test('a provider-limit wait in the list shows its reset, Resume and Abandon, and
     codebase_id: null,
     status: 'paused',
     started_at: '2026-10-12T00:00:00.000Z',
+    operator_actions: { pause: false },
     attention: { kind: 'usage_limit', runId: 'limited', nodeId: 'implement', resumeAt },
   });
   const html = renderToStaticMarkup(
@@ -125,6 +127,7 @@ test.each([
     codebase_id: null,
     status: 'running',
     started_at: '2026-10-12T00:00:00.000Z',
+    operator_actions: { pause: false },
     owner_observation: observation,
   });
   const html = renderToStaticMarkup(
@@ -150,6 +153,7 @@ test.each([
       codebase_id: null,
       status,
       started_at: '2026-10-12T00:00:00.000Z',
+      operator_actions: { pause: false },
       owner_observation: 'unreachable',
       ...(status === 'paused'
         ? {
@@ -214,6 +218,7 @@ test.each([
       codebase_id: 'project-1',
       status: 'failed',
       started_at: '2026-10-12T00:00:00.000Z',
+      operator_actions: { pause: false },
       resume_refusal: refusal,
     });
     const html = renderToStaticMarkup(
@@ -233,6 +238,7 @@ test('a run ended by its own cancel node, with no project to re-run in, says the
     codebase_id: null,
     status: 'cancelled',
     started_at: '2026-10-12T00:00:00.000Z',
+    operator_actions: { pause: false },
     metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
   });
   const document = new Window().document;
@@ -253,6 +259,7 @@ test('a running root run still offers Pause', () => {
     codebase_id: null,
     status: 'running',
     started_at: '2026-12-14T10:00:00.000Z',
+    operator_actions: { pause: true },
   });
   const document = new Window().document;
   document.body.innerHTML = renderToStaticMarkup(

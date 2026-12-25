@@ -90,7 +90,7 @@ export interface Run {
   /** An operator's pause, requested or in effect; null or absent otherwise. */
   operatorPause?: components['schemas']['WorkflowRun']['operator_pause'];
   /** Actions the server currently allows for this run's lifecycle and run-tree state. */
-  operatorActions?: components['schemas']['WorkflowRun']['operator_actions'];
+  operatorActions: components['schemas']['WorkflowRun']['operator_actions'];
   /** The run was asked to stop, and its executor has not recorded it cancelled yet. */
   stopping?: boolean;
   outcome: RunOutcome;
@@ -190,7 +190,7 @@ type DashboardWorkflowRun = components['schemas']['DashboardWorkflowRun'];
 type DetailRun = components['schemas']['WorkflowRunDetail']['run'];
 type RawWorkflowRun = Pick<
   WorkflowRun,
-  'id' | 'workflow_name' | 'codebase_id' | 'status' | 'started_at'
+  'id' | 'workflow_name' | 'codebase_id' | 'status' | 'started_at' | 'operator_actions'
 > &
   Partial<
     Pick<
@@ -206,7 +206,6 @@ type RawWorkflowRun = Pick<
       | 'supplied_inputs'
       | 'attention'
       | 'operator_pause'
-      | 'operator_actions'
       | 'stop_request'
       | 'parent_run_id'
       | 'last_activity_at'
@@ -287,9 +286,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: raw.platform_type ?? null,
     parentRunId: raw.parent_run_id ?? null,
-    // Older servers omit operator_actions. Preserve the safe pre-projection behaviour
-    // for those responses without offering Pause on a sub-run.
-    operatorActions: raw.operator_actions ?? { pause: raw.parent_run_id == null },
+    operatorActions: raw.operator_actions,
     rootRun: raw.root_run ? { id: raw.root_run.id, projectId: raw.root_run.codebase_id } : null,
     continuedFromRunId: raw.continued_from_run_id ?? null,
     adoptedBy: raw.adopted_by ?? [],

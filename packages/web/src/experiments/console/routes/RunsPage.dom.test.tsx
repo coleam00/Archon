@@ -295,6 +295,7 @@ test.each(['all', 'web'])(
       codebase_id: 'web',
       status: 'paused',
       started_at: '2026-12-01T00:00:00.000Z',
+      operator_actions: { pause: false },
       metadata: {
         wait: {
           owner: 'node',
@@ -323,6 +324,7 @@ test.each(['all', 'web'])(
       codebase_id: 'web',
       status: 'paused',
       started_at: '2026-12-01T00:00:00.000Z',
+      operator_actions: { pause: false },
       metadata: {
         wait: {
           owner: 'node',

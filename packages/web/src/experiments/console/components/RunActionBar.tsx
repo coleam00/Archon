@@ -46,7 +46,7 @@ function PauseAction({
   onPause: () => void;
 }): ReactElement | null {
   if (run.operatorPause?.state === 'requested') return null;
-  if (run.operatorActions?.pause !== false) {
+  if (run.operatorActions.pause !== false) {
     return <PauseButton busy={busy} onClick={onPause} />;
   }
   return run.parentRunId ? <SubRunPauseHint run={run} parentRunId={run.parentRunId} /> : null;

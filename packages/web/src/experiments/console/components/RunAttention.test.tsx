@@ -11,6 +11,7 @@ test('a parent waiting on sub-runs links each one and offers Cancel, but no answ
     codebase_id: null,
     status: 'paused',
     started_at: '2026-10-05T10:00:00Z',
+    operator_actions: { pause: false },
     attention: {
       kind: 'blocked_on_children',
       runId: 'parent',
@@ -50,6 +51,7 @@ test('a run paused at a question offers its answers, Cancel and Abandon', () => 
     codebase_id: null,
     status: 'paused',
     started_at: '2026-10-05T10:00:00Z',
+    operator_actions: { pause: false },
     attention: {
       kind: 'attention',
       runId: 'asking',

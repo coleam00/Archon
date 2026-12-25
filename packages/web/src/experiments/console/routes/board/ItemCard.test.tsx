@@ -507,6 +507,7 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
     item_key: 'issue-7',
     status: 'paused',
     started_at: '2026-12-01T00:00:00.000Z',
+    operator_actions: { pause: false },
   });
   const attention = {
     runs: [paused],

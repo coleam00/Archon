@@ -196,6 +196,18 @@ describe('workflow run detail root projection', () => {
     expect(body.run.root_run).toBeNull();
   });
 
+  test('does not label an incomplete ancestry chain as the root', async () => {
+    const child = { ...MOCK_RUNNING_RUN, id: 'child', parent_run_id: 'parent' };
+    const partial = { ...MOCK_RUNNING_RUN, id: 'partial', parent_run_id: 'missing-parent' };
+    mockGetWorkflowRun.mockImplementationOnce(async () => child);
+    mockGetRunAncestry.mockImplementationOnce(async () => [partial]);
+
+    const response = await makeApp().app.request(`/api/workflows/runs/${child.id}`);
+    expect(response.status).toBe(200);
+    const body = workflowRunDetailSchema.parse(await response.json());
+    expect(body.run.root_run).toBeNull();
+  });
+
   test('keeps pause available for a running root with a pending request', () => {
     const run = {
       ...MOCK_RUNNING_RUN,
