@@ -34,6 +34,7 @@ async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElemen
     codebase_id: null,
     status: 'running',
     started_at: '2026-12-07T00:00:00.000Z',
+    operator_actions: { pause: false },
     ...raw,
   });
   set(K.run('run-1'), { run, events: [], nodes: [], knownPaths: [] });
@@ -189,6 +190,8 @@ test("a refused cancel stays on its own run's page when the operator opens anoth
       codebase_id: null,
       status: 'paused',
       started_at: '2026-12-07T00:00:00.000Z',
+
+      operator_actions: { pause: false },
     }),
     events: [],
     nodes: [],

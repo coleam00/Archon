@@ -60,6 +60,7 @@ const run = toRun({
   codebase_id: null,
   status: 'paused',
   started_at: '2026-10-14T00:00:00.000Z',
+  operator_actions: { pause: false },
   attention,
 });
 

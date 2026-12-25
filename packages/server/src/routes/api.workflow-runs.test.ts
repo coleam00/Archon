@@ -1,5 +1,6 @@
 import {
   mockGetWorkflowRun,
+  mockGetRunAncestry,
   mockListWorkflowRuns,
   mockFindOpenWorkRuns,
   mockGetHoldingItemEnd,
@@ -159,6 +160,70 @@ describe('workflow run API event wait ref', () => {
     ];
     for (const wire of serialized(paused)) expect(wire.event_wait_ref).toBe(`${paused.id}:pause-1`);
     for (const wire of serialized(MOCK_RUNNING_RUN)) expect(wire.event_wait_ref).toBeNull();
+  });
+});
+
+describe('workflow run detail root projection', () => {
+  test('includes the top-level ancestor and its own project for a nested sub-run', async () => {
+    const root = {
+      ...MOCK_RUNNING_RUN,
+      id: 'root',
+      codebase_id: 'root-project',
+      parent_run_id: null,
+    };
+    const parent = { ...MOCK_RUNNING_RUN, id: 'parent', parent_run_id: root.id };
+    const child = { ...MOCK_RUNNING_RUN, id: 'child', parent_run_id: parent.id };
+    mockGetWorkflowRun.mockImplementationOnce(async () => child);
+    mockGetRunAncestry.mockImplementationOnce(async () => [parent, root]);
+
+    const response = await makeApp().app.request(`/api/workflows/runs/${child.id}`);
+    expect(response.status).toBe(200);
+    const body = workflowRunDetailSchema.parse(await response.json());
+    expect(body.run.root_run).toEqual({ id: root.id, codebase_id: root.codebase_id });
+    expect(body.run.operator_actions).toEqual({ pause: false });
+  });
+
+  test('keeps child details available when root lookup fails', async () => {
+    const child = { ...MOCK_RUNNING_RUN, id: 'child', parent_run_id: 'missing-parent' };
+    mockGetWorkflowRun.mockImplementationOnce(async () => child);
+    mockGetRunAncestry.mockImplementationOnce(async () => {
+      throw new Error('ancestry read failed');
+    });
+
+    const response = await makeApp().app.request(`/api/workflows/runs/${child.id}`);
+    expect(response.status).toBe(200);
+    const body = workflowRunDetailSchema.parse(await response.json());
+    expect(body.run.root_run).toBeNull();
+  });
+
+  test('does not label an incomplete ancestry chain as the root', async () => {
+    const child = { ...MOCK_RUNNING_RUN, id: 'child', parent_run_id: 'parent' };
+    const partial = { ...MOCK_RUNNING_RUN, id: 'partial', parent_run_id: 'missing-parent' };
+    mockGetWorkflowRun.mockImplementationOnce(async () => child);
+    mockGetRunAncestry.mockImplementationOnce(async () => [partial]);
+
+    const response = await makeApp().app.request(`/api/workflows/runs/${child.id}`);
+    expect(response.status).toBe(200);
+    const body = workflowRunDetailSchema.parse(await response.json());
+    expect(body.run.root_run).toBeNull();
+  });
+
+  test('keeps pause available for a running root with a pending request', () => {
+    const run = {
+      ...MOCK_RUNNING_RUN,
+      metadata: {
+        operator_pause: {
+          requested: {
+            at: '2026-10-15T09:00:00.000Z',
+            via: 'cli',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          },
+        },
+      },
+    };
+    expect(toApiWorkflowRun(run).operator_actions).toEqual({ pause: true });
   });
 });
 

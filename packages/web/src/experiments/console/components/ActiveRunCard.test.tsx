@@ -227,6 +227,7 @@ describe('an expanded card', () => {
       codebase_id: null,
       status: 'running',
       started_at: '2026-12-07T00:00:00.000Z',
+      operator_actions: { pause: false },
       platform_type: 'matrix',
     });
     const html = render(run, true);
@@ -415,6 +416,7 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
     codebase_id: null,
     status: 'paused',
     started_at: '2026-12-07T00:00:00.000Z',
+    operator_actions: { pause: false },
     metadata: {
       wait: {
         owner: 'node',

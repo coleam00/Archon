@@ -22,6 +22,14 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
  */
 export type PauseRefusal = 'not_running' | 'sub_run' | 'no_owner_answered' | 'owner_unreachable';
 
+/** Whether a run's own lifecycle and run-tree state accepts a pause request. */
+export function pauseRefusalOf(
+  run: Pick<WorkflowRun, 'status' | 'parent_run_id'>
+): 'not_running' | 'sub_run' | null {
+  if (run.parent_run_id) return 'sub_run';
+  return run.status === 'running' ? null : 'not_running';
+}
+
 /** Pause refused; the run is unchanged. The message states why. */
 export class PauseRefusedError extends Error {
   constructor(
@@ -52,7 +60,7 @@ export async function pauseWorkflow(
 ): Promise<PauseWorkflowResult> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_pause_lookup_failed');
   await ctx.assertMayAct(run, actor, 'pause');
-  if (run.parent_run_id) {
+  if (pauseRefusalOf(run) === 'sub_run') {
     const rootRunId = (await rootRunIdOf(ctx, run.id)) ?? run.parent_run_id;
     throw new PauseRefusedError(
       'sub_run',
@@ -73,7 +81,7 @@ export async function pauseWorkflow(
 }
 
 function assertPausable(run: WorkflowRun): void {
-  if (run.status === 'running') return;
+  if (pauseRefusalOf(run) === null) return;
   const paused = run.status === 'paused' ? operatorPause(run) : null;
   const reason =
     paused !== null

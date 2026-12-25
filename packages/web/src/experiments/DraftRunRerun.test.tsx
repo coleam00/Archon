@@ -144,6 +144,7 @@ function rerunLink(run: { message: string; supplied: Record<string, string> }): 
     codebase_id: 'p1',
     status: 'completed',
     started_at: '2026-11-24T10:00:00Z',
+    operator_actions: { pause: false },
     user_message: run.message,
     supplied_inputs: run.supplied,
   });
@@ -208,6 +209,7 @@ function warmSummaryList(): void {
         codebase_id: 'p1',
         status: 'completed',
         started_at: '2026-11-24T10:00:00Z',
+        operator_actions: { pause: false },
         completed_at: '2026-11-24T10:05:00Z',
         user_message: '',
         metadata: {},
@@ -389,6 +391,7 @@ test('continue-with-note opens draft card in adopt mode, submits adopt + note + 
     status: 'completed',
     outcome: 'failed',
     started_at: '2026-11-24T10:00:00Z',
+    operator_actions: { pause: false },
     user_message: '',
     supplied_inputs: { work: '5891' },
   });
@@ -433,6 +436,7 @@ test('shows server refusal inline when continuing a run is rejected', async () =
     status: 'completed',
     outcome: 'failed',
     started_at: '2026-11-24T10:00:00Z',
+    operator_actions: { pause: false },
     supplied_inputs: { work: '5891' },
   });
   const original = globalThis.fetch;
@@ -469,6 +473,7 @@ test('preserves unavailable continuation workflow and disables start instead of 
     status: 'completed',
     outcome: 'failed',
     started_at: '2026-11-24T10:00:00Z',
+    operator_actions: { pause: false },
     supplied_inputs: {},
   });
   const memory = createMemoryRouter([{ path: '/console/p/:projectId', element: <RunsPage /> }], {

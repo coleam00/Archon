@@ -11482,6 +11482,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
         /** Format: date-time */
@@ -11882,6 +11883,10 @@ export interface components {
       heldBy?: string;
       /** Format: date-time */
       since: string;
+    };
+    WorkflowRunActions: {
+      /** @description Whether the run currently accepts an operator pause request by its lifecycle and run-tree state. The pause operation still checks current ownership and permission. */
+      pause: boolean;
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
@@ -22262,6 +22267,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
         /** Format: date-time */
@@ -22413,6 +22419,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
         /** Format: date-time */
@@ -22854,6 +22861,11 @@ export interface components {
                   | 'concurrent'
                   | 'unobserved';
               };
+        } | null;
+        /** @description The root of a sub-run's parent chain, with its own project ID. Null for a root run or an incomplete chain. */
+        root_run: {
+          id: string;
+          codebase_id: string | null;
         } | null;
         /** @description The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project. */
         continued_from_run_id: string | null;
@@ -23374,6 +23386,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
         /** Format: date-time */

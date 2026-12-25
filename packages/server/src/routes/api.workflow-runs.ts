@@ -115,6 +115,19 @@ const getProviderEventsRoute = createRoute({
 
 type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][number];
 
+async function readRunRoot(run: Pick<WorkflowRun, 'id' | 'parent_run_id'>) {
+  if (!run.parent_run_id) return null;
+  try {
+    const root = (await workflowDb.getRunAncestry(run.id)).at(-1);
+    return root === undefined || root.parent_run_id !== null
+      ? null
+      : { id: root.id, codebase_id: root.codebase_id };
+  } catch (error) {
+    getLog().warn({ err: error as Error, runId: run.id }, 'api.workflow_run_root_lookup_failed');
+    return null;
+  }
+}
+
 /**
  * The directories a run's record names, each from the helper that owns its layout. The
  * artifact kinds come from the same root the artifacts route reads, so a run with no
@@ -316,6 +329,7 @@ export function registerWorkflowRunReadRoutes(
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: await observeRunOwner(store, run),
           terminal_record: terminalRecord,
+          root_run: await readRunRoot(run),
           continued_from_run_id: await readContinuedFromRunId(run),
           current_item:
             currentItem === null

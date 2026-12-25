@@ -1,4 +1,5 @@
 import type { z } from '@hono/zod-openapi';
+import { pauseRefusalOf } from '@archon/core/operations/workflow/pause';
 import type { Codebase, Conversation } from '@archon/core';
 import { toIsoTimestamp } from '@archon/core/db/timestamps';
 import type { MessageRow } from '@archon/core/schemas/message';
@@ -112,6 +113,14 @@ function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['me
   return projected;
 }
 
+function toApiRunActions(
+  row: Pick<WorkflowRun, 'status' | 'parent_run_id' | 'metadata'>
+): ApiWorkflowRun['operator_actions'] {
+  return {
+    pause: pauseRefusalOf(row) === null,
+  };
+}
+
 /** The same projection for a list row, without the input payloads a list never serves. */
 function toApiRunMetadataSummary(
   metadata: WorkflowRun['metadata']
@@ -127,6 +136,7 @@ function toApiRunFields<T extends WorkflowRun>(row: T) {
     ...row,
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
+    operator_actions: toApiRunActions(row),
     stop_request: runStopRequest(row) ?? null,
     event_wait_ref: eventWaitRef(row) ?? null,
     resume_refusal: recordedResumeRefusal(row) ?? null,
