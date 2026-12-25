@@ -1,5 +1,5 @@
 /**
- * A notice: a short message about a run, emitted by a node or engine admission, for whoever
+ * A notice: a short message about a run, emitted by one of its nodes or the engine, for whoever
  * watches the attention stream. It asks nothing of its reader: it never pauses the run,
  * holds no slot and cannot be answered. Each one is a `workflow_notice` event of its run,
  * so it is durable, ordered with the run's other events and countable by label like an ask.
@@ -15,6 +15,7 @@ import {
 } from './attention-query';
 import { projectRefSchema } from './project-ref';
 import { attentionLabelsSchema } from './schemas/wait-node';
+import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { IWorkflowStore } from './store';
 
 /**
@@ -136,9 +137,17 @@ export async function emitWorkflowNotice(
   return { runId, count: emitted.length + 1, limit };
 }
 
-/** What a run last said, as its row in a run list carries it. */
-export const latestWorkflowNoticeSchema = workflowNoticeDataSchema.extend({ at: z.string() });
-export type LatestWorkflowNotice = z.infer<typeof latestWorkflowNoticeSchema>;
+/** A notice as a reader of its own run receives it. */
+export type RecordedWorkflowNotice = z.infer<typeof workflowNoticeDataSchema> & { at: string };
+
+/** The notices among a run's event rows, in row order. A row that does not read as one is left out. */
+export function readWorkflowNotices(rows: readonly WorkflowEventRow[]): RecordedWorkflowNotice[] {
+  return rows.flatMap(row => {
+    if (row.event_type !== 'workflow_notice') return [];
+    const data = workflowNoticeDataSchema.safeParse(row.data);
+    return data.success ? [{ ...data.data, at: row.created_at }] : [];
+  });
+}
 
 /**
  * The latest notice of each of `runIds` that emitted one: what a live run is about, for
@@ -147,20 +156,21 @@ export type LatestWorkflowNotice = z.infer<typeof latestWorkflowNoticeSchema>;
 export async function latestWorkflowNotices(
   store: Pick<IWorkflowStore, 'listEventsForRuns'>,
   runIds: readonly string[]
-): Promise<Map<string, LatestWorkflowNotice>> {
-  const latest = new Map<string, LatestWorkflowNotice>();
+): Promise<Map<string, RecordedWorkflowNotice>> {
+  const latest = new Map<string, RecordedWorkflowNotice>();
   if (runIds.length === 0) return latest;
   for (const [runId, rows] of await store.listEventsForRuns(runIds, ['workflow_notice'])) {
-    for (const row of rows) {
-      const data = workflowNoticeDataSchema.safeParse(row.data);
-      if (data.success) latest.set(runId, { ...data.data, at: row.created_at });
-    }
+    const notice = readWorkflowNotices(rows).at(-1);
+    if (notice !== undefined) latest.set(runId, notice);
   }
   return latest;
 }
 
 type NoticeSource = {
-  store: Pick<IWorkflowStore, 'listWorkflowNoticeRows' | 'getWorkflowRunsByIds' | 'getCodebase'>;
+  store: Pick<
+    IWorkflowStore,
+    'listWorkflowNoticeRows' | 'getWorkflowRunsByIds' | 'getProjectIdentity'
+  >;
 };
 
 /**

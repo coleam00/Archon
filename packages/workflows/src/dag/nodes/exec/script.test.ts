@@ -436,6 +436,40 @@ describe('executeDagWorkflow -- script nodes', () => {
     );
   });
 
+  it("relays an input named key as is in a script's stderr and masks a credential beside it", async () => {
+    const platform = createMockPlatform();
+    const token = 'synthetic-github-token-8199';
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(),
+        platform,
+        cwd: testDir,
+        workflow: {
+          name: 'input-named-key',
+          nodes: [
+            {
+              id: 'push',
+              kind: 'exec',
+              runtime: 'bun',
+              script:
+                'console.error(`Pushed ${process.env.INPUTS_KEY}-fix with ${process.env.GH_TOKEN}`);',
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('input-named-key-run', {
+          metadata: { inputs: { key: 'PROJ-12' } },
+        }),
+        config: { ...minimalConfig, envVars: { GH_TOKEN: token } },
+      })
+    );
+    const relayed = deliveredMessages(platform).filter(message =>
+      message.startsWith("Script node 'push' stderr:")
+    );
+    expect(relayed).toHaveLength(1);
+    expect(relayed[0]).toContain('Pushed PROJ-12-fix with [REDACTED]');
+    expect(relayed[0]).not.toContain(token);
+  });
+
   const recordedContainer = { isolation: 'container', isolation_env_id: 'env' };
   const contextRequired = 'Container backend requires a container execution context';
   const backendRequired = 'Container execution requires a container backend context';
@@ -483,6 +517,10 @@ describe('executeDagWorkflow -- script nodes', () => {
         }),
         suspend: mock(async () => undefined),
         finalize: mock(async () => ({ requiresApproval: false })),
+        finalizeForApproval: mock(async () => ({
+          requiresApproval: false,
+          reviewDigest: 'summary-digest',
+        })),
         applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
         discardChanges: mock(async () => undefined),
         destroy: mock(async () => undefined),

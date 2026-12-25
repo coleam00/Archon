@@ -48,6 +48,7 @@ export async function listRuns(
  * `archon workflow attention --project` lists for it, selected by the server's queue rule.
  */
 export async function listRunsNeedingAttention(project?: string): Promise<RunsAttention> {
+  const askedAt = performance.now();
   const res = await requestJson('/api/runs/attention', 'get', { query: { project } });
   if (!('runs' in res)) throw new Error('Attention endpoint returned counts instead of runs');
   // A sub-run's row names no item; the queue gives it its root run's.
@@ -59,6 +60,7 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
   const stuck = toStuckRuns(res.items);
   const isStuck = new Set(stuck.map(run => run.runId));
   return {
+    askedAt,
     // A run nothing can read or continue has a row too, and is drawn from its entry instead.
     runs: res.runs
       .filter(raw => !isStuck.has(raw.id))
@@ -88,8 +90,26 @@ export async function getRun(
   };
 }
 
-export async function cancelRun(id: string): Promise<void> {
-  await requestJson('/api/run/cancel', 'post', { body: { run: id } });
+/**
+ * Cancels the run; resolves to what the console tells the operator: that it is still stopping,
+ * the sub-runs the cancel could not reach, and what its cleanup left, a run hold among them.
+ * Null when it ended with nothing to say.
+ */
+export async function cancelRun(id: string): Promise<string | null> {
+  const { runs } = await requestJson('/api/run/cancel', 'post', { body: { run: id } });
+  const said = runs.flatMap(run => {
+    const missed = 'cascadeFailures' in run ? (run.cascadeFailures ?? 0) : 0;
+    return [
+      ...(run.stop === 'stopping'
+        ? ['Cancel requested; the run reads cancelled once its executor has stopped it.']
+        : []),
+      ...(missed > 0
+        ? [`${String(missed)} sub-run(s) could not be stopped and may still be running.`]
+        : []),
+      ...run.cleanupWarnings,
+    ];
+  });
+  return said.length === 0 ? null : said.join(' ');
 }
 
 /** Requests a pause at the run's next node boundary; says whether one was already requested. */
@@ -130,13 +150,21 @@ export async function resumeRun(id: string): Promise<string> {
   return res.runs.map(run => `Resuming workflow: ${run.workflowName}`).join('\n');
 }
 
+/** Where a restart's start stands, and the id of the run that replaces the stopped one. */
+export type Restarted = Pick<
+  components['schemas']['RunRestartResult']['runs'][0],
+  'status' | 'newRunId'
+>;
+
 /**
- * Asks the server to start a stopped run again from its record (`runRestart`); resolves to the
- * run that replaces it, or null while its start waits for its host to prepare it.
+ * Asks the server to start a stopped run again from its record (`runRestart`); resolves to where
+ * its start stands: `admitted` as the run `newRunId`, `queued` with the id its run will have, or
+ * `pending` with none until its host prepares it.
  */
-export async function restartRun(id: string): Promise<string | null> {
+export async function restartRun(id: string): Promise<Restarted> {
   const res = await requestJson('/api/run/restart', 'post', { body: { run: id } });
-  return res.runs[0]?.newRunId ?? null;
+  const { status, newRunId } = res.runs[0] ?? { status: 'pending', newRunId: null };
+  return { status, newRunId };
 }
 
 export async function abandonRun(id: string): Promise<void> {

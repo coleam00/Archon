@@ -771,7 +771,12 @@ describe('GET /api/workflows/runs/:runId', () => {
     ]);
 
     // No persisted root: the project's root, as the artifacts route resolves it.
-    const codebase = { name: 'acme/app', kind: 'repo' as const, default_cwd: '/src/app' };
+    const codebase = {
+      name: 'acme/app',
+      kind: 'repo' as const,
+      default_cwd: '/src/app',
+      storage_key: null,
+    };
     mockGetCodebase.mockImplementationOnce(async () => codebase);
     const projectRoot = resolveRunStorageRoot({ output_root: null }, codebase);
     expect(projectRoot).not.toBeNull();

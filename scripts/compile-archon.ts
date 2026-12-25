@@ -26,6 +26,13 @@ const BUNDLED_BUILD = join(REPO_ROOT, 'packages/paths/src/bundled-build.ts');
 const BUNDLED_DATA = join(REPO_ROOT, 'packages/workflows/src/defaults/bundled-data.ts');
 /** Bun executables are typically 50MB+; anything under 1MB is a broken build. */
 const MIN_BINARY_SIZE = 1_000_000;
+/**
+ * The CLI entry. Only the CLI runs script steps (a compiled `archon serve` runs them through
+ * it, on its own Bun), so only its executable reads the project's package.json and
+ * tsconfig.json at run time: a step's `node_modules` imports, `imports` map and `paths`
+ * aliases then resolve as they do under `bun`.
+ */
+export const CLI_ENTRY = join(REPO_ROOT, 'packages/cli/src/entry.ts');
 
 export interface CompileArchonOptions {
   entry: string;
@@ -100,7 +107,8 @@ async function bundle(
 async function compileBundle(
   dir: string,
   outfile: string,
-  target: Bun.Build.CompileTarget | undefined
+  target: Bun.Build.CompileTarget | undefined,
+  runsScripts: boolean
 ): Promise<void> {
   // No --bytecode: Bun 1.3.11 produced broken bytecode for our module graph (likely
   // @earendil-works/pi-coding-agent's CJS/ESM interop shape), "TypeError: Expected CommonJS
@@ -119,6 +127,7 @@ async function compileBundle(
       '--minify',
       '--no-compile-autoload-dotenv',
       '--no-compile-autoload-bunfig',
+      ...(runsScripts ? ['--compile-autoload-package-json', '--compile-autoload-tsconfig'] : []),
       ...(target === undefined ? [] : [`--target=${target}`]),
       `--outfile=${outfile}`,
       'entry.js',
@@ -138,8 +147,9 @@ export async function compileArchon(options: CompileArchonOptions): Promise<void
   const outfile = resolve(options.outfile);
   const dir = mkdtempSync(join(tmpdir(), 'archon-compile-'));
   try {
-    await bundle(resolve(options.entry), dir, substitutes);
-    await compileBundle(dir, outfile, options.target);
+    const entry = resolve(options.entry);
+    await bundle(entry, dir, substitutes);
+    await compileBundle(dir, outfile, options.target, entry === CLI_ENTRY);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

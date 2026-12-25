@@ -62,9 +62,9 @@ export async function drainFailedItems(
 }
 
 /**
- * A pending binding as a waiting start. A SQL row that does not read still waits, with no
- * workflow to name; the host's cause names it. A file-store document that does not read names
- * no receipt or binding, only its file, and fails every host's drain until it is repaired or
+ * A pending binding as a waiting start. One that does not read still waits, with no workflow to
+ * name; the host's cause names it. A file-store document whose own fields do not read names no
+ * receipt or binding, only its file, and fails every host's drain until it is repaired or
  * removed.
  */
 function pendingStart(binding: PendingStartBindingInspection): WaitingStart {

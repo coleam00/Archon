@@ -119,6 +119,9 @@
       "src/services/webhook-redelivery.integration.test.ts"
     ],
     [
+      "src/services/forge-delivery-reads.integration.test.ts"
+    ],
+    [
       "src/services/setup-shutdown.integration.test.ts"
     ],
     [
@@ -126,6 +129,9 @@
     ],
     [
       "src/services/server-discovery.integration.test.ts"
+    ],
+    [
+      "src/services/github-app-cold-start.integration.test.ts"
     ],
     [
       "src/adapters/web/transport.test.ts"

@@ -12,7 +12,7 @@ Common issues and their solutions when running Archon.
 
 For credential checks below, trace the value Archon actually uses rather than checking only one file:
 
-- **Source server:** Start with the environment inherited by the server. Boot strips every key named in the CWD's `.env`, `.env.local`, `.env.development` and `.env.production`, including shell values, except the install-only keys such as `ARCHON_HOME`, `PATH` and the GitHub App keys, which keep their inherited value. Archon's checkout-root `.env` then fills missing values without overriding those that remain. Next, `~/.archon/.env` overrides those values, and finally `<cwd>/.archon/.env` overrides user scope. Check all three files in that order; a key defined in either `.archon/.env` file wins over earlier sources, even if empty. CWD means the server's working directory, which may differ from the checkout.
+- **Source server:** Start with the environment inherited by the server. Boot strips every key named in the CWD's `.env`, `.env.local`, `.env.development` and `.env.production`, including shell values, except the install-only keys such as `ARCHON_HOME`, `PATH` and the GitHub App keys, which keep their inherited value, and the [telemetry variables](/reference/configuration/#telemetry), which have their own rule. Archon's checkout-root `.env` then fills missing values without overriding those that remain. Next, `~/.archon/.env` overrides those values, and finally `<cwd>/.archon/.env` overrides user scope. Check all three files in that order; a key defined in either `.archon/.env` file wins over earlier sources, even if empty. CWD means the server's working directory, which may differ from the checkout.
 - **CLI or compiled server:** Skip the checkout-root file. Check the inherited environment after CWD key stripping, then `~/.archon/.env` and `<cwd>/.archon/.env`. See [environment file locations and load order](/reference/configuration/#env-file-locations) for CLI workflow credential exceptions.
 - **Docker:** Check the Compose `.env` and the container environment, then the container's Archon env files in the same user/repo order. See [Docker configuration](/deployment/docker/#configure-env).
 
@@ -157,8 +157,9 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
 # and every table the engine expects that is missing. A missing table fails the check
-# and is named. Starting Archon again does not recreate it; restore the database from
-# a backup.
+# and is named. On PostgreSQL, starting Archon does not recreate it: restore the database
+# from a backup, or accept that its rows are gone and run `archon home recreate-tables`,
+# which recreates it empty.
 ```
 
 **For SQLite (default):**
@@ -456,9 +457,9 @@ If this checkout replaces a moved or retired checkout, move the project to it wi
 
 A legacy GitLab project whose registered name has more than two segments (for example `group/subgroup/api`) derives its storage root from the basename of its registered checkout path, rather than from its name. Its root is `$ARCHON_HOME/workspaces/_local/<checkout-basename>` (`ARCHON_HOME` defaults to `~/.archon`). This also applies when the saved checkout is an old worktree: a path ending in `worktrees/old-api` uses `_local/old-api`.
 
-Restoring the original checkout at its saved path preserves that storage root. Archon refuses automatic repair when it cannot preserve the root.
+Restoring the original checkout at its saved path preserves that storage root too. Archon refuses automatic repair when it cannot preserve the root.
 
-A move (`archon project move`, or `projectMove`) is refused with `storage_would_move` when the new checkout's basename would select another storage root, so a project cannot lose sight of its state that way. To move the checkout, keep its directory name; to change the name, remove the project and register it again, which starts it with new storage.
+A move (`archon project move`, or `projectMove`) and a rename (`archon project rename`) both keep that root: they record it with the project, which from then on no longer derives it from its path.
 
 ## Chat Says the Working Directory No Longer Exists
 
@@ -498,12 +499,68 @@ overrides the base for a single dispatch.
 No database migration is needed: older binaries already accept `NULL` as auto-detection,
 although they retain their older cached remote-HEAD behavior.
 
+## A repository was renamed or transferred
+
+GitHub redirects the old address of a repository that was renamed or moved to another
+owner, so most things keep working. The project still records the old address though: an
+event under the new name matches no project and registers a second one, and it wakes no
+item that waits for it. `archon doctor` reports this and changes nothing:
+
+```text
+! Project repositories: project "acme/api" (4f1c...) records github.com/acme/api, which is now github.com/new-owner/api. To follow it, run this command. ...
+archon project rename --project 4f1c... --name new-owner/api --repository new-owner/api
+```
+
+1. Run the printed command. It changes the project's name and recorded remote, and the git
+   remotes in the project's checkout that point at the old repository. The project keeps its
+   ID, items, runs, storage and history. A name of your own, one that was not the old
+   `owner/repo`, stays.
+2. Run `archon doctor` again. It reports no move.
+3. Update what else names the old repository. The command does not change these:
+   - trigger bindings and trigger files whose selector names the old `owner/repo`
+     ([#6364](https://github.com/coleam00/Archon/issues/6364) tracks doing this for you);
+   - in GitHub App mode, the project's key and any listed repository under
+     [`githubApp.tokenRepositories`](/adapters/github-app-setup/), which are `owner/repo`
+     names. The App must also be installed on the new owner.
+
+**The command was interrupted.** The project still works. Its checkout may have an extra git
+remote, `archon-previous`. Run the same command again: it finishes the change and removes
+that remote.
+
+**Doctor says the rename is blocked.** Another project has the new name or already holds the
+new repository, and doctor names both. When an event registered that second project, decide
+which one to keep: Archon does not merge two projects. To keep the original with its history,
+remove the second with [`archon project remove`](/reference/cli/#project-remove), which also
+removes its registration and managed clone, and run doctor again for the command. When only
+the name is taken, rename the other project first.
+
+**Doctor could not check the repository.** It says why, and never calls that a move. A
+repository your credential cannot see after a transfer, and a GitHub App that is not
+installed on the new owner, look the same as a deleted one. Look the repository up on the
+forge. If it did move, run the command yourself with its new `owner/repo`:
+
+```bash
+archon project rename --project <id|name> --name <name> --repository <new-owner/repo>
+```
+
 ## Stored project path is relative
 
-Workflow runs and isolation cleanup reject a registration whose stored `default_cwd`
-is not absolute before using that path for Git or removing environments. The error
-names the project and gives a recovery command. Changing the invocation directory
-does not repair the registration.
+Older versions could store a project's `default_cwd` as a relative path. Archon refuses to
+use that project's checkout: a workflow run on it, a chat turn or `/setproject` that
+selects it, and isolation cleanup stop before using the path. The error names the project
+and gives a recovery command. Changing the invocation directory does not repair the
+registration.
+
+Commands that name another project are not affected, and what the project's runs left still
+shows in the attention queue. Two things wait for the repair. While the project has an active
+worktree or container, isolation listing and cleanup fail for every project. Event waits its
+runs left open are not read by observing sources, which log the repair instead.
+
+`archon project list` marks the row with its `problem`. Holds and state still take the project,
+but `archon metrics --project` refuses it, because it reads the packs in the checkout. When the
+stored path has no directory name of its own, such as `.`, the row also has no project key, so
+its KEY reads `-` (`null` in JSON), and holds and state refuse it too. Moving the project
+records a key.
 
 Move the project to its actual absolute path:
 
@@ -515,8 +572,13 @@ In chat, ask the assistant to move the project (its `projectMove` tool), or call
 `POST /api/project/move`. The repair decides the replacement the way a new
 registration would, keeping the project's kind: a path inside a git repository as the
 repository at its root, and a path in no repository is refused for a repository
-project. It refuses a path another project already holds, and a path that would move
-Archon storage or worktrees, including cross-run state and repo-local worktrees
-configured with `worktree.path`; nothing is changed. A successful repair preserves the
-registration's ID, settings, and history.
+project. It refuses a path another project already holds; nothing is changed. A relative
+path names no checkout, so the repair is not refused over `worktree.path`: worktrees that
+exist stay on disk and stay recorded at their absolute paths. A successful repair
+preserves the registration's ID, settings, and history.
+
+If you no longer need the project, `archon project remove --project "my-project"` removes it.
+While the project still has worktrees the removal is refused with the same recovery command,
+also with `--force`: move the project first, so Git can remove them from its checkout.
+
 Archon does not guess a replacement or rewrite legacy rows automatically.

@@ -26,8 +26,8 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *     compares against the theme in `packages/web/src/index.css`.
  *   - The chat commands reference's command cells are checked against the chat command tables
  *     by `commands-reference.docs.test.ts` in `@archon/core`.
- *   - Directory-qualified tracked Markdown paths named by tests are checked against this gate by
- *     `markdownTestInputs` in `should-run-test-suite.test.ts`.
+ *   - Pages that tests read are checked against this gate by `markdownTestInputs` in
+ *     `should-run-test-suite.test.ts`, whose comment lists the path spellings it detects.
  */
 const BUILD_INPUTS = [
   '.claude/skills/',
@@ -37,6 +37,8 @@ const BUILD_INPUTS = [
   'packages/providers/src/codex/protocol/README.md',
   'packages/docs-web/src/content/docs/reference/database.md',
   'packages/docs-web/src/content/docs/reference/variables.md',
+  'packages/docs-web/src/content/docs/reference/security.md',
+  'packages/docs-web/src/content/docs/reference/workflow-language.md',
   'packages/docs-web/src/content/docs/reference/api.md',
   'packages/docs-web/src/content/docs/reference/commands.md',
   'packages/docs-web/src/content/docs/reference/node-execution.md',
@@ -44,6 +46,7 @@ const BUILD_INPUTS = [
   'packages/docs-web/src/content/docs/deployment/reverse-proxy.md',
   'packages/docs-web/src/content/docs/getting-started/operate.md',
   'packages/docs-web/src/content/docs/guides/workflow-triggers.md',
+  'packages/docs-web/src/content/docs/guides/metrics.md',
   'packages/docs-web/src/content/docs/reference/provider-capabilities.md',
   'packages/docs-web/src/content/docs/brand/index.md',
   'packages/docs-web/package.json',
@@ -107,6 +110,31 @@ export function trackedFiles(repo: string, ...paths: string[]): string[] {
     .toString()
     .split('\0')
     .filter(file => file.length > 0 && existsSync(join(repo, file)));
+}
+
+/**
+ * The `wanted` files that `source`, the content of `file`, names: a repository path, or a path
+ * relative to `file`.
+ */
+export function namedFiles(source: string, file: string, wanted: ReadonlySet<string>): string[] {
+  const found: string[] = [];
+  // A reference is delimited, not spelled: everything up to whitespace, a quote or a bracket
+  // is one path, and only then is its extension checked. A whitelist of path characters
+  // would cut `config/settings.yaml.example` at `.yaml`, or `a+config/settings.yaml` at `+`,
+  // and name a file nobody referenced. Trailing punctuation ends a sentence, not a path.
+  for (const match of source.matchAll(/[^\s'"`()[\]{}<>]+/g)) {
+    const token = match[0].replace(/[.,;:]+$/, '');
+    if (!/\.(?:md|mdx|sql|txt|yaml|yml)$/.test(token)) continue;
+    // `./` and `../` name a path relative to the naming file only; anything else is a
+    // repository path. Looking a relative reference up at the root as well would give a
+    // package an unrelated root file that happens to share the relative path.
+    const target =
+      token.startsWith('./') || token.startsWith('../')
+        ? normalize(join(dirname(file), token)).replaceAll('\\', '/')
+        : token;
+    if (wanted.has(target)) found.push(target);
+  }
+  return found;
 }
 
 /**
@@ -333,6 +361,9 @@ const PUSH_ONLY_MODES = {
     'scripts/plugin-companion-sources.ts',
     'scripts/smoke-release-binaries.ts',
     'scripts/smoke-serve.ts',
+    'scripts/smoke-script-steps.ts',
+    'packages/cli/src/entry.ts',
+    'packages/cli/src/embedded-script.ts',
     'packages/core/src/test/provider-plugin-smoke.ts',
     'packages/chat-slack/src/test/smoke.ts',
   ],

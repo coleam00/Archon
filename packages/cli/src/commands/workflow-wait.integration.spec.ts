@@ -142,8 +142,8 @@ interface PendingWait {
   settled(): Promise<{ exitCode: number; payload: Record<string, unknown> }>;
 }
 
-/** Start `workflow wait` as its own process without awaiting it. */
-function startWait(fixture: Fixture, runId: string, timeoutSeconds: number): PendingWait {
+/** Start `workflow wait` as its own process without awaiting it, with no `--timeout` unless given. */
+function startWait(fixture: Fixture, runId: string, timeoutSeconds?: number): PendingWait {
   const child = Bun.spawn(
     [
       process.execPath,
@@ -152,8 +152,7 @@ function startWait(fixture: Fixture, runId: string, timeoutSeconds: number): Pen
       'wait',
       runId,
       '--json',
-      '--timeout',
-      String(timeoutSeconds),
+      ...(timeoutSeconds === undefined ? [] : ['--timeout', String(timeoutSeconds)]),
     ],
     {
       cwd: fixture.projectRoot,
@@ -261,6 +260,11 @@ function startArgs(workflow: string): string[] {
  */
 async function launchDetached(fixture: Fixture, workflow: string): Promise<{ runId: string }> {
   await registerProject(fixture);
+  return startDetached(fixture, workflow);
+}
+
+/** `launchDetached` in a fixture whose project is already registered. */
+async function startDetached(fixture: Fixture, workflow: string): Promise<{ runId: string }> {
   const { exitCode, stdout, stderr } = await runCli(fixture, [
     ...startArgs(workflow),
     ...['--no-follow', '--json'],
@@ -477,6 +481,9 @@ async function control(
 const HOLD =
   'name: wait-slow\ndescription: Long detached fixture.\n' +
   'nodes:\n  - id: hold\n    bash: "sleep 60; echo done"\n';
+const ONE_AT_A_TIME =
+  'name: wait-slot\ndescription: Short run that holds the only slot.\nresource: wait-slot\n' +
+  'nodes:\n  - id: hold\n    bash: "sleep 4; echo done"\n';
 const SIGNALED_EVENT_WAIT =
   'name: wait-signaled\ndescription: Signal under a sleeping detached owner.\n' +
   'nodes:\n' +
@@ -532,6 +539,26 @@ describe('archon workflow wait against a detached run', () => {
       attention: { kind: 'terminal', runId, status: 'cancelled' },
     });
   }, 120_000);
+
+  // With no deadline, only the open wait keeps this process alive: at admission the run has no
+  // executor to connect to yet. A process that ended there would exit 0 with an empty stdout.
+  test('waits on a queued start until its run ends, without a timeout', async () => {
+    const fixture = makeFixture('archon-wait-queued-', { 'wait-slot': ONE_AT_A_TIME });
+    const holder = await launchDetached(fixture, 'wait-slot');
+    const { runId } = await startDetached(fixture, 'wait-slot');
+
+    const waiter = startWait(fixture, runId);
+    expect(await waiter.attached()).toEqual({ observedStatus: 'queued' });
+
+    const settled = await waiter.settled();
+    activeRunIds.delete(holder.runId);
+    activeRunIds.delete(runId);
+    expectWaitExit(settled, 0);
+    expect(settled.payload).toMatchObject({
+      result: 'attention',
+      attention: { kind: 'terminal', runId, status: 'completed' },
+    });
+  }, 90_000);
 
   test('reports owner_lost after abrupt process death and leaves lifecycle operator-owned', async () => {
     if (process.platform === 'win32') return;

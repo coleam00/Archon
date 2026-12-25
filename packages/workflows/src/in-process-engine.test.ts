@@ -64,8 +64,10 @@ mock.module('@archon/paths', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   getDefaultBranch: mock(async () => 'main'),
   chooseRemote: mock(async () => ({ kind: 'remote', name: 'origin' })),
   toRepoPath: mock((p: string) => p),
@@ -87,6 +89,7 @@ mock.module('./dag-executor', () => ({
 }));
 
 mock.module('./logger', () => ({
+  logStartNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => {}),
   logWorkflowResume: mock(async () => {}),
   logWorkflowError: mock(async () => {}),
@@ -763,6 +766,35 @@ describe('InProcessWorkflowEngine', () => {
     });
     expect(result).toMatchObject({ success: false, error: expect.stringContaining('CLI') });
     expect(await store.getWorkflowRun(pending.id)).toEqual(before);
+  });
+
+  it('CHECK-12 INTEG-3 refuses direct submissions whether the block reads its session input or not', async () => {
+    const { engine, store } = await makeEngine();
+    const createRun = spyOn(store, 'createWorkflowRun');
+    let executed = false;
+    dagBody = async () => {
+      executed = true;
+      return undefined;
+    };
+    const used = { ...child.nodes[0]!, context: { resume: '$INPUTS.implementor' } };
+    for (const nodes of [child.nodes, [used]]) {
+      const workflow = resolveWorkflow({
+        ...child,
+        nodes: [...nodes],
+        inputs: { implementor: { session: true } },
+      });
+      await expect(
+        engine.submit({
+          platform,
+          conversationId: 'conv-1',
+          cwd: '/tmp/ops',
+          workflow,
+          userMessage: '',
+        })
+      ).rejects.toThrow(/session input 'implementor'.*must be included/);
+    }
+    expect(executed).toBe(false);
+    expect(createRun).not.toHaveBeenCalled();
   });
 
   const lifecycle = (deliveries: WorkflowRunDelivery[]): string[] =>

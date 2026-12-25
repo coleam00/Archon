@@ -11,6 +11,23 @@ import {
 } from '@archon/git';
 import { ProjectRegistrationError } from './registration-remote';
 
+/**
+ * `read` once per checkout, for one read that resolves many: each resolution runs git. The
+ * promise is shared, so resolutions made at once share it too, and a failure reaches each.
+ * Make one per read and never keep it at module level: registrations change between reads.
+ */
+export function oncePerCheckout<T>(read: (cwd: string) => Promise<T>): (cwd: string) => Promise<T> {
+  const reads = new Map<string, Promise<T>>();
+  return cwd => {
+    let known = reads.get(cwd);
+    if (known === undefined) {
+      known = read(cwd);
+      reads.set(cwd, known);
+    }
+    return known;
+  };
+}
+
 export interface CodebaseCheckoutResolverDeps {
   findCodebaseByDefaultCwd: (cwd: string) => Promise<Codebase | null>;
   listCodebaseClaims: () => Promise<readonly Codebase[]>;

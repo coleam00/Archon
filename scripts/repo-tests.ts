@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { removeTempTree, skipCompiledBinaryTests } from '@archon/paths/test-utils';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
-import { compileArchon } from './compile-archon';
+import { CLI_ENTRY, compileArchon } from './compile-archon';
 import {
   discoverPackageTestFiles,
   selectTestSetFiles,
@@ -225,7 +225,7 @@ function testCli(): Promise<string[]> {
     const head = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT });
     console.log(`Compiling the test CLI into ${testCliDir}`);
     await compileArchon({
-      entry: join(REPO_ROOT, 'packages/cli/src/cli.ts'),
+      entry: CLI_ENTRY,
       outfile,
       version: 'dev',
       commit: head.success ? head.stdout.toString().trim() : 'unknown',

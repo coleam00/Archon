@@ -103,7 +103,12 @@ describe('MCP OAuth discovery on an install with web login and a public URL', ()
     expect(body.issuer).toBe(ISSUER);
     expect(body.code_challenge_methods_supported).toEqual(['S256']);
     expect(body.authorization_response_iss_parameter_supported).toBe(true);
-    expect(body.token_endpoint_auth_methods_supported).toEqual(['none', 'private_key_jwt']);
+    expect(body.token_endpoint_auth_methods_supported).toEqual([
+      'none',
+      'client_secret_basic',
+      'client_secret_post',
+      'private_key_jwt',
+    ]);
     expect(body.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
     expect(body.scopes_supported).toEqual(['operator:read', 'operator:write', 'offline_access']);
     // A client registers by metadata document (preferred) or by DCR.

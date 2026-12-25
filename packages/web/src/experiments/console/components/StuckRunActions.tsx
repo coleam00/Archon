@@ -6,8 +6,8 @@ import { AbandonButton, ActionFeedback, RestartButton, ResumeButton } from './Ru
 
 /**
  * Resume, restart and abandon for a run nothing else moves. Restart is offered where the run's
- * entry offers a restart from its record (`restartable`), and once per card: a second click
- * would start a second run.
+ * entry offers a restart from its record (`restartable`). A second click starts nothing: the
+ * server answers it with the restart already open.
  */
 export function StuckRunActions({
   stuck,
@@ -25,9 +25,7 @@ export function StuckRunActions({
       {stuck.resumable && resumeRefused?.closed !== true ? (
         <ResumeButton busy={busy} onClick={() => void call('resume')} />
       ) : null}
-      {restartable && restarted === null ? (
-        <RestartButton busy={busy} onClick={() => void call('restart')} />
-      ) : null}
+      {restartable ? <RestartButton busy={busy} onClick={() => void call('restart')} /> : null}
       <AbandonButton busy={busy} onClick={() => void call('abandon')} />
       <ActionFeedback
         notice={notice}
@@ -39,11 +37,17 @@ export function StuckRunActions({
   );
 }
 
-/** A stopped item's one action: start its run again from its record. */
+/**
+ * A stopped item's actions: restart its run from its record, with resume offered first when the
+ * run's error says to fix and then resume it (`resumeAfterFix`). Once a restart is made, resume
+ * is not offered: it would run beside the restart.
+ */
 export function StoppedRunActions({
   run,
+  resumeAfterFix = false,
 }: {
   run: Pick<StuckRun, 'runId' | 'workflow'>;
+  resumeAfterFix?: boolean;
 }): ReactElement {
   const { busy, error, notice, resumeRefused, restarted, call } = useRunActions({
     id: run.runId,
@@ -51,9 +55,10 @@ export function StoppedRunActions({
   });
   return (
     <div className="flex flex-wrap items-center gap-2.75">
-      {restarted === null ? (
-        <RestartButton busy={busy} onClick={() => void call('restart')} />
+      {resumeAfterFix && restarted === null && resumeRefused?.closed !== true ? (
+        <ResumeButton busy={busy} onClick={() => void call('resume')} />
       ) : null}
+      <RestartButton busy={busy} onClick={() => void call('restart')} />
       <ActionFeedback
         notice={notice}
         error={error}

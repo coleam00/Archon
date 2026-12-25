@@ -10,20 +10,23 @@ export type ProjectReference<T> =
   | { kind: 'ambiguous'; candidates: readonly T[] };
 
 /**
- * Resolve a project id, then an exact (case-sensitive) name. Names are not unique
- * in storage, so a name two rows share is ambiguous and returned with its
- * candidates, never guessed. Each caller words not_found and ambiguous itself.
+ * Resolve a project id, then an exact (case-sensitive) name or, with `keyOf`, project key.
+ * A name another project was stored under is its key, so text that names one project and
+ * keys another is ambiguous and returned with its candidates, never guessed. Names are not
+ * unique in storage either. A project whose key is null has none, and no text matches it by key.
+ * Each caller words not_found and ambiguous itself.
  */
 export function resolveProjectReference<T extends { id: string; name: string }>(
   projects: readonly T[],
-  spec: string
+  spec: string,
+  keyOf?: (project: T) => string | null
 ): ProjectReference<T> {
   const byId = projects.find(project => project.id === spec);
   if (byId) return { kind: 'found', project: byId };
-  const byName = projects.filter(project => project.name === spec);
-  if (byName.length > 1) return { kind: 'ambiguous', candidates: byName };
-  const [named] = byName;
-  return named ? { kind: 'found', project: named } : { kind: 'not_found' };
+  const named = projects.filter(project => project.name === spec || keyOf?.(project) === spec);
+  if (named.length > 1) return { kind: 'ambiguous', candidates: named };
+  const [project] = named;
+  return project ? { kind: 'found', project } : { kind: 'not_found' };
 }
 
 /**
@@ -43,7 +46,7 @@ export function unknownProjectMessage(spec: string, { byKey }: { byKey: boolean 
 }
 
 /**
- * The one message for a project name several projects share, naming each candidate id: the
+ * The one message for a name or key several projects answer to, naming each candidate id: the
  * `project_ambiguous` operation refusal, the attention-feed project lookup, and the CLI
  * `--project` selectors.
  */
@@ -51,7 +54,7 @@ export function ambiguousProjectNameMessage(
   spec: string,
   candidates: readonly { id: string }[]
 ): string {
-  return `Project name '${spec}' matches ${String(candidates.length)} projects (${candidates
+  return `Project '${spec}' matches ${String(candidates.length)} projects (${candidates
     .map(candidate => candidate.id)
     .join(', ')}). Name one by id.`;
 }

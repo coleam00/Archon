@@ -22,7 +22,6 @@ import { isWorkflowWaitContext, type WorkflowRun } from '@archon/workflows/schem
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { executionClaim } from '@archon/workflows/store';
-import { skipFsyncInThisFile } from '@archon/workflows/file-store/test-utils';
 import { captureCommand } from '../test-support/command';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
@@ -37,7 +36,6 @@ import { OwnedRunLease } from '../utils/owned-run-lease';
 const NO_NOTES: RunPreflightNotes = { credentials: [], modelListings: [] };
 
 const roots = trackTempRoots();
-skipFsyncInThisFile();
 const restores: (() => void)[] = [];
 afterEach(() => {
   for (const restore of restores.splice(0).reverse()) restore();
@@ -109,10 +107,16 @@ async function prepare(root: string, home: string) {
   const suspend = watch(spyOn(ContainerBackend.prototype, 'suspend')).mockResolvedValue();
   const finalize = watch(spyOn(ContainerBackend.prototype, 'finalize')).mockResolvedValue({
     requiresApproval: false,
+    reviewDigest: 'reviewed-digest',
   });
+  // The gate's approval path asks for the digest; answer with what `finalize` says.
+  watch(spyOn(ContainerBackend.prototype, 'finalizeForApproval')).mockImplementation(
+    async (id: string) => ({ ...(await finalize(id)), reviewDigest: 'reviewed-digest' })
+  );
   const apply = watch(spyOn(ContainerBackend.prototype, 'applyChanges')).mockImplementation(
-    async id => {
+    async (id, reviewDigest) => {
       expect(id).toBe(envId);
+      expect(reviewDigest).toBe('reviewed-digest');
       expect(overlay.contents).toBe('unapplied edits');
       return { filesApplied: 1, filesDeleted: 0, warnings: [] };
     }
@@ -161,7 +165,11 @@ async function prepare(root: string, home: string) {
       });
     // An answered pause: the write-back wait with its decision, or a plain question.
     if (decision)
-      await store.updateWorkflowRun(run.id, { metadata: { pending_writeback: { envId } } });
+      await store.updateWorkflowRun(run.id, {
+        metadata: {
+          pending_writeback: { envId, reviewDigest: 'reviewed-digest', pauseId: 'original-pause' },
+        },
+      });
     const nodeId = decision ? '__writeback__' : 'review';
     await store.pauseWorkflowRunForWait(
       run.id,
@@ -205,6 +213,7 @@ async function prepare(root: string, home: string) {
     });
     finalize.mockResolvedValue({
       requiresApproval: true,
+      reviewDigest: 'reviewed-digest',
       changeSummary: {
         added: ['notes.md'],
         modified: [],
@@ -409,7 +418,11 @@ test.each(['apply', 'discard'] as const)(
       );
       const answered = await host.deps.store.getWorkflowRun(run.id);
       expect(answered?.status).toBe('paused');
-      expect(answered?.metadata.pending_writeback).toEqual({ envId: f.envId });
+      expect(answered?.metadata.pending_writeback).toEqual({
+        envId: f.envId,
+        reviewDigest: 'reviewed-digest',
+        pauseId: wait.pauseId,
+      });
       expect(answered?.metadata.wait).toMatchObject({
         pauseId: wait.pauseId,
         answer: { decision },
@@ -499,7 +512,11 @@ test('a failed apply after an answered write-back wait fails the run and keeps t
     await expect(continueResumedRun(host, run.id)).rejects.toThrow();
     const failed = await host.deps.store.getWorkflowRun(run.id);
     expect(failed?.status).toBe('failed');
-    expect(failed?.metadata.pending_writeback).toEqual({ envId: f.envId });
+    expect(failed?.metadata.pending_writeback).toEqual({
+      envId: f.envId,
+      reviewDigest: 'reviewed-digest',
+      pauseId: wait.pauseId,
+    });
     expect(failed?.metadata.writeback_resolved).toBeUndefined();
     expect(f.apply).toHaveBeenCalledTimes(1);
     // The overlay volume is the only copy of the unapplied changes.
@@ -767,7 +784,9 @@ test('a signal during an admitted container resume fails the run under its claim
       await exited.promise;
       return execute(...args);
     });
-    await f.command(candidate).catch(() => undefined);
+    // The signal keeps the execution unsettled until the process exits, so the command never returns.
+    void f.command(candidate).catch(() => undefined);
+    await exited.promise;
     const claim = fail.mock.calls[0]?.[2]?.expectedExecutionClaim;
     expect(typeof claim).toBe('string');
     expect(claim).not.toBe(executionClaim(candidate.metadata));
@@ -869,6 +888,10 @@ test.each(['execContext', 'container', 'both'] as const)(
           suspend: f.suspend,
           prepareSuspend: async () => async () => undefined,
           finalize: async () => ({ requiresApproval: false }),
+          finalizeForApproval: async () => ({
+            requiresApproval: false,
+            reviewDigest: 'summary-digest',
+          }),
           applyChanges: f.apply,
           discardChanges: f.discard,
           destroy: f.destroy,
@@ -911,7 +934,7 @@ test.each(['execContext', 'container', 'both'] as const)(
         expect(await admission.settled).toMatchObject({ success: true });
         expect(f.execute).not.toHaveBeenCalled();
         expect(f.apply).toHaveBeenCalledTimes(1);
-        expect(f.apply).toHaveBeenCalledWith(f.envId);
+        expect(f.apply).toHaveBeenCalledWith(f.envId, 'reviewed-digest');
         expect((await f.store.getWorkflowRun(candidate.id))?.metadata.writeback_outcome).toBe(
           'applied'
         );

@@ -95,6 +95,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'test-repo',
     repository_url: 'https://github.com/test/repo.git',
     default_cwd: '/workspace/repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -179,7 +180,8 @@ export const mockExecFileAsync = mock<typeof Git.execFileAsync>();
 export const mockReadRemovalWork = mock<typeof Git.readRemovalWork>();
 export const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
-export const mockGetDefaultRemote = mock<typeof Git.getDefaultRemote>();
+/** The remote choice; `getDefaultRemote` answers from it, as the real one does. */
+export const mockChooseRemote = mock<typeof Git.chooseRemote>();
 export const mockIsBranchMerged = mock<typeof Git.isBranchMerged>();
 export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
@@ -188,7 +190,10 @@ export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
 export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReachedBy>();
 export const mockInspectRemoteBranch = mock<typeof Git.inspectRemoteBranch>();
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
+  fetchWithRetry: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   GitFailure,
   getGitCheckoutIdentity: async () => ({
@@ -204,7 +209,11 @@ mock.module('@archon/git', () => ({
   removalWorkReason,
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
-  getDefaultRemote: mockGetDefaultRemote,
+  chooseRemote: mockChooseRemote,
+  getDefaultRemote: async (repo: Git.RepoPath) => {
+    const choice = await mockChooseRemote(repo);
+    return choice.kind === 'remote' ? choice.name : null;
+  },
   inspectRemoteBranch: mockInspectRemoteBranch,
   isBranchMerged: mockIsBranchMerged,
   isPatchEquivalent: mockIsPatchEquivalent,
@@ -350,6 +359,7 @@ export const mockGetRunIdsByIsolationEnvId = mock<typeof WorkflowDb.getRunIdsByI
 export const mockGetRunByIsolationEnvId = mock<typeof WorkflowDb.getRunByIsolationEnvId>();
 mock.module('../../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getWorkflowRun: mockGetWorkflowRun,
@@ -421,7 +431,7 @@ export function resetCleanupMocks(): void {
   mockReadRemovalWork.mockReset().mockResolvedValue('none');
   mockWorktreeExists.mockReset().mockResolvedValue(false);
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));
-  mockGetDefaultRemote.mockReset().mockResolvedValue('origin');
+  mockChooseRemote.mockReset().mockResolvedValue({ kind: 'remote', name: 'origin' });
   mockInspectRemoteBranch.mockReset().mockResolvedValue({ status: 'available', exists: false });
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);

@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import '../test-support/in-process-executor';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { OperatorOperationName } from '@archon/core/operations/operator-operations';
@@ -12,12 +12,14 @@ import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerFolder } from '@archon/core/handlers/clone';
+import { operationTextStore } from '../test-support/operation-text-store';
 import { captureCli } from '../test-support/command';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import { operatorOperationCommand } from './operator-operations';
 import { holdOperationEntries } from '@archon/core/operations/hold-operations';
 import { claimQuietHome } from '@archon/core/operations/home-quiet';
-import { invokeOperation } from '@archon/core/operations/operation';
+import { invokeOperation, type ResultOf } from '@archon/core/operations/operation';
+import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 import { triggerCommand } from './trigger';
 import { listLiveRuns, readHeldStarts } from '@archon/core/workflows/live-runs';
 import { workflowStatusCommand } from './workflow-query';
@@ -213,6 +215,7 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     stillHeld: [],
     waitingHosts: ['host', 'other-host'],
     drainedHosts: ['host'],
+    refusedStarts: [],
     failures: [],
     undrainedHosts: ['other-host'],
   });
@@ -393,7 +396,7 @@ test('an item hold set while a start is prepared refuses it at admission, under 
       const deps = {
         userOf: async () => null,
         holds: { store: host.deps.store, codebases: host.records.codebases },
-        drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+        drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       };
       const set = await invokeOperation(
         holdOperationEntries.holdSet,
@@ -443,6 +446,42 @@ test('a withdrawal whose start fails still withdraws, exits 0, and reports a fai
     undrainedHosts: [],
   });
   expect((await host.deps.store.listHolds()).holds).toEqual([]);
+});
+
+test('a withdrawal names each start its drain refused with its retry, and no drain, which could not start it', async () => {
+  const { host, project, config } = await firedProject();
+  const noDispatch = async (): Promise<null> => null;
+  expect((await holdOp(host, 'holdSet', { install: true })).status).toBe(0);
+  const receipts: string[] = [];
+  for (const item of ['WO-1', 'WO-2']) {
+    const [fired] = await jsonLines(() =>
+      triggerCommand(host, 'fire', [], { binding: config, item }, { dispatch: noDispatch })
+    );
+    receipts.push((fired as { id: string }).id);
+  }
+  const file = join(project, '.archon/workflows/portable.yaml');
+  await writeFile(file, (await readFile(file, 'utf8')).replace('name: portable', 'name: renamed'));
+
+  const withdrawn = await holdOp(host, 'holdWithdraw', { install: true });
+  expect(withdrawn.status).toBe(0);
+  const result = withdrawn.json as ResultOf<typeof holdOperationEntries.holdWithdraw>;
+  expect(result).toMatchObject({
+    withdrawn: 'hold',
+    drainedHosts: ['host'],
+    failures: [],
+    undrainedHosts: [],
+  });
+  expect(result.refusedStarts.map(start => [start.receiptId, start.bindingId])).toEqual(
+    receipts.map(id => [id, 'fired'])
+  );
+  const text = await HOLD_OPERATION_TEXT.holdWithdraw.text(result, operationTextStore());
+  for (const id of receipts)
+    expect(text).toContain(`archon trigger retry --receipt ${id} --binding fired`);
+  expect(text).toContain("workflow 'portable' is not in this project");
+  expect(text).not.toContain('trigger drain');
+  expect(text).not.toContain('..');
+  // Attention does not list the host as one another drain could help either.
+  expect(await host.deps.store.listFailedHostDrains()).toEqual([]);
 });
 
 test('a hold a crashed home restore left is withdrawn by the same unnamed CLI operator as their own', async () => {

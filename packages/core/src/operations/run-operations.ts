@@ -15,6 +15,7 @@ import {
 } from '@archon/workflows/schemas/run-status';
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
+import { toError } from '../utils/error';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { runEndTurnEntries } from './end-turn';
 import { runReleaseContainerEntries } from './run-release-container-operation';
@@ -25,7 +26,9 @@ import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
   RunActionForbiddenError,
+  UserLookupFailedError,
   type RunActor,
+  type UserLookupBatchOutcome,
 } from './run-authorization';
 import {
   resumeStateRefusal,
@@ -83,19 +86,49 @@ interface Acted<Done, Refused> {
   refused: { runId: string; refusal: Refused }[];
 }
 
-/**
- * Act on each run of a resolved target, one at a time, in start order. One run's refusal
- * does not stop the rest, so with `all` every run is attempted.
- */
-async function actOnEach<Done, Refused>(
+type InterruptedBatchRefusal = Extract<UserLookupBatchOutcome, { outcome: 'refused' }>['refusal'];
+
+function interruptedBatchMessage(outcomes: readonly UserLookupBatchOutcome[]): string {
+  const message = ['Archon could not verify the caller for every run.'];
+  const applied = outcomes.flatMap(o => (o.outcome === 'applied' ? [o.runId] : []));
+  if (applied.length > 0) message.push(`The operation already applied to: ${applied.join(', ')}.`);
+  for (const o of outcomes)
+    if (o.outcome === 'refused')
+      message.push(`Run ${o.runId} was refused (${o.refusal.code}): ${o.refusal.message}`);
+  message.push('Check the database with `archon doctor` and review outcomes before retrying.');
+  return message.join(' ');
+}
+
+/** Act on each run in start order; a failed lookup stops the batch with one outcome per run. */
+async function actOnEach<Done extends { runId: string }, Refused extends InterruptedBatchRefusal>(
   runs: readonly WorkflowRun[],
   act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
 ): Promise<Acted<Done, Refused>> {
   const acted: Acted<Done, Refused> = { done: [], refused: [] };
-  for (const run of runs) {
-    const outcome = await act(run);
+  const outcomes: UserLookupBatchOutcome[] = [];
+  for (const [index, run] of runs.entries()) {
+    let outcome: RunOutcome<Done, Refused>;
+    try {
+      outcome = await act(run);
+    } catch (error) {
+      if (!(error instanceof UserLookupFailedError) || outcomes.length === 0) throw error;
+      const interrupted: UserLookupBatchOutcome[] = [
+        ...outcomes,
+        ...runs.slice(index).map(({ id }) => ({ runId: id, outcome: 'not_attempted' as const })),
+      ];
+      throw new UserLookupFailedError(
+        toError(error.cause),
+        interruptedBatchMessage(interrupted),
+        interrupted
+      );
+    }
     if (outcome.ok) acted.done.push(outcome.run);
     else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+    outcomes.push(
+      outcome.ok
+        ? { runId: run.id, outcome: 'applied', result: outcome.run }
+        : { runId: run.id, outcome: 'refused', refusal: outcome.refusal }
+    );
   }
   return acted;
 }
@@ -147,9 +180,9 @@ type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
 
 /**
  * A run cancel stopped. `stop` is how: `pending`, recorded `cancelled` before its workflow
- * started, so no process was stopped; `cooperative`, its executor stops at its next status
- * check; `stopped`, its live owner process `pid` was stopped before the run was recorded
- * `cancelled`.
+ * started, so no process was stopped; `stopping`, its executor stops at its next status check
+ * and records `cancelled` itself, the run keeping its status with its stop request until then;
+ * `stopped`, its live owner process `pid` was stopped before the run was recorded `cancelled`.
  */
 const runCancelledFields = {
   runId: z.string(),
@@ -160,8 +193,8 @@ export const runCancelledSchema = z.discriminatedUnion('stop', [
   z.object({ ...runCancelledFields, stop: z.literal('pending') }),
   z.object({
     ...runCancelledFields,
-    stop: z.literal('cooperative'),
-    /** Sub-runs the cancel could not cancel; they may still be running. */
+    stop: z.literal('stopping'),
+    /** Sub-runs the cancel could not stop or cancel; they may keep running. */
     cascadeFailures: z.number().optional(),
   }),
   z.object({
@@ -224,7 +257,7 @@ function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled
   if (result.kind === 'pending') return { ...base, stop: 'pending' };
   const cascadeFailures =
     result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {};
-  if (result.kind === 'cooperative') return { ...base, stop: 'cooperative', ...cascadeFailures };
+  if (result.kind === 'stopping') return { ...base, stop: 'stopping', ...cascadeFailures };
   return {
     ...base,
     stop: 'stopped',
@@ -242,14 +275,6 @@ async function cancelOne(
 ): Promise<RunOutcome<RunCancelled, RunCancelRunRefusal>> {
   try {
     const result = await deps.operations.cancelWorkflow(run.id, actor);
-    if (result.kind === 'cooperative' && !result.cancelled)
-      return {
-        ok: false,
-        refusal: {
-          code: 'not_running',
-          message: `Run ${run.id} finished before cancel; nothing to cancel.`,
-        },
-      };
     return { ok: true, run: cancelled(run, result) };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)
@@ -268,7 +293,7 @@ export const runCancelResultSchema = z.object({
 });
 
 /**
- * Cancel a pending or running run, or an item's: its one pending or running run, or with
+ * Cancel a run that has not ended, or an item's: its one pending or running run, or with
  * `all` each of them, in start order. With `all`, every run is attempted, and any refusal
  * refuses the operation as `some_refused`, so a result always means everything asked was done.
  */

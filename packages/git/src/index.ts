@@ -28,6 +28,7 @@ export {
   worktreeRemovalBlocker,
   type WorktreeRemovalBlocker,
   unlockWorktree,
+  unlockWorktreeCommand,
   readWorktreeLock,
   refreshWorktreeIndex,
   getCanonicalRepoPath,
@@ -42,6 +43,7 @@ export {
 export type {
   WorktreeLayout,
   WorktreeBaseOverride,
+  WorktreeProject,
   GitCheckoutIdentity,
   WorktreeLock,
 } from './worktree';
@@ -76,6 +78,8 @@ export type { UncommittedWork } from './copy-record';
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';
 export type { GitHubHost } from './github-host';
 
+export { fetchWithRetry } from './fetch';
+
 // Repository operations
 export {
   findRepoRoot,
@@ -83,8 +87,8 @@ export {
   getDefaultRemote,
   listChildRepos,
   syncWorkspace,
-  fetchWithRetry,
   fetchBranch,
+  mergeBase,
   cloneRepository,
   validateCloneUrl,
   syncRepository,

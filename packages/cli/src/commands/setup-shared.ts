@@ -46,7 +46,6 @@ export interface SetupConfig {
   platforms: PlatformSelection;
   github?: GitHubConfig;
   slack?: SlackConfig;
-  botDisplayName: string;
 }
 
 export type GitHubConfig = {
@@ -76,6 +75,18 @@ export interface CodexTokens {
   accountId: string;
 }
 
+/** The env file this run writes, and what is set there and around it. */
+export interface SetupTarget {
+  scope: 'home' | 'project';
+  force: boolean;
+  repoPath: string;
+  targetEnvPath: string;
+  /** The values in the target file that a write keeps; none under `--force`, which replaces it. */
+  saved: Readonly<Record<string, string>>;
+  /** Environment before CLI startup overlays the Archon env files. */
+  inheritedEnv: NodeJS.ProcessEnv;
+}
+
 export interface SetupOptions {
   /** Environment before CLI startup overlays the Archon env files. */
   inheritedEnv?: NodeJS.ProcessEnv;
@@ -86,6 +97,11 @@ export interface SetupOptions {
   scope?: 'home' | 'project';
   /** Skip merge and overwrite the target wholesale (backup still written). Default: false. */
   force?: boolean;
+}
+
+/** What leaving an allowlist question empty does: it never clears a saved list. */
+export function emptyAllowlistMeans(savedList: string | undefined): string {
+  return savedList?.trim() ? 'or leave empty to keep the saved list' : 'or leave empty for all';
 }
 
 /**

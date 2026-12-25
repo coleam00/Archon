@@ -72,6 +72,28 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
       }
     );
   }
+  test.each([true, false, undefined])(
+    'a launch failure records on its row and its event that preflight refused it only when it did: %s',
+    async preflightRefusal => {
+      const { store } = getHarness();
+      const run = await store.createWorkflowRun({ workflow_name: 'refused', user_message: '' });
+      await store.failWorkflowRun(run.id, 'the start was refused', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+        preflightRefusal,
+      });
+      const recorded = preflightRefusal ? { preflight_refusal: true } : {};
+      expect((await store.getWorkflowRun(run.id))?.metadata.stop_reason).toEqual({
+        reason: 'launch_failed',
+        ...recorded,
+      });
+      const failed = (await store.listWorkflowEvents(run.id)).find(
+        event => event.event_type === 'workflow_failed'
+      );
+      expect(failed?.data).toMatchObject({ exit_reason: 'launch_failed', ...recorded });
+      if (!preflightRefusal) expect(failed?.data).not.toHaveProperty('preflight_refusal');
+    }
+  );
   for (const claimedBefore of [false, true]) {
     test.each([
       'running',

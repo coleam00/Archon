@@ -27,7 +27,7 @@ export const ITEM_WINDOW_MAX_LIMIT = 100;
  */
 const count = z.number().int();
 // One count per standing state; `satisfies` fails the build when a state is added without one.
-const stateCounts = {
+export const itemStateTotalsSchema = z.object({
   running: count,
   waiting: count,
   queued: count,
@@ -35,7 +35,7 @@ const stateCounts = {
   stopped: count,
   done: count,
   resting: count,
-} satisfies Record<ItemStanding['state'], z.ZodNumber>;
+} satisfies Record<ItemStanding['state'], z.ZodNumber>);
 
 export const itemWindowSchema = z.object({
   window: z.object({ since: z.string().datetime(), until: z.string().datetime() }),
@@ -46,7 +46,7 @@ export const itemWindowSchema = z.object({
    * With `states` or `pack` in the query: how many items of the window (of that pack, when
    * named) stand in each state, whatever the page holds. Null without either.
    */
-  totals: z.object(stateCounts).nullable(),
+  totals: itemStateTotalsSchema.nullable(),
 });
 export type ItemWindow = z.infer<typeof itemWindowSchema>;
 
@@ -100,7 +100,7 @@ function decodeCursor(text: string, projectKey: string): z.infer<typeof cursorSc
   }
   if (!parsed.success) throw new ItemWindowQueryError('after is not a cursor this read returned');
   if (parsed.data.project !== projectKey)
-    throw new ItemWindowQueryError(`after is a cursor for another project, not ${projectKey}`);
+    throw new ItemWindowQueryError('after is a cursor for another project');
   return parsed.data;
 }
 
@@ -158,15 +158,13 @@ export interface ItemWindowSource extends ItemReadSource {
 
 type Install = Awaited<ReturnType<typeof readInstallFacts>>;
 
-/** Every item of the window, in id order, read from the store a page at a time. */
-async function listWindow(
-  source: ItemWindowSource,
-  range: { projectKey: string; since: Date; until: Date }
+/** Every item a store listing holds, in id order, read a page at a time. */
+export async function everyItem(
+  list: (page: { afterItemId: string | null; limit: number }) => Promise<WorkflowItem[]>
 ): Promise<WorkflowItem[]> {
   const items: WorkflowItem[] = [];
   for (;;) {
-    const listed = await source.store.listItemsInWindow({
-      ...range,
+    const listed = await list({
       afterItemId: items.at(-1)?.id ?? null,
       limit: ITEM_WINDOW_MAX_LIMIT,
     });
@@ -175,34 +173,44 @@ async function listWindow(
   }
 }
 
-/** Place `item`; items are never deleted, so one the window listed is still there. */
-async function placed(source: ItemWindowSource, item: WorkflowItem, install: Install) {
+/** Every item of the window. */
+const listWindow = (
+  source: ItemWindowSource,
+  range: { projectKey: string; since: Date; until: Date }
+): Promise<WorkflowItem[]> =>
+  everyItem(page => source.store.listItemsInWindow({ ...range, ...page }));
+
+/** Place `item`; items are never deleted, so one the store listed is still there. */
+async function placed(source: ItemReadSource, item: WorkflowItem, install: Install) {
   const place = await placeItem(source, item, install);
   if (place === null) throw new Error(`Item '${item.key}' was listed but not found`);
   return place;
 }
 
+type Place = Awaited<ReturnType<typeof placed>>;
+
 /**
- * A page of a placed read (`states`, `pack`): every item of the window is placed, which costs
- * a few reads each, and only the page's items are read whole. A null `limit` keeps every item.
+ * Every one of `candidates` placed, which costs a few reads each: `totals` counts them (those
+ * of `filter.pack`, when named) by state, and `kept` holds those `filter` keeps, most recently
+ * active first (when the standing run ended, or started). The window read (`states`, `pack`)
+ * and the list of a project's items (`item-list.ts`) both place many items here.
  */
-async function readPlacedPage(
-  source: ItemWindowSource,
-  range: { projectKey: string; since: Date; until: Date },
-  query: ItemWindowQuery,
-  page: { offset: number; limit: number | null },
+export async function placeItems(
+  source: ItemReadSource,
+  candidates: readonly WorkflowItem[],
+  filter: Pick<ItemWindowQuery, 'states' | 'pack'>,
   install: Install
-): Promise<Pick<ItemWindow, 'items' | 'totals'> & { nextOffset: number | null }> {
+): Promise<{ kept: Place[]; totals: Record<ItemStanding['state'], number> }> {
   const totals = Object.fromEntries(ITEM_STANDING_STATES.map(state => [state, 0])) as Record<
     ItemStanding['state'],
     number
   >;
-  const kept: { place: Awaited<ReturnType<typeof placed>>; at: number }[] = [];
-  for (const item of await listWindow(source, range)) {
+  const kept: { place: Place; at: number }[] = [];
+  for (const item of candidates) {
     const place = await placed(source, item, install);
-    if (query.pack !== undefined && place.standing.pack !== query.pack) continue;
+    if (filter.pack !== undefined && place.standing.pack !== filter.pack) continue;
     totals[place.standing.state] += 1;
-    if (query.states === undefined || query.states.includes(place.standing.state))
+    if (filter.states === undefined || filter.states.includes(place.standing.state))
       kept.push({
         place,
         at: (place.run?.completed_at ?? place.run?.started_at)?.getTime() ?? 0,
@@ -210,10 +218,7 @@ async function readPlacedPage(
   }
   // Stable, so items that tie keep the store's id order.
   kept.sort((a, b) => b.at - a.at);
-  const end = page.limit === null ? kept.length : page.offset + page.limit;
-  const items: WindowItem[] = [];
-  for (const { place } of kept.slice(page.offset, end)) items.push(await place.read());
-  return { items, totals, nextOffset: end < kept.length ? end : null };
+  return { kept: kept.map(({ place }) => place), totals };
 }
 
 /**
@@ -238,14 +243,13 @@ export async function readItemWindow(
     });
   const install = await readInstallFacts(source);
   if (query.states !== undefined || query.pack !== undefined) {
-    const range = { projectKey, since, until };
-    const page = await readPlacedPage(source, range, query, { offset, limit }, install);
-    return {
-      window,
-      items: page.items,
-      next: page.nextOffset === null ? null : cursor('', page.nextOffset),
-      totals: page.totals,
-    };
+    const candidates = await listWindow(source, { projectKey, since, until });
+    const { kept, totals } = await placeItems(source, candidates, query, install);
+    // Only the page's items are read whole.
+    const end = limit === null ? kept.length : offset + limit;
+    const items: WindowItem[] = [];
+    for (const place of kept.slice(offset, end)) items.push(await place.read());
+    return { window, items, next: end < kept.length ? cursor('', end) : null, totals };
   }
   const listed =
     limit === null

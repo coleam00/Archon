@@ -47,7 +47,8 @@ describe('an ask as a queue item', () => {
         getItem: async () => null,
         getItemPriority: async () => null,
         getWorkflowRun: async () => null,
-        getCodebase: async () => null,
+        getProjectIdentity: async () => null,
+        getProjectByKey: async () => null,
       },
       stored
     );
@@ -86,7 +87,7 @@ describe('due continuations no waker resumes', () => {
     files_retired_at: null,
     item_id: null,
   });
-  const store = { getCodebase: async () => null };
+  const store = { getProjectIdentity: async () => null };
   const sourceOf = (
     runs: WorkflowRun[],
     lastPass: string | null | undefined,
@@ -159,6 +160,7 @@ describe('an unreadable queued start', () => {
       listUnreadableQueuedStarts: async () => [start('q-1', 'h1'), start('q-2', 'h2')],
       getItem: async () => null,
       getItemPriority: async () => null,
+      getProjectByKey: async () => null,
     };
     const cause =
       "Queued request 'q-1' is invalid; withdraw it: archon trigger withdraw --request q-1";
@@ -231,7 +233,7 @@ describe('trigger files that do not read', () => {
       {
         getItem: async () => null,
         getItemPriority: async () => null,
-        getCodebase: async () => null,
+        getProjectIdentity: async () => null,
       },
       run
     );
@@ -286,11 +288,12 @@ describe('a managed container an ended run left behind', () => {
   ]);
   const store: ContainerLeakedItemStore = {
     getWorkflowRun: async id => runs.get(id) ?? null,
-    getCodebase: async () => ({
+    getProjectIdentity: async () => ({
       id: 'cb-1',
       name: 'widgets',
       repository_url: null,
       default_cwd: join(getArchonWorkspacesPath(), 'widgets'),
+      storage_key: null,
       kind: 'folder',
     }),
   };
@@ -369,7 +372,7 @@ describe("a refused restart on its run's stop", () => {
   const store = {
     getItem: async () => ({ id: 'item-1', projectKey: 'p', key: 'ITEM-1', title: null }),
     getItemPriority: async () => null,
-    getCodebase: async () => null,
+    getProjectIdentity: async () => null,
   };
   const stoppedRun = (status: 'cancelled' | 'failed'): WorkflowRun => ({
     origin: null,
@@ -483,11 +486,12 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       listEventsForRuns: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
-      getCodebase: async () => null,
+      getProjectIdentity: async () => null,
       getHoldingItemEnd: async () => null,
       listItemLinks: async () => [],
       getItemMerge: async () => null,
       listItemStarts: async () => [],
+      openRestarts: async () => new Map(),
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
     return item;

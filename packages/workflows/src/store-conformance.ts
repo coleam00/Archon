@@ -21,8 +21,10 @@ import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './store-co
 import { describeGatesAndTerminalsConformance } from './store-conformance/gates-and-terminals';
 import { describeListingConformance } from './store-conformance/listing';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
+import { describeOpenRestartConformance } from './store-conformance/open-restarts';
 import { describePausesAndWaitsConformance } from './store-conformance/pauses-and-waits';
 import { describeResumeReductionConformance } from './store-conformance/resume-reduction';
+import { describeRunHoldConformance } from './store-conformance/run-holds';
 import { describeRunsAndClaimsConformance } from './store-conformance/runs-and-claims';
 import { describeSourceReleaseConformance } from './store-conformance/source-release';
 import { describeOperatorPauseConformance } from './store-conformance/operator-pause';
@@ -34,10 +36,7 @@ export interface WorkflowStoreHarness {
   /** Set the install config's `concurrency.resources.<resource>` for later admissions. */
   setResourceCapacity(resource: string, capacity: number): Promise<void>;
   seedPersistedWait(runId: string, wait: Record<string, unknown>): Promise<void>;
-  /**
-   * Make the stored binding unreadable to this binary. A store that keeps a receipt as one
-   * document damages the whole document.
-   */
+  /** Make the stored binding's intent unreadable to this binary; its receipt and sibling bindings still read. */
   damageStartBinding(receiptId: string, bindingId: string): Promise<void>;
   backdate(
     runId: string,
@@ -76,8 +75,10 @@ export function describeWorkflowStoreConformance(
     describeRunsAndClaimsConformance(current);
     describeAdmissionConformance(current);
     describeCapacityConformance(current);
+    describeRunHoldConformance(current);
     describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
+    describeOpenRestartConformance(current);
     describeEventFeedConformance(current);
     describePausesAndWaitsConformance(current);
     describeSourceReleaseConformance(() => harness.store);

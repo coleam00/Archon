@@ -9,15 +9,17 @@
  */
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
+import type { ProjectRef } from '@archon/workflows/project-ref';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import {
   checkoutPrSchema,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
+import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
@@ -47,7 +49,12 @@ import {
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-import { readStartBack, type RefusedStart } from './start-read-back';
+import {
+  readStartBack,
+  type RefusedStart,
+  startStandingOf,
+  startUnreadableRefusalSchema,
+} from './start-read-back';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
   resolveRunContinuation,
@@ -71,6 +78,7 @@ export interface RunStartDeps extends RunTargetDeps {
       | 'getWorkflowRun'
       | 'findWorkflowRunsByIdPrefix'
       | 'getItem'
+      | 'getProjectByKey'
     >;
     codebases: Pick<WorkflowHost['records']['codebases'], 'getCodebase'>;
     isolation: Pick<WorkflowHost['records']['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
@@ -217,15 +225,11 @@ export function startIsolation(
   };
 }
 
-/**
- * A start written and read back: `status` is where its start stands (`pending` while no
- * drain of its host has prepared it), and `runId` the run it admitted or queued, else null.
- */
+/** A start written and read back, with where it stands. */
 export const runStartResultSchema = z.object({
   receiptId: z.string(),
   workflowName: z.string(),
-  status: z.enum(['admitted', 'queued', 'pending']),
-  runId: z.string().nullable(),
+  ...startStandingSchema.shape,
   start: attentionStartSchema,
 });
 export type RunStarted = z.infer<typeof runStartResultSchema>;
@@ -258,6 +262,7 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
   }),
+  startUnreadableRefusalSchema,
   inputInvalidRefusalSchema,
 ]);
 export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
@@ -273,12 +278,13 @@ export const runStartRefusals = refusalSet({
     unknown_run: 'unknown',
     continuation_refused: 'conflict',
     refused: 'conflict',
+    start_unreadable: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
     unknown: 'No project, workflow or run matches the one named',
     forbidden: 'The caller may not start the run, or act on the run it continues',
-    conflict: 'The run it continues cannot be continued, or its start was refused',
+    conflict: 'The run it continues cannot be continued, or its start was refused or does not read',
     invalid: 'The input is not a start, a required input has no value, or the project is ambiguous',
   },
 });
@@ -352,16 +358,18 @@ async function startItem(
   store: RunStartDeps['runStart']['store'],
   named: string | undefined,
   continued: WorkflowRun | undefined,
-  projectKey: string
+  project: ProjectRef
 ): Promise<{ ok: true; key: string | undefined } | { ok: false; message: string }> {
   if (named !== undefined || continued?.item_id == null) return { ok: true, key: named };
   const item = await store.getItem(continued.item_id);
   if (item === null) return { ok: true, key: undefined };
-  if (item.projectKey !== projectKey)
+  if (item.projectKey !== project.key) {
+    const itemProject = await store.getProjectByKey(item.projectKey);
     return {
       ok: false,
-      message: `Run ${continued.id} is on item '${item.key}' in project '${item.projectKey}', but this start runs in project '${projectKey}'. An item belongs to one project, so name the start's own item.`,
+      message: `Run ${continued.id} is on item '${item.key}' in project '${projectLabel(item.projectKey, itemProject)}', but this start runs in project '${project.name}'. An item belongs to one project, so name the start's own item.`,
     };
+  }
   return { ok: true, key: item.key };
 }
 
@@ -468,7 +476,7 @@ async function resolveStart(
   if (!runAs.ok) return runAs;
   const conversation = await startConversation(runStart, input.conversation, actor);
   if (!conversation.ok) return conversation;
-  const item = await startItem(runStart.store, input.item, declared?.run, target.project.key);
+  const item = await startItem(runStart.store, input.item, declared?.run, target.project);
   if (!item.ok)
     return { ok: false, refusal: { code: 'continuation_refused', message: item.message } };
   const fromRun = await configRun(runStart.store, input.configFromRun, codebase.id);
@@ -531,14 +539,6 @@ function refusalOfStart(
   };
 }
 
-/** Where a written start stands: the run it admitted or queued, else still to be prepared. */
-function standing(inspected: StartReceiptInspection | null): Pick<RunStarted, 'status' | 'runId'> {
-  const disposition = inspected?.bindings[0]?.disposition ?? null;
-  if (disposition?.status === 'admitted') return { status: 'admitted', runId: disposition.runId };
-  if (disposition?.status === 'queued') return { status: 'queued', runId: disposition.requestId };
-  return { status: 'pending', runId: null };
-}
-
 const operation = operationOver<RunStartDeps>();
 
 /**
@@ -560,6 +560,7 @@ const runStart = operation(operatorDeclarations.runStart, {
       'unknown_run',
       'continuation_refused',
       'refused',
+      'start_unreadable',
     ],
   },
   run: async (deps, input, actor) => {
@@ -571,6 +572,7 @@ const runStart = operation(operatorDeclarations.runStart, {
     await deps.runStart.store.acceptStartReceipt(acceptance);
     await deps.runStart.started([acceptance]);
     const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
+    if ('unreadable' in read) return refuse(read.unreadable);
     if (read.refused !== undefined)
       return refuse(
         refusalOfStart(
@@ -585,7 +587,7 @@ const runStart = operation(operatorDeclarations.runStart, {
       result: {
         receiptId,
         workflowName: input.workflow,
-        ...standing(read.inspected),
+        ...startStandingOf(read.inspected),
         start: read.start,
       },
     };

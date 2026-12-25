@@ -12,7 +12,9 @@ import { ADMIN_GRANT } from '../operations/run-authorization';
 import type { addProjectInputSchema } from '../operations/project-operations';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
+import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
+import { sessionInputNames } from '@archon/workflows/workflow-inputs';
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
@@ -45,7 +47,9 @@ export function formatProjectSection(
   if (codebase.repository_url) {
     section += `- Repository: ${maskRemoteCredentials(codebase.repository_url)}\n`;
   }
-  section += `- Directory: ${codebase.default_cwd}\n`;
+  // A relative stored path would read as a directory under wherever the agent runs.
+  const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
+  section += problem ? `- ${problem.message}\n` : `- Directory: ${codebase.default_cwd}\n`;
   if (assistant) section += `- AI Provider: ${assistant}\n`;
   return section;
 }
@@ -69,11 +73,14 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
  * Format workflow list for the orchestrator prompt.
  */
 export function formatWorkflowSection(workflows: readonly PromptWorkflow[]): string {
-  if (workflows.length === 0) {
+  // A workflow with a session input runs only when another workflow includes it, and every
+  // launch of it is refused, so it is not offered as a workflow to launch.
+  const launchable = workflows.filter(w => sessionInputNames(w.inputs).size === 0);
+  if (launchable.length === 0) {
     return 'No workflows available. Users can create workflows in `.archon/workflows/` as YAML files.\n';
   }
 
-  return workflows
+  return launchable
     .map(w => {
       const deprecation = w.deprecated ? `  Deprecated: ${w.deprecated.message}\n` : '';
       return `**${w.name}**\n  ${w.description}\n${deprecation}${formatInputs(w.inputs)}  Type: DAG (${String(w.nodes.length)} nodes)\n\n`;
@@ -530,7 +537,7 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 - \`archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow\` — start a run in the background (returns once it is admitted or queued). It takes \`--project\`, never \`--${CHAT_PROJECT_ID_ARG}\`: name this project
 - \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. With \`--json\`, its \`continuation.kind\` says who continues the run: on \`not_scheduled\` (this process wakes no runs) or \`not_continuable\` (no waker takes the run up), run its \`continuation.resumeCommand\` or the run may stay stranded; on \`scheduled\` a waker continues it, so do not resume.
 - \`archon workflow resume --run <run-id> [--json]\` — continue a failed or paused run, skipping completed nodes: it hands the run to a background process and returns once that process has claimed it; follow it with \`archon workflow logs <run-id> --follow\` or \`archon workflow wait <run-id>\`. A refusal carries a \`code\`, and \`final: true\` means resuming again cannot work until something else changes the run. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
-- \`archon workflow cancel --run <run-id> [--json]\` — stop a pending or running run: a run another process owns has that process stopped first; a run the process handling the cancel executes, or one whose executor answers for another run of its tree (its root, or a finished sub-run that continued it), is recorded cancelled with its unfinished sub-runs and stops at its executor's next status check, with no process stopped; it refuses (pointing at abandon) when no owner answers. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
+- \`archon workflow cancel --run <run-id> [--json]\` — stop a run that has not ended, or withdraw a pending one: its process is stopped first when it executes nothing else, and is otherwise asked to stop the run and its unfinished sub-runs at its next status check and to record them cancelled itself; it refuses (pointing at abandon) when no process executes the run, as for most paused runs. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow abandon --run <run-id> [--json]\` — discard a run whose owner is gone: it stops a live detached owner first, and when no owner answers it records \`cancelled\` and prints the host and pid the run recorded. Like cancel, it takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`
 
 When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`archon-cli\` skill has the full reference if it is loaded.`;

@@ -16,7 +16,8 @@ Technical reference for understanding CLI internals.
 ```
 packages/cli/
 ├── src/
-│   ├── cli.ts              # Entry point: process boot (env loading, console, exit)
+│   ├── entry.ts            # Entry point of the compiled binary: runs one bun script step, or loads cli.ts
+│   ├── cli.ts              # Entry point of a source run, and process boot (env loading, console, exit)
 │   ├── run-cli.ts          # Argument parsing, project gate, routing, exit codes
 │   ├── commands/
 │   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; event emit
@@ -50,8 +51,10 @@ packages/cli/
 │   at the Archon checkout root names an install-only key.        │
 │   stripCwdEnv(): deletes Bun-auto-loaded <cwd>/.env* keys from  │
 │   process.env + CLAUDE_CODE_* session markers, but never the    │
-│   install-only keys. Silent; loadArchonEnv logs                 │
-│   env.cwd_keys_stripped at debug.                               │
+│   install-only keys. A telemetry value goes only when it may    │
+│   come from those files, there or in a directory above, and     │
+│   does not opt out; losing one turns telemetry off.             │
+│   loadArchonEnv logs env.cwd_keys_stripped at debug.            │
 │   refuseAutoloadedInstallKeys(): exit 1 if Bun autoloaded       │
 │   <cwd>/.env* naming an install-only key (no --no-env-file).    │
 └─────────────────────────────────┬───────────────────────────────┘
@@ -60,7 +63,8 @@ packages/cli/
 ┌─────────────────────────────────────────────────────────────────┐
 │ loadCliEnv(cwd) — wraps loadArchonEnv with identity protection  │
 │   1. ~/.archon/.env        (home scope)                         │
-│   2. <cwd>/.archon/.env    (repo scope, exceptions below)       │
+│   2. <cwd>/.archon/.env    (repo scope, exceptions below;       │
+│      may turn telemetry off, never on or elsewhere)             │
 │   Emits one [archon] loaded N keys from <path> line per file    │
 │   when N > 0 and ARCHON_VERBOSE_BOOT=1 or LOG_LEVEL=debug/trace.│
 └─────────────────────────────────┬───────────────────────────────┘
@@ -90,7 +94,9 @@ packages/cli/
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-**Code:** `packages/cli/src/cli.ts` (boot), `packages/cli/src/run-cli.ts` (dispatch)
+**Code:** `packages/cli/src/entry.ts` (compiled binary), `packages/cli/src/cli.ts` (boot), `packages/cli/src/run-cli.ts` (dispatch)
+
+A compiled binary starts at `entry.ts`, which loads only the flag of its script-step mode before `cli.ts` strips the env; `check:cli-import-boundary` fails on any other static import there.
 
 Repository env normally overrides home env. The CLI preserves the user-scope `GH_CONFIG_DIR` (including its absence), so repository env cannot redirect the stored gh login. Inside a workflow, and in the start-time forge check of a pack that declares `forge:` (the check spawns the CLI with `ARCHON_RUN_GITHUB_IDENTITY=1`), inherited GitHub identity values take precedence over both env files, including empty values that disable host credentials. See [forge plugin configuration](/reference/forge/#plugin-configuration).
 

@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import type { AttentionStart } from '@archon/core/operations/attention-operations';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const store = operationTextStore();
 
 type Binding = AttentionStart['bindings'][number];
 function binding(bindingId: string, fields: Partial<Binding> & Pick<Binding, 'status'>): Binding {
@@ -14,6 +15,7 @@ function binding(bindingId: string, fields: Partial<Binding> & Pick<Binding, 'st
     retryable: false,
     refusal: null,
     disposition: null,
+    withdrawn: false,
     ...fields,
   };
 }
@@ -31,7 +33,8 @@ const bindings: Binding[] = [
     status: 'complete',
     disposition: { status: 'skipped', requestId: 'req-4', blocker: { kind: 'run', id: 'run-1' } },
   }),
-  binding('withdrawn', { status: 'complete' }),
+  binding('withdrawn', { status: 'complete', withdrawn: true }),
+  binding('unread', { status: 'complete' }),
   binding('waits', { status: 'pending' }),
   binding('hostless', { status: 'pending', hostId: null }),
   binding('busy', { status: 'preparing' }),
@@ -63,7 +66,8 @@ test('a receipt retry words each binding where its receipt says it stands, a pre
     'The start of stage-b (binding admitted) was admitted as run run-2, which has not necessarily started yet; archon workflow get run-2 shows it.',
     'The start of stage-b (binding queued) is queued as request req-3 behind run run-1; archon trigger inspect req-3 shows it.',
     'The start of stage-b (binding skipped) was skipped: its resource was full, behind run run-1, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.',
-    'The start of stage-b (binding withdrawn) was prepared, but its start request was withdrawn or does not read; archon trigger inspect r2 shows it.',
+    'The start of stage-b (binding withdrawn) was withdrawn before it ran.',
+    'The start of stage-b (binding unread) was prepared, but its start request does not read; archon trigger inspect r2 shows it.',
     "The start of stage-b (binding waits) waits for host 'install' to prepare it on its next drain.",
     'The start of stage-b (binding hostless) waits to be prepared, but its binding names no host.',
     'The start of stage-b (binding busy) is being prepared.',
@@ -108,4 +112,14 @@ test('a hand-off retry words a prepared start the same way, under its file', asy
     '    The start of stage-b (binding build-after-plan) is queued as request req-5 behind request req-4; archon trigger inspect req-5 shows it.'
   );
   expect(text).not.toContain('is complete');
+});
+
+test('a withdrawn start says whether it was queued or not yet prepared', async () => {
+  const { text } = TRIGGER_OPERATION_TEXT.triggerWithdraw;
+  expect(await text({ receiptId: 'r1', bindingId: 'build', source: 'not_captured' }, store)).toBe(
+    'Withdrew the start of receipt r1 (binding build) before it was prepared; it had captured no source.'
+  );
+  expect(await text({ requestId: 'req-1', source: 'released' }, store)).toBe(
+    'Withdrew queued request req-1; its captured source was released.'
+  );
 });

@@ -1,13 +1,15 @@
 /**
  * Decoding a stored start: a binding row's intent (`readStoredIntent`) and a request row's
  * disposition, which admission and the receipt reads share, and the receipt reads themselves
- * (`archon trigger list` and `trigger inspect`). The host's pending-binding list decodes each
- * row on its own, so one unreadable row cannot hide every pending start on the host.
+ * (`archon trigger list` and `trigger inspect`). Both the receipt read and the host's
+ * pending-binding list decode each binding row on its own (`readBindingRow`), so one unreadable
+ * row cannot hide its siblings or every pending start on the host.
  */
 import { z } from 'zod';
 import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
-import { validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
+import { startWithdrawn, validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
 import type {
+  DamagedStartReceipt,
   PendingStartBindingInspection,
   ResourceStartRequestInspection,
   StartBindingInspection,
@@ -22,17 +24,24 @@ import {
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
+  OWED_START_BINDING_STATUSES,
+  RESTART_SOURCE_ACTOR,
   resourceStartRequestStatusSchema,
   sourceReceiptInputSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
 import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
+import type { OpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
+import { storedStartCause } from './item-step';
+import { isNotAUuid } from './not-a-uuid';
+import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
+import { liveRunCondition } from './workflow-run-reads';
 
 export interface RequestRow {
   id: string;
@@ -160,6 +169,7 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     intent: row.intent == null ? null : readStoredIntent(row),
     requestStatus,
     disposition: requestDisposition,
+    withdrawn: startWithdrawn({ withdrawnAt: row.withdrawn_at, requestStatus }),
     retriedBy: typeof row.retried_by === 'string' ? row.retried_by : null,
     ...refusalOf(row.refusal),
   };
@@ -191,13 +201,35 @@ export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS r
          ON r.receipt_id = b.receipt_id AND r.binding_id = b.binding_id
       WHERE b.receipt_id = $1 ORDER BY b.binding_id`;
 
+type ReceiptRow = Record<string, unknown> & {
+  received_at: string | Date;
+  occurred_at: string | Date | null;
+};
+
+async function receiptRow(id: string): Promise<ReceiptRow | undefined> {
+  try {
+    const receipt = await getDatabase().query<ReceiptRow>(
+      'SELECT * FROM remote_agent_start_receipts WHERE id = $1',
+      [id]
+    );
+    return receipt.rows[0];
+  } catch (error) {
+    if (isNotAUuid(error)) return undefined;
+    throw error;
+  }
+}
+
 export async function getStartReceipt(id: string): Promise<StartReceiptInspection | null> {
-  const receipt = await getDatabase().query<
-    Record<string, unknown> & { received_at: string | Date; occurred_at: string | Date | null }
-  >('SELECT * FROM remote_agent_start_receipts WHERE id = $1', [id]);
-  if (!receipt.rows[0]) return null;
+  const row = await receiptRow(id);
+  if (!row) return null;
   const bindings = await getDatabase().query<Record<string, unknown>>(receiptBindingsSql, [id]);
-  const row = receipt.rows[0];
+  const readable: StartBindingInspection[] = [];
+  const damagedBindings: StartReceiptInspection['damagedBindings'] = [];
+  for (const entry of bindings.rows.map(readBindingRow)) {
+    if ('document' in entry)
+      damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
+    else readable.push(entry);
+  }
   return {
     id: String(row.id),
     sourceInstanceId: String(row.source_instance_id),
@@ -216,7 +248,8 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
         : bindingSourceSchema.parse(parseStoredJson(row.fired_source)),
     outcome: row.outcome as StartReceiptInspection['outcome'],
     reason: typeof row.reason === 'string' ? row.reason : null,
-    bindings: bindings.rows.map(inspectBinding),
+    bindings: readable,
+    damagedBindings,
   };
 }
 
@@ -261,6 +294,56 @@ export async function listStartReceipts(
 }
 
 /**
+ * See `IStartAcceptanceStore.openRestarts`. One statement, so a start moving from its binding to
+ * a request to a run is seen in one snapshot. A start sent back to preparation left its old
+ * request withdrawn and detached, so what is owed is read from the binding first. An acceptance
+ * passes its own `query`, to read inside its transaction.
+ */
+export async function openRestarts(
+  runIds: readonly string[],
+  query: TransactionQuery = (sql, params) => getDatabase().query(sql, params)
+): Promise<ReadonlyMap<string, OpenRestart>> {
+  const open = new Map<string, OpenRestart>();
+  if (runIds.length === 0) return open;
+  const params: unknown[] = [RESTART_SOURCE_ACTOR];
+  const owed = `b.preparation_status IN (${sqlInList(params, OWED_START_BINDING_STATUSES)})`;
+  const { rows } = await query<{
+    id: string;
+    source_actor: unknown;
+    status: OpenRestart['status'];
+    request_id: string | null;
+  }>(
+    `SELECT CAST(r.id AS TEXT) AS id, r.source_actor, CAST(q.id AS TEXT) AS request_id,
+            CASE WHEN ${owed} THEN 'pending' ELSE q.status END AS status
+       FROM remote_agent_start_receipts r
+       JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
+       LEFT JOIN remote_agent_resource_start_requests q
+         ON q.receipt_id = b.receipt_id AND q.binding_id = b.binding_id
+       LEFT JOIN remote_agent_workflow_runs w ON w.id = q.id
+      WHERE r.source_instance_id = $1
+        AND (${owed} OR q.status = 'queued'
+          OR (q.status = 'admitted' AND ${liveRunCondition('w')}))
+      ORDER BY r.received_at, r.id`,
+    params
+  );
+  for (const row of rows) {
+    const cause = storedStartCause({
+      id: row.id,
+      sourceInstanceId: RESTART_SOURCE_ACTOR,
+      sourceActor: row.source_actor,
+    });
+    if (cause?.kind !== 'restart' || !runIds.includes(cause.runId) || open.has(cause.runId))
+      continue;
+    open.set(cause.runId, {
+      receiptId: row.id,
+      status: row.status,
+      runId: row.status === 'pending' ? null : row.request_id,
+    });
+  }
+  return open;
+}
+
+/**
  * Each row is decoded on its own, so one unreadable row cannot hide every pending start on the
  * host: it comes back as a damaged entry naming its receipt and binding, and reading goes on
  * until `limit` bindings are found, since damaged entries do not count toward it.
@@ -286,7 +369,7 @@ export async function listPendingStartBindings(options: {
       params
     );
     for (const row of rows) {
-      const entry = pendingBinding(row);
+      const entry = readBindingRow(row);
       if (!('document' in entry)) bindings += 1;
       listed.push(entry);
     }
@@ -296,7 +379,10 @@ export async function listPendingStartBindings(options: {
   return listed;
 }
 
-function pendingBinding(row: Record<string, unknown>): PendingStartBindingInspection {
+/** One binding row, or the damaged entry naming it when it does not read. */
+function readBindingRow(
+  row: Record<string, unknown>
+): StartBindingInspection | (DamagedStartReceipt & { bindingId: string }) {
   try {
     return inspectBinding(row);
   } catch (cause) {

@@ -361,8 +361,20 @@ Remove chat installs before downgrading to an Archon release without chat receip
 
 ## Listing and refresh
 
-Add `archon-plugin` under your repository's About topics. The site searches public repositories with that topic during each build and refreshes daily. It reads manifests from the default branch at one commit, even when the repository also has tags. The displayed latest tag is the first tag returned by GitHub's tags endpoint; it is not a semantic-version ranking or a guarantee that a release asset exists. The install command without a tag follows the installer rules above. Each listing also shows the repository's GitHub star count and last push date as the search returned them during the build; plugins in one repository share those values, and a build that cannot read them fails. The index lists plugins by manifest name, and readers can sort it by stars or last push instead.
+To link your repository to its page, add this badge to your README, with your plugin's id in the link:
+
+```md
+[![Archon plugin](https://img.shields.io/badge/Archon-plugin-a855f7)](https://archon.diy/plugins/owner/repo/)
+```
+
+Add `archon-plugin` under your repository's About topics. The site searches public repositories with that topic during each build and refreshes daily. It reads manifests from the default branch at one commit, even when the repository also has tags. The displayed latest tag is the first tag returned by GitHub's tags endpoint; it is not a semantic-version ranking or a guarantee that a release asset exists. The install command without a tag follows the installer rules above. Each listing also shows the repository's GitHub star count and last push date as the search returned them during the build; plugins in one repository share those values, and a build that cannot read them fails. The index lists the most recently pushed plugins first, and readers can sort it by stars or name instead. Once [anonymous telemetry](/reference/configuration/#telemetry) has reported an install, the listing also shows how many Archon installs added the plugin in the past year, and readers can sort by it. An install that repeats the add counts once, and updates do not count. Read it as an unverified estimate that can be low or high: installs with telemetry off, CI among them, are missing, a new Archon home counts as another install, and nobody checks the reports. Readers can also search it and filter it by plugin kind, and [`archon plugin search`](/reference/cli/#plugin) finds the same plugins from the terminal.
 
 Invalid manifests are skipped with their repository, manifest path, and validation reason in the site build log. Archived repositories remain visible with an archived flag. Listing is discovery, not endorsement or a code review. Maintainers can exclude a repository with a commit to `packages/docs-web/plugin-denylist.json`; entries are `owner/repo`, compared without case, and exclude every plugin in that repository. This affects listing only.
+
+Every listing that is not official carries a "Community · unvetted" tag, and both pages state that a plugin runs code as the installing user.
+
+### Official plugins
+
+Plugins the Archon team publishes or maintains are named in `packages/docs-web/plugin-official.json`. Each entry is a plugin id, the same `owner/repo[/path]` the install command takes. `owner/repo` is compared without case, as GitHub does; the folder must match exactly. A listed plugin carries the Official tag and sits on the "Official Archon plugins" shelf. It is listed whether or not its repository has the `archon-plugin` topic; a repository found only through this file contributes its official plugins and no others. An entry whose repository is private, renamed or gone, or holds no valid manifest there, is left out and named in the site build log. Maintainers add or remove an official plugin with a commit to that file, and the change shows at the next build.
 
 The build uses the read-only Actions `GITHUB_TOKEN` for GitHub API limits. Local site builds can use a token in `GITHUB_TOKEN` or make unauthenticated requests within GitHub's public API limits. No token is required to publish or install a public plugin. GitHub API failures or incomplete search/tree results fail the build rather than replace the catalog with a partial listing.

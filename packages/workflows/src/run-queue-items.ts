@@ -10,7 +10,7 @@ import {
 import { compareAge } from './attention-query';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { FanOutPosition, RunAttentionQueueItem } from './attention-queue';
-import { projectRefForRun } from './project-ref';
+import { projectRefForRun, type StoredProjectIdentity } from './project-ref';
 import {
   attentionLabels,
   attentionRevision,
@@ -49,7 +49,7 @@ export function signalWaitCommand(surface: WorkflowCommandSurface, ref: string):
 /** The run facts an item needs beyond the row, read by the host. */
 export interface AttentionQueueItemSources {
   /** The run's codebase row; null when it has none. */
-  codebase: { id: string; kind?: string | null; name: string; default_cwd: string } | null;
+  codebase: StoredProjectIdentity | null;
   /** The branch of the run's checkout, from the host's isolation records. */
   branch: string | null;
   /** The item the run belongs to; null when it belongs to none. */

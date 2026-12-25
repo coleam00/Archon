@@ -57,6 +57,7 @@ test('the Resume action on a provider-limit card dispatches one resume request',
       <PendingInputList
         waiting={{ runs: [run], stuck: [], entries: [] }}
         showProject={false}
+        keep={() => undefined}
         itemAsks={NO_ITEM_ASKS}
       />
       <Probe />
@@ -101,6 +102,7 @@ test('a provider-limit wait in the list shows its reset, Resume and Abandon, and
       <PendingInputList
         waiting={{ runs: [run], stuck: [], entries: [] }}
         showProject={false}
+        keep={() => undefined}
         itemAsks={NO_ITEM_ASKS}
       />
     </MemoryRouter>

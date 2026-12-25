@@ -105,8 +105,10 @@ export const mockChooseRemote = mock(
   async (): Promise<RemoteChoice> => ({ kind: 'remote', name: 'origin' })
 );
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   getDefaultBranch: mockGetDefaultBranch,
   chooseRemote: mockChooseRemote,
   toRepoPath: mock((p: string) => p),
@@ -127,6 +129,7 @@ export function dagCall(index = 0): Parameters<ExecuteDagWorkflow>[0] | undefine
 }
 
 mock.module('../logger', () => ({
+  logStartNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => undefined),
   logWorkflowResume: mock(async () => undefined),
   logWorkflowError: mock(async () => undefined),
@@ -183,10 +186,12 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
   return workflowStoreDouble<IWorkflowStore>(
     {
       listSkippedItemStarts: mock(async () => []),
+      listWithdrawnItemStarts: mock(async () => []),
       listUnfinishedRuns: mock(async () => []),
       releasePausedRunSlot: mock(async () => ({ released: false })),
       findWorkflowRunsByIdPrefix: mock(async () => []),
       findChildRuns: mock(async () => []),
+      listHolds: mock(async () => ({ holds: [], allows: [] })),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
       listCheckoutPaths: mock(async () => []),
@@ -360,6 +365,7 @@ export const repoCodebase = {
   name: 'acme/widget',
   repository_url: 'https://github.com/acme/widget',
   default_cwd: '/repos/widget',
+  storage_key: null,
   kind: 'repo' as const,
 };
 
@@ -368,6 +374,10 @@ export function containerBackend(): NonNullable<ExecuteWorkflowOptions['containe
     suspend: mock(async () => undefined),
     prepareSuspend: mock(async () => mock(async () => undefined)),
     finalize: mock(async () => ({ requiresApproval: false })),
+    finalizeForApproval: mock(async () => ({
+      requiresApproval: false,
+      reviewDigest: 'summary-digest',
+    })),
     applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
     discardChanges: mock(async () => undefined),
     destroy: mock(async () => undefined),

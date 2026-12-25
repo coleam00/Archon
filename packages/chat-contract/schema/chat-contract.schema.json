@@ -1195,10 +1195,7 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "cooperative"
-            },
-            "cancelled": {
-              "type": "boolean"
+              "const": "stopping"
             },
             "cleanupWarnings": {
               "type": "array",
@@ -1214,7 +1211,7 @@
           },
           "required": [
             "kind",
-            "cancelled"
+            "cascadeFailures"
           ]
         },
         {

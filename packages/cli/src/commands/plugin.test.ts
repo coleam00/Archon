@@ -35,7 +35,7 @@ const manifests = new Map<string, unknown>();
 const releases = new Map<string, Release>();
 // Most of the suite needs the compiled fixture, which only the v1.0.0 release carries.
 const skipCompiled = skipCompiledBinaryTests();
-const latestTag = 'v1.0.0';
+let latestTag = 'v1.0.0';
 // For the test that installs the ~86 MB compiled fixture (only v1.0.0 carries it; every
 // other release is a few bytes). That write has taken over 20 s on Windows CI, and a test
 // that times out keeps running after `afterEach` has deleted its temp home.
@@ -343,6 +343,92 @@ describe.skipIf(skipCompiled)('archon plugin', () => {
       expect((await run(env, 'add', target)).err).toContain('Invalid plugin');
     }
   });
+});
+
+describe('archon plugin list --updates', () => {
+  /** A hand-written receipt, so no executable has to be installed. */
+  async function receiptFor(
+    env: PluginCommandEnvironment,
+    id: string,
+    { tag = 'v2.0.0', ...fields }: { tag?: string } & Record<string, unknown> = {}
+  ): Promise<void> {
+    const file = receiptPath(env.pluginsDir, id);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        id,
+        manifest: manifest(),
+        tag,
+        commit: commits.get(tag),
+        installedAt: new Date().toISOString(),
+        files: [{ path: 'archon-forge-github', sha256: 'b'.repeat(64) }],
+        ...fields,
+      })
+    );
+  }
+
+  async function updates(env: PluginCommandEnvironment): Promise<string> {
+    const log = spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      expect(await pluginCommand('list', [], env, { updates: true })).toBe(0);
+      return log.mock.calls.join('\n');
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  test.each([
+    ['v2.0.0', 'v1.0.0', 'update installs v1.0.0'],
+    ['v2.0.0', 'v2.0.0', 'up to date'],
+    ['v2.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
+    // The installed version itself, once Archon moved outside its range.
+    ['v3.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
+    // The latest release is now another kind: the installer's own refusal.
+    ['v2.0.0', 'pack-0.1.0', 'is now a workflow-pack plugin, not forge'],
+  ])(
+    'compares an executable plugin with the latest release (%s installed, %s latest)',
+    async (tag, latest, label) => {
+      const env = await environment();
+      await receiptFor(env, ID, { tag });
+      latestTag = latest;
+      try {
+        expect(await updates(env)).toContain(label);
+      } finally {
+        latestTag = 'v1.0.0';
+      }
+    }
+  );
+
+  const GITHUB_FORGE = 'coleam00/Archon/plugins/forge-github';
+  // Stands in for Slack: first-party, and nothing an install runs from source.
+  const OTHER_FIRST_PARTY = 'coleam00/Archon/plugins/forge-other';
+
+  test.each([
+    ['quick-installer', 'updates with Archon', 'updates with Archon'],
+    ['homebrew', 'updates with Archon', 'updates with Archon'],
+    // Only release binaries move first-party plugins, so elsewhere the lookup must happen.
+    ['source', 'not used: this Archon runs it from source', 'update unknown'],
+    ['docker', 'not used: this Archon runs it from source', 'update unknown'],
+  ] as const)(
+    'on a %s install, first-party plugins say who updates them',
+    async (installKind, forge, other) => {
+      const env = await environment({
+        installKind,
+        // Nothing listens here, so a row that asks GitHub says `unknown`.
+        githubUrl: 'http://127.0.0.1:1',
+        rawUrl: 'http://127.0.0.1:1',
+      });
+      await receiptFor(env, GITHUB_FORGE);
+      await receiptFor(env, OTHER_FIRST_PARTY, {
+        manifest: manifest({ name: 'forge-other', executable: 'archon-forge-other' }),
+      });
+      const rows = (await updates(env)).split('\n');
+      expect(rows.find(row => row.startsWith(GITHUB_FORGE))).toContain(forge);
+      expect(rows.find(row => row.startsWith(OTHER_FIRST_PARTY))).toContain(other);
+    }
+  );
 });
 
 describe('archon plugin with an unreadable receipt', () => {

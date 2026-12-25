@@ -188,8 +188,11 @@ A change touching only prose or files no check reads skips the test, service and
 count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `commands/` and
 `.shared/` documents). `BUILD_INPUTS` is the authoritative list of other exceptions, including
 Markdown read by tests, bundled skills, generated docs, and the docs manifest. A conformance test
-requires every tracked Markdown path with a directory named in a test file to run the suite,
-even when the mention is only in a comment. Bare filenames such as `README.md` are excluded.
+requires every tracked Markdown page a test file names to run the suite, even when the mention is
+only in a comment. The test may name the page by its repository path, relative to the test file, or
+by its path below `packages/`, below its own package, or below `packages/docs-web/src/content/docs/`.
+Bare filenames such as `README.md`, and paths split at any other folder
+(`join(root, 'docs', 'page.md')`), are not detected.
 `INERT_PATHS`
 lists the non-prose files no check reads. On a pull request, `workspaceTestInputs` in the same
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
@@ -281,16 +284,16 @@ drop; never run destructive verification against a configured live database.
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
 | Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
 | `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |
-| `docs-build` | Node (Astro's CLI does not run under Bun); [PR paths](.github/workflows/docs-build.yml): `packages/docs-web/**`, `packages/web/src/lib/api.generated.d.ts`, `packages/plugin-manifest/**`, `bun.lock`, and `.github/workflows/docs-build.yml` | `NODE_OPTIONS="--import=\"$PWD/packages/docs-web/tests/github-preload.mjs\"" bun run build:docs`, then `node packages/docs-web/tests/check-build.mjs` — run it when you change the docs site. The preload answers the GitHub API from a fixture, so this needs no token; a build against the live plugin catalog needs `GITHUB_TOKEN` (for example `GITHUB_TOKEN=$(gh auth token) bun run build:docs`) |
+| `docs-build` | Node (Astro's CLI does not run under Bun); runs on the pull request paths listed in [`docs-build.yml`](.github/workflows/docs-build.yml) | `NODE_OPTIONS="--import=\"$PWD/packages/docs-web/tests/github-preload.mjs\"" bun run build:docs`, then `node packages/docs-web/tests/check-build.mjs` — run it when you change the docs site. The preload answers the GitHub API from a fixture, so this needs no token; a build against the live plugin catalog needs `GITHUB_TOKEN` (for example `GITHUB_TOKEN=$(gh auth token) bun run build:docs`) |
 | `file-store-primitives-macos` | GitHub Actions for the compiled probe, and a macOS runner for process-group and filesystem behavior; ordinary tests also run under `validate` | On macOS, run the test commands from this job in [`.github/workflows/test.yml`](.github/workflows/test.yml); the compiled probe skips locally |
 
 The `serve-binary` CI job builds the release binaries (CLI, server and plugins) on Linux
 and Windows with `scripts/build-binaries.sh`, then runs `scripts/smoke-release-binaries.ts`
 against them: the one list of release smokes, from `archon version` and the missing-provider
 refusal to `archon serve` against `/api/health` and the console and each provider plugin. The
-release workflow runs the same script on its Linux x64 release build. These compiled
-checks, and the server-free bundle assertion (including a restored-import
-negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
+release workflow runs the same script on every platform's release build, each on a runner of
+that platform. These compiled checks, and the server-free bundle assertion (including a
+restored-import negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
 policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
 
 **Schema changes**: if you touched `migrations/000_combined.sql`, run

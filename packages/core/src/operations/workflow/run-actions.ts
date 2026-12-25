@@ -9,6 +9,7 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
   capturedSourceFailureMessage,
   type WorkflowSourceGoneError,
@@ -73,8 +74,8 @@ export async function getWorkflowStatus(
  * Validate that a run can be resumed and return it.
  * Does NOT execute the workflow — callers decide whether to run.
  *
- * A failed or paused run resumes. A `running` run resumes only when no owner answers for
- * it ({@link assertNoLiveOwner}): its process was killed and left it `running`. The store's
+ * A failed or paused run resumes. A `running` run, or a paused one asked to stop, resumes only
+ * when no owner answers for it ({@link assertNoLiveOwner}): its process is gone. The store's
  * resume then pins the execution claim read here, so of two resumers only one wins.
  */
 export async function resumeWorkflow(
@@ -94,6 +95,9 @@ export async function resumeWorkflow(
     await assertNoLiveOwner(ctx, run);
     return admitWithSource(ctx, run, refusal);
   }
+  // Asked to stop: its executor may still be ending it. Once none is, an explicit resume clears
+  // the request, and a wait nobody answered asks again.
+  if (runStopRequest(run) !== undefined) await assertNoLiveOwner(ctx, run);
   // Abandon removes a run's worktree, so a cancelled run has no checkout left to continue.
   // The text does not say "abandoned": a cancel with a live owner also ends it cancelled.
   const restart = restartCommandFor(run);
@@ -256,7 +260,7 @@ function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
 }
 
 /**
- * Refuse to resume a `running` run unless this process can tell its owner is gone, by
+ * Refuse to resume a `running` run, or one asked to stop, unless this process can tell its owner is gone, by
  * the rule attention lists a lost owner with (`runExecutor`, asked by `probeRunExecutor`).
  * Only proof counts as gone (`RunOwnerProbe`): an owner that does not answer may be busy or hung, so it is refused.
  * A recorded owner on another host or user, the run's own or the ancestor's it ran under,
@@ -265,6 +269,7 @@ function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
  */
 async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promise<void> {
   const probe = await probeRunExecutor(ctx, run);
+  const status = runStatusText(run);
   const [recorded] = probe.recordedOwners;
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
@@ -276,13 +281,13 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
       throw new ResumeRefusedError({
         kind: 'owner_unreachable',
         message:
-          `Run ${run.id} is marked running and its process (${ownerName}) could not be reached${at}, ` +
+          `Run ${run.id} is marked ${status} and its process (${ownerName}) could not be reached${at}, ` +
           `so it may still be running. The run was not changed. ${unprovenOwnerAdvice(id)}`,
       });
     throw new ResumeRefusedError({
       kind: 'live_owner',
       message:
-        `Run ${run.id} is still running: its owner (${ownerName}) answers on this host${at}. ` +
+        `Run ${run.id} is still ${status}: its owner (${ownerName}) answers on this host${at}. ` +
         `Resuming it would start a second executor, so run ${run.id} was not changed.`,
     });
   }
@@ -292,7 +297,7 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
     throw new ResumeRefusedError({
       kind: 'owner_unreachable',
       message:
-        `Run ${run.id} is marked running and its recorded owner ran ${where}. ` +
+        `Run ${run.id} is marked ${status} and its recorded owner ran ${where}. ` +
         `Its owner cannot be asked from here, so run ${run.id} was not changed. ` +
         'Resume it from that host and user, or abandon it if its process is gone.',
     });

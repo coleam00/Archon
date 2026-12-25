@@ -210,11 +210,24 @@ export async function recordConversationLaunch(launch: ForegroundLaunch): Promis
   if (conversation === undefined) return;
   const { host } = request;
   try {
-    await host.records.conversations.updateConversation(conversation.id, {
-      cwd: workspace.workingCwd,
-      codebase_id: codebase.id,
-      isolation_env_id: workspace.isolationEnvId ?? null,
-    });
+    const bound = await host.records.conversations.bindConversationCheckout(
+      conversation.id,
+      codebase.id,
+      {
+        cwd: workspace.workingCwd,
+        isolation_env_id: workspace.isolationEnvId ?? null,
+      }
+    );
+    if (!bound) {
+      getLog().warn(
+        { conversationId: conversation.id, codebaseId: codebase.id },
+        'cli_conversation_checkout_bind_skipped'
+      );
+      console.warn(
+        `Warning: conversation ${conversation.id} is not on this run's project; ` +
+          'continuing this run in its own checkout and appending to conversation history.'
+      );
+    }
   } catch (error) {
     const err = error as Error;
     throw new Error(`Failed to update conversation: ${err.message}`);

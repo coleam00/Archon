@@ -24,11 +24,16 @@
     "./strip-cwd-env": "./src/strip-cwd-env.ts",
     "./turn-credential-env": "./src/turn-credential-env.ts",
     "./strip-cwd-env-boot": "./src/strip-cwd-env-boot.ts",
+    "./embedded-script-flag": "./src/embedded-script-flag.ts",
     "./env-loader": "./src/env-loader.ts",
     "./test-utils": "./src/test-utils.ts",
+    "./telemetry": "./src/telemetry.ts",
+    "./telemetry-env": "./src/telemetry-env.ts",
     "./telemetry-events": "./src/telemetry-events.ts",
     "./plugin-process": "./src/plugin-process.ts",
+    "./windows-process-tree": "./src/windows-process-tree.ts",
     "./owned-tree": "./src/owned-tree.ts",
+    "./plugin-id": "./src/plugin-id.ts",
     "./plugin-command": "./src/plugin-command.ts",
     "./skills": "./src/skills.ts",
     "./process-owner": "./src/process-owner.ts",
@@ -39,6 +44,7 @@
     "./duration": "./src/duration.ts",
     "./rate-limit-backoff": "./src/rate-limit-backoff.ts",
     "./regexp": "./src/regexp.ts",
+    "./shell-word": "./src/shell-word.ts",
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",
     "./home-identity": "./src/home-identity.ts",
@@ -50,7 +56,8 @@
     "./network-guard": "./src/network-guard.ts",
     "./loopback": "./src/loopback.ts",
     "./public-url": "./src/public-url.ts",
-    "./test-home-guard": "./src/test-home-guard.ts"
+    "./test-home-guard": "./src/test-home-guard.ts",
+    "./test-process-preload": "./src/test-process-preload.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"

@@ -6,6 +6,7 @@ import type { IIsolationStore } from '@archon/isolation';
 import type { UserRole } from '../../schemas/user';
 import {
   authorizeRunAction,
+  resolveRunActorRole,
   RunActionForbiddenError,
   type RunActor,
   type RunAction,
@@ -31,6 +32,9 @@ export interface WorkflowOperationsDeps {
     | 'persistWorkflowEvent'
     | 'cancelWorkflowRun'
     | 'requestOperatorPause'
+    | 'requestRunStop'
+    | 'setRunHold'
+    | 'listHolds'
     | 'answerAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'listResumableRunsForConversation'
@@ -77,7 +81,7 @@ export function createOperationContext(deps: WorkflowOperationsDeps): OperationC
   }
 
   async function assertMayAct(run: WorkflowRun, actor: RunActor, action: RunAction): Promise<void> {
-    const role = actor.kind === 'user' ? await deps.getUserRole(actor.userId) : undefined;
+    const role = await resolveRunActorRole(actor, deps.getUserRole);
     assertAuthorized(run, actor, action, role);
   }
 
@@ -97,13 +101,4 @@ export function createOperationContext(deps: WorkflowOperationsDeps): OperationC
   }
 
   return { ...deps, assertAuthorized, assertMayAct, getRunOrThrow };
-}
-
-export async function releaseRunResources(ctx: OperationContext, runId: string): Promise<string[]> {
-  try {
-    return (await ctx.releaseRunResources?.(runId)) ?? [];
-  } catch (err) {
-    getLog().warn({ err, runId }, 'operations.resource_release_failed');
-    return [`Run ${runId} retained verification images: ${String(err)}`];
-  }
 }

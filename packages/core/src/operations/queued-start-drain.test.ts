@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { ResourceStartDrainError } from '../workflows/resource-start-host';
+import { ResourceStartDrainError } from '../workflows/resource-start-drain-error';
 import { drainFailureReasons, queuedStartDrainOf, undrainedHosts } from './queued-start-drain';
 
 const KEYS = ['GH_ENTERPRISE_TOKEN', 'SCHEME_TOKEN'] as const;
@@ -34,16 +34,50 @@ test('a URL is masked before a secret equal to its scheme is replaced', () => {
 test('a failed host is reported by its inner reasons, not drained', () => {
   const drain = queuedStartDrainOf({
     hostIds: ['a', 'b'],
+    refusedStarts: [],
     failures: [
       { hostId: 'b', error: new ResourceStartDrainError([{ error: new Error('clone failed') }]) },
     ],
   });
-  expect(drain).toEqual({ hostIds: ['a'], failures: [{ hostId: 'b', error: 'clone failed' }] });
+  expect(drain).toEqual({
+    hostIds: ['a'],
+    refusedStarts: [],
+    failures: [{ hostId: 'b', error: 'clone failed' }],
+  });
+});
+
+test('a refused start is reported with its retry, and only the other failures of its host are left to drain again', () => {
+  const start = {
+    receiptId: 'r-1',
+    bindingId: 'timer',
+    hostId: 'a',
+    workflow: 'hello',
+    itemKey: null,
+    reason: 'launch_preparation_failed',
+    reasonText: 'gone',
+    retryable: true,
+  };
+  const refusal = { receiptId: 'r-1', error: new Error('gone'), refused: true as const };
+  const report = (rest: { error: unknown }[]) =>
+    queuedStartDrainOf({
+      hostIds: ['a'],
+      refusedStarts: [start],
+      failures: [{ hostId: 'a', error: new ResourceStartDrainError([refusal, ...rest]) }],
+    });
+
+  expect(report([])).toMatchObject({ hostIds: ['a'], refusedStarts: [start], failures: [] });
+  const both = report([{ error: new Error('clone failed') }]);
+  expect(both.hostIds).toEqual([]);
+  expect(both.failures).toEqual([{ hostId: 'a', error: 'clone failed' }]);
+  expect(both.refusedStarts[0]?.lines.join('\n')).toContain(
+    'archon trigger retry --receipt r-1 --binding timer'
+  );
 });
 
 test('undrained hosts are the waiting hosts a drain neither drained nor failed, once each', () => {
   const drain = {
     hostIds: ['drained'],
+    refusedStarts: [],
     failures: [{ hostId: 'failed', error: 'x' }, { error: 'y' }],
   };
   expect(undrainedHosts(['drained', 'other', 'failed', 'other', 'last'], drain)).toEqual([

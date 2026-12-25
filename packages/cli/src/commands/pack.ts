@@ -11,22 +11,30 @@
  * are discovered.
  *
  * Every file goes to `--out`, and every file records which pack, repository and binding it
- * came from (`pack`); an event file holds the plugin's binding under `binding`, which the
- * operator adds to the source plugin's configuration. A timer is scheduled with
+ * came from (`pack`) and a digest of what the pack wrote. An event file holds the plugin's
+ * binding under `binding` and what `--labellers` chose under `settings`, and `archon event add`
+ * registers it. A timer is scheduled with
  * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
  * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
- * operator passes to `archon trigger fire`. `--apply` brings the triggers directory, `--out`
- * and the installed timers in step with the pack, and names the event bindings it dropped
- * (`pack-apply`).
+ * operator passes to `archon trigger fire`; it is registered too, so `archon event list` shows
+ * the command that fires it, and `archon item order` finds one with `order`. `--apply` brings the
+ * triggers directory, the owned event files, `--out` and the installed timers in step with the
+ * pack (`pack-apply`).
  *
  * A run-ended or asks-settled file with a problem refuses its own starts once it is in the
  * triggers directory, so every such file is checked as `archon trigger check` checks it
  * before anything is written.
  */
 import { createHash } from 'node:crypto';
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
+import {
+  defaultGithubSource,
+  githubSourceBinding,
+  githubWebhookSourceConfigSchema,
+} from '@archon/adapters/forge/github/source-config';
+import { problemsText } from '@archon/core/workflows/config-problems';
+import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
 import * as codebaseDb from '@archon/core/db/codebases';
@@ -48,6 +56,7 @@ import {
   type PackBinding,
   type PackBindingInput,
   type PackEventBinding,
+  type PackFireBinding,
   runEndedOutcomes,
 } from '@archon/workflows/schemas/pack-bindings';
 import {
@@ -71,21 +80,20 @@ import type {
 import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
-import { checkReplacedFiles } from './pack-replaced-files';
-import { assertRunChecks, assertRunChecksSupported, readConfig } from './pack-run-checks';
+import { writeGenerated } from './pack-replaced-files';
+import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
+import { generatedDigest, generatedPart, isLabelBinding } from './pack-generated';
 import { type Generated, nextSteps } from './pack-next-steps';
 import {
   appliedJson,
   applyPack,
   assertApplyFlags,
-  fileText,
   type PackApplyPlan,
   planLines,
 } from './pack-apply';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import {
   defaultedLines,
-  eventSelector,
   type PackBindingsOptions,
   type Target,
   targetFrom,
@@ -194,6 +202,17 @@ function onFiles(
   });
 }
 
+/** The file of a fire-only binding: `config`, with the item it maps and the orders it takes. */
+function fireOnlyFile(
+  id: string,
+  path: string,
+  { item, order }: PackFireBinding,
+  config: Record<string, unknown>
+): Generated {
+  const document = { ...config, ...(item ? { item } : {}), ...(order ? { order } : {}) };
+  return { id, kind: 'fire', path, document, ...(order ? { order: true } : {}) };
+}
+
 function generate(
   id: string,
   binding: PackBinding,
@@ -247,17 +266,7 @@ function generate(
   };
   switch (kinded.kind) {
     case 'fire':
-      return [
-        {
-          id,
-          kind: kinded.kind,
-          path,
-          document: {
-            ...fireConfig,
-            ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
-          },
-        },
-      ];
+      return [fireOnlyFile(id, path, kinded.binding, fireConfig)];
     case 'timer':
       return [
         {
@@ -273,22 +282,18 @@ function generate(
           },
         },
       ];
-    case 'event': {
-      const { selector, labellers } = eventSelector(kinded.binding.event, target);
+    case 'event':
       return [
         {
           id,
           kind: kinded.kind,
           path,
-          ...(labellers === undefined ? {} : { labellers }),
-          // The plugin config is the operator's and its binding schema is strict, so the
-          // provenance sits beside the binding, in the file only.
           document: {
             version: 1,
             pack: provenance(pack, target, id),
             binding: {
               ...intent,
-              selector,
+              selector: { ...kinded.binding.event, repository: target.repo },
               inputMapping: fields,
               ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
               ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
@@ -297,8 +302,27 @@ function generate(
           },
         },
       ];
-    }
   }
+}
+
+/**
+ * The document with what its `pack` records of the writing (`triggerProvenanceSchema`): the
+ * digest of what the pack generated in it, and on an event file that an apply wrote it.
+ */
+function recorded(item: Generated, applied: boolean): Generated {
+  const { kind, document } = item;
+  const digest = generatedDigest(generatedPart(document, kind === 'event' ? 'event' : 'trigger'));
+  return {
+    ...item,
+    document: {
+      ...document,
+      pack: {
+        ...(document.pack as TriggerProvenance),
+        digest,
+        ...(applied && kind === 'event' ? { applied } : {}),
+      },
+    },
+  };
 }
 
 /**
@@ -363,31 +387,31 @@ function assertLoadable(
   { id, kind, path, document }: Generated,
   target: Target
 ): OnBinding | undefined {
-  const result =
-    kind !== 'event'
-      ? triggerConfigSchema.safeParse(document)
-      : // The plugin reads a binding only inside its configuration, so the file's binding is
-        // checked there. The secret name is the operator's and is not part of what is written.
-        githubWebhookSourceConfigSchema.safeParse({
-          version: 1,
-          webhookSecretEnv: 'WEBHOOK_SECRET',
-          host: target.repo.host,
-          bindings: [(document as { binding: unknown }).binding],
-        });
-  if (result.success) {
-    if (!('on' in result.data)) return undefined;
-    const { sourceInstanceId, binding, on } = result.data;
-    if (on?.runEnded !== undefined)
-      return { file: path, sourceInstanceId, binding, runEnded: on.runEnded };
-    if (on?.asksSettled !== undefined)
-      return { file: path, sourceInstanceId, binding, asksSettled: on.asksSettled };
+  const refuse = (reader: string, issues: string): never => {
+    throw new Error(`Binding '${id}' does not generate a valid ${reader} (${issues}).`);
+  };
+  if (kind === 'event') {
+    const checked = githubSourceBinding(document as unknown as ConfiguredBinding);
+    const problems = [
+      ...('refused' in checked
+        ? checked.refused.map(({ path, message }) => `${path}: ${message}`)
+        : []),
+      // The plugin takes a binding on another forge host and never sees an event for it.
+      ...(githubWebhookSourceConfigSchema.shape.host.safeParse(target.repo.host).success
+        ? []
+        : [`the source plugin reads no events from ${target.repo.host}`]),
+    ];
+    if (problems.length > 0) refuse('GitHub source plugin binding', problems.join('; '));
     return undefined;
   }
-  const reader = kind === 'event' ? 'GitHub source plugin binding' : 'trigger file';
-  const issues = result.error.issues
-    .map(issue => `${issue.path.join('.')}: ${issue.message}`)
-    .join('; ');
-  throw new Error(`Binding '${id}' does not generate a valid ${reader} (${issues}).`);
+  const result = triggerConfigSchema.safeParse(document);
+  if (!result.success) return refuse('trigger file', problemsText(result.error));
+  const { sourceInstanceId, binding, on } = result.data;
+  if (on?.runEnded !== undefined)
+    return { file: path, sourceInstanceId, binding, runEnded: on.runEnded };
+  if (on?.asksSettled !== undefined)
+    return { file: path, sourceInstanceId, binding, asksSettled: on.asksSettled };
+  return undefined;
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -432,7 +456,7 @@ async function findPack(
   packKey: string,
   explicitSource: boolean
 ): Promise<DeclaredPack> {
-  const discovered = await loadWorkflows(cwd, readConfig);
+  const discovered = await loadWorkflows(cwd, loadConfig);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
   if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
@@ -519,7 +543,7 @@ async function generateChecked(
   pack: DeclaredPack,
   ids: readonly string[],
   target: Target,
-  checkRuns: boolean
+  { checkRuns, applied }: { checkRuns: boolean; applied: boolean }
 ): Promise<{ generated: Generated[]; runChecksSkipped: boolean }> {
   const generated: Generated[] = [];
   const checks: { id: string; check: OnBinding }[] = [];
@@ -533,7 +557,7 @@ async function generateChecked(
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
       if (check !== undefined) checks.push({ id, check });
-      generated.push(item);
+      generated.push(recorded(item, applied));
     }
   }
   await assertRunChecksSupported(checks);
@@ -541,25 +565,18 @@ async function generateChecked(
   return { generated, runChecksSkipped: !checkRuns && checks.length > 0 };
 }
 
-/** Write every file to `--out`, refusing any that exists unless `replace`. */
-async function writeGenerated(
-  generated: readonly Generated[],
-  outDir: string,
-  replace: boolean
-): Promise<void> {
-  await checkReplacedFiles(generated, replace);
-  await mkdir(outDir, { recursive: true });
-  for (const item of generated) {
-    // `wx` never replaces a file that appeared after the check above.
-    await writeFile(item.path, fileText(item.document), { flag: replace ? 'w' : 'wx' });
-  }
+/** The label bindings `--labellers` limits; none without the flag. */
+function limitedBy(target: Target, generated: readonly Generated[]): Generated[] {
+  return target.labellers === undefined
+    ? []
+    : generated.filter(({ document }) => isLabelBinding(document.binding));
 }
 
-/** What `--labellers` added, not who can start: the pack's own predicates still apply. */
+/** What `--labellers` set, not who can start: the pack's own predicates still apply. */
 function labellerLines(target: Target, limited: readonly Generated[]): string[] {
-  if (target.labellers === undefined) return [];
+  if (target.labellers === undefined || limited.length === 0) return [];
   return [
-    `Added label.actor.login in [${target.labellers.join(', ')}] to the selector of ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
+    `Set labellers to ${target.labellers.join(', ')} on ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
   ];
 }
 
@@ -573,10 +590,10 @@ function writtenLine(
   const files = `${count} binding file${count === 1 ? '' : 's'} for ${target.repo.host}/${target.repo.path}`;
   if (plan === undefined)
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
-  const triggers = plan.triggers.directory;
+  const registered = `its run-ended, asks-settled and fire-only files to ${plan.triggers.directory} and its event bindings to ${plan.events.directory}`;
   return dryRun
-    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended and asks-settled files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
-    : `Wrote ${files} to ${target.outDir}, applied its run-ended and asks-settled files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
+    ? `Dry run: would write ${files} to ${target.outDir}, apply ${registered}, and bring ${target.outDir} and its timers in step. Nothing was written, registered or scheduled:`
+    : `Wrote ${files} to ${target.outDir}, applied ${registered}, and brought ${target.outDir} and its timers in step:`;
 }
 
 async function packBindings(
@@ -605,9 +622,9 @@ async function packBindings(
     pack,
     selectIds(pack, options.only),
     target,
-    !dryRun
+    { checkRuns: !dryRun, applied: options.apply === true }
   );
-  const limited = generated.filter(item => item.labellers !== undefined);
+  const limited = limitedBy(target, generated);
   if (target.labellers !== undefined && limited.length === 0)
     throw new Error(
       `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
@@ -615,32 +632,43 @@ async function packBindings(
 
   const plan = options.apply
     ? await applyPack(
-        generated,
-        { key: pack.key, repository: `${repo.host}/${repo.path}` },
         {
+          generated,
+          scope: { key: pack.key, repository: `${repo.host}/${repo.path}` },
+          outDir: target.outDir,
           force: options.force === true,
           scheduleNew: options.schedule === true,
           dryRun,
           runChecksSkipped,
+          labellers: target.labellers,
+          source: options.source,
+          defaultSource: defaultGithubSource,
         },
-        { triggers: getTriggersPath(), out: target.outDir },
         schedules
       )
     : undefined;
-  if (plan === undefined) await writeGenerated(generated, target.outDir, options.force === true);
+  if (plan === undefined) await writeGenerated(generated, target, limited, options.force === true);
+  // A file someone edited is kept, so it was not written.
+  const kept = new Set(plan?.out.edits.map(({ file }) => file));
+  const written = generated.filter(({ path }) => !kept.has(path));
+  // A binding the apply left out is not registered; its own line says what it would take.
+  const out = new Set(
+    plan?.events.left.flatMap(binding => ('register' in binding ? [binding.file] : []))
+  );
+  const running = generated.filter(({ path }) => !out.has(path));
 
   if (options.json) {
     await writeJsonLine({
       pack: packKey,
       ...pack.copies,
       defaulted,
-      written: (dryRun ? [] : generated).map(({ id, kind, path, outcome, option, labellers }) => ({
-        id,
-        kind,
-        path,
-        ...(outcome === undefined ? {} : { outcome }),
-        ...(option === undefined ? {} : { option }),
-        ...(labellers === undefined ? {} : { labellers }),
+      written: (dryRun ? [] : written).map(item => ({
+        id: item.id,
+        kind: item.kind,
+        path: item.path,
+        ...(item.outcome === undefined ? {} : { outcome: item.outcome }),
+        ...(item.option === undefined ? {} : { option: item.option }),
+        ...(limited.includes(item) ? { labellers: target.labellers } : {}),
       })),
       ...(plan === undefined ? {} : { applied: appliedJson(plan, dryRun) }),
     });
@@ -655,10 +683,13 @@ async function packBindings(
         target.discoveryCwd !== undefined
       ),
       ...defaultedLines(defaulted),
-      writtenLine(generated.length, target, plan, dryRun),
+      writtenLine(written.length, target, plan, dryRun),
       ...(plan === undefined ? [] : planLines(plan)),
-      ...labellerLines(target, limited),
-      ...nextSteps(generated, target, plan !== undefined),
+      ...labellerLines(
+        target,
+        limited.filter(item => running.includes(item))
+      ),
+      ...nextSteps(running, target, plan !== undefined),
     ].join('\n')
   );
 }

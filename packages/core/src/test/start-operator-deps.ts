@@ -15,12 +15,13 @@ import type { OperatorDeps } from '../operations/operator-operations';
 import type { Codebase, Conversation } from '../types';
 import { depsWith, operatorDepsWith } from './operator-deps';
 
-/** Where the drain left the start: admitted, queued behind a run, refused, or not prepared. */
+/** Where the drain left the start: admitted, queued behind a run, refused, not prepared, or unreadable. */
 export type StartAnswer =
   | { status: 'admitted' }
   | { status: 'queued'; behindRun: string }
   | { status: 'refused'; refusal: BindingRefusal }
-  | { status: 'pending' };
+  | { status: 'pending' }
+  | { status: 'damaged'; error: string };
 
 function inspectionOf(
   written: SourceReceiptAcceptance,
@@ -53,7 +54,7 @@ function inspectionOf(
     firedSource: null,
     outcome: written.outcome,
     reason: null,
-    bindings: written.bindings.map(intent => ({
+    bindings: (answer.status === 'damaged' ? [] : written.bindings).map(intent => ({
       receiptId: receipt.id,
       bindingId: intent.bindingId,
       bindingRevision: intent.bindingRevision,
@@ -65,9 +66,14 @@ function inspectionOf(
       intent,
       requestStatus: null,
       disposition,
+      withdrawn: false,
       retriedBy: null,
       ...(answer.status === 'refused' ? { refusal: answer.refusal } : {}),
     })),
+    damagedBindings:
+      answer.status === 'damaged'
+        ? written.bindings.map(({ bindingId }) => ({ bindingId, error: answer.error }))
+        : [],
   };
 }
 
@@ -83,7 +89,7 @@ export function startOperatorDeps(
   const written: SourceReceiptAcceptance[] = [];
   const ids = { requestId: randomUUID(), runId: randomUUID() };
   const codebases = {
-    listCodebases: async () => [codebase],
+    listCodebaseClaims: async () => [codebase],
     getCodebase: async (id: string) => (id === codebase.id ? codebase : null),
   };
   const deps = operatorDepsWith({

@@ -120,7 +120,7 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
     }
     const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
     try {
-      const assistantConfig = (await loadConfig(undefined, { readOnly: true })).assistants[id];
+      const assistantConfig = (await loadConfig()).assistants[id];
       const model = assistantConfig?.model;
       const status: CredentialStatus = await getAgentProvider(id).checkCredential({
         assistantConfig,

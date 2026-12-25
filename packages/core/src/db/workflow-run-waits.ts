@@ -5,8 +5,8 @@
  */
 import {
   answeredPauseContinuation,
+  continuableSourceRelease,
   pendingWorkflowWaitDeadline,
-  readSourceRelease,
   SOURCE_RELEASE_METADATA_KEY,
   workflowWaitContextSchema,
   readWorkflowWaitContext,
@@ -48,6 +48,7 @@ import {
   parseJsonObject,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
+import { mergeMetadata } from './metadata-merge';
 import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
@@ -193,7 +194,7 @@ export function dueWorkflowContinuationsSql(): string {
  * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
  * waits, usage-limit waits a switch of credential default released before their reset, due
  * quota resumes an older binary scheduled, answered attention waits, and runs released for an
- * unreadable source. The deadline clause mirrors `pendingWorkflowWaitDeadline` and the
+ * unreadable source, but none asked to stop. The deadline clause mirrors `pendingWorkflowWaitDeadline` and the
  * answered clause `continuablePause`, which the host re-checks when it builds the claim's cursor.
  */
 export async function listDueWorkflowContinuations(
@@ -214,7 +215,7 @@ export async function listDueWorkflowContinuations(
         const wait = pendingWorkflowWaitDeadline(run);
         if (
           run.status !== 'paused' ||
-          readSourceRelease(run.metadata) ||
+          continuableSourceRelease(run) ||
           (wait !== undefined && (workflowWaitDue(wait, now.getTime()) || released.has(run.id))) ||
           answeredPauseContinuation(run)
         )
@@ -368,7 +369,8 @@ export async function deferWorkflowContinuation(
   const releasedAt = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releasedAt`);
   const releaseId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releaseId`);
   try {
-    await pool.query(
+    await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id },
       `UPDATE remote_agent_workflow_runs
        SET metadata = ${dialect.jsonMerge('metadata', 2)}
        WHERE id = $1 AND ((status = 'paused' AND ${releaseNodeId} IS NULL AND ${waitResumeAt} = $3 AND ${waitNodeId} = $4

@@ -18,8 +18,8 @@ export function commandHostRefusesWrites({ deps, records, operations }: CliComma
   void deps.store.persistWorkflowEvent;
   // @ts-expect-error a command cannot add a message
   void records.messages;
-  // @ts-expect-error a command cannot update a conversation
-  void records.conversations.updateConversation;
+  // @ts-expect-error a command cannot bind a conversation checkout
+  void records.conversations.bindConversationCheckout;
   // @ts-expect-error a command cannot create a user but through its writer
   void records.users.findOrCreateUserByPlatformIdentity;
   // @ts-expect-error a command cannot cancel a run but through the operator table

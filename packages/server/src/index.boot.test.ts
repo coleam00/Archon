@@ -19,8 +19,7 @@ import {
 } from '@archon/core/platforms/registry';
 import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
-import { GIT_CREDENTIAL_ENV_KEY } from '@archon/workflows/run-git-credential-binding';
+import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
@@ -96,7 +95,7 @@ mock.module('./chat-host/runtime', () => ({
 }));
 
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
-  cwdEnvStrip: { cwd: '', files: [], keys: [], installKeys: [] },
+  cwdEnvStrip: { cwd: '', files: [], keys: [], installKeys: [], telemetryKeys: [] },
 }));
 // Only the loads are stubbed, so the boot reads no env file (the checkout's root `.env` holds
 // a developer's real credentials); the rest reads paths and files and stays real.
@@ -116,7 +115,9 @@ mock.module('@archon/paths/server-discovery', () => ({
   writeServerRecord: (): void => undefined,
   removeServerRecord: (): void => undefined,
 }));
+const realCliCommand = await import('@archon/paths/cli-command');
 mock.module('@archon/paths/cli-command', () => ({
+  ...realCliCommand,
   publishArchonCliCommand: (): void => undefined,
   readArchonCliCommand: (): undefined => undefined,
   archonCliShimPath: (): undefined => undefined,
@@ -354,17 +355,22 @@ mock.module('./routes/webhooks', () => ({
   registerWebhookSourceRoutes: (): void => undefined,
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
-  loadWebhookSourcePlugins: async (): Promise<undefined> => undefined,
-  loadWebhookSourceEntries: async (): Promise<undefined> => undefined,
-  createItemWaitObserver: (): undefined => undefined,
+  createWebhookSourceHost: () => ({
+    events: { refresh: async () => ({ sources: [], files: [], faults: [] }) },
+  }),
+  createItemWaitObserver: () => ({
+    observing: [],
+    pass: async () => [],
+    rung: async () => false,
+  }),
 }));
 const servedTriggerHosts: string[] = [];
 mock.module('./services/resource-start-hosting', () => ({
   createServerResourceStartHost: (hostIds: string[]) => {
     servedTriggerHosts.push(...hostIds);
     return {
-      requestDrain: async () => ({ hostIds, failures: [] }),
-      drain: async () => ({ hostIds, failures: [] }),
+      requestDrain: async () => ({ hostIds, refusedStarts: [], failures: [] }),
+      drain: async () => ({ hostIds, refusedStarts: [], failures: [] }),
     };
   },
 }));
@@ -459,18 +465,26 @@ mock.module('@archon/core/workflows/store-adapter', () => ({
             kind: 'repo',
             name: 'acme/factory',
             default_cwd: '/nonexistent/acme/factory',
+            storage_key: null,
             repository_url: 'https://github.com/acme/factory',
           }
         : null,
   }),
 }));
+/** Whether the startup check's `gh auth status` finds a login on this machine. */
+let ghLoggedIn = true;
 const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({
   ...realGit,
-  execFileAsync: async (): Promise<{ stdout: string; stderr: string }> => ({
-    stdout: '',
-    stderr: '',
-  }),
+  execFileAsync: async (
+    file: string,
+    args: readonly string[]
+  ): Promise<{ stdout: string; stderr: string }> => {
+    if (!ghLoggedIn && file === 'gh' && args.join(' ') === 'auth status') {
+      throw new Error('You are not logged into any GitHub hosts.');
+    }
+    return { stdout: '', stderr: '' };
+  },
 }));
 
 const envKeys = [
@@ -941,6 +955,57 @@ describe('server platform composition', () => {
         delete process.env.GITHUB_APP_ID;
         delete process.env.GITHUB_APP_PRIVATE_KEY;
         delete process.env.WEBHOOK_SECRET;
+      }
+    }
+  );
+
+  test.each([
+    {
+      mode: 'without an App',
+      app: false,
+      event: 'gh_auth.status_failed',
+      says: ['Run `gh auth login` or set GH_TOKEN in .env to fix this.'],
+      never: ['gh_auth.host_login_unavailable'],
+    },
+    {
+      mode: 'in App mode',
+      app: true,
+      event: 'gh_auth.host_login_unavailable',
+      says: ['Run `gh auth login`'],
+      // A token beside the App credentials would fail the next boot.
+      never: [
+        'GH_TOKEN',
+        'GITHUB_TOKEN',
+        'gh_auth.status_failed',
+        'Workflows using gh commands may fail',
+      ],
+    },
+  ])(
+    'with no gh login, startup $mode gives advice that holds there',
+    async ({ app, event, says, never }) => {
+      if (app) {
+        process.env.GITHUB_APP_ID = '123';
+        process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+      }
+      ghLoggedIn = false;
+      const logOutput = captureStubLogOutput(logger);
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        await startServer({ port: 12345 });
+        // Startup does not await the check.
+        for (let i = 0; i < 100 && !logOutput.output().includes(event); i++) {
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        const output = logOutput.output();
+        for (const text of [event, ...says]) expect(output).toContain(text);
+        for (const text of never) expect(output).not.toContain(text);
+      } finally {
+        ghLoggedIn = true;
+        logOutput.restore();
+        serveSpy.mockRestore();
+        delete process.env.GITHUB_APP_ID;
+        delete process.env.GITHUB_APP_PRIVATE_KEY;
       }
     }
   );

@@ -31,7 +31,9 @@ const mockExecFileAsync = mock(
     Promise.resolve({ stdout: '', stderr: '' })
 );
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
   toRepoPath: (p: string) => p,

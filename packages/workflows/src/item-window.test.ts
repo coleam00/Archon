@@ -158,7 +158,8 @@ function source(world: World = {}): ItemWindowSource {
       listAttentionQueueRows: async () => [],
       getWorkflowRun: async () => null,
       getWorkflowRunForAttention: async () => null,
-      getCodebase: async () => null,
+      getProjectIdentity: async () => null,
+      getProjectByKey: async () => null,
       getItem: async () => null,
       listItemRulings: async () => [],
       getItemMerge: async itemId =>
@@ -189,6 +190,7 @@ function source(world: World = {}): ItemWindowSource {
             ]
           : [],
       listSkippedItemStarts: async () => [],
+      listWithdrawnItemStarts: async () => [],
       readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
       listHolds: async () => ({ holds: [], allows: [] }),
       holdsKeeping: async () => [],

@@ -1,6 +1,7 @@
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { OperatorPauseRequest } from '@archon/workflows/store';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { itemAct } from '../item-act';
 import type { RunActor } from '../run-authorization';
@@ -87,7 +88,9 @@ function assertPausable(run: WorkflowRun): void {
       ? `it is already paused by an operator since ${paused.pausedAt ?? paused.requested.at}. ` +
         `Resume it with runResume (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\`).`
       : run.status === 'paused'
-        ? 'it is paused at a wait or a sub-run, not running. Answer it or let it continue first.'
+        ? runStopRequest(run) !== undefined
+          ? 'it was asked to stop.'
+          : 'it is paused at a wait or a sub-run, not running. Answer it or let it continue first.'
         : run.status === 'pending'
           ? 'it has not started.'
           : `it is ${run.status}. Only a running run can be paused.`;

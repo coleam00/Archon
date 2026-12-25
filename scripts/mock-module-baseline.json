@@ -21,10 +21,6 @@
       "@archon/core/db/codebases",
       "@archon/paths"
     ],
-    "packages/adapters/src/forge/github/repository-readiness.test.ts": [
-      "@archon/git",
-      "@archon/paths"
-    ],
     "packages/chat-slack/src/test/preload.ts": ["@slack/bolt"],
     "packages/cli/src/adapters/cli-adapter.test.ts": ["@archon/paths"],
     "packages/cli/src/commands/ai.test.ts": [
@@ -318,8 +314,7 @@
       "@archon/core/config/store-selection",
       "@archon/core/workflows/sql-host",
       "@archon/core/workflows/store-adapter",
-      "@archon/paths",
-      "@archon/paths/cli-command"
+      "@archon/paths"
     ],
     "packages/server/src/resolve-user-id.test.ts": ["@archon/core/db/users", "@archon/paths"],
     "packages/server/src/routes/api.auth.test.ts": [
@@ -831,12 +826,11 @@
       "getCodebaseCommands",
       "listCodebaseClaims",
       "listCodebaseRegistrations",
-      "listCodebases",
       "moveCodebase",
-      "removeUnregisteredCheckout",
       "renameCodebase",
       "updateCodebase",
-      "updateCodebaseCommands"
+      "updateCodebaseCommands",
+      "withRegistrationLock"
     ],
     "packages/core/src/db/connection.ts": [
       "closeDatabase",
@@ -1217,7 +1211,6 @@
       "resolveRepoLocalOverride",
       "worktreeRegistrationMetadata"
     ],
-    "packages/paths/src/cli-command.ts": ["archonCliInvocation"],
     "packages/paths/src/index.ts": [
       "BUNDLED_GIT_COMMIT",
       "BUNDLED_IS_BINARY",
@@ -1241,6 +1234,7 @@
       "createProjectSourceSymlink",
       "ensureArchonWorkspacesPath",
       "ensureFolderProjectStructure",
+      "ensureProjectStorage",
       "ensureProjectStructure",
       "expandTilde",
       "findCommandFiles",
@@ -1263,6 +1257,7 @@
       "getHomeWorkflowsPath",
       "getInstallManifestPath",
       "getLogLevel",
+      "getManagedSourcePath",
       "getPluginsPath",
       "getProjectRoot",
       "getProjectSourcePath",
@@ -1312,6 +1307,7 @@
       "setLogSink",
       "shutdownTelemetry",
       "slugifyFolderName",
+      "storageKeyToRecord",
       "takeCachedUpdateNotice",
       "toSafeNameSegment",
       "validateAppDefaultsPaths"
