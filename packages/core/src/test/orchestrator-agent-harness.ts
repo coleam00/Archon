@@ -166,13 +166,15 @@ mock.module('../services/codebase-checkout-resolver', () => ({
 // test stubs a reply; only the run-route start is replaced.
 const realCommandHandler = await import('../handlers/command-handler');
 const realHandleCommand = realCommandHandler.handleCommand;
+export const realStartWorkflow = realCommandHandler.startWorkflow;
 export const mockHandleCommand = mock(realHandleCommand);
+export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
+  Promise.resolve({ success: true, message: 'ok' })
+);
 mock.module('../handlers/command-handler', () => ({
   ...realCommandHandler,
   handleCommand: mockHandleCommand,
-  startWorkflow: mock<typeof CommandHandler.startWorkflow>(() =>
-    Promise.resolve({ success: true, message: 'ok' })
-  ),
+  startWorkflow: mockStartWorkflow,
 }));
 
 mock.module('@archon/workflows/utils/tool-formatter', () => ({

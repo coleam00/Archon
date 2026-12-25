@@ -102,7 +102,7 @@ function formatPublicResumeRefusal(
     case 'already_continuing':
       return `Run \`${runId}\` of **${workflowName}** is already being continued by another process.`;
     case 'live_owner':
-      return `Run \`${runId}\` of **${workflowName}** is still running on its host.`;
+      return `Run \`${runId}\` of **${workflowName}** is still held by another process. If it stays paused once that process exits, resume it again.`;
     case 'owner_unreachable':
       return `Run \`${runId}\` of **${workflowName}** cannot resume right now: its host could not be reached.`;
     case 'run_limit_full':

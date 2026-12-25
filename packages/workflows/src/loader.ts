@@ -162,13 +162,17 @@ function parseWorkflowDocument(
   // `raw` is whatever the YAML held: the header rejects a document that is not an object.
   const declared = raw !== null && typeof raw === 'object' ? raw.name : undefined;
   const workflowName = typeof declared === 'string' && declared !== '' ? declared : undefined;
-  const reject = (error: string, problems?: WorkflowLoadError['problems']): ParseResult => ({
+  const reject = (
+    error: string,
+    problems?: WorkflowLoadError['problems'],
+    publicError: string | undefined = error
+  ): ParseResult => ({
     workflow: null,
     error: {
       filename,
       ...(workflowName !== undefined ? { workflowName } : {}),
       error,
-      publicError: error,
+      ...(publicError !== undefined ? { publicError } : {}),
       errorType: 'validation_error',
       ...(problems !== undefined ? { problems } : {}),
     },
@@ -200,7 +204,7 @@ function parseWorkflowDocument(
   if (schemaError !== null) {
     // A surface that refuses the workflow (a definition validated through the API has
     // no pack to resolve names in) finds it by its declared name.
-    return reject(schemaError);
+    return reject(schemaError.error, undefined, schemaError.publicError);
   }
   const parsedNodes = parseDagNodes(header.nodes, filename);
   if ('error' in parsedNodes) return reject(parsedNodes.error, parsedNodes.problems);

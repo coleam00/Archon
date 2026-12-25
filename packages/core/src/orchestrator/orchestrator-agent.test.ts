@@ -4,6 +4,7 @@ import { shellWord } from '@archon/paths/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
+import { DuplicateScriptNameError } from '@archon/workflows/script-discovery';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { NativeTool } from '@archon/providers/types';
 
@@ -30,6 +31,8 @@ import {
   mockGetPausedWorkflowRun,
   mockGetWorkflowRunDb,
   mockHandleCommand,
+  mockStartWorkflow,
+  realStartWorkflow,
   mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
@@ -993,6 +996,61 @@ describe('paused run routing', () => {
     // The platform rides along so command suggestions use its spelling.
     expect(mockHandleCommand).toHaveBeenCalledWith(conversation, '   /status', operator, platform);
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', 'status ok');
+  });
+
+  test('delivers path-free duplicate-script replies on public threads and full paths privately', async (): Promise<void> => {
+    const conversation = makeConversation({ codebase_id: 'codebase-1' });
+    const codebase = makeCodebase({ id: 'codebase-1', default_cwd: '/srv/secret/repo' });
+    const cause = new DuplicateScriptNameError(
+      'dup',
+      '/srv/secret/.archon/scripts/dup.py',
+      '/srv/secret/.archon/scripts/dup.ts'
+    );
+    const dupError = {
+      filename: 'dupflow.yaml',
+      workflowName: 'dupflow',
+      error: `Script discovery failed: ${cause.message}`,
+      publicError:
+        'Script discovery failed: Duplicate script name "dup": two script files share this name. Script names must be unique across extensions.',
+      errorType: 'read_error' as const,
+      cause,
+    };
+
+    for (const command of ['/workflow list', '/workflow reload', '/workflow run dupflow']) {
+      // Public thread (e.g. GitHub): must hide server paths in sendMessage
+      mockGetOrCreateConversation.mockResolvedValueOnce(conversation);
+      mockGetCodebase.mockResolvedValueOnce(codebase);
+      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows: [], errors: [dupError] });
+      const publicPlatform = {
+        ...makePlatform(),
+        capabilities: { messagePersistence: 'core', publicThreads: true } as const,
+      };
+      if (command.startsWith('/workflow run ')) {
+        mockStartWorkflow.mockImplementationOnce(realStartWorkflow);
+      }
+      await handleMessage(publicPlatform, 'conv-public', command, {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+      const publicSent = String(publicPlatform.sendMessage.mock.calls[0]?.[1] ?? '');
+      expect(publicSent).toContain('Duplicate script name "dup"');
+      expect(publicSent).not.toContain('/srv/secret');
+
+      // Non-publicThreads platform: keeps full path details in sendMessage
+      mockGetOrCreateConversation.mockResolvedValueOnce(conversation);
+      mockGetCodebase.mockResolvedValueOnce(codebase);
+      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows: [], errors: [dupError] });
+      const privatePlatform = makePlatform();
+      if (command.startsWith('/workflow run ')) {
+        mockStartWorkflow.mockImplementationOnce(realStartWorkflow);
+      }
+      await handleMessage(privatePlatform, 'conv-private', command, {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+      const privateSent = String(privatePlatform.sendMessage.mock.calls[0]?.[1] ?? '');
+      expect(privateSent).toContain('/srv/secret/.archon/scripts/dup.py');
+    }
   });
 });
 

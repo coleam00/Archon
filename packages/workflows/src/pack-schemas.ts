@@ -128,6 +128,12 @@ export function warnUnusableSchemas(pack: string, catalog: PackSchemaCatalog): v
   }
 }
 
+/** A named-schema failure with its full diagnostic and a path-free public diagnostic. */
+export interface NamedSchemaError {
+  readonly error: string;
+  readonly publicError: string;
+}
+
 /**
  * Replace each node's string `output_format` with a copy of the pack schema it names, so no
  * step carries a schema name past load. Returns the first error, which names the node.
@@ -135,8 +141,8 @@ export function warnUnusableSchemas(pack: string, catalog: PackSchemaCatalog): v
 export function resolveNamedSchemas(
   nodes: readonly unknown[],
   context?: PackParseContext
-): string | null {
-  let error: string | null = null;
+): NamedSchemaError | null {
+  let error: NamedSchemaError | null = null;
   for (const node of nodes) {
     if (!isMapping(node)) continue;
     error ??= resolveNodeOutputSchema(node, context);
@@ -150,22 +156,39 @@ export function resolveNamedSchemas(
 function resolveNodeOutputSchema(
   node: Record<string, unknown>,
   context: PackParseContext | undefined
-): string | null {
+): NamedSchemaError | null {
   const name = node.output_format;
   if (typeof name !== 'string') return null;
   const label = typeof node.id === 'string' ? `Node '${node.id}'` : 'Node';
-  if (context === undefined)
-    return `${label}: output_format names schema '${name}', but named schemas need a packaged workflow`;
+  if (context === undefined) {
+    const msg = `${label}: output_format names schema '${name}', but named schemas need a packaged workflow`;
+    return { error: msg, publicError: msg };
+  }
   const { folder, schemaPath, entries, folderError } = context.schemas;
-  if (!isValidWorkflowFolderSegment(name))
-    return `${label}: invalid schema name '${name}': name a file in '${folder}' without its .yaml extension`;
+  if (!isValidWorkflowFolderSegment(name)) {
+    return {
+      error: `${label}: invalid schema name '${name}': name a file in '${folder}' without its .yaml extension`,
+      publicError: `${label}: invalid schema name '${name}': name a file in the pack's schemas folder without its .yaml extension`,
+    };
+  }
   const entry = entries.get(name);
   if (entry === undefined) {
     return folderError !== undefined
-      ? `${label}: schema '${name}' cannot be read: ${folderError}`
-      : `${label}: schema '${name}' not found at '${schemaPath(name)}'`;
+      ? {
+          error: `${label}: schema '${name}' cannot be read: ${folderError}`,
+          publicError: `${label}: schema '${name}' cannot be read because the pack's schemas folder is unreadable`,
+        }
+      : {
+          error: `${label}: schema '${name}' not found at '${schemaPath(name)}'`,
+          publicError: `${label}: schema '${name}' not found in the pack's schemas folder`,
+        };
   }
-  if ('error' in entry) return `${label}: ${entry.error}`;
+  if ('error' in entry) {
+    return {
+      error: `${label}: ${entry.error}`,
+      publicError: `${label}: schema '${name}' is invalid or unreadable`,
+    };
+  }
   node.output_format = structuredClone(entry.schema);
   return null;
 }
