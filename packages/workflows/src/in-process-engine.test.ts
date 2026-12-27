@@ -89,6 +89,7 @@ mock.module('./dag-executor', () => ({
 }));
 
 mock.module('./logger', () => ({
+  logNotice: mock(async () => undefined),
   logStartNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => {}),
   logWorkflowResume: mock(async () => {}),

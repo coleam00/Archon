@@ -289,13 +289,22 @@ export async function logWorkflowResume(
   });
 }
 
+/** Record a notice row in the run's transcript. */
+export async function logNotice(
+  logDir: string,
+  workflowRunId: string,
+  text: string
+): Promise<void> {
+  await logWorkflowEvent(logDir, workflowRunId, { type: 'notice', content: text });
+}
+
 /** Record in full what the engine tells the operator as the run starts. */
 export async function logStartNotice(
   logDir: string,
   workflowRunId: string,
   text: string
 ): Promise<void> {
-  await logWorkflowEvent(logDir, workflowRunId, { type: 'notice', content: text });
+  await logNotice(logDir, workflowRunId, text);
 }
 
 /**

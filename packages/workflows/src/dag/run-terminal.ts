@@ -35,10 +35,11 @@ import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { offBranchPhrase } from '../schemas/start-checkout';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
+import { retentionWarningText, sendRetentionWarning, wouldBeLost } from './worktree-retention';
 import { retryLine } from '../trigger-commands';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
-import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
+import { logNotice, logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
@@ -523,6 +524,15 @@ async function completeRun(
     result,
     asksCheckout
   );
+  const keptPath = completedRun.working_path ?? '(unknown path)';
+  const retainedWhy =
+    worktreeDisposition?.disposition === 'retained' ? wouldBeLost(worktreeDisposition) : undefined;
+  // Record a retained worktree's notice in the transcript before the terminal status
+  // write commits, so `workflow run` and `workflow logs --follow` read it before
+  // `status === 'completed'` ends the follow.
+  if (retainedWhy) {
+    await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, retainedWhy));
+  }
   const { resultCommit, endCommit } = await sampleResultCommit(ctx, workflowRun.id);
   const changeSize = await measureChangeSize(workflowRun, ctx, endCommit);
 
@@ -596,7 +606,6 @@ async function completeRun(
   // The terminal record already carries the decision. Removing the checkout is cleanup
   // of terminal data, so a refusal or failure leaves it in place, the run completed, and
   // the run's output says what was kept.
-  const keptPath = completedRun.working_path ?? '(unknown path)';
   if (worktreeDisposition?.disposition === 'release') {
     try {
       await deps.completedRunWorktree?.release(completedRun);
@@ -606,47 +615,14 @@ async function completeRun(
         { err, workflowRunId: workflowRun.id },
         'workflow.completed_worktree_release_failed'
       );
-      await sendRetentionWarning(ctx, keptPath, `removing it failed (${(err as Error).message})`);
+      const why = `removing it failed (${(err as Error).message})`;
+      await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, why));
+      await sendRetentionWarning(ctx, keptPath, why);
     }
-  } else if (worktreeDisposition?.disposition === 'retained') {
-    const lost = wouldBeLost(worktreeDisposition);
-    if (lost) await sendRetentionWarning(ctx, keptPath, lost);
+  } else if (retainedWhy) {
+    await sendRetentionWarning(ctx, keptPath, retainedWhy);
   }
   return written;
-}
-
-/** What removing a kept checkout would lose, or undefined when keeping it needs no warning. */
-function wouldBeLost(
-  disposition: Extract<WorktreeDisposition, { disposition: 'retained' }>
-): string | undefined {
-  switch (disposition.reason) {
-    case 'uncommitted_changes':
-      return `it ${disposition.detail ?? 'has uncommitted changes'}`;
-    case 'unpushed_commits':
-      return `it has ${disposition.detail ?? 'commits on no remote'}`;
-    case 'in_use':
-      return `${disposition.detail ?? 'another run'} still uses it`;
-    case 'check_failed':
-      return `the removal check failed (${disposition.detail ?? 'no detail'})`;
-    case 'workspace_retained':
-    case 'resumable':
-    case 'cancelled':
-    case 'published_branch':
-      return undefined;
-  }
-}
-
-async function sendRetentionWarning(
-  ctx: RunTerminalContext,
-  path: string,
-  why: string
-): Promise<void> {
-  await safeSendMessage(
-    ctx.platform,
-    ctx.conversationId,
-    `⚠️ Kept worktree ${path}: ${why}. It stays listed by \`archon isolation list\`.`,
-    { workflowId: ctx.workflowRun.id }
-  );
 }
 
 /**

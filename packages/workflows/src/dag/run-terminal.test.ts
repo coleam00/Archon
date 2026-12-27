@@ -21,6 +21,7 @@ import {
   persistedEvents,
   dagOptions,
   makeWorkflowRun,
+  readTranscript,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
 import { ParentStatusReadError } from '../parent-status-read';
@@ -766,13 +767,22 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     released: boolean;
     seen: WorkflowRun[];
     warnings: string[];
+    notices: string[];
+    noticesAtComplete: string[];
   }> {
     const order: string[] = [];
     const seen: WorkflowRun[] = [];
     let released = false;
+    let noticesAtComplete: string[] = [];
+    const logDir = join(testDir, 'logs');
+    const readNotices = async (): Promise<string[]> =>
+      (await readTranscript(logDir, 'release-run-id'))
+        .filter(row => row.type === 'notice')
+        .map(row => String(row.content ?? ''));
     const mockDeps = createMockDeps();
     mockDeps.store.completeWorkflowRun.mockImplementation(async () => {
       order.push('complete');
+      noticesAtComplete = await readNotices();
       return { startReceipts: [] };
     });
     // The in-memory run predates the proof a pre-created run's row receives later.
@@ -810,14 +820,16 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     const warnings = platform.sendMessage.mock.calls
       .map(call => call[1])
       .filter(message => message.includes('Kept worktree'));
-    return { order, store: mockDeps.store, released, seen, warnings };
+    const notices = await readNotices();
+    return { order, store: mockDeps.store, released, seen, warnings, notices, noticesAtComplete };
   }
 
   it('records the assessment in the completion and releases only after the write', async () => {
-    const { order, store, seen, warnings } = await complete({ disposition: 'release' });
+    const { order, store, seen, warnings, notices } = await complete({ disposition: 'release' });
 
     expect(order).toEqual(['assess', 'complete', 'release']);
     expect(warnings).toEqual([]);
+    expect(notices).toEqual([]);
     expect(seen.map(run => run.metadata.owned_worktree)).toEqual([proof, proof]);
     expect(store.completeWorkflowRun.mock.calls[0]?.[2]).toMatchObject({
       worktree_disposition: { disposition: 'release' },
@@ -830,7 +842,8 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
       reason: 'unpushed_commits',
       detail: '2 commit(s) on no remote',
     };
-    const { order, store, released, warnings } = await complete(retained);
+    const { order, store, released, warnings, notices, noticesAtComplete } =
+      await complete(retained);
 
     expect(released).toBe(false);
     expect(order).toEqual(['assess', 'complete']);
@@ -840,26 +853,37 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('/wt');
     expect(warnings[0]).toContain('2 commit(s) on no remote');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain('Kept worktree /wt');
+    expect(notices[0]).toContain('2 commit(s) on no remote');
+    expect(noticesAtComplete).toEqual(notices);
   });
 
   it('keeps a workspace the platform retains without a warning', async () => {
-    const { warnings } = await complete({
+    const { warnings, notices } = await complete({
       disposition: 'retained',
       reason: 'workspace_retained',
     });
 
     expect(warnings).toEqual([]);
+    expect(notices).toEqual([]);
   });
 
   it('leaves the run completed when the release fails', async () => {
-    const { order, store, warnings } = await complete({ disposition: 'release' }, async () => {
-      throw new Error('worktree is no longer releasable: uncommitted_changes');
-    });
+    const { order, store, warnings, notices } = await complete(
+      { disposition: 'release' },
+      async () => {
+        throw new Error('worktree is no longer releasable: uncommitted_changes');
+      }
+    );
 
     expect(order).toEqual(['assess', 'complete', 'release']);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('no longer releasable: uncommitted_changes');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain('Kept worktree /wt');
+    expect(notices[0]).toContain('no longer releasable: uncommitted_changes');
   });
 
   it('completes the run without a disposition when the run cannot be re-read', async () => {
