@@ -1,9 +1,10 @@
 // @archon-test-isolated
 /** The operator operations over HTTP, read back from the status and body as a client would. */
-import { describe, expect, spyOn, test } from 'bun:test';
+import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import {
   CONFORMANCE_OPERATOR,
   runOperatorConformance,
@@ -12,7 +13,6 @@ import {
 } from '@archon/core/operations/operation.conformance';
 import {
   operatorOperations,
-  type OperatorDeps,
   type OperatorOperationName,
 } from '@archon/core/operations/operator-operations';
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
@@ -166,21 +166,19 @@ const REFUSAL_STATUS = {
   unknown_grant: 404,
 };
 
-let operatorDeps: OperatorDeps | undefined;
-
 /**
  * The operations as the web user `name`, identified by the trusted-proxy header, with the
  * role `role` on their user record: the caller the CLI can never be.
  */
 async function asUser(
+  host: ConformanceHost,
   name: string,
   role: 'member' | 'admin'
 ): Promise<OperationSurface<OperatorOperationName>> {
   const { findOrCreateUserByPlatformIdentity, setUserRole } = await import('@archon/core/db/users');
   const user = await findOrCreateUserByPlatformIdentity('web', name, name);
   await setUserRole(user.id, role);
-  if (operatorDeps === undefined) throw new Error('The conformance install is not open yet.');
-  return httpSurface(operatorOperations, operatorApp(operatorDeps), REFUSAL_STATUS, {
+  return httpSurface(operatorOperations, operatorApp(host.deps), REFUSAL_STATUS, {
     [webAuthHeaderName()]: name,
   });
 }
@@ -192,6 +190,11 @@ async function asUser(
  */
 function isolationCallers(host: ConformanceHost): void {
   describe('who may list and clean up worktrees', () => {
+    beforeAll(() => {
+      // The sweeps read each record's platform policy, as a server or CLI registers them.
+      setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
+    });
+
     async function projectWithRecord(name: string, checkout: 'present' | 'gone') {
       const { createCodebase } = await import('@archon/core/db/codebases');
       const { create } = await import('@archon/core/db/isolation-environments');
@@ -216,7 +219,7 @@ function isolationCallers(host: ConformanceHost): void {
 
     test('a member lists worktrees', async () => {
       const { codebaseId, envId } = await projectWithRecord('callers-listed', 'present');
-      const member = await asUser('member-lists', 'member');
+      const member = await asUser(host, 'member-lists', 'member');
       const listed = await member.call('isolationList', {});
       if (!listed.ok) throw new Error(`refused: ${listed.refusal.code}`);
       const { projects } = listed.result as {
@@ -230,14 +233,14 @@ function isolationCallers(host: ConformanceHost): void {
     test('cleanupStale refuses a member and removes nothing; an admin sweeps', async () => {
       // The checkout is there and the worktree is not: the sweep retires the record.
       const { envId } = await projectWithRecord('callers-stale', 'present');
-      const member = await asUser('member-stale', 'member');
+      const member = await asUser(host, 'member-stale', 'member');
       expect(await member.call('isolationCleanupStale', { days: 1000 })).toMatchObject({
         ok: false,
         refusal: { code: 'not_permitted' },
       });
       expect(await statusOf(envId)).toBe('active');
 
-      const admin = await asUser('admin-stale', 'admin');
+      const admin = await asUser(host, 'admin-stale', 'admin');
       expect(await admin.call('isolationCleanupStale', { days: 1000 })).toMatchObject({ ok: true });
       expect(await statusOf(envId)).toBe('destroyed');
     });
@@ -245,14 +248,14 @@ function isolationCallers(host: ConformanceHost): void {
     test('cleanupMerged refuses a member and removes nothing; an admin sweeps', async () => {
       // The checkout is gone: only a sweep run with releaseGone releases the record.
       const { envId } = await projectWithRecord('callers-merged', 'gone');
-      const member = await asUser('member-merged', 'member');
+      const member = await asUser(host, 'member-merged', 'member');
       expect(await member.call('isolationCleanupMerged', { releaseGone: true })).toMatchObject({
         ok: false,
         refusal: { code: 'not_permitted' },
       });
       expect(await statusOf(envId)).toBe('active');
 
-      const admin = await asUser('admin-merged', 'admin');
+      const admin = await asUser(host, 'admin-merged', 'admin');
       expect(await admin.call('isolationCleanupMerged', { releaseGone: true })).toMatchObject({
         ok: true,
       });
@@ -587,10 +590,7 @@ function operatorTokenRequests(host: ConformanceHost): void {
 // Through the server's own registrar, so an entry it leaves out fails here.
 runOperatorConformance(
   'HTTP',
-  ({ deps }) => {
-    operatorDeps = deps;
-    return httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS);
-  },
+  ({ deps }) => httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS),
   [isolationCallers, callerOnTheRequest, operatorTokenRequests],
   { signsIn: true, namesOperator: true }
 );
