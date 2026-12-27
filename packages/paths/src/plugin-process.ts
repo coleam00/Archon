@@ -73,16 +73,17 @@ async function listPosixProcessGroupStates(): Promise<string> {
   return stdout;
 }
 
-function processGroupHasEnded(pgid: number, listing: string): boolean {
-  for (const line of listing.split('\n')) {
-    if (!line.trim()) continue;
-    const fields = /^\s*(\d+)\s+(\S+)\s*$/.exec(line);
-    if (!fields) throw new Error('Invalid POSIX process listing');
-    const group = Number(fields[1]);
-    if (!Number.isSafeInteger(group)) throw new Error('Invalid POSIX process identifier');
-    if (group === pgid && !isZombieState(fields[2])) return false;
-  }
-  return true;
+const EXITING_GROUP_TIMEOUT_MS = 5_000;
+const EXITING_GROUP_POLL_MS = 25;
+
+type ProcessGroupState = 'ended' | 'exiting' | 'live';
+
+function parseGroupStateLine(line: string): [number, string] {
+  const fields = /^\s*(\d+)\s+(\S+)\s*$/.exec(line);
+  if (!fields) throw new Error('Invalid POSIX process listing');
+  const group = Number(fields[1]);
+  if (!Number.isSafeInteger(group)) throw new Error('Invalid POSIX process identifier');
+  return [group, fields[2]];
 }
 
 /** A zombie (`ps` state `Z`) has exited and only waits for its parent to reap it. */
@@ -91,8 +92,50 @@ function isZombieState(stat: string): boolean {
 }
 
 /**
- * Whether `pid` has exited: it is gone, or it is a zombie, by the same rule
- * `processGroupHasEnded` applies to group members. `process.kill(pid, 0)` cannot tell, because
+ * On macOS/BSD, an `E` after the run-state character (`?E`, `SE`, `RE`, ...) marks `P_WEXIT`:
+ * the kernel is tearing down the process and refuses signals to it with `EPERM` just before it
+ * becomes a zombie or disappears. Linux `ps` has no `E` flag.
+ */
+function isExitingState(stat: string, platform: NodeJS.Platform): boolean {
+  return platform === 'darwin' && stat.slice(1).includes('E');
+}
+
+function classifyProcessGroup(
+  pgid: number,
+  listing: string,
+  platform: NodeJS.Platform
+): ProcessGroupState {
+  let state: ProcessGroupState = 'ended';
+  for (const line of listing.split('\n')) {
+    if (!line.trim()) continue;
+    const [group, stat] = parseGroupStateLine(line);
+    if (group !== pgid || isZombieState(stat)) continue;
+    if (!isExitingState(stat, platform)) return 'live';
+    state = 'exiting';
+  }
+  return state;
+}
+
+async function waitForGroupToEnd(
+  pid: number,
+  listGroups: () => Promise<string>,
+  platform: NodeJS.Platform,
+  timeoutMs: number,
+  pollIntervalMs: number
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const state = classifyProcessGroup(pid, await listGroups(), platform);
+    if (state === 'ended') return true;
+    const remaining = deadline - Date.now();
+    if (state === 'live' || remaining <= 0) return false;
+    await new Promise<void>(resolve => setTimeout(resolve, Math.min(pollIntervalMs, remaining)));
+  }
+}
+
+/**
+ * Whether `pid` has exited: it is gone, or it is a zombie, by the same `isZombieState` rule
+ * `classifyProcessGroup` applies to group members. `process.kill(pid, 0)` cannot tell, because
  * it succeeds for an unreaped zombie. This is a point-in-time observation for a process the
  * caller owns; a PID another process has since reused reads as running.
  *
@@ -177,7 +220,12 @@ export function stdinKeptOpen(stdin: Writable): WritableStream<Uint8Array> {
 export async function terminateTree(
   pid: number,
   posixSignal: NodeJS.Signals = 'SIGKILL',
-  listGroups: () => Promise<string> = listPosixProcessGroupStates
+  listGroups: () => Promise<string> = listPosixProcessGroupStates,
+  options: {
+    exitingTimeoutMs?: number;
+    pollIntervalMs?: number;
+    platform?: NodeJS.Platform;
+  } = {}
 ): Promise<void> {
   if (process.platform === 'win32') {
     await terminateWindowsTree(pid);
@@ -189,9 +237,16 @@ export async function terminateTree(
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ESRCH') return;
     if (code !== 'EPERM') throw error;
-    // Darwin can refuse signals to zombie-only groups. Failed observation proves nothing.
+    // Darwin can refuse signals to zombie-only or exiting groups. Wait for exiting members to
+    // finish exiting; failed observation or a live member still reports the original EPERM.
+    const {
+      exitingTimeoutMs = EXITING_GROUP_TIMEOUT_MS,
+      pollIntervalMs = EXITING_GROUP_POLL_MS,
+      platform = process.platform,
+    } = options;
     try {
-      if (processGroupHasEnded(pid, await listGroups())) return;
+      if (await waitForGroupToEnd(pid, listGroups, platform, exitingTimeoutMs, pollIntervalMs))
+        return;
     } catch (inspectionError) {
       try {
         createLogger('paths.plugin-process').warn(
