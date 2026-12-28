@@ -13,8 +13,8 @@ import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { readItem, readItemOfRun } from '@archon/workflows/item-read';
 import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { itemReadLines } from './workflow-item-text';
-import { attentionItemLines, ownerLostCommands } from './workflow-attention-text';
-import { followOwner } from './workflow-follow-owner';
+import { attentionItemLines } from './workflow-attention-text';
+import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
@@ -308,12 +308,10 @@ export async function workflowLogsCommand(
       let saidLost = false;
       run = await followRunTranscript(host, resolvedId, transcriptPath, state, async read => {
         if (TERMINAL_WORKFLOW_STATUSES.includes(read.status)) return true;
-        const lost = owner.lost(read);
-        if (lost && !saidLost)
-          await writeStderr(
-            `Run ${read.id} is ${read.status} but its owner is gone; still following. ${ownerLostCommands(read.id)}\n`
-          );
-        saidLost = lost;
+        const lost = await owner.lost(read);
+        if (lost !== undefined && !saidLost)
+          await writeStderr(`${ownerLostText(read, lost)}\nStill following.\n`);
+        saidLost = lost !== undefined;
         return false;
       });
     } finally {

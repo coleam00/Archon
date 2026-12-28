@@ -37,8 +37,7 @@ import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
-import { ownerLostCommands } from './workflow-attention-text';
-import { followOwner } from './workflow-follow-owner';
+import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { formatWaitOutcome } from './workflow-inspect';
 import { followRunTranscript } from './workflow-query';
 import { printRefusedStart } from './workflow-run-output';
@@ -256,18 +255,6 @@ function printStoppedFollowing(run: WorkflowRun): void {
 }
 
 /**
- * What a follow says when nothing executes `run` any more, which it leaves as it is. A run asked
- * to stop can only be ended: resume refuses it.
- */
-function ownerLostEnd(run: WorkflowRun): string {
-  const next =
-    runStopRequest(run) === undefined
-      ? ownerLostCommands(run.id)
-      : `End it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`;
-  return `Run ${run.id} is ${run.status} but its owner is gone. ${next}`;
-}
-
-/**
  * Follow run `runId`'s transcript until it ends, waits for an operator or loses the process that
  * executes it, or `signal` stops it.
  */
@@ -290,7 +277,7 @@ async function followRun(
   };
   const settles = settlesFollow(host, cwd);
   const owner = followOwner(host);
-  let ownerLost = false;
+  let lost: WorkflowRun | undefined;
   let run: WorkflowRun;
   try {
     run = await followRunTranscript(
@@ -298,7 +285,11 @@ async function followRun(
       runId,
       transcriptPath,
       state,
-      async read => (await settles(read)) || (ownerLost = owner.lost(read)),
+      async read => {
+        if (await settles(read)) return true;
+        lost = await owner.lost(read);
+        return lost !== undefined;
+      },
       signal
     );
   } finally {
@@ -310,8 +301,8 @@ async function followRun(
     printStoppedFollowing(run);
     return INTERRUPTED_EXIT;
   }
-  if (ownerLost) {
-    console.error(ownerLostEnd(run));
+  if (lost !== undefined) {
+    console.error(ownerLostText(run, lost));
     return 1;
   }
   const { line, code } = endOf(run);

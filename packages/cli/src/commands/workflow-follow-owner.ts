@@ -1,61 +1,110 @@
 import { runOwnerLossWatch } from '@archon/core/services/run-attention-watch';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { needsOwnProcess, resolveRunAttention } from '@archon/workflows/run-attention-resolution';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
+import {
+  TERMINAL_WORKFLOW_STATUSES,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
 import { executionClaim } from '@archon/workflows/store';
+import { ownerLostCommands } from './workflow-attention-text';
 import { getLog } from './workflow-shared';
 import { WAIT_CONTINUATION_POLL_MS } from './workflow-wait-continuation';
 
-/** Whether the process that executes a followed run is proven gone, asked on each poll. */
+type OwnerStore = Parameters<typeof runOwnerLossWatch>[0];
+
+/** Whether the process a followed run waits on is proven gone, asked on each poll. */
 export interface FollowedOwner {
-  /** `run`, as last read, has lost its owner; the same execution stays lost once it is. */
-  lost(run: WorkflowRun): boolean;
+  /** The run whose process is gone: `run`, as last read, or the sub-run it waits on. */
+  lost(run: WorkflowRun): Promise<WorkflowRun | undefined>;
   close(): void;
 }
 
 /**
- * Watch the owner of a followed run by the rule `workflow wait` and attention use
- * (`runOwnerLossWatch`), so an owner that cannot be ruled out, or a run being handed to a new
- * executor, is never reported lost. The watch runs beside the transcript poll, so a poll only
- * reads its answer. Each execution of the run gets a watch of its own.
+ * The run whose process has to move `run` on: itself, or the sub-run a parent paused on its
+ * children waits for. A finished sub-run is continued by its parent. Null when none is needed.
  */
-export function followOwner(host: {
-  deps: { store: Parameters<typeof runOwnerLossWatch>[0] };
-}): FollowedOwner {
-  const watchOwner = runOwnerLossWatch(host.deps.store);
-  let watch: { claim: string | null; controller: AbortController; running: boolean } | undefined;
-  let lostClaim: { claim: string | null } | undefined;
-  let nextWatchAt = 0;
-  const start = (runId: string, claim: string | null): void => {
+async function executingRun(store: OwnerStore, run: WorkflowRun): Promise<WorkflowRun | null> {
+  if (await needsOwnProcess(store, run)) return run;
+  if (runAttention(run)?.kind !== 'blocked_on_children') return null;
+  const resolution = await resolveRunAttention(store, run);
+  if (resolution.kind !== 'owner_required') return null;
+  const active = resolution.activeRuns[0];
+  if (active === undefined) return null;
+  if (!TERMINAL_WORKFLOW_STATUSES.includes(active.status)) return active;
+  return active.parent_run_id === null ? null : await store.getWorkflowRun(active.parent_run_id);
+}
+
+/**
+ * Watch the process a followed run waits on, by the rule `workflow wait` and attention use
+ * (`runOwnerLossWatch`), so an owner that cannot be ruled out, or a run being handed to a new
+ * executor, is never reported lost. The watch runs beside the transcript poll, which only reads
+ * its answer; which run to watch is read again when `run` changes and every few seconds.
+ */
+export function followOwner(host: { deps: { store: OwnerStore } }): FollowedOwner {
+  const { store } = host.deps;
+  const watchOwner = runOwnerLossWatch(store);
+  let watch:
+    | { execution: string; controller: AbortController; state: 'watching' | 'lost' | 'ended' }
+    | undefined;
+  let read = '';
+  let nextReadAt = 0;
+  const start = (execution: string, run: WorkflowRun, claim: string | null): void => {
     watch?.controller.abort();
     const controller = new AbortController();
-    const started = { claim, controller, running: true };
+    const started: NonNullable<typeof watch> = { execution, controller, state: 'watching' };
     watch = started;
-    nextWatchAt = Date.now() + WAIT_CONTINUATION_POLL_MS;
-    void watchOwner(runId, controller.signal, claim)
-      .then(loss => {
-        if (loss !== null && !controller.signal.aborted) lostClaim = { claim };
-      })
-      .catch((error: unknown) => {
+    void watchOwner(run.id, controller.signal, claim).then(
+      loss => {
+        started.state = loss === null ? 'ended' : 'lost';
+      },
+      (error: unknown) => {
         // A failed read says nothing about the owner; a later poll starts the watch again.
+        started.state = 'ended';
         if (!controller.signal.aborted)
-          getLog().warn({ err: error as Error, runId }, 'cli.follow_owner_watch_failed');
-      })
-      .finally(() => {
-        started.running = false;
-      });
+          getLog().warn({ err: error as Error, runId: run.id }, 'cli.follow_owner_watch_failed');
+      }
+    );
   };
   return {
-    lost: run => {
-      const needsOwner =
-        run.status === 'running' || runAttention(run)?.kind === 'blocked_on_children';
-      if (!needsOwner) return false;
-      const claim = executionClaim(run.metadata);
-      if (lostClaim?.claim === claim) return true;
-      // An ended watch found that the run needed no process of its own then; it may again.
-      if (watch?.claim !== claim || (!watch.running && Date.now() >= nextWatchAt))
-        start(run.id, claim);
-      return false;
+    lost: async run => {
+      const claimOfRun = executionClaim(run.metadata);
+      const now = JSON.stringify([run.status, claimOfRun, runStopRequest(run) !== undefined]);
+      if (watch?.state !== 'lost' && now === read && Date.now() < nextReadAt) return undefined;
+      read = now;
+      nextReadAt = Date.now() + WAIT_CONTINUATION_POLL_MS;
+      const executing = await executingRun(store, run);
+      if (executing === null) {
+        watch?.controller.abort();
+        watch = undefined;
+        return undefined;
+      }
+      const claim = executionClaim(executing.metadata);
+      const execution = JSON.stringify([executing.id, claim]);
+      if (watch?.execution === execution && watch.state === 'lost') return executing;
+      // An ended watch found that the run needed no process then; it may again.
+      if (watch?.execution !== execution || watch.state === 'ended')
+        start(execution, executing, claim);
+      return undefined;
     },
     close: () => watch?.controller.abort(),
   };
+}
+
+/**
+ * That nothing executes `lost`, the run or sub-run `run` waits on, and what moves it on. Only
+ * abandon is named for a run asked to stop, since resuming it would undo that, and for a sub-run
+ * that never started, which has nothing to resume. Attention names the same.
+ */
+export function ownerLostText(run: WorkflowRun, lost: WorkflowRun): string {
+  const lead =
+    lost.id === run.id
+      ? `Run ${run.id} is ${run.status}`
+      : `Run ${run.id} waits on its sub-run ${lost.id}, which is ${lost.status}`;
+  const next =
+    runStopRequest(lost) !== undefined || lost.status === 'pending'
+      ? `End it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', lost.id)}`
+      : ownerLostCommands(lost.id);
+  return `${lead} but its owner is gone. ${next}`;
 }

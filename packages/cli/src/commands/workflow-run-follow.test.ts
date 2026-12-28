@@ -4,7 +4,7 @@
  * paused run.
  */
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -30,6 +30,7 @@ mock.module('../utils/run-job-escape', () => ({
   spawnDetachedCli: async (command: readonly string[]) => launches.push([...command]),
 }));
 const { followStartedRun } = await import('./workflow-run-follow');
+const { workflowLogsCommand } = await import('./workflow-query');
 
 const track = trackTempRoots();
 const previousHome = process.env.ARCHON_HOME;
@@ -160,15 +161,98 @@ test('a run whose process is gone ends the follow, with the commands that move i
   });
 });
 
-test('a run asked to stop whose process is gone can only be ended', async () => {
-  const stop_requested = { at: new Date().toISOString(), by: null };
-  const { code, lines } = await followUnchanged(
-    runningRun(hostname(), GONE_PID, { stop_requested })
-  );
+test.each(['running', 'paused'] as const)(
+  'a %s run asked to stop whose process is gone ends the follow and names only abandon',
+  async status => {
+    const stop_requested = { at: new Date().toISOString(), by: null };
+    const run = { ...runningRun(hostname(), GONE_PID, { stop_requested }), status };
+    expect(await followUnchanged(run)).toEqual({
+      code: 1,
+      lines: [
+        `Run run-1 is ${status} but its owner is gone. End it with: archon workflow abandon --run run-1`,
+      ],
+    });
+  }
+);
+
+test('a parent waiting on a sub-run whose process is gone ends the follow and names the sub-run', async () => {
+  const child: WorkflowRun = {
+    ...runningRun(hostname(), GONE_PID),
+    id: 'child-1',
+    parent_run_id: 'run-1',
+  };
+  const parent: WorkflowRun = {
+    ...runningRun(hostname(), GONE_PID, {
+      wait: {
+        owner: 'node',
+        nodeId: 'sub',
+        kind: 'children',
+        pauseId: 'sub-1',
+        waitingSince: '2026-08-28T10:00:00.000Z',
+        childRunIds: ['child-1'],
+      },
+    }),
+    status: 'paused',
+  };
+  const { code, lines } = await followOn(parent, {
+    getWorkflowRun: async id => (id === 'child-1' ? child : parent),
+    findChildRuns: async id => (id === 'run-1' ? [child] : []),
+  });
   expect(code).toBe(1);
-  expect(lines).toEqual([
-    'Run run-1 is running but its owner is gone. End it with: archon workflow abandon --run run-1',
-  ]);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain('Run run-1 waits on its sub-run child-1');
+  expect(lines[0]).toContain('archon workflow resume --run child-1');
+});
+
+test('logs --follow says once that the process is gone, and follows the run to its end', async () => {
+  const run = runningRun(hostname(), GONE_PID);
+  const logs = join(home, 'workspaces', 'acme', 'web', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'run-1.jsonl'), '{}\n');
+  const written: string[] = [];
+  const write = spyOn(process.stderr, 'write').mockImplementation(((
+    text: unknown,
+    ...rest: unknown[]
+  ) => {
+    written.push(String(text));
+    const done = rest.at(-1);
+    if (typeof done === 'function') done();
+    return true;
+  }) as typeof process.stderr.write);
+  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
+    _text: unknown,
+    ...rest: unknown[]
+  ) => {
+    const done = rest.at(-1);
+    if (typeof done === 'function') done();
+    return true;
+  }) as typeof process.stdout.write);
+  const endsAt = Date.now() + 2_500;
+  let readCompleted = false;
+  const host = {
+    deps: {
+      store: {
+        getWorkflowRun: async () => {
+          if (Date.now() < endsAt) return run;
+          readCompleted = true;
+          return { ...run, status: 'completed' };
+        },
+        findChildRuns: async () => [],
+        getResourceStartRequest: async () => null,
+      },
+    },
+    records: { codebases: { getCodebase: async () => null } },
+  } as unknown as WorkflowHost;
+  try {
+    expect(await workflowLogsCommand(host, 'run-1', true)).toBe(0);
+  } finally {
+    write.mockRestore();
+    stdout.mockRestore();
+  }
+  expect(readCompleted).toBe(true);
+  expect(written.filter(text => text.includes('archon workflow abandon --run run-1'))).toHaveLength(
+    1
+  );
 });
 
 test('a run whose owner cannot be ruled out is followed to its end', async () => {
