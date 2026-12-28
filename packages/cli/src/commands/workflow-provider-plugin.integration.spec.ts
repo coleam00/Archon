@@ -527,7 +527,7 @@ integration(
     ]);
     // The project selects test-provider and loads no bundled workflows, so doctor runs its
     // diagnostics because of this config, not because of workflows it happens to find.
-    // Doctor reads the process directory (it takes no `--cwd`), so the call runs there.
+    // Doctor reads the process directory, so the call runs there.
     await mkdir(join(env.projectDir, '.archon'), { recursive: true });
     await writeFile(
       join(env.projectDir, '.archon', 'config.yaml'),
