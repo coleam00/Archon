@@ -77,7 +77,8 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn --run <run-id>` (or `--project <p> --item <key>`) |
 | Remove a container an ended run left behind (`container_leaked` in attention) | `archon workflow release-container --run <run-id>` |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
-| Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
+| Stop a running run (its live owner first), or a `pending` one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
+| Drop a start still `queued` for its resource, which has no run yet (its request id is the `runId` that `workflow run --no-follow --json` prints) | `archon trigger withdraw --request <request-id>` |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
 | Start a stopped run again from its record, as a new run that replaces it | `archon workflow restart --run <run-id>` (or `--project <p> --item <key>`) |
@@ -273,7 +274,9 @@ Nothing resumes, answers or fails it. Tell the user; with their decision, end it
 
 ## Cancel vs abandon
 
-- `cancel` ends a run some process executes, with its sub-runs, or a queued one before it starts.
+- `cancel` ends a run some process executes, with its sub-runs, or a `pending` one before it starts.
+  A start still `queued` has no run yet, so cancel refuses it: withdraw it with
+  `archon trigger withdraw --request <request-id>`.
   Detached processes are stopped and confirmed gone before `cancelled` is recorded. When a
   server, a foreground run or a process that also executes another run is among them, nothing
   is stopped: cancel answers `stopping`, and each executor ends its own runs at its next status
