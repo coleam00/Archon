@@ -157,7 +157,7 @@ describe('a worktree cut in a repository with no remote', () => {
   });
 });
 
-test('legacy relative registration fails with recovery guidance', async () => {
+test('a legacy relative registration refuses a run and is left alone by cleanup, both with recovery guidance', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-legacy-cwd-'));
   roots.push(root);
   const home = join(root, 'home');
@@ -211,13 +211,14 @@ test('legacy relative registration fails with recovery guidance', async () => {
     );
     gitCalls = [];
     const start = ['workflow', 'run', '--workflow', 'probe', '--project', project.name];
-    for (const args of [
-      [...start, '--no-follow'],
-      [...start, '--no-worktree', '--no-follow'],
-      ['isolation', 'cleanup', '--days', '7'],
+    // Cleanup covers every project, so it reports this one as failed and still exits 0.
+    for (const { args, status } of [
+      { args: [...start, '--no-follow'], status: 1 },
+      { args: [...start, '--no-worktree', '--no-follow'], status: 1 },
+      { args: ['isolation', 'cleanup', '--days', '7'], status: 0 },
     ]) {
       const legacy = await run(args);
-      expect(legacy.status, legacy.output).not.toBe(0);
+      expect(legacy.status, legacy.output).toBe(status);
       expect(legacy.output).toContain(project.name);
       expect(legacy.output).toContain('projectMove');
     }

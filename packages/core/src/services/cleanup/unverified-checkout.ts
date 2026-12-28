@@ -5,6 +5,7 @@
  */
 import { isWorktreeRegistered, toRepoPath } from '@archon/git';
 import { IsolationFailure } from '@archon/isolation';
+import { InvalidCodebaseDefaultCwdError } from '../../utils/codebase-path';
 import { checkoutExists } from './checkout-presence';
 import { getLog } from './log';
 
@@ -28,6 +29,9 @@ export async function cleanupFailureMessage(
   repoPath: string,
   error: Error
 ): Promise<string> {
+  // The project's stored path is relative: Git is never asked about it, and the repair it names
+  // is the way out, not deleting the worktree.
+  if (error instanceof InvalidCodebaseDefaultCwdError) return error.message;
   if (!isOwnershipUnverified(error) && !(await isUntrackedDirectory(env, repoPath)))
     return error.message;
   return `${error.message}. ${unverifiedCheckoutAdvice(env.working_path, 'the next cleanup clears the environment')}`;

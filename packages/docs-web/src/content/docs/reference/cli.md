@@ -4083,9 +4083,10 @@ operator operations: the same operations answer `GET /api/isolation/list`,
 `--data-file <path|->`, and covers every project registered in the install, so
 `--chat-project-id` does not apply. With `--json`, each prints `{ "ok": true, ... }` with
 the operation's result beside `ok`. `isolation list --json` prints `projects` (each with
-`codebaseId`, `repositoryUrl`, `path` and its `environments`: `id`, `branchName`,
-`workflowId`, `workflowType`, `workingPath`, `createdByPlatform`, `daysSinceActivity` and,
-when cleanup keeps it, `cleanupSkipReason`), `totalEnvironments` and `containers` (`envId`, `codebaseName`, `workingPath`, `ageDays`, `runId`, `runStatus`).
+`codebaseId`, `repositoryUrl`, `path`, a `problem` (`kind` and `message`) when its
+[stored path is relative](/reference/troubleshooting/#stored-project-path-is-relative), and its
+`environments`: `id`, `branchName`, `workflowId`, `workflowType`, `workingPath`,
+`createdByPlatform`, `daysSinceActivity` and, when cleanup keeps it, `cleanupSkipReason`), `totalEnvironments` and `containers` (`envId`, `codebaseName`, `workingPath`, `ageDays`, `runId`, `runStatus`).
 
 Also lists active container environments. `run lookup failed` means the listing's
 environment-ID lookup failed; `no run (orphan)` means no run matched that lookup
@@ -4130,7 +4131,10 @@ with uncommitted changes, unpushed commits, or a run that can still claim it) ar
 as skipped. Both exit with status `0` once the pass has run: the counts it prints, and
 `totals.failed` under `--json`, say whether anything failed. With `--days`, `totals` counts
 worktrees and containers together, and `failed` also counts a failed container removal or
-image release, and each project whose pass stopped. An input
+image release, and each project whose pass stopped. A project whose
+[stored path is relative](/reference/troubleshooting/#stored-project-path-is-relative) counts as
+one failed project in both cleanups: its worktrees and containers are left alone, and its
+`error` gives the repair. An input
 the operation refuses exits `2` with `{ ok: false, refusal: { code: "input_invalid", message } }`;
 a usage error exits `1`. After container teardown, cleanup attempts image
 release for every associated run. Image lookup/removal failures count as errors even when

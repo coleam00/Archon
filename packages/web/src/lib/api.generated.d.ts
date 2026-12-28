@@ -18253,6 +18253,11 @@ export interface components {
         codebaseId: string;
         repositoryUrl: string | null;
         path: string;
+        problem?: {
+          /** @enum {string} */
+          kind: 'relative_path' | 'missing_checkout';
+          message: string;
+        };
         environments: {
           id: string;
           branchName: string;
