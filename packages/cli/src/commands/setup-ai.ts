@@ -4,7 +4,7 @@
  * chat model and its model tiers.
  */
 import { confirm, isCancel, log, multiselect, note, select, text } from '@clack/prompts';
-import { getRegisteredProviders, registerProvider, providerRegistry } from '@archon/providers';
+import { registerProvider, providerRegistry } from '@archon/providers';
 import { MAINTAINED_PROVIDER_IDS, isMaintainedProvider } from '@archon/provider-contract';
 import {
   TIER_DOCS_URL,
@@ -15,6 +15,7 @@ import {
 } from '@archon/workflows/model-validation';
 import {
   getArchonConfigPath,
+  getArchonEnvPath,
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,
   getPluginsPath,
@@ -34,11 +35,13 @@ import {
   type SetupConfig,
   type SetupOptions,
 } from './setup-shared';
+import { readEnvFile } from './setup-env';
 import {
   collectClaudeAuth,
   collectClaudeBinaryPath,
   collectCodexAuth,
   collectPiConfig,
+  loadInstallConfigOrStop,
 } from './setup-provider-auth';
 
 /** Sentinel select values for the default-chat-model prompt. Prefixed with
@@ -201,9 +204,9 @@ async function collectDefaultChatModel(provider: string): Promise<string | undef
  * assistant even when the model is skipped matters: the .env
  * DEFAULT_AI_ASSISTANT is fallback-only (applyEnvOverrides in @archon/core),
  * so a stale config.yaml defaultAssistant from an earlier `archon ai default`
- * would otherwise silently override the wizard's fresh selection.
+ * would otherwise silently override the default this run settled on.
  *
- * An empty selection preserves the existing config.yaml default. Non-fatal
+ * With no provider selected there is no default to write, so the saved one stays. Non-fatal
  * on failure: the env write has already succeeded, so warn and log instead of
  * aborting setup. Returns true when the config was written.
  *
@@ -213,7 +216,7 @@ export async function writeInstallDefaults(
   ai: SetupConfig['ai'],
   write: (provider: string, model?: string) => Promise<void> = setInstallDefault
 ): Promise<boolean> {
-  if (!ai.defaultAssistantSelected || ai.defaultAssistant === undefined) return false;
+  if (ai.defaultAssistant === undefined) return false;
   try {
     await write(ai.defaultAssistant, ai.defaultModel);
     return true;
@@ -282,16 +285,22 @@ export async function selectSetupProviders(
 
 /**
  * Ask which providers to add, install their plugins, and collect each one's authentication
- * and the default assistant. Installing plugins is the only write; env and config values
- * are returned for the caller to save.
+ * and the default assistant, which stays the saved one unless the operator picks another.
+ * Installing plugins is the only write; env and config values are returned for the caller to
+ * save.
  */
 export async function collectAIConfig(
-  options: Pick<SetupOptions, 'providers' | 'repoPath'>,
+  options: Pick<SetupOptions, 'providers' | 'repoPath' | 'inheritedEnv'>,
   install: (ids: readonly string[]) => Promise<void> = ids =>
     installSetupProviders(ids, options.repoPath),
   diagnose: (id: string) => Promise<CheckResult[]> = diagnoseWithSelectedModels(options.repoPath)
 ): Promise<SetupConfig['ai']> {
   const selectedProviders = await selectSetupProviders(options.providers, install);
+  // Before the credential questions, because a config.yaml that does not load stops setup.
+  const savedDefault =
+    selectedProviders.length > 0
+      ? await savedInstallDefault(options.inheritedEnv ?? process.env)
+      : undefined;
   await reportProviderDiagnostics(selectedProviders, diagnose);
   const hasClaude = selectedProviders.includes('claude');
   const hasCodex = selectedProviders.includes('codex');
@@ -332,15 +341,16 @@ export async function collectAIConfig(
     piLogin = piConfig.piLogin;
   }
 
-  const defaultAssistant = await selectDefaultAssistant(selectedProviders);
+  const defaultAssistant = await selectDefaultAssistant(selectedProviders, savedDefault);
 
   // Optional, skippable default-chat-model step for the default assistant
   // (#1999). Pi's model was already chosen in collectPiConfig, so when Pi is the
-  // default it is saved with the default, as `archon ai default pi <model>` does.
+  // default it is saved with the default, as `archon ai default pi <model>` does. A kept
+  // default that was not selected in this run keeps its saved model without a question.
   let defaultModel: string | undefined;
   if (defaultAssistant === 'pi') {
     defaultModel = piModel;
-  } else if (defaultAssistant !== undefined) {
+  } else if (defaultAssistant !== undefined && selectedProviders.includes(defaultAssistant)) {
     defaultModel = await collectDefaultChatModel(defaultAssistant);
   }
 
@@ -359,7 +369,6 @@ export async function collectAIConfig(
     piApiKeyEnvVars,
     piLogin,
     defaultAssistant,
-    ...(selectedProviders.length > 0 ? { defaultAssistantSelected: true } : {}),
     ...(defaultModel !== undefined ? { defaultModel } : {}),
   };
 }
@@ -396,32 +405,44 @@ async function reportProviderDiagnostics(
   }
 }
 
-async function selectDefaultAssistant(
-  selectedProviders: readonly string[]
-): Promise<string | undefined> {
-  let defaultAssistant: string | undefined;
+/**
+ * The default assistant saved for the install before this run, in the order the config loader
+ * applies: config.yaml, then `DEFAULT_AI_ASSISTANT`, where `~/.archon/.env` overrides the
+ * shell. `process.env` and the merged config are not used because both can carry the project's
+ * own default, and the merged config also falls back to the only registered provider.
+ */
+async function savedInstallDefault(inheritedEnv: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const { defaultAssistant } = await loadInstallConfigOrStop();
+  const env = { ...inheritedEnv, ...readEnvFile(getArchonEnvPath()) };
+  return defaultAssistant?.trim() || env.DEFAULT_AI_ASSISTANT?.trim() || undefined;
+}
 
-  if (selectedProviders.length > 1) {
-    const providerChoices = selectedProviders.map(id => {
-      const reg = getRegisteredProviders().find(p => p.id === id);
-      const displayName = reg?.displayName ?? id;
+/**
+ * The candidates are the saved default and the selected providers. The operator is asked only
+ * when there is more than one, with the saved default preselected.
+ */
+async function selectDefaultAssistant(
+  selectedProviders: readonly string[],
+  saved: string | undefined
+): Promise<string | undefined> {
+  if (selectedProviders.length === 0) return undefined;
+  const candidates = [...new Set([...(saved ? [saved] : []), ...selectedProviders])];
+  if (candidates.length === 1) return candidates[0];
+
+  const choice = await select({
+    message: 'Which should be the default AI assistant?',
+    options: candidates.map(id => {
+      const registration = providerRegistry.get(id);
       return {
         value: id,
-        label: displayName,
+        label: registration?.displayName ?? id,
+        ...(id === saved
+          ? { hint: registration ? 'current default' : 'current default, not installed' }
+          : {}),
       };
-    });
-
-    const defaultChoice = await select({
-      message: 'Which should be the default AI assistant?',
-      options: providerChoices,
-    });
-
-    if (isCancel(defaultChoice)) cancelSetup();
-
-    defaultAssistant = defaultChoice;
-  } else if (selectedProviders.length === 1) {
-    defaultAssistant = selectedProviders[0];
-  }
-
-  return defaultAssistant;
+    }),
+    initialValue: saved,
+  });
+  if (isCancel(choice)) cancelSetup();
+  return choice;
 }

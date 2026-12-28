@@ -7,7 +7,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { bootstrapProjectConfig, configureDocsPath, setupCommand } from './setup';
 import { aiDefaultCommand } from './ai';
-import { registerPiProvider } from '@archon/providers/in-process';
+import { registerInProcessProviders, registerPiProvider } from '@archon/providers/in-process';
 import { clearRegistry, getRegisteredProviders, registerProvider } from '@archon/providers';
 import { collectAIConfig } from './setup-ai';
 import * as setupAi from './setup-ai';
@@ -337,6 +337,174 @@ describe('setup provider selection', () => {
   );
 });
 
+describe('setup default assistant on a rerun', () => {
+  const DEFAULT_QUESTION = 'Which should be the default AI assistant?';
+  let root: string;
+  let home: string;
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'archon-setup-default-'));
+    home = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+  });
+  afterEach(async () => {
+    mock.restore();
+    if (savedHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = savedHome;
+    await removeTempTree(root);
+  });
+
+  interface Question {
+    message: string;
+    options: { value: string; hint?: string }[];
+    initialValue?: string;
+  }
+
+  /**
+   * Runs setup, answering the default question with `pick`, or with Enter when it is
+   * undefined. `ask` selects the providers in the wizard's question instead of the option.
+   * Returns the exit code and every select question shown.
+   */
+  async function rerun(
+    providers: string[],
+    { pick, force, ask }: { pick?: string; force?: boolean; ask?: boolean } = {}
+  ): Promise<{ code: number; questions: Question[]; defaultQuestion: Question | undefined }> {
+    const questions: Question[] = [];
+    spyOn(prompts, 'select').mockImplementation((async (question: Question) => {
+      questions.push(question);
+      const { message } = question;
+      if (message === DEFAULT_QUESTION)
+        return pick ?? question.initialValue ?? question.options[0].value;
+      if (message === 'What would you like to do?') return 'update';
+      if (message.startsWith('How do you want to authenticate with Claude')) return 'global';
+      if (message.startsWith('Which Pi backend')) return 'xai';
+      if (message.startsWith('How do you want Pi to authenticate')) return 'piLogin';
+      if (message.startsWith('Default chat model for')) return '__keep__';
+      throw new Error(`Unexpected prompt: ${message}`);
+    }) as typeof prompts.select);
+    spyOn(prompts, 'multiselect').mockImplementation((async (question: { message: string }) =>
+      question.message.startsWith('Which AI provider') ? providers : []) as never);
+    spyOn(prompts, 'confirm').mockResolvedValue(false);
+    spyOn(prompts, 'text').mockResolvedValue('');
+    spyOn(prompts, 'note').mockImplementation(() => undefined);
+    spyOn(prompts, 'cancel').mockImplementation(() => undefined);
+    spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+    spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
+    const originalCollect = collectAIConfig;
+    spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
+      originalCollect(
+        options,
+        async () => registerInProcessProviders(),
+        async () => []
+      )
+    );
+    const code = await setupCommand({
+      repoPath: root,
+      inheritedEnv: {},
+      force,
+      ...(ask ? {} : { providers }),
+    });
+    return {
+      code,
+      questions,
+      defaultQuestion: questions.find(q => q.message === DEFAULT_QUESTION),
+    };
+  }
+
+  const CODEX_CONFIG =
+    'defaultAssistant: codex\nassistants:\n  codex:\n    model: my-codex-model\n';
+  const readConfig = (): unknown => Bun.YAML.parse(readFileSync(join(home, 'config.yaml'), 'utf8'));
+  const expectDefault = (id: string): void => {
+    expect(readConfig()).toMatchObject({ defaultAssistant: id });
+    expect(parseDotenv(readFileSync(join(home, '.env'), 'utf8')).DEFAULT_AI_ASSISTANT).toBe(id);
+  };
+  const chatModelQuestions = (questions: Question[]): string[] =>
+    questions.map(q => q.message).filter(m => m.startsWith('Default chat model for'));
+
+  it.each([
+    ['--providers', false],
+    ['the provider question', true],
+  ])('Enter keeps the saved default when only Claude is selected through %s', async (_n, ask) => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+
+    const { code, questions, defaultQuestion } = await rerun(['claude'], { ask });
+
+    expect(code).toBe(0);
+    expectDefault('codex');
+    expect(readConfig()).toMatchObject({ assistants: { codex: { model: 'my-codex-model' } } });
+    expect(defaultQuestion?.initialValue).toBe('codex');
+    expect(defaultQuestion?.options.map(({ value, hint }) => [value, hint])).toEqual([
+      ['codex', 'current default'],
+      ['claude', undefined],
+    ]);
+    expect(chatModelQuestions(questions)).toEqual([]);
+  });
+
+  it('picking the selected provider changes the default in both files', async () => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+    writeFileSync(join(home, '.env'), 'DEFAULT_AI_ASSISTANT=codex\n');
+
+    const { code, questions } = await rerun(['claude'], { pick: 'claude' });
+
+    expect(code).toBe(0);
+    expectDefault('claude');
+    expect(chatModelQuestions(questions)).toEqual([
+      expect.stringContaining('Default chat model for claude?'),
+    ]);
+  });
+
+  it.each([
+    ['no saved default', undefined],
+    ['the same saved default', 'defaultAssistant: claude\n'],
+  ])('one selected provider is the default without a question, with %s', async (_n, config) => {
+    if (config) writeFileSync(join(home, 'config.yaml'), config);
+
+    const { code, defaultQuestion } = await rerun(['claude']);
+
+    expect(code).toBe(0);
+    expectDefault('claude');
+    expect(defaultQuestion).toBeUndefined();
+  });
+
+  it('keeps a default saved only in the env file, also under --force', async () => {
+    writeFileSync(join(home, '.env'), 'DEFAULT_AI_ASSISTANT=codex\n');
+
+    expect((await rerun(['claude'], { force: true })).code).toBe(0);
+
+    expectDefault('codex');
+  });
+
+  it('offers a saved default that is not among several selected providers', async () => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+
+    const { code, defaultQuestion } = await rerun(['claude', 'pi']);
+
+    expect(code).toBe(0);
+    expect(defaultQuestion?.options.map(o => o.value)).toEqual(['codex', 'claude', 'pi']);
+    expectDefault('codex');
+    // The Pi model chosen in this run is saved although Pi is not the default.
+    expect(readConfig()).toMatchObject({
+      assistants: { pi: { model: expect.stringMatching(/^xai\//) } },
+    });
+  });
+
+  it('stops before the credential questions when config.yaml does not load', async () => {
+    const config = 'defaultAssistant: codex\ntiers:\n  bad: 3\n';
+    const env = 'CLAUDE_API_KEY=old-key\n';
+    writeFileSync(join(home, 'config.yaml'), config);
+    writeFileSync(join(home, '.env'), env);
+
+    const { code, questions } = await rerun(['claude']);
+
+    expect(code).toBe(1);
+    expect(questions.map(q => q.message)).toEqual(['What would you like to do?']);
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(config);
+    expect(readFileSync(join(home, '.env'), 'utf8')).toBe(env);
+  });
+});
+
 describe('setup docs path target', () => {
   it('writes the docs path into the project the skill was installed in', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-setup-docs-'));
@@ -412,7 +580,6 @@ describe('setup with a Pi login over a saved key', () => {
       piApiKeyEnvVar: 'XAI_API_KEY',
       piLogin: true,
       defaultAssistant: 'pi',
-      defaultAssistantSelected: true,
       defaultModel: 'xai/grok-4.7',
     });
     // Setup-mode question first (an env file exists), then the saved-key question.
@@ -711,7 +878,6 @@ describe('setup model preferences', () => {
       pi: true,
       piModel: 'anthropic/claude-haiku-4-5',
       defaultAssistant: 'claude',
-      defaultAssistantSelected: true,
       defaultModel: 'sonnet',
     });
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
@@ -754,7 +920,6 @@ describe('setup skill install', () => {
       codex: false,
       pi: false,
       defaultAssistant: 'claude',
-      defaultAssistantSelected: true,
     });
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
     const confirm = spyOn(prompts, 'confirm').mockImplementation(async options =>
