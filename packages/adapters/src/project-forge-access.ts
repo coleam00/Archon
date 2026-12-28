@@ -37,7 +37,7 @@ export interface ProjectForgeAccess {
     > & {
       discovery: PluginDiscovery;
     }
-  ) => Promise<Pick<ForgeDispatchResult, 'response'>>;
+  ) => Promise<Pick<ForgeDispatchResult, 'response' | 'remedy'>>;
   /** The environment the forge credential is read from for this project and user. */
   credentialEnv: (
     codebase: ProjectCodebase,

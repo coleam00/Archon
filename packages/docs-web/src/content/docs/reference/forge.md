@@ -164,7 +164,7 @@ Otherwise it exits 1 with the first reason that applies, in this order:
 
 Any other failure of the read keeps its own kind, such as `unavailable` after the read's retries.
 
-A `no_plugin_for_host`, `unsupported_op`, `no_credential`, `authorization` or `not_found` failure carries `remedy`, the operator's next step. For `unsupported_op` and `no_credential` it is the plugin's own text when its metadata states one under `remedies`, and otherwise forge's generic step. For `no_credential` that names the credential variables the plugin reads. For `unsupported_op` it names what runs the plugin:
+A `no_plugin_for_host`, `unsupported_op`, `no_credential`, `authorization` or `not_found` failure carries `remedy`, the operator's next step. For `unsupported_op` and `no_credential` it is the plugin's own text when its metadata states one under `remedies`, and otherwise forge's generic step. For `no_credential` that names the credential variables the plugin reads. When `token_env` in Archon's config names another variable, the `no_credential` step names that one instead of giving the plugin's text. For `unsupported_op` it names what runs the plugin:
 
 - **An executable file**, in `ARCHON_HOME/plugins/`, another plugin directory or on PATH: the remedy names its path.
 - **A `forge` entry in Archon's config**: the remedy names the entry by plugin, not its `command` or `args`, which may hold a secret.
@@ -174,11 +174,13 @@ Forge cannot tell who installed a file or the command an entry runs. When `archo
 
 The remedy for `authorization` names the credential source, never the token.
 
+An operation refused as `no_credential` carries the same `remedy` as the check. An operation that fails for any other reason carries none.
+
 The credential is resolved the way an operation resolves it, so for GitHub the check may run `gh auth token`. A `host` check, or one whose plugin does not advertise `pr.view`, makes no read: there a credential that resolves can still be expired or lack access to a repository, which the first operation reports.
 
 ### Call the forge from a script
 
-A Bun `script:` node calls an operation with `forge(op, request)` from the `archon:script` module, typed per operation, and gets a `ForgeError` carrying the failure's `kind` and `mutation`. See [The script API](/guides/script-nodes/#the-script-api).
+A Bun `script:` node calls an operation with `forge(op, request)` from the `archon:script` module, typed per operation, and gets a `ForgeError` carrying the failure's `kind` and `mutation`. For a missing credential its message ends with the `remedy`. See [The script API](/guides/script-nodes/#the-script-api).
 
 ## What a write reports
 
@@ -357,7 +359,7 @@ It also exports `runForgeMutationConformance` for write fixtures. Pass the plugi
 
 `runForgeOverviewConformance` covers `repo.overview`. Pass the plugin operation function, its metadata, and cases naming the request and what the fixture's repository holds: the expected count of each stat, the stats that must be absent, and each list's item numbers in order. A stat the fixture lists as absent fails the case when the plugin reports it, even as zero.
 
-The host invokes `PLUGIN metadata` before any operation. Metadata declares integer protocol version 1, plugin name/version, forge family, static hosts, capabilities (the operations it supports, plus capability tokens such as `pr.view:any-state` that are not operation names), enforced mutation conditions, credential environment names and, optionally, `remedies`: the operator's next step for an `unsupported_op` or `no_credential` refusal from `forge check`, as text. It may also declare `display`: `{name, icon}`, where `name` is the forge's product name (such as `GitHub`) and the optional `icon` is a base64-encoded SVG of at most 16,384 base64 characters. The Console labels a project's forge tab with them and draws the icon as a one-colour mask, so only its shape matters. Without `display`, the tab is labelled with the `forge` id. Protocol incompatibility and unsupported operations fail before operation execution.
+The host invokes `PLUGIN metadata` before any operation. Metadata declares integer protocol version 1, plugin name/version, forge family, static hosts, capabilities (the operations it supports, plus capability tokens such as `pr.view:any-state` that are not operation names), enforced mutation conditions, credential environment names and, optionally, `remedies`: the operator's next step for an `unsupported_op` or `no_credential` refusal from `forge check`, or an operation refused as `no_credential`, as text. It may also declare `display`: `{name, icon}`, where `name` is the forge's product name (such as `GitHub`) and the optional `icon` is a base64-encoded SVG of at most 16,384 base64 characters. The Console labels a project's forge tab with them and draws the icon as a one-colour mask, so only its shape matters. Without `display`, the tab is labelled with the `forge` id. Protocol incompatibility and unsupported operations fail before operation execution.
 
 Metadata may also declare `remoteAliases`, an optional mapping from a remote's `host[:port]` to its canonical repository host. Protocol remains 1. The GitHub plugin declares:
 
