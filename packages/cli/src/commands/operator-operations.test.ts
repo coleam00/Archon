@@ -262,6 +262,7 @@ test('every choice of an operator command names the flags left out, and refuses 
     ['holdSet', { item: 'k' }, '--project <id|name|key>'],
     ['holdWithdraw', { 'set-id': 's' }, '--project <id|name|key>, or --install, or --run <run-id>'],
     ['attentionLabel', { ref: 'r' }, '--set <k=v>, or --unset <k>'],
+    ['attentionLabel', { set: ['a=b'], unset: ['c'] }, '--ref <ref>'],
     ['credentialUse', { vendor: 'x' }, '--name <name>, or --clear'],
     ['credentialUse', { clear: true }, '--vendor <vendor>'],
   ] as const;
@@ -317,7 +318,8 @@ test('at every operator operation, a call that leaves a flag out names flags tha
       const parsed = parseOperationInput(operation, raw);
       if (parsed.ok) continue;
       for (const way of parsed.missing)
-        calls.push({ ...raw, ...Object.fromEntries(way.map(key => [key, sample.get(key)])) });
+        if (way.every(key => sample.has(key)))
+          calls.push({ ...raw, ...Object.fromEntries(way.map(key => [key, sample.get(key)])) });
       // Naming no flag is right only when every complaint is about a value the call gave.
       const issues = operation.input.safeParse(raw).error?.issues ?? [];
       const onlyMalformed = issues.every(({ path }) => path.length > 0 && String(path[0]) in raw);
