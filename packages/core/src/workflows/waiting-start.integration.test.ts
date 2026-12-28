@@ -39,6 +39,7 @@ import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
+import { startOfRequest } from './start-state';
 import { drainedHosts } from './trigger-host';
 
 const USER_ID = '22222222-2222-4222-8222-222222222222';
@@ -531,8 +532,16 @@ test("a queued start whose trigger file changed leaves the queue and starts once
   const run = await setupped.store.getWorkflowRun(String(runs[0]));
   const sealed = readWorkflowRunConfigMetadata(run?.metadata);
   expect(sealed && unsealWorkflowRunConfig(sealed).docsPath).toBe('docs/stage');
-  // The request it left stays inspectable.
-  expect((await setupped.store.getResourceStartRequest(requestId))?.status).toBe('withdrawn');
+  // The request it left stays inspectable, and its id still says what the start became.
+  const left = await setupped.store.getResourceStartRequest(requestId);
+  if (!left) throw new Error('request missing');
+  expect(left.status).toBe('withdrawn');
+  expect(await startOfRequest(setupped.store.getStartReceipt, left)).toEqual({
+    receiptId,
+    bindingId: 'stage-b',
+    start: { status: 'admitted', runId: String(runs[0]) },
+    sentBack: true,
+  });
 });
 
 /** Give the receipt the revision an older Archon recorded: a hash of the file's binding alone. */

@@ -6,7 +6,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { listArtifactFiles, resolveRunArtifactsDir } from './workflow-inspect';
 import { getLog } from './workflow-shared';
-import { queuedStartLines, readQueuedStart } from './queued-start-text';
+import { describeWaitingStart } from './queued-start-text';
 import { missingRunLines, readRunTarget } from './run-target';
 
 interface ArtifactsOptions {
@@ -53,9 +53,9 @@ async function resolveArtifactsRun(
     const target = await readRunTarget(host, runId, opts.cwd);
     if (target.kind === 'missing')
       return fail(opts.json, missingRunLines(runId, target).join('\n'), runId);
-    if (target.kind === 'queued') {
-      const queued = await readQueuedStart(host.deps.store, target.request);
-      return fail(opts.json, queuedStartLines(queued).join('\n'), runId);
+    if (target.kind !== 'run') {
+      const { lines } = await describeWaitingStart(host.deps.store, target);
+      return fail(opts.json, lines.join('\n'), runId);
     }
     run = target.run;
     artifactsDir = await resolveRunArtifactsDir(host, run);

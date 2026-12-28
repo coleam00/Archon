@@ -4,16 +4,12 @@
  * `runRestart`, `trigger retry` and an ask's settlement answer from it.
  */
 import { z } from 'zod';
-import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';
-import {
-  refusedBindingRetryable,
-  type BindingRefusal,
-} from '@archon/workflows/schemas/binding-refusal';
+import { refusedBindingRetryable } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StartStanding } from '@archon/workflows/schemas/start-acceptance';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { isPreparationStageFailure } from '../workflows/preparation-refusal';
+import { refusedStart, startStateOf, type RefusedStart } from '../workflows/start-state';
 import type { AttentionStart } from './attention-operations';
 
 /** Where each readable binding of a start stands, as its receipt reads now. */
@@ -72,16 +68,11 @@ export async function startsOf(
 
 /** Where a start of one binding stands, from its receipt as it reads now. */
 export function startStandingOf(inspected: StartReceiptInspection | null): StartStanding {
-  const disposition = inspected?.bindings[0]?.disposition ?? null;
-  if (disposition?.status === 'admitted') return { status: 'admitted', runId: disposition.runId };
-  if (disposition?.status === 'queued') return { status: 'queued', runId: disposition.requestId };
+  const [binding] = inspected?.bindings ?? [];
+  const state = binding && startStateOf(inspected, binding.bindingId);
+  if (state?.status === 'admitted') return { status: 'admitted', runId: state.runId };
+  if (state?.status === 'queued') return { status: 'queued', runId: state.requestId };
   return { status: 'pending', runId: null };
-}
-
-/** Why a written start was refused: its recorded refusal, in words and as data. */
-export interface RefusedStart {
-  reason: string;
-  refusal?: BindingRefusal;
 }
 
 /**
@@ -96,21 +87,42 @@ export const startUnreadableRefusalSchema = z.object({
 });
 type StartUnreadableRefusal = z.infer<typeof startUnreadableRefusalSchema>;
 
+type StartAnswer =
+  | { unreadable: StartUnreadableRefusal }
+  | { start: AttentionStart; inspected: StartReceiptInspection | null; refused?: RefusedStart };
+
+/**
+ * What an operation answers its caller about the start it wrote (`readBack`). An answer that
+ * neither refuses the start nor names its run leaves the caller owed the outcome, which is
+ * recorded so attention lists a later refusal (`recordAnswerOwed`). It is recorded without
+ * reading the start again: one refused since this read was still answered as waiting.
+ */
+export async function answerStart(
+  store: Pick<IWorkflowStore, 'getStartReceipt' | 'recordAnswerOwed'>,
+  receiptId: string,
+  written: Pick<SourceReceiptAcceptance, 'outcome'>
+): Promise<StartAnswer> {
+  const inspected = await store.getStartReceipt(receiptId);
+  const answer = readBack(inspected, receiptId, written);
+  const settled =
+    inspected === null ||
+    ('refused' in answer && answer.refused !== undefined) ||
+    startStandingOf(inspected).status === 'admitted';
+  if (!settled) await store.recordAnswerOwed(receiptId, true);
+  return answer;
+}
+
 /**
  * The start as its receipt reads now (`inspected`, null when the receipt is gone), and why it
  * was refused when it was: at the hand-off (unmatched) or in preparation or admission
  * (rejected). A start with a binding that does not read has only `unreadable`, so no caller can
  * report it as waiting.
  */
-export async function readStartBack(
-  getStartReceipt: IWorkflowStore['getStartReceipt'],
+function readBack(
+  inspected: StartReceiptInspection | null,
   receiptId: string,
   written: Pick<SourceReceiptAcceptance, 'outcome'>
-): Promise<
-  | { unreadable: StartUnreadableRefusal }
-  | { start: AttentionStart; inspected: StartReceiptInspection | null; refused?: RefusedStart }
-> {
-  const inspected = await getStartReceipt(receiptId);
+): StartAnswer {
   if (inspected === null)
     return {
       start: { receiptId, outcome: written.outcome, bindings: [], unread: 'the receipt is gone' },
@@ -133,19 +145,5 @@ export async function readStartBack(
   };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
   if (rejected === undefined && inspected.outcome === 'matched') return { start, inspected };
-  const { refusal, error = null } = rejected ?? {};
-  // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
-  // refusal in preparation stores only the stage there, and the typed refusal says it with
-  // what failed (`problem`).
-  const detail = error === null || isPreparationStageFailure(error) ? undefined : error;
-  const reason =
-    refusal === undefined
-      ? (detail ?? inspected.reason ?? 'no reason was recorded')
-      : [
-          detail === undefined
-            ? bindingRefusalText(refusal)
-            : `${bindingRefusalText(refusal)} (${detail})`,
-          ...refusalFixLines(refusal),
-        ].join('; ');
-  return { start, inspected, refused: { reason, ...(refusal === undefined ? {} : { refusal }) } };
+  return { start, inspected, refused: refusedStart(inspected, rejected) };
 }

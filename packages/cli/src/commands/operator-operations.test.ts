@@ -198,6 +198,46 @@ test('a flag it does not read, a positional, or no input at all is a usage error
   expect(none.status).toBe(1);
 });
 
+test('a flag left out is a usage error naming it, even beside a malformed value', async () => {
+  for (const times of ['3', '0']) {
+    const { status, stdout } = await echo('--times', times, '--json');
+    expect(JSON.parse(stdout)).toEqual({
+      ok: false,
+      error: `Missing --value <value>.\n${operationUsage(echoOperations.testEcho.cli)}`,
+    });
+    expect(status).toBe(1);
+  }
+});
+
+test('a choice names the flags that complete the half given, and refuses both halves', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-resume-cli-')));
+  const table = { runResume: operatorOperations.runResume };
+  // Neither input reaches the operation, so its deps are never read.
+  const deps = {} as OperationCommandDeps<typeof table>;
+  const resume = async (flags: Record<string, string>) => {
+    const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
+      runOperationCommand(table, deps, 'runResume', flags, true)
+    );
+    return { status, printed: JSON.parse(stdout) as unknown };
+  };
+  const usage = operationUsage(table.runResume.cli);
+  expect(await resume({ item: 'x' })).toEqual({
+    status: 1,
+    printed: { ok: false, error: `Missing --project <project>.\n${usage}` },
+  });
+  expect(await resume({})).toEqual({
+    status: 1,
+    printed: {
+      ok: false,
+      error: `Missing --run <run-id>, or --project <project> and --item <key>.\n${usage}`,
+    },
+  });
+  expect(await resume({ run: 'r', item: 'x' })).toMatchObject({
+    status: 2,
+    printed: { ok: false, refusal: { code: 'input_invalid' } },
+  });
+});
+
 /** The two `tally` operations on one command, served as the operator table is. */
 const tallyCli: CliOperations<typeof tallyOperations> = {
   declarations: tallyOperations,
@@ -281,6 +321,16 @@ test('a --data-file key in its flag spelling is refused naming the input key it 
   const refusal = printed.refusal as { code: string; message: string };
   expect(refusal.code).toBe('input_invalid');
   expect(refusal.message).toContain('"atMost", not "at-most"');
+});
+
+test('a key left out of --data-file is refused by its key, not as a flag', async () => {
+  expect(await tally('--data-file', '<file>', '{}')).toEqual({
+    status: 2,
+    printed: {
+      ok: false,
+      refusal: { code: 'input_invalid', message: 'missing required input: atMost' },
+    },
+  });
 });
 
 test("a flag only the command's other operation reads is refused with the usage", async () => {

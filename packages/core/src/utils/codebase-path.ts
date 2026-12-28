@@ -71,17 +71,26 @@ export const storedCheckoutProblemSchema = z.object({
 
 export type StoredCheckoutProblem = z.infer<typeof storedCheckoutProblemSchema>;
 
+/** `defaultCwdProblem` as a result reports it, without reading the disk; null when the path is absolute. */
+export function relativePathProblem(
+  defaultCwd: string,
+  project: string
+): StoredCheckoutProblem | null {
+  const invalid = defaultCwdProblem(defaultCwd, project);
+  return invalid && { kind: 'relative_path', message: invalid.message };
+}
+
 /**
  * What is wrong with a stored checkout as it stands now, or null when it can be used: a path
- * that is not absolute (`defaultCwdProblem`), or nothing at the path (`checkoutExists`, which
+ * that is not absolute (`relativePathProblem`), or nothing at the path (`checkoutExists`, which
  * cleanup reads too; any other failure to read the path is thrown, not reported as missing).
  */
 export async function storedCheckoutProblem(
   defaultCwd: string,
   project: string
 ): Promise<StoredCheckoutProblem | null> {
-  const invalid = defaultCwdProblem(defaultCwd, project);
-  if (invalid) return { kind: 'relative_path', message: invalid.message };
+  const relative = relativePathProblem(defaultCwd, project);
+  if (relative) return relative;
   return (await checkoutExists(defaultCwd))
     ? null
     : { kind: 'missing_checkout', message: missingCheckoutMessage(project, defaultCwd) };

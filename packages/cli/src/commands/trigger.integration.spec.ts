@@ -31,6 +31,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
 import { workflowGetCommand, workflowRunsCommand } from './workflow';
+import { workflowAttentionCommand } from './workflow-attention';
 
 registerTriggerScratch();
 
@@ -372,6 +373,16 @@ describe('trigger durable execution', () => {
     if (!inPlace) throw new Error('Expected the in-place member run to be refused');
     expect(JSON.parse(inPlace.metadata).error).toContain('would work in place');
     expect(readFileSync(out, 'utf8')).toBe('untouched');
+
+    // Attention says each refusal, the repair it names included.
+    const attention = await inProcess(fixture.archonHome, host =>
+      workflowAttentionCommand(host, fixture.projectRoot, undefined, { labels: [] })
+    );
+    for (const run of [failed, inPlace]) {
+      const { error, stop_reason } = JSON.parse(run.metadata);
+      expect(stop_reason).toEqual({ reason: 'launch_failed', preflight_refusal: true });
+      expect(attention.stdout).toContain(error);
+    }
   }, 60_000);
 
   test('a queued stage runs at its captured commit after the remote loses its landing branch, and is refused once its item lands elsewhere, read as its run-as user', async () => {

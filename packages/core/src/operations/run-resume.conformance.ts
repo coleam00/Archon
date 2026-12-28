@@ -213,7 +213,7 @@ export function runResumeConformance(host: ConformanceHost): void {
       expect(await statusOf(runId)).toBe('failed');
     });
 
-    test('a running run whose owner answers is refused live_owner, which clears once it exits', async () => {
+    test('a running run whose owner answers is refused live_owner, which clears once it no longer holds the run', async () => {
       const runId = await runningRun('build');
       const owner = await startRunLiveOwner(runId);
       try {

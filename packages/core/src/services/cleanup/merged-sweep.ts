@@ -26,6 +26,7 @@ import { checkoutExists } from './checkout-presence';
 import { reconcileGhosts } from './ghosts';
 import { keptGoneCheckouts, releaseGoneCheckouts } from './repository-gone';
 import { getLog } from './log';
+import { cleanupFailureMessage } from './unverified-checkout';
 import type { CleanupOperationResult, MergedCleanupOutcome, ReleasedFailedRun } from './reports';
 
 function recordCleanupRemoval(
@@ -53,6 +54,18 @@ function recordCleanupRemoval(
       throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
     }
   }
+}
+
+async function recordCleanupFailure(
+  env: IsolationEnvironmentRow,
+  sweep: MergedSweep,
+  error: Error,
+  prefix = ''
+): Promise<void> {
+  sweep.result.errors.push({
+    branchName: env.branch_name,
+    error: prefix + (await cleanupFailureMessage(env, sweep.repoPath, error)),
+  });
 }
 
 /** What every environment in one merged sweep is judged against. */
@@ -203,7 +216,7 @@ async function removeOnRemoteEnvironment(
     const removeResult = await removeEnvironment(env, { release: check.release });
     recordCleanupRemoval(sweep.result, env.branch_name, removeResult, check.released);
   } catch (error) {
-    sweep.result.errors.push({ branchName: env.branch_name, error: (error as Error).message });
+    await recordCleanupFailure(env, sweep, error as Error);
   }
   return true;
 }
@@ -230,10 +243,7 @@ async function judgeMergedEnvironment(
       { err, branchName: env.branch_name, repoPath: sweep.mainRepoPath },
       'cleanup.merge_check_failed'
     );
-    sweep.result.errors.push({
-      branchName: env.branch_name,
-      error: `merge check failed: ${err.message}`,
-    });
+    await recordCleanupFailure(env, sweep, err, 'merge check failed: ');
     return null;
   }
 }
@@ -260,7 +270,6 @@ async function removeMergedEnvironment(
       if (retained) sweep.result.notes.push({ branchName: env.branch_name, message: retained });
     }
   } catch (error) {
-    const err = error as Error;
-    sweep.result.errors.push({ branchName: env.branch_name, error: err.message });
+    await recordCleanupFailure(env, sweep, error as Error);
   }
 }

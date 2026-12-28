@@ -54,6 +54,11 @@ export interface HandleMessageContext {
   readonly threadContext?: string;
   readonly parentConversationId?: string;
   /**
+   * The project a conversation this message creates is bound to; an existing conversation keeps
+   * its own. Set only by a surface that has already resolved the project, such as `archon chat`.
+   */
+  readonly codebaseId?: string;
+  /**
    * The pull request the conversation is about, on a forge that has them: a run the message
    * starts works on its head (`runStart`'s `pullRequest`). A conversation about anything else
    * starts in its own checkout.

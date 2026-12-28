@@ -74,7 +74,7 @@ import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
-import { inputFlagSpec, operationUsage, requiredFlagSpecs } from '../routes/operator-operations';
+import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import {
   ATTENTION_CLAIM_OPERATION_TEXT,
@@ -281,24 +281,37 @@ async function inputValue(
 }
 
 /**
+ * The input a call's flags gave, `{}` for none. A flag left out is a usage error naming it, even
+ * beside a malformed value; so is a call with no flags that its schema refuses. Any other input
+ * the schema refuses goes on to the operation, which answers `input_invalid`.
+ */
+function flagInput(operation: AnyOperation, given: unknown): unknown {
+  const raw = given ?? {};
+  const parsed = parseOperationInput(operation, raw);
+  if (parsed.ok) return raw;
+  const missing = missingFlags(operation.cli, parsed.missing);
+  if (missing === undefined && given !== undefined) return raw;
+  throw new UsageError(`${missing ?? parsed.refusal.message}\n${operationUsage(operation.cli)}`);
+}
+
+/**
  * The operation's input: its input flags, each filling the key it is named for, or
- * `--data-file`, never both. Undefined when neither is given. Beyond the flags' syntax (an
- * integer flag's whole number, a pairs flag's `key=value`, a file a flag names), the
- * operation's input schema validates it, not this.
+ * `--data-file`, never both. This checks the flags' syntax and that none is left out
+ * (`flagInput`); the operation's input schema validates every value, and all of the JSON.
  */
 async function readInput(
-  input: Readonly<Record<string, CliInputFlag | undefined>>,
+  operation: AnyOperation,
   flags: OperationFlags,
   cwd: string
 ): Promise<unknown> {
   const given: [string, unknown][] = [];
-  for (const [key, flag] of Object.entries(input)) {
+  for (const [key, flag] of Object.entries(operation.cli.input)) {
     const value = flag === undefined ? undefined : await inputValue(key, flag, flags, cwd);
     if (value !== undefined) given.push([key, value]);
   }
   const fromFlags = given.length === 0 ? undefined : Object.fromEntries(given);
   const dataFile = string(flags['data-file']);
-  if (dataFile === undefined) return fromFlags;
+  if (dataFile === undefined) return flagInput(operation, fromFlags);
   if (fromFlags !== undefined)
     throw new UsageError('Pass the input as flags or with --data-file, not both.');
   const source = await readDataFile(dataFile);
@@ -356,20 +369,7 @@ async function execute<Op extends AnyOperation>(
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(operation.cli.input, flags, cwd);
-    // No input is an empty one for an operation whose every input is optional, and a usage
-    // error for any other, naming the flags the call must give; an input that is a choice
-    // between flags marks none, and its schema's refusal names the choice.
-    if (raw === undefined) {
-      const empty = parseOperationInput(operation, {});
-      if (!empty.ok) {
-        const required = requiredFlagSpecs(operation.cli);
-        const missing =
-          required.length > 0 ? `Missing ${required.join(' and ')}.` : empty.refusal.message;
-        throw new UsageError(`${missing}\n${operationUsage(operation.cli)}`);
-      }
-      raw = {};
-    }
+    raw = await readInput(operation, flags, cwd);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     if (json) await writeJsonLine({ ok: false, error: error.message });

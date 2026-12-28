@@ -23,7 +23,7 @@ import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
-import { readStartBack, startsOf, startUnreadableRefusalSchema } from './start-read-back';
+import { answerStart, startsOf, startUnreadableRefusalSchema } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
 
 /** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */
@@ -250,11 +250,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
       case 'retried': {
         // The retry's start, as its receipt reads once the surface started it.
-        const read = await readStartBack(
-          deps.triggerRetry.getStartReceipt,
-          result.receiptId,
-          result.acceptance
-        );
+        const read = await answerStart(deps.triggerRetry, result.receiptId, result.acceptance);
         if ('unreadable' in read) return refuse(read.unreadable);
         const { start, refused: refusedAgain } = read;
         if (refusedAgain !== undefined)

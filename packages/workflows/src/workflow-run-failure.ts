@@ -18,7 +18,7 @@ export interface WorkflowRunFailureOptions {
   pendingOnly?: true;
   exitReason?: RunExitReason;
   signal?: RunStopSignal;
-  /** Run start refused the run in preflight (`isRunPreflightRefusal`). Recorded with `exitReason`. */
+  /** Run start refused the run in preflight (`RunPreflightRefusedError`). Recorded with `exitReason`. */
   preflightRefusal?: boolean;
   /** Restrict failure to the matching detached launch while pending; mismatches do not write. */
   pendingLaunchToken?: string;
