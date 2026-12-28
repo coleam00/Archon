@@ -3504,7 +3504,7 @@ hint read the same field.
 
 | `code` | Meaning |
 | --- | --- |
-| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
+| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. A start that still waits has no run, so its id is refused as `unknown_run` too; the message says so and names the withdrawal. |
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |

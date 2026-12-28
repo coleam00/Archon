@@ -13,10 +13,12 @@ import type {
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { registerFolder } from '../handlers/clone';
+import { resolveRunTarget } from '../operations/run-target';
 import { createSqlWorkflowHost } from './sql-host';
-import { startOfRequest, startStateOf, type StartState } from './start-state';
+import { readStartById, startOfRequest, startStateOf, type StartState } from './start-state';
 
 const binding = (over: Partial<StartBindingInspection>): StartBindingInspection => ({
   receiptId: 'receipt-1',
@@ -198,7 +200,20 @@ describe('the start a request id names', () => {
       if (!request) throw new Error('request missing');
       return startOfRequest(store.getStartReceipt, request);
     };
-    return { store, origin, owner, slot, launch, claim, prepare, sendBack, freeSlot, read };
+    const { codebases } = host.records;
+    return {
+      store,
+      codebases,
+      origin,
+      owner,
+      slot,
+      launch,
+      claim,
+      prepare,
+      sendBack,
+      freeSlot,
+      read,
+    };
   }
 
   test('is withdrawn when an operator withdrew it from the queue', async () => {
@@ -248,6 +263,43 @@ describe('the start a request id names', () => {
     await freeSlot();
     const run = await prepare();
     expect(await read(first)).toMatchObject({ start: { status: 'admitted', runId: run } });
+  });
+
+  test('is looked up only by a full id', async () => {
+    const { store, prepare } = queue;
+    const id = await prepare();
+    expect(await readStartById(store, id)).toMatchObject({
+      request: { id },
+      start: { status: 'queued', requestId: id },
+    });
+    expect(await readStartById(store, crypto.randomUUID())).toBeNull();
+    const unread = () => Promise.reject(new Error('a prefix reads nothing'));
+    expect(
+      await readStartById(
+        { getResourceStartRequest: unread, getStartReceipt: unread },
+        id.slice(0, 8)
+      )
+    ).toBeNull();
+  });
+
+  test('is refused to a run verb while it waits to be prepared again, and is its run once admitted', async () => {
+    const { store, codebases, prepare, sendBack, freeSlot } = queue;
+    const target = (run: string) =>
+      resolveRunTarget(
+        { runTargets: { store, codebases } },
+        { run },
+        { applies: () => true, statePhrase: 'any', takesAll: true }
+      );
+    const id = await prepare();
+    await sendBack(id);
+    const waiting = await target(id);
+    expect(waiting).toMatchObject({ ok: false, refusal: { code: 'unknown_run' } });
+    const message = waiting.ok ? '' : waiting.refusal.message;
+    expect(message).toContain('waits to be prepared again');
+    expect(message).toContain(withdrawCommand(id));
+    await freeSlot();
+    const run = await prepare();
+    expect(await target(id)).toMatchObject({ ok: true, runs: [{ id: run }] });
   });
 
   test('is refused with the reason once its next preparation is', async () => {

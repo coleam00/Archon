@@ -107,7 +107,8 @@ An answer records the decision and returns; it does not continue the run in your
 archon workflow resume --run <run-id> # rerun a failed or paused run, skipping completed nodes
 archon workflow restart --run <run-id> # start a stopped run again from its record, as a new run
 archon workflow end-turn --run <run-id> # end a running run's stalled turn
-archon workflow cancel --run <run-id> # stop a running run, or a queued one before it starts
+archon workflow cancel --run <run-id> # stop a running run, or a `pending` one before it starts
+archon trigger withdraw --request <request-id> # drop a start that is still queued, which has no run yet
 archon workflow abandon --run <run-id>      # give up on a run for good
 ```
 
@@ -116,7 +117,8 @@ archon workflow abandon --run <run-id>      # give up on a run for good
 Pick the command by what is wrong:
 
 - **A turn is stuck, but the run should go on.** When `workflow attention` lists a `stalled` item, or `workflow wait` or `status` reports `stalled_tool_calls`, a tool or reported background work has made no progress. When the provider can take one and stall messages are on (`workflows.stallMessageLimit` above `0`, the default), the engine sends the agent a message in its session, up to that many times, shown under the run in `status`; an agent that picks up again needs nothing from you. `end-turn` records a request to end that turn. Only the run's live owner acts on it: it ends the turn if the same stall is still active, the node fails as `timeout`, and the node's retry policy decides whether to try again. The command itself stops nothing, and it refuses a run that is not `running`.
-- **The run should stop, or a queued run should never start.** Use `cancel`.
+- **The run should stop, or a `pending` run should never start.** Use `cancel`.
+- **A start still `queued` for its resource should never run.** It has no run yet, so `cancel` refuses it. Withdraw it with `archon trigger withdraw --request <request-id>`. The request id is the `runId` that `workflow run --no-follow --json` prints for it.
 - **The run failed or paused.** Use `resume` to continue it.
 - **The run cannot continue, or was cancelled.** Use `restart` to start it again from its record: the same workflow, message, inputs and item, in a new run recorded as replacing it. It starts in the background, like `resume`.
 
