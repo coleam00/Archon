@@ -14,7 +14,7 @@ import type { IWorkflowStore } from './store';
 import { readOwnClose } from './work-order';
 
 export type RunFailureVisibilityStore = Parameters<typeof readOwnClose>[0] &
-  Pick<IWorkflowStore, 'getWorkflowRun'>;
+  Pick<IWorkflowStore, 'getWorkflowRunForAttention'>;
 
 /** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
 function isLaunchFailure(run: WorkflowRun): boolean {
@@ -37,14 +37,16 @@ async function handoffEndedBeforeMerge(
   if (handoff === undefined) return false;
   const merge = await store.getItemMerge(itemId);
   if (merge === null || 'type' in merge) return false;
-  const mergedAt = Date.parse(merge.at);
-  if (!Number.isFinite(mergedAt)) return false;
-  const sourceRun = await store.getWorkflowRun(handoff.runId);
-  if (sourceRun === null || sourceRun.item_id !== itemId || sourceRun.completed_at === null) {
+  const sourceRun = await store.getWorkflowRunForAttention(handoff.runId);
+  if (
+    sourceRun === null ||
+    'type' in sourceRun ||
+    sourceRun.item_id !== itemId ||
+    sourceRun.completed_at === null
+  ) {
     return false;
   }
-  const endedAt = sourceRun.completed_at.getTime();
-  return Number.isFinite(endedAt) && endedAt < mergedAt;
+  return sourceRun.completed_at.getTime() < Date.parse(merge.at);
 }
 
 /** Whether a failed run from `listRunFailures` should be omitted from `runFailedItems`. */
@@ -53,7 +55,6 @@ export async function isRunFailureHidden(
   run: WorkflowRun
 ): Promise<boolean> {
   if (run.item_id === null) return false;
-  const closed = await readOwnClose(store, run.item_id);
-  if (!isLaunchFailure(run)) return closed !== null;
-  return closed === 'merged' && (await handoffEndedBeforeMerge(store, run, run.item_id));
+  if (isLaunchFailure(run)) return handoffEndedBeforeMerge(store, run, run.item_id);
+  return (await readOwnClose(store, run.item_id)) !== null;
 }

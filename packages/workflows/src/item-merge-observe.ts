@@ -294,22 +294,10 @@ async function readMergeByBranch(
   );
   if ('outcome' in viewed) return viewed;
   if (viewed.op !== 'pr.view') return invalidResponse('pr.view');
-  if (viewed.value === null || viewed.value.pr.state !== 'merged') return 'not_merged';
-  if (!mergedAfterHandoffRunStarted(viewed.value, handoffRunStartedAt)) return 'not_merged';
-  return extractMergeFacts(viewed.value);
-}
-
-/**
- * Whether a merged pull request's merge time is strictly later than `handoffRunStartedAt`.
- * Returns true when `merged_at` is absent so `extractMergeFacts` still reports `no_merge_time`
- * rather than silently treating a plugin missing timestamps as unmerged.
- */
-function mergedAfterHandoffRunStarted(view: PrViewValue, handoffRunStartedAt: Date): boolean {
-  const mergedAt = view.timestamps?.merged_at;
-  if (!mergedAt) return true;
-  const mergedMs = Date.parse(mergedAt);
-  const startedMs = handoffRunStartedAt.getTime();
-  return Number.isFinite(mergedMs) && Number.isFinite(startedMs) && mergedMs > startedMs;
+  if (viewed.value === null) return 'not_merged';
+  const facts = extractMergeFacts(viewed.value);
+  if (facts === 'not_merged' || 'outcome' in facts) return facts;
+  return Date.parse(facts.at) > handoffRunStartedAt.getTime() ? facts : 'not_merged';
 }
 
 function extractMergeFacts(view: PrViewValue): ForgeMergeFacts | Unobserved | 'not_merged' {

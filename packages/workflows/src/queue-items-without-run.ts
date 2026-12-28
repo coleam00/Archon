@@ -440,7 +440,7 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getItem'
     | 'getItemPriority'
     | 'getProjectIdentity'
-    | 'getWorkflowRun'
+    | 'getWorkflowRunForAttention'
     | 'openRestarts'
   >;
 
