@@ -463,19 +463,26 @@ A move (`archon project move`, or `projectMove`) and a rename (`archon project r
 
 ## Chat Says the Working Directory No Longer Exists
 
-**Symptom:** A chat message in a project-scoped conversation is refused with:
+**Symptom:** A chat message or command in a project-scoped conversation is refused with one of:
 
 - `This conversation's working directory no longer exists: <path>`
+- `This conversation's project directory no longer exists: <path>`
 
-**Cause:** The conversation carries a working-directory override (`cwd`) pointing at a directory that has since been removed — an isolated worktree torn down by `archon isolation cleanup`, the periodic reaper, the Environments list in the web UI, or your own `rm -rf`. The override outlives the directory. Only workflow runs re-resolve isolation; a chat turn uses the recorded path as-is.
+A plain message, `/init` and `/commands` give either answer. `/workflow run`, `/workflow list` and `/workflow reload` give the project one. The other chat commands do not need the directory and keep working.
+
+**Cause:**
+
+- **Working directory:** The conversation carries a working-directory override (`cwd`) pointing at a directory that has since been removed: an isolated worktree torn down by `archon isolation cleanup`, the periodic reaper, the Environments list in the web UI, or your own `rm -rf`. The override outlives the directory. Only workflow runs re-resolve isolation; a chat turn uses the recorded path as-is.
+- **Project directory:** The project is still registered, but its folder was moved, deleted, or is on a volume that is not mounted.
 
 Archon refuses the turn instead of passing the missing path to the AI provider. It does not silently fall back to the project root, because relocating the agent into the live checkout would widen its write scope without you asking for it. Before this check existed, the provider spawned into the missing directory and the failure surfaced as an unrelated error — `posix_spawn` reports a missing *working directory* as `ENOENT` against the *executable's* path, so Codex reported `No such file or directory (os error 2)` and Claude reported a libc/architecture mismatch. Neither named the directory.
 
 **Fix — follow the message:**
 
-**`/setproject <name>`** clears the stale override and rebinds the conversation to a project. It is the one command the message offers.
+- **Working directory:** `/setproject <name>` clears the stale override and rebinds the conversation to a project. It is the one command the message offers.
+- **Project directory:** mount the volume again, or run `archon project move --project <id> --path <new-path>` with the folder's new location. To work on something else, `/setproject <name>` switches the conversation to another project.
 
-The refusal writes nothing and changes no state, so a transient cause (a mount blip, a directory mid-move) costs one refused message and nothing else — the next turn re-evaluates from scratch. Operators can find these events in the logs under `orchestrator.conversation_cwd_missing`, which records the conversation id, the path, and the isolation environment id.
+The refusal writes nothing and changes no state, so a transient cause (a mount blip, a directory mid-move) costs one refused message and nothing else — the next turn re-evaluates from scratch. Operators can find these events in the logs under `orchestrator.conversation_cwd_missing`, which records the conversation id, the path, and the isolation environment id, and `orchestrator.codebase_cwd_missing`, which records the conversation id, the project id, and the path.
 
 ## Project base branch points at an old local branch
 
