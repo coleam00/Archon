@@ -49,11 +49,13 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
 
   test('passes stdin and stdout straight through', async () => {
     const tree = spawnOwnedTree('cat', [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    // Listened for before the output is read: `exit` does not wait for it.
+    const exited = once(tree.child, 'exit');
     try {
       tree.child.stdin?.end('through the tree\n');
       const [data] = (await once(tree.child.stdout!, 'data')) as [Buffer];
       expect(String(data)).toBe('through the tree\n');
-      expect(await once(tree.child, 'exit')).toEqual([0, null]);
+      expect(await exited).toEqual([0, null]);
     } finally {
       tree.release();
     }
@@ -116,10 +118,12 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
 
   test('release ends ownership and leaves what is still running alone', async () => {
     const tree = shell('sleep 30 >/dev/null 2>&1 & echo $!');
+    // Listened for before the output is read: `exit` does not wait for it.
+    const exited = once(tree.child, 'exit');
     let leftover: number | undefined;
     try {
       leftover = await firstPid(tree);
-      await once(tree.child, 'exit');
+      await exited;
       tree.release();
       await expect(tree.stop()).rejects.toThrow('no longer owned');
       expect(processHasExited(leftover)).toBe(false);
