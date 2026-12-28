@@ -1,6 +1,7 @@
 // @archon-test-isolated
 /**
- * A run's end admits the work its slot held back, a start limit ends a loop of run-ended
+ * A run's end admits the work its slot held back, a wake pass admits a start an earlier one
+ * left on an event binding's host, a start limit ends a loop of run-ended
  * starts, and `trigger check` reports the bindings that cannot work: real SQLite, every
  * command and every start it hands off run in this process.
  */
@@ -22,6 +23,10 @@ import {
   runOf,
 } from '../test-support/run-ended-fixture';
 import { writeArchonDb } from '../test-support/archon-db';
+import { acceptance } from '../test-support/trigger-store-fixture';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
+import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
+import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
 const track = trackTempRoots();
 
@@ -263,6 +268,50 @@ nodes:
         outcome: { type: string, enum: [again, done] }
       required: [outcome]
 `;
+
+test('a wake admits a start left pending on a host only an observing event binding names', async () => {
+  const fixture = await makeFixture(track, 'binding-host');
+  const module = join(fixture.root, 'plugin.ts');
+  writeFileSync(
+    module,
+    `export default () => ({
+      receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+      observe: async () => ({ acceptances: [], unserved: [], failed: [] }),
+      bindings: [],
+    });\n`
+  );
+  const { binding } = JSON.parse(
+    readFileSync(fixture.fireConfig('quick', 'quick', 'pool', 1, 'build-host'), 'utf8')
+  ) as { binding: ResourceStartBindingIntent };
+  await fixture.outside(async () => {
+    await writeEventFiles([
+      {
+        sourceInstanceId: 'forge',
+        module,
+        config: {},
+        observe: { everySeconds: 600 },
+        bindings: [{ binding: { bindingId: 'quick', hostId: 'build-host' } }],
+      },
+    ]);
+    // As a pass that recorded the start and whose drain then failed leaves it.
+    const accepted = acceptance(binding, 'met-wait');
+    await createSqlWorkflowHost().deps.store.acceptStartReceipt({
+      ...accepted,
+      receipt: { ...accepted.receipt, itemKey: 'issue-1' },
+    });
+  });
+  const item = () =>
+    fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--project', PROJECT]);
+
+  const waiting = await item();
+  expect(waiting).toContain('waits to be prepared on host build-host');
+  expect(waiting).toContain("at the next run end on this install or the wake watcher's next pass");
+
+  await fixture.cli(route.wake, ['workflow', 'wake', '--json']);
+  expect(queuedStarts()).toEqual([{ requestId: expect.any(String), hostId: 'build-host' }]);
+  await fixture.settle();
+  completedRuns(fixture, 1);
+});
 
 describe('a start limit', () => {
   test('a start refused at its limit lists the item in attention, and the item read names the limit by binding', async () => {
