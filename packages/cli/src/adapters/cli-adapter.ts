@@ -27,6 +27,7 @@ export class CLIAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
   } as const;
+  readonly projectChoice = CLI_WORKFLOW_SURFACE.projectChoice;
   private readonly recordMessage: CLIAdapterOptions['recordMessage'];
 
   constructor(options?: CLIAdapterOptions) {

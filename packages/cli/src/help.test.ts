@@ -870,7 +870,9 @@ Commands:
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
                              with --apply, also register them and bring its files and timers in step with the pack. Needs --repo; prints each default it uses
-  chat <message>             Send a message to the orchestrator
+  chat [--project <id|name|key>] <message>
+                             Send a message to the orchestrator. It acts on the current folder's registered project,
+                             unless --project names one
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]
                              List compact workflow descriptions
