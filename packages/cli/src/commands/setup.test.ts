@@ -698,6 +698,137 @@ describe('setup with a Pi login over a key it cannot remove', () => {
   });
 });
 
+describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
+  const TYPED = 'typed-claude-key';
+  const OTHER = 'other-anthropic-key';
+  let root: string;
+  let homeFile: string;
+  let projectFile: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'archon-setup-claude-key-'));
+    homeFile = join(root, 'home', '.env');
+    projectFile = join(root, 'repo', '.archon', '.env');
+    mkdirSync(join(root, 'home'), { recursive: true });
+    mkdirSync(join(root, 'repo', '.archon'), { recursive: true });
+  });
+  afterEach(async () => {
+    await removeTempTree(root);
+  });
+
+  /** Runs setup with a typed Claude API key and returns the warnings about ANTHROPIC_API_KEY. */
+  async function runClaudeKeySetup({
+    replaceSaved = true,
+    piKey,
+    ...options
+  }: {
+    scope?: 'home' | 'project';
+    force?: boolean;
+    inheritedEnv?: NodeJS.ProcessEnv;
+    piKey?: string;
+    /** The answer to the question whether typed answers replace different saved values. */
+    replaceSaved?: boolean;
+  } = {}): Promise<string[]> {
+    const savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = join(root, 'home');
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    const spies = [
+      warning,
+      spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]),
+      spyOn(setupAi, 'collectAIConfig').mockResolvedValue({
+        claude: true,
+        claudeAuthType: 'apiKey',
+        claudeApiKey: TYPED,
+        codex: false,
+        pi: piKey !== undefined,
+        ...(piKey === undefined ? {} : { piApiKey: piKey, piApiKeyEnvVar: 'ANTHROPIC_API_KEY' }),
+        defaultAssistant: undefined,
+      }),
+      spyOn(prompts, 'select').mockResolvedValue('add'),
+      spyOn(prompts, 'multiselect').mockImplementation((async (question: {
+        message: string;
+        initialValues?: unknown[];
+      }) =>
+        question.message.includes('already has different values') && replaceSaved
+          ? question.initialValues
+          : []) as typeof prompts.multiselect),
+      spyOn(prompts, 'confirm').mockResolvedValue(false),
+      spyOn(prompts, 'note').mockImplementation(() => undefined),
+    ];
+    try {
+      expect(
+        await setupCommand({ repoPath: join(root, 'repo'), inheritedEnv: {}, ...options })
+      ).toBe(0);
+      return warning.mock.calls
+        .map(([message]) => message)
+        .filter(message => message.includes('ANTHROPIC_API_KEY'));
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
+    }
+  }
+
+  function expectWarning(warnings: string[], places: string[]): void {
+    expect(warnings).toHaveLength(1);
+    const [warning = ''] = warnings;
+    expect(warning).toContain('Claude will use ANTHROPIC_API_KEY, not the Claude API key');
+    expect(warning).toContain(
+      `ANTHROPIC_API_KEY is set in:\n${places.map(place => `  - ${place}`).join('\n')}\nTo use the key you entered, remove ANTHROPIC_API_KEY`
+    );
+    expect(warning).not.toContain(TYPED);
+    expect(warning).not.toContain(OTHER);
+  }
+
+  it('names a different saved ANTHROPIC_API_KEY as the key Claude will use, and keeps it', async () => {
+    writeFileSync(homeFile, `CLAUDE_API_KEY=expired\nANTHROPIC_API_KEY=${OTHER}\n`);
+    expectWarning(await runClaudeKeySetup(), [homeFile]);
+    expect(parseDotenv(readFileSync(homeFile, 'utf8'))).toMatchObject({
+      CLAUDE_API_KEY: TYPED,
+      ANTHROPIC_API_KEY: OTHER,
+    });
+  });
+
+  it('warns when the same run is given a different Anthropic key for Pi', async () => {
+    expectWarning(await runClaudeKeySetup({ piKey: OTHER }), [homeFile]);
+    expect(parseDotenv(readFileSync(homeFile, 'utf8'))).toMatchObject({
+      CLAUDE_API_KEY: TYPED,
+      ANTHROPIC_API_KEY: OTHER,
+    });
+  });
+
+  it.each(['home', 'project'] as const)(
+    "warns about a key in the other scope's file, writing the %s file",
+    async scope => {
+      const otherFile = scope === 'home' ? projectFile : homeFile;
+      writeFileSync(otherFile, `ANTHROPIC_API_KEY=${OTHER}\n`);
+      expectWarning(await runClaudeKeySetup({ scope }), [otherFile]);
+    }
+  );
+
+  it('warns about an inherited key, listing every place that sets one', async () => {
+    const inheritedEnv = { ANTHROPIC_API_KEY: OTHER };
+    expectWarning(await runClaudeKeySetup({ inheritedEnv }), ['your shell environment']);
+    writeFileSync(homeFile, `ANTHROPIC_API_KEY=${OTHER}\n`);
+    expectWarning(await runClaudeKeySetup({ inheritedEnv }), ['your shell environment', homeFile]);
+  });
+
+  it.each([
+    ['holds the same key', `ANTHROPIC_API_KEY=${TYPED}\n`, {}],
+    ['is not set', 'CUSTOM_SETTING=keep\n', {}],
+    ['is blank', 'ANTHROPIC_API_KEY=\n', {}],
+    ['is dropped by --force', `ANTHROPIC_API_KEY=${OTHER}\n`, { force: true }],
+    [
+      'stands beside a saved Claude key the operator keeps',
+      `CLAUDE_API_KEY=saved\nANTHROPIC_API_KEY=${OTHER}\n`,
+      { replaceSaved: false },
+    ],
+  ])('says nothing when ANTHROPIC_API_KEY %s', async (_case, saved, options) => {
+    writeFileSync(homeFile, saved);
+    expect(await runClaudeKeySetup(options)).toEqual([]);
+  });
+});
+
 describe('setup model preferences', () => {
   it('persists the Pi model before writing the default assistant and chat model', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-setup-models-'));
