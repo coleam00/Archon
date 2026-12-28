@@ -1,5 +1,5 @@
 // @archon-test-windows
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import * as fsPromises from 'node:fs/promises';
 import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,15 +12,21 @@ import {
   FileStoreLockReleaseError,
   FileStoreUnsupportedFilesystemError,
   probeFileStoreFilesystem,
+  readReplacedFile,
   renameReplacing,
   withFileStoreLock,
 } from './lock';
+import { readJson } from './commit';
+import { readFileStoreSnapshot } from './snapshot';
+import { createFileWorkflowStore } from './store';
 
 type Child = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
 const roots: string[] = [];
 const children: Child[] = [];
 const spies: { mockRestore(): void }[] = [];
+const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
 afterEach(async () => {
+  if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
   for (const spy of spies.splice(0)) spy.mockRestore();
   for (const child of children.splice(0)) {
     if (child.exitCode === null) child.kill();
@@ -119,6 +125,28 @@ function captureLogs(): Record<string, unknown>[] {
   const capture = captureLogLines();
   spies.push({ mockRestore: capture.restore });
   return capture.lines;
+}
+
+/** Runs the rest of the test as if on `name`; `afterEach` restores the real platform. */
+function onPlatform(name: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: name, configurable: true });
+}
+
+function virtualClock(): { now(): number; sleep(ms: number): Promise<void> } {
+  let time = 0;
+  return {
+    now: () => time,
+    sleep: ms => {
+      time += ms;
+      return Promise.resolve();
+    },
+  };
+}
+
+function missing(path: string): Error {
+  return Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), {
+    code: 'ENOENT',
+  });
 }
 
 describe('file store filesystem primitives', () => {
@@ -248,15 +276,17 @@ describe('file store filesystem primitives', () => {
     const b = 'b'.repeat(8192);
     await writeFile(target, a);
     const script = `
-      import { readFile } from 'node:fs/promises';
+      import { readReplacedFile } from ${JSON.stringify(lockModule)};
       import { join } from 'node:path';
       import { existsSync } from 'node:fs';
       const path = join(process.argv[1], 'document');
       const done = join(process.argv[1], 'done');
-      const seen = { a: false, b: false, reads: 0 };
+      const seen = { a: false, b: false, reads: 0, missingRetries: 0 };
       console.log('ready');
       while (!existsSync(done)) {
-        const value = await readFile(path, 'utf8');
+        const { value, missingRetries } = await readReplacedFile(path);
+        seen.missingRetries += missingRetries;
+        if (value === undefined) throw Error('missing read');
         if (value === 'a'.repeat(8192)) seen.a = true;
         else if (value === 'b'.repeat(8192)) seen.b = true;
         else throw Error('partial read');
@@ -273,11 +303,178 @@ describe('file store filesystem primitives', () => {
       retries += await renameReplacing(source, target);
     }
     await writeFile(join(root, 'done'), '');
-    const seen = await Promise.all(readers.map(async reader => JSON.parse(await succeeds(reader))));
+    const seen = await Promise.all(
+      readers.map(
+        async reader =>
+          JSON.parse(await succeeds(reader)) as {
+            a: boolean;
+            b: boolean;
+            reads: number;
+            missingRetries: number;
+          }
+      )
+    );
     // Every reader overlapped the replacements: it read both versions, never a partial one.
     for (const reader of seen) expect(reader).toMatchObject({ a: true, b: true });
-    console.info(`rename-replace retries: ${String(retries)}`);
+    const missingRetries = seen.reduce((sum, reader) => sum + reader.missingRetries, 0);
+    console.info(
+      `rename-replace retries: ${String(retries)}, read missing retries: ${String(missingRetries)}`
+    );
   }, 60_000);
+
+  test('readReplacedFile retries transient Windows ENOENT and bounds truly missing reads', async () => {
+    const root = await fixture();
+    const target = join(root, 'document.json');
+    await writeFile(target, '{"ok":true}');
+    const real = fsPromises.readFile;
+
+    onPlatform('win32');
+    let transient = 2;
+    const spy = spyOn(fsPromises, 'readFile').mockImplementation(((
+      path: Parameters<typeof real>[0],
+      options?: Parameters<typeof real>[1]
+    ) => {
+      if (String(path) === target && transient > 0) {
+        transient--;
+        return Promise.reject(missing(target));
+      }
+      return real(path, options as never);
+    }) as typeof real);
+    spies.push(spy);
+
+    const clock = virtualClock();
+    expect(await readReplacedFile(target, { clock })).toEqual({
+      value: '{"ok":true}',
+      missingRetries: 2,
+    });
+    expect(clock.now()).toBe(3);
+
+    // readJson shares the same rule, so file-store readers recover from the transient gap too.
+    transient = 1;
+    expect(await readJson(target)).toEqual({ ok: true });
+
+    // A genuinely missing file in an existing directory returns undefined after the short bound.
+    spy.mockRestore();
+    const absent = join(root, 'absent.json');
+    const absentClock = virtualClock();
+    let attempts = 0;
+    const absentSpy = spyOn(fsPromises, 'readFile').mockImplementation(((
+      path: Parameters<typeof real>[0],
+      options?: Parameters<typeof real>[1]
+    ) => {
+      if (String(path) === absent) attempts++;
+      return real(path, options as never);
+    }) as typeof real);
+    spies.push(absentSpy);
+
+    expect(await readReplacedFile(absent, { clock: absentClock })).toEqual({
+      value: undefined,
+      missingRetries: 13,
+    });
+    expect(attempts).toBe(14);
+    expect(absentClock.now()).toBe(100);
+
+    // A missing parent directory or an active store lock reports ENOENT immediately on Windows.
+    const nestedClock = virtualClock();
+    attempts = 0;
+    expect(
+      await readReplacedFile(join(root, 'no-such-dir', 'absent.json'), { clock: nestedClock })
+    ).toEqual({ value: undefined, missingRetries: 0 });
+    expect(nestedClock.now()).toBe(0);
+
+    const lockedClock = virtualClock();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const locked = withFileStoreLock(root, async () => {
+      expect(await readReplacedFile(absent, { clock: lockedClock })).toEqual({
+        value: undefined,
+        missingRetries: 0,
+      });
+      entered.resolve();
+      await release.promise;
+    });
+    await entered.promise;
+    // A concurrent unlocked read in the same process still retries while another task holds the lock.
+    const concurrentClock = virtualClock();
+    expect(await readReplacedFile(absent, { clock: concurrentClock })).toEqual({
+      value: undefined,
+      missingRetries: 13,
+    });
+    release.resolve();
+    await locked;
+    expect(lockedClock.now()).toBe(0);
+    expect(concurrentClock.now()).toBe(100);
+
+    // Non-ENOENT errors propagate at once without retrying.
+    absentSpy.mockRejectedValue(injected());
+    await expect(readReplacedFile(absent, { clock: virtualClock() })).rejects.toMatchObject({
+      code: 'EIO',
+    });
+  });
+
+  test('a wall clock set back during a read does not lengthen its wait for a missing file', async () => {
+    const root = await fixture();
+    onPlatform('win32');
+    const startedAt = performance.now();
+    setSystemTime(new Date(Date.now() + 60_000));
+    let read: Promise<unknown>;
+    try {
+      read = readReplacedFile(join(root, 'absent.json'));
+      await Bun.sleep(20);
+    } finally {
+      setSystemTime();
+    }
+    await read;
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
+  });
+
+  test('readReplacedFile reports ENOENT immediately off Windows and protects snapshot head reads', async () => {
+    const root = await fixture();
+    const absent = join(root, 'absent.json');
+    const real = fsPromises.readFile;
+
+    for (const platform of ['linux', 'darwin'] as const) {
+      onPlatform(platform);
+      const clock = virtualClock();
+      let calls = 0;
+      const spy = spyOn(fsPromises, 'readFile').mockImplementation(((
+        path: Parameters<typeof real>[0],
+        options?: Parameters<typeof real>[1]
+      ) => {
+        if (String(path) === absent) calls++;
+        return real(path, options as never);
+      }) as typeof real);
+      spies.push(spy);
+      expect(await readReplacedFile(absent, { clock })).toEqual({
+        value: undefined,
+        missingRetries: 0,
+      });
+      expect(calls).toBe(1);
+      expect(clock.now()).toBe(0);
+      spy.mockRestore();
+    }
+
+    // readFileStoreSnapshot reads head.json through readReplacedFile, not existsSync.
+    const storeRoot = await fixture();
+    await createFileWorkflowStore({ root: storeRoot });
+    const headPath = join(storeRoot, 'head.json');
+    onPlatform('win32');
+    let headMisses = 1;
+    const headSpy = spyOn(fsPromises, 'readFile').mockImplementation(((
+      path: Parameters<typeof real>[0],
+      options?: Parameters<typeof real>[1]
+    ) => {
+      if (String(path) === headPath && headMisses > 0) {
+        headMisses--;
+        return Promise.reject(missing(headPath));
+      }
+      return real(path, options as never);
+    }) as typeof real);
+    spies.push(headSpy);
+    const snapshot = await readFileStoreSnapshot(storeRoot, async () => null);
+    expect(snapshot).not.toBe('absent');
+    expect(headMisses).toBe(0);
+  });
 
   test(
     'SIGKILLed owner is recoverable, and kill(pid, 0) leaves it alive',
