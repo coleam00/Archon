@@ -19,10 +19,9 @@ import { existsSync, readFileSync } from 'fs';
 import { parse as parseDotenv } from 'dotenv';
 import { resolve } from 'path';
 import { randomBytes, createPrivateKey } from 'crypto';
-import { spawnSync } from 'child_process';
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { expandTilde, getArchonConfigPath } from '@archon/paths';
-import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
+import { GITHUB_APP_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
 import {
   GITHUB_APP_CREDENTIAL_KEYS,
@@ -202,7 +201,7 @@ async function collectGitHubPatConfig(context: GitHubQuestionContext): Promise<G
 
   if (isCancel(token)) cancelSetup();
 
-  await ensureGhCliAuth();
+  await checkTokenWithGh(token, context);
   const allowedUsers = await collectGitHubAllowedUsers(context.saved);
   const botMention = await collectBotMention(context);
 
@@ -227,59 +226,42 @@ function patWebhookSecret(saved: SetupTarget['saved']): string {
 }
 
 /**
- * Probe `gh` CLI auth — workflows that shell out to `gh` (e.g. `gh issue
- * create`, `gh pr edit`) need this even if the PAT is set, because they call
- * the local `gh` binary, not the API directly.
+ * Ask GitHub, through `gh`, whether it accepts the token just typed. Only warns.
+ *
+ * The request runs as that token because setup's own environment may still hold the old saved
+ * one. It is an API request, not `gh auth status`, because that also judges the logins gh has
+ * stored, and older versions of gh cannot limit it to one.
  */
-async function ensureGhCliAuth(): Promise<void> {
-  const ghAuthError = await probeGhCliAuth();
-  if (ghAuthError === undefined) return;
-  log.warning(
-    `gh auth check failed: ${ghAuthError}\n` +
-      (ghAuthError.includes('not found') ? '' : 'Run: gh auth login')
-  );
-  // gh auth login is an interactive OAuth flow — only offer it from a TTY.
-  if (process.stdout.isTTY) await offerGhAuthLogin();
-}
-
-/** Returns why `gh auth status` failed, or undefined when gh is authenticated. */
-async function probeGhCliAuth(): Promise<string | undefined> {
-  const ghSpin = spinner();
-  ghSpin.start('Checking gh CLI authentication...');
+async function checkTokenWithGh(token: string, context: GitHubQuestionContext): Promise<void> {
+  const env = effectiveEnv(envLayers(context, context.saved));
+  let github: GitHubHost;
   try {
-    await execFileAsync('gh', ['auth', 'status'], { timeout: 10_000 });
-    ghSpin.stop('gh CLI is authenticated');
-    return undefined;
+    github = resolveGitHubHost(env);
   } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    ghSpin.stop('gh CLI check failed');
-    return e.code === 'ENOENT'
-      ? 'gh not found in PATH — install it first (https://cli.github.com)'
-      : (e.message ?? 'unknown error');
+    log.warning(`The token was not checked: ${(err as Error).message}`);
+    return;
   }
-}
-
-async function offerGhAuthLogin(): Promise<void> {
-  const runGhLogin = await confirm({
-    message: 'Run `gh auth login` now?',
-    initialValue: true,
-  });
-  if (isCancel(runGhLogin) || !runGhLogin) return;
-  // spawnSync with inherited stdio so the OAuth prompt reaches the terminal.
-  // windows-hide-exempt: the OAuth prompt is meant to be visible in the operator's terminal.
-  const ghLoginResult = spawnSync('gh', ['auth', 'login'], { stdio: 'inherit' });
-  if (ghLoginResult.error) {
+  const tokenKeys = ghTokenKeysForHost(new URL(github.webUrl).hostname);
+  const ghSpin = spinner();
+  ghSpin.start(`Checking the token with ${github.host}...`);
+  try {
+    await execFileAsync('gh', ['api', 'graphql', '--silent', '-f', 'query={viewer{login}}'], {
+      timeout: 10_000,
+      env: {
+        ...process.env,
+        GH_HOST: github.host,
+        ...Object.fromEntries(tokenKeys.map(key => [key, token])),
+      },
+    });
+    ghSpin.stop(`${github.host} accepted the token`);
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException & { stderr?: string };
+    ghSpin.stop('Token check failed');
     log.warning(
-      `Could not run gh auth login: ${ghLoginResult.error.message}. ` +
-        'Install the gh CLI from https://cli.github.com/ and run it manually.'
-    );
-  } else if (ghLoginResult.status !== 0) {
-    // gh exited non-zero (user cancelled, OAuth callback failed, etc.).
-    // .error is only set on spawn failure, so without this the wizard
-    // would proceed as if auth succeeded.
-    log.warning(
-      `gh auth login exited with code ${ghLoginResult.status ?? 'null'}. ` +
-        'Authentication may not have completed — re-run `gh auth login` manually if needed.'
+      e.code === 'ENOENT'
+        ? 'gh not found in PATH — install it first (https://cli.github.com)'
+        : `gh could not log in to ${github.host} with the token you just typed: ${e.stderr?.trim() || e.message}\n` +
+            'Setup continues. To use a different token, run `archon setup` again.'
     );
   }
 }
