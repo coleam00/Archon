@@ -6,7 +6,7 @@
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, GitFailure } from '@archon/git';
 import { withoutRepositorySelectors } from '@archon/git/archon-commit';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
@@ -347,9 +347,10 @@ async function readRepository(folder: string): Promise<
   let root: string;
   try {
     root = (await inside('rev-parse', '--show-toplevel')).trim();
-  } catch {
-    // Not a repository, or one Git will not read: the files themselves are still checked.
-    return undefined;
+  } catch (error) {
+    // A repository Git will not read is not "outside Git": its index and ignore rules decide.
+    if (error instanceof GitFailure && error.kind === 'not_repository') return undefined;
+    throw error;
   }
   const names = ['-z', '--full-name'];
   const listed = await inside('ls-files', ...names, '--cached', '--others', '--exclude-standard');

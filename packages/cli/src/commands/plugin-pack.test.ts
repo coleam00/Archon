@@ -769,6 +769,14 @@ describe('archon plugin: workflow packs', () => {
       }
     );
 
+    test('a repository Git cannot read is an error, not a folder outside Git', async () => {
+      const { folder } = await packFolder({}, { path: 'kit' });
+      await writeFile(join(folder, '..', '.git', 'config'), '[broken');
+      const { code, err } = await checkFolder(folder);
+      expect(code).toBe(1);
+      expect(err).toContain('config');
+    });
+
     test('checks a folder outside Git', async () => {
       const { folder } = await packFolder({}, { inGit: false });
       expect((await checkFolder(folder)).code).toBe(0);
