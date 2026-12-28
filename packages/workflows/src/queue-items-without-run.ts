@@ -61,6 +61,7 @@ import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
+import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
 import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
@@ -402,11 +403,6 @@ async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<
   return runFailureListed(run) || isItemDone(store, run.item_id);
 }
 
-/** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
-function isLaunchFailure(run: WorkflowRun): boolean {
-  return readRunStopReason(run.metadata)?.reason === 'launch_failed';
-}
-
 /**
  * Whether item `itemId` needs nothing more: its end holds or its merge is recorded. An
  * unreadable end or merge row reads as not done, so it does not hide what is listed.
@@ -478,10 +474,7 @@ export async function runFailedItems(
       items.push(run);
       continue;
     }
-    // A launch failure ran no node. A stage that runs after a merge or an end fails on an item
-    // nothing else watches, so the item's state must not hide it; its abandon takes it off
-    // this list, and a step's is then its item's cancelled stop like any other abandoned step.
-    if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
+    if (await isRunFailureHidden(store, run)) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await codebaseFor({ store }, run, codebases);
     const openRestart = restarts.get(run.id);

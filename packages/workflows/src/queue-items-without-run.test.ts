@@ -522,3 +522,93 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     expect(await itemOf(failedRun('unhandled_error', kept))).toMatchObject({ resumable: true });
   });
 });
+
+describe('a launch failure on a merged item', () => {
+  const handoff = {
+    runId: 'build-1',
+    branch: 'feat/x',
+    commit: 'a'.repeat(40),
+    lane: 'continue',
+  };
+  const launchFailedRun = (id: string, metadata: Record<string, unknown> = {}): WorkflowRun => ({
+    origin: null,
+    id,
+    workflow_name: 'merge-watch',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status: 'failed',
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: {
+      error:
+        "Cannot adopt run 'build-1': neither its worktree nor its branch 'feat/x' still exists.",
+      stop_reason: { reason: 'launch_failed' },
+      ...metadata,
+    },
+    active_phase_started_at: null,
+    started_at: new Date('2026-12-14T10:00:00.000Z'),
+    completed_at: new Date('2026-12-14T10:01:00.000Z'),
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: 'item-1',
+  });
+  const merge = {
+    change: 'https://github.com/acme/web/pull/7',
+    commit: 'b'.repeat(40),
+    at: '2026-12-14T09:59:00.000Z',
+    recordedAt: '2026-12-14T10:01:00.000Z',
+    via: 'engine' as const,
+    fromRun: null,
+  };
+  const listWith = (
+    runs: WorkflowRun[],
+    getItemMerge: () => Promise<
+      typeof merge | { type: 'degraded'; reason: 'merge_unreadable'; itemId: string } | null
+    >
+  ) =>
+    runFailedItems({
+      listRunFailures: async () => runs,
+      listEventsForRuns: async () => new Map(),
+      getItem: async () => ({ id: 'item-1', projectKey: 'acme/web', key: 'pr-7' }),
+      getItemPriority: async () => null,
+      getProjectIdentity: async () => null,
+      getHoldingItemEnd: async () => null,
+      listItemLinks: async () => [],
+      getItemMerge,
+      listItemStarts: async () => [],
+      openRestarts: async () => new Map(),
+    });
+
+  test('hides a checkout_handoff launch failure once its item merge is recorded, while keeping post-merge launch failures listed', async () => {
+    const withHandoff = launchFailedRun('run-handoff', { checkout_handoff: handoff });
+    const postMerge = launchFailedRun('run-post-merge');
+    const items = await listWith([withHandoff, postMerge], async () => merge);
+    expect(items.map(item => ('ref' in item ? item.ref : item))).toEqual([
+      'run-failed:run-post-merge',
+    ]);
+  });
+
+  test('keeps a checkout_handoff launch failure listed when the item is unmerged or its merge row is unreadable', async () => {
+    const withHandoff = launchFailedRun('run-handoff', { checkout_handoff: handoff });
+    expect(
+      (await listWith([withHandoff], async () => null)).map(i => ('ref' in i ? i.ref : i))
+    ).toEqual(['run-failed:run-handoff']);
+    expect(
+      (
+        await listWith([withHandoff], async () => ({
+          type: 'degraded',
+          reason: 'merge_unreadable',
+          itemId: 'item-1',
+        }))
+      ).map(i => ('ref' in i ? i.ref : i))
+    ).toEqual(['run-failed:run-handoff']);
+  });
+});

@@ -289,6 +289,53 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
   );
 
   withHarness(
+    'a checkout_handoff launch failure leaves attention once its item merge is recorded',
+    async harness => {
+      const { store } = harness;
+      const handoffFailed = await createOnItem(harness, 'merge-watch', 'pr-11', false);
+      await store.updateWorkflowRun(handoffFailed, {
+        metadata: {
+          checkout_handoff: {
+            runId: 'prior-run',
+            branch: 'feat/merged-outside',
+            commit: 'a'.repeat(40),
+            lane: 'continue',
+          },
+        },
+      });
+      await store.failWorkflowRun(
+        handoffFailed,
+        'neither its worktree nor its branch still exists',
+        {
+          pendingOnly: true,
+          exitReason: 'launch_failed',
+        }
+      );
+      const postMerge = await createOnItem(harness, 'landed', 'pr-11', true);
+      await store.failWorkflowRun(postMerge, 'remote could not be read', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+      });
+      // Before the merge is recorded, both launch failures are listed.
+      expect((await failures(harness)).sort()).toEqual([handoffFailed, postMerge].sort());
+      const projectKey =
+        (await readItemOfRun(itemDeps(harness).queue, handoffFailed))?.item.projectKey ?? '';
+      await store.recordItemMerge({
+        projectKey,
+        key: 'pr-11',
+        change: 'https://example.test/pull/11',
+        commit: 'b'.repeat(40),
+        at: new Date().toISOString(),
+        via: 'engine',
+        fromRun: null,
+      });
+      // Once the item's merge is recorded, the checkout_handoff launch failure leaves attention
+      // while the post-merge stage's launch failure stays listed.
+      expect(await failures(harness)).toEqual([postMerge]);
+    }
+  );
+
+  withHarness(
     'an entry names the restart its run is waiting for until that is withdrawn',
     async harness => {
       const { store } = harness;

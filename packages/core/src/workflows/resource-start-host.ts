@@ -15,15 +15,15 @@ import {
   prepareRunAiConfiguration,
   assertRunCredentials,
   type PreparedRunAiConfiguration,
-  isRunPreflightRefusal,
 } from '@archon/workflows/run-preflight';
 import { assertRunForgeAccess, runForgeCliContext } from '@archon/workflows/run-forge-access';
+import {
+  recordAdmittedLaunchFailure,
+  type LaunchMergeObserveContext,
+} from './admitted-launch-failure';
 import { resolvePrHead } from '@archon/workflows/pr-head-start';
 import { assertReadFileSettings } from '@archon/workflows/pack-settings';
-import {
-  requireTerminalStatusWrite,
-  TerminalStatusWriteError,
-} from '@archon/workflows/terminal-status-write';
+import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 /**
  * The host side of resource starts: prepare accepted receipt bindings, drain queued
  * requests, and start admitted runs through the engine port.
@@ -832,29 +832,22 @@ export async function startAdmittedResourceStart(
     let submission: WorkflowEngineSubmitInput;
     // Torn down here only if preparation fails; once submitted, the engine owns teardown.
     let container: ExecutionLane['container'];
+    let prepared: LaunchMergeObserveContext | undefined;
     try {
       submission = await prepareAdmittedResourceSubmission(
         input,
         { launch, run },
-        claim => {
-          ownedExecutionClaim = claim;
-        },
-        created => {
-          container = created;
+        {
+          onExecutionClaimed: claim => (ownedExecutionClaim = claim),
+          onContainer: created => (container = created),
+          onPrepared: ctx => (prepared = ctx),
         }
       );
     } catch (error) {
       if (container) await releaseRunContainer(host.deps, run.id, container, 'ending');
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      const preflightRefusal = isRunPreflightRefusal(error);
-      const failure = { pendingOnly: true, exitReason: 'launch_failed', preflightRefusal } as const;
-      const { failed } = await requireTerminalStatusWrite(
-        host.deps.store.failWorkflowRun(run.id, message, failure),
-        { workflowRunId: run.id, site: 'resource_start.launch_failed', failure: error }
-      );
-      if (failed && preflightRefusal)
-        return { success: false, workflowRunId: run.id, error: message };
+      const refused = await recordAdmittedLaunchFailure(host.deps, run.id, error, prepared);
+      if (refused) return refused;
       throw error;
     }
     return await host.engine.submit(submission);
@@ -869,9 +862,13 @@ export async function startAdmittedResourceStart(
 async function prepareAdmittedResourceSubmission(
   input: StartAdmittedResourceStartInput,
   { launch, run: admitted }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
-  onExecutionClaimed: (claim: string | null) => void,
-  onContainer: (container: NonNullable<ExecutionLane['container']>) => void
+  hooks: {
+    onExecutionClaimed: (claim: string | null) => void;
+    onContainer: (container: NonNullable<ExecutionLane['container']>) => void;
+    onPrepared: (prepared: LaunchMergeObserveContext) => void;
+  }
 ): Promise<WorkflowEngineSubmitInput> {
+  const { onExecutionClaimed, onContainer, onPrepared } = hooks;
   const { host } = input;
   const frozen = await resolveContinuationWorkflow(host.deps, admitted, launch.execution.cwd);
   if (!frozen) throw new Error(`Admitted run '${admitted.id}' has no frozen workflow source.`);
@@ -896,6 +893,7 @@ async function prepareAdmittedResourceSubmission(
       ...runConfig,
     }
   );
+  onPrepared({ run, codebase, preparedAi: preparedAiConfiguration, cwd: launch.execution.cwd });
   await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
   const base = await landingLane(host, codebase, run, launch.execution.isolation);
   const execution = await executionLane(host, {

@@ -72,6 +72,7 @@ function fakeForge(
     timestamps?: boolean;
     /** `absent`: a plugin released before `pr.view` reported the merge commit. */
     mergeCommit?: string | null | 'absent';
+    notFound?: boolean;
   } = {}
 ) {
   const asked: string[] = [];
@@ -111,9 +112,10 @@ function fakeForge(
         }),
     ...(mergeCommit === 'absent' ? {} : { merge_commit: state === 'merged' ? mergeCommit : null }),
   });
-  const call = async (subcommand: string): Promise<ForgeCliAnswer> => {
+  const call = async (subcommand: string, request?: unknown): Promise<ForgeCliAnswer> => {
     asked.push(subcommand);
-    if (subcommand === 'resolve')
+    if (subcommand === 'resolve') {
+      const req = request as { web?: boolean } | undefined;
       return ok({
         op: 'resolve',
         value: {
@@ -121,13 +123,15 @@ function fakeForge(
           forge: 'test',
           repo,
           plugin: { name: 'test', version: '1' },
-          subject: { kind: options.subject ?? 'pr', number: 7 },
+          ...(req?.web === true ? { subject: { kind: options.subject ?? 'pr', number: 7 } } : {}),
         },
       });
-    if (subcommand === 'pr.view') return ok({ op: 'pr.view', value: view() });
+    }
+    if (subcommand === 'pr.view')
+      return ok({ op: 'pr.view', value: options.notFound ? null : view() });
     throw new Error(`the observer asked the forge for ${subcommand}`);
   };
-  return { call: call as unknown as Parameters<typeof observeItemMerge>[3], asked };
+  return { call: call as unknown as NonNullable<Parameters<typeof observeItemMerge>[3]>, asked };
 }
 
 describe('observeItemMerge', () => {
@@ -251,5 +255,75 @@ describe('observeItemMerge', () => {
     await expect(observeItemMerge(down.store, run, forge, fakeForge().call)).resolves.toBe(
       undefined
     );
+  });
+
+  const handoffRun = {
+    ...run,
+    metadata: {
+      checkout_handoff: {
+        runId: 'earlier-run',
+        branch: 'feat/x',
+        commit: 'b'.repeat(40),
+        lane: 'continue' as const,
+      },
+    },
+  };
+  const remoteUrl = async () => 'https://forge.test/o/r.git';
+
+  test('when no change is recorded, a run with checkout_handoff.branch observes a merged pull request on that branch', async () => {
+    const fake = fakeStore({ change: null });
+    const requests: Array<{ subcommand: string; request: unknown }> = [];
+    const remote = fakeForge();
+    const call: Parameters<typeof observeItemMerge>[3] = async (subcommand, request, ctx) => {
+      requests.push({ subcommand, request });
+      return remote.call(subcommand, request, ctx);
+    };
+    await observeItemMerge(fake.store, handoffRun, forge, call, { remote: remoteUrl });
+    expect(requests).toEqual([
+      { subcommand: 'resolve', request: { remote: 'https://forge.test/o/r.git' } },
+      {
+        subcommand: 'pr.view',
+        request: {
+          selector: { kind: 'head', repo, headRepo: repo, head: 'feat/x', state: 'any' },
+        },
+      },
+    ]);
+    expect(fake.merges).toEqual([
+      { change: url, commit, at: mergedAt, recordedAt: mergedAt, via: 'engine', fromRun: null },
+    ]);
+    expect(fake.landings).toEqual(['dev']);
+    expect(fake.events).toEqual([
+      expect.objectContaining({
+        event_type: 'item_merge_observed',
+        data: { change: url, outcome: 'recorded' },
+      }),
+    ]);
+  });
+
+  test('a checkout_handoff.branch lookup with no pull request or an unmerged one records nothing and writes no event', async () => {
+    for (const options of [
+      { notFound: true },
+      { state: 'open' as const },
+      { state: 'closed' as const },
+    ]) {
+      const fake = fakeStore({ change: null });
+      const remote = fakeForge(options);
+      await observeItemMerge(fake.store, handoffRun, forge, remote.call, { remote: remoteUrl });
+      expect(fake.merges).toEqual([]);
+      expect(fake.landings).toEqual([]);
+      expect(fake.events).toEqual([]);
+    }
+  });
+
+  test('a checkout_handoff.branch run with a merge already recorded or no project remote makes no forge call', async () => {
+    for (const [fake, remoteOption] of [
+      [fakeStore({ change: null, merge, landing: 'dev' }), remoteUrl],
+      [fakeStore({ change: null }), async () => null],
+    ] as const) {
+      const remote = fakeForge();
+      await observeItemMerge(fake.store, handoffRun, forge, remote.call, { remote: remoteOption });
+      expect(remote.asked).toEqual([]);
+      expect(fake.events).toEqual([]);
+    }
   });
 });
