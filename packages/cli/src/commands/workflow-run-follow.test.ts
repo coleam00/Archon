@@ -152,7 +152,9 @@ const GONE_PID = 2147483646;
 
 /** Follow `run`, whose row never changes, on a store that answers only reads. */
 const followUnchanged = (run: WorkflowRun) =>
-  followOn(run, { getWorkflowRun: async () => run, findChildRuns: async () => [] });
+  onPollClock(() =>
+    followOn(run, { getWorkflowRun: async () => run, findChildRuns: async () => [] })
+  );
 
 test('a run whose process is gone ends the follow, with the commands that move it on', async () => {
   expect(await followUnchanged(runningRun(hostname(), GONE_PID))).toEqual({
@@ -219,10 +221,12 @@ test.each([
   'a parent waiting on a sub-run %s ends the follow and names the sub-run',
   async (_, metadata) => {
     const { parent, child } = parentOfLostChild(metadata);
-    const { code, lines } = await followOn(parent, {
-      getWorkflowRun: async id => (id === 'child-1' ? child : parent),
-      findChildRuns: async id => (id === 'run-1' ? [child] : []),
-    });
+    const { code, lines } = await onPollClock(() =>
+      followOn(parent, {
+        getWorkflowRun: async id => (id === 'child-1' ? child : parent),
+        findChildRuns: async id => (id === 'run-1' ? [child] : []),
+      })
+    );
     expect(code).toBe(1);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain('Run run-1 waits on its sub-run child-1');
@@ -230,7 +234,23 @@ test.each([
   }
 );
 
-test('a lost sub-run stays the answer without new reads, and through a read that fails', async () => {
+test('a parent whose finished and unfinished sub-runs have no process left names the unfinished one', async () => {
+  const { parent, child } = parentOfLostChild();
+  const finished: WorkflowRun = { ...child, id: 'child-0', status: 'completed' };
+  const wait = { ...(parent.metadata.wait as object), childRunIds: ['child-0', 'child-1'] };
+  const fanOut = { ...parent, metadata: { ...parent.metadata, wait } };
+  const rows = new Map([fanOut, finished, child].map(row => [row.id, row]));
+  const { code, lines } = await onPollClock(() =>
+    followOn(fanOut, {
+      getWorkflowRun: async id => rows.get(id) ?? null,
+      findChildRuns: async id => (id === 'run-1' ? [finished, child] : []),
+    })
+  );
+  expect(code).toBe(1);
+  expect(lines[0]).toContain('Run run-1 waits on its sub-run child-1');
+});
+
+test('a loss is asked for only every few seconds, outlives a failed read, and ends with the execution', async () => {
   const { parent, child } = parentOfLostChild();
   let reads = 0;
   let failing = false;
@@ -242,26 +262,24 @@ test('a lost sub-run stays the answer without new reads, and through a read that
     },
     findChildRuns: async (id: string) => (id === 'run-1' ? [child] : []),
   } as Partial<IWorkflowStore> as IWorkflowStore;
-  const clock = spyOn(Date, 'now');
-  const owner = followOwner({ deps: { store } });
+  let now = Date.now();
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  const lostOwner = followOwner({ deps: { store } });
   try {
-    let lost: WorkflowRun | undefined;
-    for (let poll = 0; lost === undefined && poll < 100; poll++) {
-      lost = await owner.lost(parent);
-      await Bun.sleep(20);
-    }
-    expect(lost?.id).toBe('child-1');
+    expect(await lostOwner(parent)).toBeUndefined();
+    now += 60_000;
+    expect((await lostOwner(parent))?.id).toBe('child-1');
     reads = 0;
-    clock.mockReturnValue(Date.now());
-    expect((await owner.lost(parent))?.id).toBe('child-1');
+    expect((await lostOwner(parent))?.id).toBe('child-1');
     expect(reads).toBe(0);
 
     failing = true;
-    clock.mockReturnValue(Date.now() + 60_000);
-    expect((await owner.lost(parent))?.id).toBe('child-1');
+    now += 60_000;
+    expect((await lostOwner(parent))?.id).toBe('child-1');
     expect(reads).toBeGreaterThan(0);
+    const resumed = { ...parent, metadata: { ...parent.metadata, execution_claim: 'claim-2' } };
+    expect(await lostOwner(resumed)).toBeUndefined();
   } finally {
-    owner.close();
     clock.mockRestore();
   }
 });
@@ -289,7 +307,7 @@ test('logs --follow says once that the process is gone, and follows the run to i
     if (typeof done === 'function') done();
     return true;
   }) as typeof process.stdout.write);
-  const endsAt = Date.now() + 2_500;
+  const endsAt = Date.now() + 60_000;
   let readCompleted = false;
   const host = {
     deps: {
@@ -306,7 +324,7 @@ test('logs --follow says once that the process is gone, and follows the run to i
     records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
   try {
-    expect(await workflowLogsCommand(host, 'run-1', true)).toBe(0);
+    expect(await onPollClock(() => workflowLogsCommand(host, 'run-1', true))).toBe(0);
   } finally {
     write.mockRestore();
     stdout.mockRestore();
@@ -319,11 +337,13 @@ test('logs --follow says once that the process is gone, and follows the run to i
 
 test('a run whose owner cannot be ruled out is followed to its end', async () => {
   const run = runningRun('other-host.invalid', GONE_PID);
-  const endsAt = Date.now() + 2_000;
-  const { code, lines } = await followOn(run, {
-    getWorkflowRun: async () => (Date.now() < endsAt ? run : { ...run, status: 'completed' }),
-    findChildRuns: async () => [],
-  });
+  const endsAt = Date.now() + 60_000;
+  const { code, lines } = await onPollClock(() =>
+    followOn(run, {
+      getWorkflowRun: async () => (Date.now() < endsAt ? run : { ...run, status: 'completed' }),
+      findChildRuns: async () => [],
+    })
+  );
   expect(lines).toEqual([]);
   expect(code).toBe(0);
 });

@@ -276,25 +276,20 @@ async function followRun(
     output: transcriptOutput('text'),
   };
   const settles = settlesFollow(host, cwd);
-  const owner = followOwner(host);
+  const lostOwner = followOwner(host);
   let lost: WorkflowRun | undefined;
-  let run: WorkflowRun;
-  try {
-    run = await followRunTranscript(
-      host,
-      runId,
-      transcriptPath,
-      state,
-      async read => {
-        if (await settles(read)) return true;
-        lost = await owner.lost(read);
-        return lost !== undefined;
-      },
-      signal
-    );
-  } finally {
-    owner.close();
-  }
+  const run = await followRunTranscript(
+    host,
+    runId,
+    transcriptPath,
+    state,
+    async read => {
+      if (await settles(read)) return true;
+      lost = await lostOwner(read);
+      return lost !== undefined;
+    },
+    signal
+  );
   await drainTranscript(transcriptPath, state);
   await finishTranscriptDecode(state);
   if (signal.aborted) {
