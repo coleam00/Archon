@@ -1,6 +1,7 @@
 /**
  * What `archon workflow run` does after the `runStart` operation recorded and drained its
- * start: follow the run's transcript to its end and exit with its result. Following only reads:
+ * start: follow the run's transcript to its end and exit with its result. Following changes
+ * neither the start nor its run (a refusal it printed is recorded as told, `recordAnswerOwed`):
  * Ctrl-C stops the follow and leaves the start queued, or its run running or paused, and says how
  * to end it.
  *
@@ -15,9 +16,10 @@ import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { refusedStartOf } from '@archon/core/workflows/refused-drain-start';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { startStateOf, type StartState } from '@archon/core/workflows/start-state';
-import { runAttentionLines } from '@archon/workflows/attention-text';
+import { refusedStartReportLines, runAttentionLines } from '@archon/workflows/attention-text';
 import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
@@ -295,6 +297,20 @@ export async function followStartedRun(
       case 'admitted':
         await onAdmitted?.(state.runId);
         return await followRun(host, state.runId, cwd, controller.signal);
+      case 'refused': {
+        // A refusal is final, so the receipt still holds the one this state read.
+        const receipt = await host.deps.store.getStartReceipt(start.receiptId);
+        const refused = refusedStartOf(receipt, OPERATOR_START_BINDING_ID);
+        if (refused === undefined) {
+          console.error(`Error: ${endedStartText(state)}`);
+          return 1;
+        }
+        console.error(`Error: ${refusedStartReportLines(refused).join('\n  ')}`);
+        // The operation answered that the start waits; this is the outcome it still owed, with
+        // the reason and the way on that attention would give.
+        await host.deps.store.recordAnswerOwed(start.receiptId, false);
+        return 1;
+      }
       default:
         console.error(`Error: ${endedStartText(state)}`);
         return 1;

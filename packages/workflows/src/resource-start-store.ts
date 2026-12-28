@@ -200,9 +200,9 @@ export type { HeldStart } from './schemas/hold';
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
  * another item, or on this one when its stop no longer shows it or the binding cannot start;
- * one on no item (`itemKey` null) is listed as its binding's newest start. Its `codebase` is the
- * project its checkout is registered as or, when that no longer resolves or was never
- * recorded, the project of the run that caused it; `item` is the item its key names there.
+ * one on no item (`itemKey` null) is its binding's newest start, or any operator's start. Its
+ * `codebase` is the project its checkout is registered as or, when that no longer resolves or was
+ * never recorded, the project of the run that caused it; `item` is the item its key names there.
  */
 export interface RefusedStart {
   receiptId: string;
@@ -636,7 +636,7 @@ export interface IResourceStartStore
    * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
    * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
    * while the run is the item's newest step, unless the binding itself cannot start. A store
-   * without items has none.
+   * without items has none. One on no item is listed as `listStoredRefusedStarts` decides.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
   /**

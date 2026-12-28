@@ -1,10 +1,14 @@
 /**
- * The starts a drain refused, read back from their bindings: the refusal a binding records is
- * the fact, never the error its preparation threw, which may mean no refusal was recorded.
+ * A refused start, such as one a drain refused, read back from its binding: the refusal the
+ * binding records is the fact, never the error its preparation threw, which may mean no refusal
+ * was recorded.
  */
 import { createLogger } from '@archon/paths';
 import { refusedStartFields, type RefusedStartFields } from '@archon/workflows/refused-start';
-import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
+import type {
+  IResourceStartStore,
+  StartReceiptInspection,
+} from '@archon/workflows/resource-start-store';
 import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { startCause } from '@archon/workflows/schemas/resource-start';
 
@@ -15,18 +19,17 @@ interface StartBinding {
   bindingId: string;
 }
 
-/** The start as its binding records its refusal, or undefined when it records none. */
-async function readRefusedStart(
-  store: Pick<IResourceStartStore, 'getStartReceipt'>,
-  { receiptId, bindingId }: StartBinding
-): Promise<RefusedStartFields | undefined> {
-  const receipt = await store.getStartReceipt(receiptId);
+/** Start `bindingId` of `receipt` as its binding records its refusal, or undefined without one. */
+export function refusedStartOf(
+  receipt: StartReceiptInspection | null,
+  bindingId: string
+): RefusedStartFields | undefined {
   const binding = receipt?.bindings.find(entry => entry.bindingId === bindingId);
   if (!receipt || binding?.status !== 'rejected' || binding.refusal === undefined) return undefined;
   const { intent, refusal } = binding;
   const cause = startCause(receipt);
   return refusedStartFields({
-    receiptId,
+    receiptId: receipt.id,
     bindingId,
     hostId: binding.hostId,
     workflow: intent?.launch.workflowName ?? null,
@@ -53,7 +56,7 @@ export async function reportRefusedStart(
 ): Promise<boolean> {
   let refused: RefusedStartFields | undefined;
   try {
-    refused = await readRefusedStart(host.deps.store, { receiptId, bindingId });
+    refused = refusedStartOf(await host.deps.store.getStartReceipt(receiptId), bindingId);
   } catch (error) {
     log.warn({ err: error as Error, receiptId, bindingId }, 'resource_start.refusal_unread');
     return false;

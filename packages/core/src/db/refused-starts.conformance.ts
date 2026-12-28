@@ -2,13 +2,17 @@
  * Conformance for whether a refused start still stops its item (`refusalStanding`), run by
  * the SQLite and PostgreSQL integration tests. Each refusal writer records the runs the
  * refusal saw; work it did not see moves the item on, by run identity and execution claim,
- * never by clock. A timestamp is set only to pin the clock a case is about.
+ * never by clock. A timestamp is set only to pin the clock a case is about. Then which refused
+ * hand starts on no item are listed (`listStoredRefusedStarts`), by what their
+ * caller was answered (`answerStart`).
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import {
+  OPERATOR_START_BINDING_ID,
+  OPERATOR_START_SOURCE_ACTOR,
   RESOURCE_START_METADATA_KEY,
   RUN_ENDED_SOURCE_ACTOR,
   RUN_FAILED_SOURCE_ACTOR,
@@ -18,6 +22,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
+import { answerStart } from '../operations/start-read-back';
 import { ask, completeWithAsks, type Harness } from './item-asks.conformance';
 import { refusalStanding } from './refused-starts';
 import { starts } from './start-limits.conformance';
@@ -439,6 +444,78 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       ]);
     }));
 
+  test('a hand start on no item refused after its caller was answered is listed by itself until it is retried', () =>
+    withHarness(async harness => {
+      const [first, second, told] = [
+        await handStart(harness),
+        await handStart(harness),
+        await handStart(harness),
+      ];
+      for (const waiting of [first, second]) await answered(harness, waiting);
+      for (const start of [first, second, told]) await refuseStart(harness, start);
+      // The caller of `told` waited for the answer, and reads the refusal in it.
+      await answered(harness, told);
+      expect(await listedReceipts(harness)).toEqual([first, second].sort());
+
+      // A retry takes only the refusal it retries off the list. Refused at once, its caller is
+      // told; held and refused later, it is listed itself.
+      const retried = await handStart(harness, { retries: first });
+      expect(await listedReceipts(harness)).toEqual([second]);
+      await refuseStart(harness, retried);
+      await answered(harness, retried);
+      expect(await listedReceipts(harness)).toEqual([second]);
+      const held = await handStart(harness, { retries: second });
+      await answered(harness, held);
+      await refuseStart(harness, held);
+      expect(await listedReceipts(harness)).toEqual([held]);
+
+      // Shown the refusal since, as a follow shows it, its caller is owed nothing.
+      await harness.store.recordAnswerOwed(held, false);
+      expect(await listedReceipts(harness)).toEqual([]);
+    }));
+
+  test('an answer leaves its caller owed the outcome unless it refuses the start or names its run', () =>
+    withHarness(async harness => {
+      const { launch } = resourceStartFixtures(
+        CONFORMANCE_CODEBASE_ID,
+        CONFORMANCE_CONVERSATION_ID
+      );
+      const admission = async () => {
+        const receiptId = await handStart(harness);
+        const identity = { receiptId, bindingId: OPERATOR_START_BINDING_ID, ownerId: 'owner' };
+        await harness.store.claimStartBindingPreparation(identity);
+        const result = await harness.store.completeStartBindingPreparation({
+          ...identity,
+          launch: launch(),
+        });
+        return [receiptId, result?.status] as const;
+      };
+      const owed = async (receiptId: string) => {
+        await answered(harness, receiptId);
+        const { rows } = await harness.db.query<{ answer_owed: unknown }>(
+          'SELECT answer_owed FROM remote_agent_start_receipts WHERE id = $1',
+          [receiptId]
+        );
+        return Boolean(rows[0]?.answer_owed);
+      };
+
+      const [admitted, admittedStatus] = await admission();
+      const [queued, queuedStatus] = await admission();
+      expect([admittedStatus, queuedStatus]).toEqual(['admitted', 'queued']);
+      const refused = await handStart(harness);
+      await refuseStart(harness, refused);
+      const unreadable = await handStart(harness);
+      await harness.db.query(
+        `UPDATE remote_agent_start_receipt_bindings SET intent = '"damaged"' WHERE receipt_id = $1`,
+        [unreadable]
+      );
+      expect(await owed(admitted)).toBe(false);
+      expect(await owed(refused)).toBe(false);
+      expect(await owed(queued)).toBe(true);
+      expect(await owed(await handStart(harness))).toBe(true);
+      expect(await owed(unreadable)).toBe(true);
+    }));
+
   test('reads inside a caller transaction through its query alone', () =>
     withHarness(async harness => {
       const { receiptId, itemId, firstRun } = await refusedOn(harness, 'pr-9');
@@ -452,6 +529,57 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         })
       ).toEqual({ state: 'moved_on', runId: firstRun });
     }));
+
+  /** An operator's start on no item, or its retry; its receipt. */
+  async function handStart(
+    harness: Harness,
+    { retries }: { retries?: string } = {}
+  ): Promise<string> {
+    const id = randomUUID();
+    await harness.store.acceptStartReceipt({
+      receipt: {
+        id,
+        sourceInstanceId: OPERATOR_START_SOURCE_ACTOR,
+        deliveryId: retries === undefined ? null : `${retries}:${OPERATOR_START_BINDING_ID}`,
+        contentDigest: retries ?? id,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: { source: OPERATOR_START_SOURCE_ACTOR, id },
+        ...(retries === undefined ? {} : { retries }),
+      },
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: OPERATOR_START_BINDING_ID,
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: 'operator',
+          resource: 'hand',
+          overlap: 'queue',
+          launch: { cwd: '/c', workflowName: 'plan', inputs: {}, isolation: { kind: 'in-place' } },
+        },
+      ],
+    });
+    return id;
+  }
+
+  /** Preparation refuses the start `receiptId` records: its workflow is gone. */
+  async function refuseStart(harness: Harness, receiptId: string): Promise<void> {
+    const identity = { receiptId, bindingId: OPERATOR_START_BINDING_ID, ownerId: 'owner' };
+    await harness.store.claimStartBindingPreparation(identity);
+    await harness.store.failStartBindingPreparation({
+      ...identity,
+      error: 'workflow_unknown',
+      refusal: 'workflow_unknown',
+    });
+  }
+
+  /** The operation that wrote the start answers its caller now. */
+  const answered = (harness: Harness, receiptId: string) =>
+    answerStart(harness.store, receiptId, { outcome: 'matched' });
+
+  const listedReceipts = async (harness: Harness) =>
+    (await harness.store.listRefusedStarts()).map(start => start.receiptId).sort();
 
   /**
    * A start of one binding (`binding`, limited, or `sibling`) on item `pr-7`, received from

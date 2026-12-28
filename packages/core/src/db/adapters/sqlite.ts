@@ -852,6 +852,7 @@ export class SqliteAdapter implements IDatabase {
         item_key TEXT,
         retries_receipt_id TEXT,
         fired_source TEXT,
+        answer_owed INTEGER,
         UNIQUE(source_instance_id, delivery_id)
       );
 

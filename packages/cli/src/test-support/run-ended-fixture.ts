@@ -173,7 +173,7 @@ nodes:
     bash: touch held-started; while [ ! -f release ]; do sleep 0.1; done
 `;
 
-const QUICK = `name: quick
+export const QUICK = `name: quick
 description: Take a pool slot briefly.
 resource: pool
 mutates_checkout: false

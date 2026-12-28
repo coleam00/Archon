@@ -43,6 +43,11 @@ export interface IStartAcceptanceStore {
     input: SourceReceiptAcceptance
   ): Promise<{ receiptId: string; replay: boolean }>;
   /**
+   * Record whether the caller of start `receiptId` is owed its outcome: it is when it was
+   * answered before the start settled, until it is shown the refusal. `listRefusedStarts` reads it.
+   */
+  recordAnswerOwed(receiptId: string, owed: boolean): Promise<void>;
+  /**
    * The open restart of each run in `runIds` that has one, by the restarted run's id: its
    * binding is still owed a preparation (`OWED_START_BINDING_STATUSES`), whether or not its
    * intent reads, or its request is queued, or its request was admitted and the run is live.

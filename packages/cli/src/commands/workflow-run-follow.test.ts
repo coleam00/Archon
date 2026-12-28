@@ -382,20 +382,30 @@ test.each<[string, Record<string, unknown>, string]>([
     { disposition: { status: 'skipped', requestId: 'request-1' } },
     'The start was skipped, so it will not run.',
   ],
-  [
-    'refused after it was sent back',
-    {
-      status: 'rejected',
-      error: 'launch_preparation_failed',
-      refusal: { reason: 'checkout_refused', problem: 'run 1234 holds the checkout' },
-    },
-    `The start was refused: ${bindingRefusalText({ reason: 'checkout_refused', problem: 'run 1234 holds the checkout' })}`,
-  ],
 ])('ends with exit 1 when the start is %s, and says how', async (_how, binding, text) => {
   expect(
     await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED, receiptWith(binding)])
   ).toEqual({ code: 1, lines: [SENT_BACK, `Error: ${text}`] });
   expect(await followReceipts(QUEUED, [receiptWith(binding)])).toMatchObject({ code: 1 });
+});
+
+test('ends with exit 1 when the start is refused after it was sent back, says why, and records that its caller was told', async () => {
+  const refusal = { reason: 'checkout_refused', problem: 'run 1234 holds the checkout' } as const;
+  const refused = receiptWith({
+    status: 'rejected',
+    error: 'launch_preparation_failed',
+    refusal,
+  });
+  const recordAnswerOwed = mock(async (_receiptId: string, _owed: boolean) => undefined);
+  expect(
+    await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED, refused], undefined, {
+      recordAnswerOwed,
+    })
+  ).toEqual({
+    code: 1,
+    lines: [SENT_BACK, expect.stringContaining(bindingRefusalText(refusal))],
+  });
+  expect(recordAnswerOwed.mock.calls).toEqual([['receipt-1', false]]);
 });
 
 const POLL_MS = 500;
