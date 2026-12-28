@@ -38,5 +38,5 @@ test('without a key PostHog is not asked', async () => {
   const { result, messages, requests } = await counts(() => Response.json({}), '');
   expect(result).toBeUndefined();
   expect(requests).toEqual([]);
-  expect(messages.join()).toContain('POSTHOG_PERSONAL_API_KEY is not set');
+  expect(messages.join()).toContain('POSTHOG_SERVICE_API_KEY is not set');
 });
