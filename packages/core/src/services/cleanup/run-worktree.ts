@@ -29,6 +29,7 @@ import {
 } from '@archon/git';
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { deleteBranchAt } from '@archon/git/delete-branch';
+import { sameDirectory } from '@archon/paths/canonical-path';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as codebaseDb from '../../db/codebases';
 import type * as envUsersDb from '../../db/isolation-env-users';
@@ -260,7 +261,10 @@ async function pathExists(path: WorktreePath): Promise<boolean> {
   }
 }
 
-/** A run without a creation proof: nothing is removed, and a checkout it may have used is reported. */
+/**
+ * A run without a creation proof: nothing is removed, and a checkout it may have used is
+ * reported, unless it is the project's own, which is meant to stay.
+ */
 async function unprovenCheckoutRelease(
   run: WorkflowRun,
   readers: RemovalReaders
@@ -268,6 +272,15 @@ async function unprovenCheckoutRelease(
   if (isContainerRun(run)) return { warnings: [] };
   const codebase = run.codebase_id ? await readers.getCodebase(run.codebase_id) : null;
   if (codebase?.kind === 'folder') return { warnings: [] };
+  // A path whose canonical form cannot be read (a link loop, an unreadable parent) is not known
+  // to be the project's own checkout, so the warning stays.
+  if (
+    codebase &&
+    run.working_path &&
+    (await sameDirectory(run.working_path, codebase.default_cwd).catch(() => false))
+  ) {
+    return { warnings: [] };
+  }
   return {
     warnings: run.working_path
       ? [
