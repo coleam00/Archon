@@ -54,6 +54,8 @@ async function answerGitHub(request: Request): Promise<Response> {
   return Response.json({ token, expires_at: expires }, { status: 201 });
 }
 
+const CONNECT = 'Connect your fixture identity.';
+
 const pluginSource = (calls: string): string => `
 import { appendFileSync } from 'node:fs';
 const plugin = { name: 'github', version: '1.0.0' };
@@ -62,6 +64,7 @@ if (process.argv.includes('metadata')) {
     protocol: 1, ...plugin, forge: 'github', hosts: ['${REPO.host}'],
     capabilities: ['resolve', 'pr.view', 'checks.state'],
     token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
+    remedies: { no_credential: '${CONNECT}' },
   }));
   process.exit(0);
 }
@@ -263,7 +266,11 @@ posixTest(
   'with per-user GitHub on, a start run as a user who has not connected gets no App token',
   async () => {
     const run = await serveUntilRunEnds({ TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32) });
-    expect(run.answer).toMatchObject({ refused: 'no_credential' });
+    // The script's error says how to fix it, in the plugin's words.
+    expect(run.answer).toMatchObject({
+      refused: 'no_credential',
+      message: expect.stringContaining(CONNECT),
+    });
     expect(run.forgeCalls).toEqual([]);
   },
   60_000

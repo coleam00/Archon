@@ -101,13 +101,17 @@ export const githubPluginMetadata = {
   mutationConditions: { 'pr.merge': ['head'] },
   token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
   remedies: {
-    // Per-user GitHub mode scrubs the shared token from a run started by a user who has
-    // not connected their own identity, so a shared `GH_TOKEN` cannot fix that refusal.
+    // Per-user GitHub empties the shared token and hides the host's `gh` login from a run
+    // whose user has not connected, so only connecting fixes that refusal. It comes first
+    // because a run's short reason shows only the start of the line. The text is the same in
+    // App and token mode, so it must not send an App install to a token variable: the server
+    // does not start with both (`selectGitHubAuthMode`).
     no_credential:
-      "Set `GH_TOKEN` in Archon's env file (`~/.archon/.env`, `ARCHON_HOME/.env` when " +
-      'configured, or `/.archon/.env` in Docker), set `GITHUB_TOKEN`, use `gh auth login`, ' +
-      'or configure GitHub App mode. When per-user GitHub is enabled, connect your own ' +
-      'GitHub identity instead: `archon auth github` or the Web UI Settings page.',
+      'With per-user GitHub on, run `archon auth github` or use the Web UI Settings page to ' +
+      'connect your GitHub identity. Otherwise use `gh auth login`, or, only on an install ' +
+      "with no GitHub App, set `GH_TOKEN` or `GITHUB_TOKEN` in Archon's env file " +
+      '(`~/.archon/.env`, `ARCHON_HOME/.env` when configured, or `/.archon/.env` in Docker). ' +
+      "Archon's server does not start with either variable set beside GitHub App credentials.",
   },
 } satisfies PluginMetadata;
 

@@ -83,9 +83,10 @@ export const cliForgeResponseSchema = z.discriminatedUnion('ok', [
   failure.extend({
     ...credential,
     itemRecord: cliForgeItemRecordSchema.optional(),
-    // `forge check` only: the named capabilities the plugin does not advertise, and the
-    // operator's next step, from the plugin when it states one.
+    // `forge check` only: the named capabilities the plugin does not advertise.
     unsupported: z.array(z.string().min(1)).optional(),
+    // The operator's next step for a refused `forge check` or an operation refused as
+    // `no_credential`, from the plugin when it states one.
     remedy: z.string().min(1).optional(),
   }),
 ]);

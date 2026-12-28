@@ -237,9 +237,7 @@ export async function forgeCommand(
     if (input.op === 'metadata') return await answerMetadata(input, context);
     if (input.op === 'check') return await answerCheck(input, context);
     const result = await dispatchRequest(input, context);
-    response = result.response;
-    if (result.audit.bodyStored && response.ok)
-      response = { ...response, bodyStored: result.audit.bodyStored };
+    response = dispatchedResponse(result);
     const runId = env.WORKFLOW_ID;
     if (runId) {
       const recorded = await recordRunFacts(runId, result, context);
@@ -395,6 +393,12 @@ async function dispatchRequest(
   });
   attempt.credentialSource = result.credentialSource;
   return result;
+}
+
+/** The response with what dispatch reports beside it: how a body was stored, or a next step. */
+function dispatchedResponse({ response, audit, remedy }: ForgeDispatchResult): CliForgeResponse {
+  if (!response.ok) return remedy ? { ...response, remedy } : response;
+  return audit.bodyStored ? { ...response, bodyStored: audit.bodyStored } : response;
 }
 
 /** What a run-owned operation left on the run, and what the caller is told about it. */

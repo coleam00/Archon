@@ -1724,7 +1724,8 @@ test("an exact host claim wins plugin and credential selection over the plugin's
   ).toMatchObject({
     ok: false,
     error: { kind: 'no_credential' },
-    remedy: expect.stringContaining('GH_TOKEN'),
+    // `GH_TOKEN` is configured here, and setting it beside App credentials stops the server.
+    remedy: expect.stringMatching(/GH_TOKEN.*does not start.*GitHub App credentials/),
   });
 });
 
