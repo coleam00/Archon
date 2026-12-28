@@ -3,10 +3,11 @@
  * with git at depth 1 and the plugin directory of that commit becomes one installed
  * tree that workflow discovery reads.
  */
-import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { execFileAsync } from '@archon/git';
+import { withoutRepositorySelectors } from '@archon/git/archon-commit';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
   describeIssues,
@@ -23,13 +24,21 @@ import { liveFiles } from '@archon/workflows/workflow-files';
 import type { PluginRef, resolveSource } from './plugin-source';
 import { assertCompatible, stagingName, type PluginEnvironment } from './plugin-common';
 
-/** Git with no prompts: a missing or private repository fails instead of waiting for input. */
-async function git(args: string[], env: NodeJS.ProcessEnv = {}, cwd?: string): Promise<string> {
+/**
+ * Git with no prompts: a missing or private repository fails instead of waiting for input.
+ * It never follows an inherited `GIT_DIR` or `GIT_INDEX_FILE`, which a git hook exports, so
+ * run from one it cannot write to the repository being committed.
+ */
+async function git(
+  args: string[],
+  { env, cwd, input }: { env?: NodeJS.ProcessEnv; cwd?: string; input?: string } = {}
+): Promise<string> {
   const { stdout } = await execFileAsync('git', args, {
     timeout: 300_000,
     maxBuffer: 256 * 1024 * 1024,
+    env: { ...withoutRepositorySelectors(process.env), GIT_TERMINAL_PROMPT: '0', ...env },
     ...(cwd === undefined ? {} : { cwd }),
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
+    ...(input === undefined ? {} : { input }),
   });
   return stdout;
 }
@@ -248,10 +257,10 @@ async function stagePackTree(
   assertPackTree(id, manifest, files);
   // Git writes the plugin directory, with its executable bits, from the one commit.
   const stagedTree = join(staging, 'tree');
-  const indexEnv = { GIT_INDEX_FILE: join(staging, 'index') };
-  await git(['--git-dir', gitDir, 'read-tree', `${commit}:${prefix}`], indexEnv);
+  const index = { env: { GIT_INDEX_FILE: join(staging, 'index') } };
+  await git(['--git-dir', gitDir, 'read-tree', `${commit}:${prefix}`], index);
   await mkdir(stagedTree);
-  await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], indexEnv);
+  await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], index);
   await assertEntrypointFolders(id, manifest, stagedTree);
   return stagedTree;
 }
@@ -282,73 +291,78 @@ export async function verifyPublishedPack(
   });
 }
 
-/** Whether something is at `path`; a symlink counts whatever it points at. */
-const exists = (path: string): Promise<boolean> =>
-  lstat(path).then(
-    () => true,
-    () => false
-  );
-
 /**
- * The same refusals for a pack folder on disk. A temporary repository takes in the files a
- * commit of the folder would hold, so Git decides what is ignored, a symlink or a submodule,
- * as it does for the published pack. The folder's own repository is only read. In a folder
- * outside Git, the `.gitignore` files in it decide.
+ * The same refusals for a pack folder on disk. A temporary repository takes in what a commit
+ * of the folder would hold, so Git decides what is ignored, a symlink or a submodule, as it
+ * does for the published pack. The folder's own repository is only read. In a folder outside
+ * Git, the `.gitignore` files in it decide.
  */
 export async function verifyPackFolder(folder: string): Promise<void> {
   await inTemporaryDirectory(async staging => {
     const gitDir = join(staging, 'repo.git');
     await initGitDir(gitDir);
-    const { root, prefix, paths } = await publishableFiles(folder);
-    const list = join(staging, 'files');
-    await writeFile(list, paths.map(path => `${path}\0`).join(''));
+    const repository = await readRepository(folder);
+    const root = repository?.root ?? folder;
+    const prefix = repository?.prefix ?? '';
     const work = ['--git-dir', gitDir, '--work-tree', root];
-    // Named one by one, so none is left out as ignored that the folder's own Git tracks.
-    await git(
-      [
-        ...work,
-        'add',
-        ...(prefix === undefined ? [] : ['--force']),
-        `--pathspec-from-file=${list}`,
-        '--pathspec-file-nul',
-      ],
-      { GIT_LITERAL_PATHSPECS: '1' },
-      root
-    );
+    if (repository === undefined) {
+      await git([...work, 'add', '.'], { cwd: root });
+    } else {
+      // The folder's own index first: it holds what the disk may not show, such as a
+      // submodule that is not checked out. Then the working files over it.
+      await git([...work, 'update-index', '-z', '--index-info'], { input: repository.index });
+      // With no names, `add --all` would take in everything, also what is ignored.
+      if (repository.paths.length > 0) {
+        await git(
+          [...work, 'add', '--all', '--force', '--pathspec-from-file=-', '--pathspec-file-nul'],
+          {
+            cwd: root,
+            env: { GIT_LITERAL_PATHSPECS: '1' },
+            input: repository.paths.map(path => `${path}\0`).join(''),
+          }
+        );
+      }
+    }
     const commit = (await git([...work, 'write-tree'])).trim();
-    const at = prefix ?? '';
-    const files = await listPackFiles(folder, gitDir, commit, at);
-    const manifest = await readPackManifest(folder, gitDir, commit, at);
-    await stagePackTree(folder, { gitDir, commit, prefix: at, manifest, files }, staging);
+    const files = await listPackFiles(folder, gitDir, commit, prefix);
+    const manifest = await readPackManifest(folder, gitDir, commit, prefix);
+    await stagePackTree(folder, { gitDir, commit, prefix, manifest, files }, staging);
   });
 }
 
-/** The files a commit of `folder` would hold, from the root of its repository; outside Git, the folder. */
-async function publishableFiles(
-  folder: string
-): Promise<{ root: string; prefix?: string; paths: string[] }> {
-  const inside = (...args: string[]): Promise<string> => git(args, {}, folder);
+/** What the repository `folder` is in holds of it: undefined outside Git. */
+async function readRepository(folder: string): Promise<
+  | {
+      root: string;
+      /** `folder` from the root, `''` or ending in `/`. */
+      prefix: string;
+      /** Its index entries, as `update-index --index-info` reads them. */
+      index: string;
+      /** Its tracked files, and the untracked ones that are not ignored. */
+      paths: string[];
+    }
+  | undefined
+> {
+  const inside = (...args: string[]): Promise<string> => git(args, { cwd: folder });
   let root: string;
   try {
     root = (await inside('rev-parse', '--show-toplevel')).trim();
   } catch {
     // Not a repository, or one Git will not read: the files themselves are still checked.
-    return { root: folder, paths: ['.'] };
+    return undefined;
   }
-  const prefix = (await inside('rev-parse', '--show-prefix')).trim();
-  const listed = await inside(
-    'ls-files',
-    '-z',
-    '--full-name',
-    '--cached',
-    '--others',
-    '--exclude-standard'
-  );
-  const paths: string[] = [];
-  // A tracked file that was deleted is still listed. A nested repository ends in a slash.
-  for (const path of new Set(listed.split('\0').filter(Boolean)))
-    if (await exists(join(root, path))) paths.push(path.replace(/\/$/, ''));
-  return { root, prefix, paths };
+  const names = ['-z', '--full-name'];
+  const listed = await inside('ls-files', ...names, '--cached', '--others', '--exclude-standard');
+  return {
+    root,
+    prefix: (await inside('rev-parse', '--show-prefix')).trim(),
+    index: await inside('ls-files', ...names, '--stage'),
+    // A nested repository is listed with a slash at its end.
+    paths: listed
+      .split('\0')
+      .filter(Boolean)
+      .map(path => path.replace(/\/$/, '')),
+  };
 }
 
 export async function installPack(

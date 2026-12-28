@@ -46,20 +46,27 @@ function versionFindings(
   archonVersion: string
 ): Pick<PluginCheck, 'problems' | 'warnings'> {
   const range = manifest.compatibility?.archon;
-  const problems: string[] = [];
-  try {
+  const refused = refusal(() => {
     assertCompatible(label, manifest, archonVersion);
-  } catch (error) {
-    problems.push((error as Error).message);
-  }
+  });
   return {
-    problems,
+    problems: refused === undefined ? [] : [refused],
     warnings: acceptsArchon(range, FAR_FUTURE)
       ? []
       : [
           `compatibility.archon "${range}" has an upper limit: every Archon release past it refuses the plugin until you publish a wider range`,
         ],
   };
+}
+
+/** The message `refuse` throws, or undefined when it does not. */
+function refusal(refuse: () => unknown): string | undefined {
+  try {
+    refuse();
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 /** The platforms a release can be installed on, and what stops the others or all of them. */
@@ -69,64 +76,48 @@ async function releaseFindings(
   manifest: Exclude<PluginManifest, { kind: 'workflow-pack' }>,
   env: PluginEnvironment
 ): Promise<Required<Pick<PluginCheck, 'platforms' | 'problems' | 'warnings'>>> {
+  const stopped = (...problems: string[]): Awaited<ReturnType<typeof releaseFindings>> => ({
+    platforms: [],
+    problems,
+    warnings: [],
+  });
   const repo = `${ref.owner}/${ref.repo}`;
-  const release = githubRelease(repo, tag, env.githubUrl);
   const has = (asset: string): Promise<boolean> => releaseHasFile(repo, tag, asset, env.githubUrl);
-  const { executable } = manifest;
-  const published = async (asset: string): Promise<string | undefined> =>
-    (await has(asset)) ? asset : undefined;
-  const executables = await Promise.all(
-    RELEASE_PLATFORMS.map(async platform => ({
-      platform,
-      asset: await published(pluginReleaseAsset(executable, `bun-${platform}`)),
-    }))
-  );
-  if (executables.every(({ asset }) => asset === undefined)) {
-    return {
-      platforms: [],
-      warnings: [],
-      problems: [
-        `Release ${tag} has no ${executable}-<os>-<arch> file. ${
-          ref.tag
-            ? 'Publish one for each platform you support'
-            : "Without a tag, an install uses the repository's latest release, so that release must hold this plugin's files"
-        }`,
-      ],
-    };
+  const executables = RELEASE_PLATFORMS.map(platform => ({
+    platform,
+    asset: pluginReleaseAsset(manifest.executable, `bun-${platform}`),
+  }));
+  const present = await Promise.all(executables.map(({ asset }) => has(asset)));
+  const published = executables.filter((_, index) => present[index]);
+  if (published.length === 0) {
+    const fix = ref.tag
+      ? 'Publish one for each platform you support'
+      : "Without a tag, an install uses the repository's latest release, so that release must hold this plugin's files";
+    return stopped(`Release ${tag} has no ${manifest.executable}-<os>-<arch> file. ${fix}`);
   }
+
   let digestOf: (asset: string) => string;
   try {
-    digestOf = await releaseChecksums(release);
+    digestOf = await releaseChecksums(githubRelease(repo, tag, env.githubUrl));
   } catch (error) {
-    return { platforms: [], warnings: [], problems: [(error as Error).message] };
+    return stopped((error as Error).message);
   }
-  /** Why an install refuses this asset, or undefined. The digest itself needs the download. */
-  const unlisted = (asset: string): string | undefined => {
-    try {
-      digestOf(asset);
-      return undefined;
-    } catch (error) {
-      return (error as Error).message;
-    }
-  };
-  const platforms: string[] = [];
-  const warnings: string[] = [];
-  for (const { platform, asset } of executables) {
-    if (asset === undefined) continue;
-    const refusal = unlisted(asset);
-    if (refusal === undefined) platforms.push(platform);
-    else warnings.push(refusal);
-  }
-  const problems: string[] = [];
-  if (platforms.length === 0) problems.push(...warnings.splice(0));
+  // Whether an asset has a digest. Comparing it would need the download.
+  const unlisted = (asset: string): string | undefined => refusal(() => digestOf(asset));
   // Every platform installs every companion, so one that is missing stops them all.
-  for (const [file, asset] of pluginCompanionAssets(manifest)) {
-    const refusal = (await has(asset))
-      ? unlisted(asset)
-      : `Release ${tag} has no ${asset}, the companion file ${file}`;
-    if (refusal !== undefined) problems.push(refusal);
-  }
-  return { platforms: problems.length > 0 ? [] : platforms, problems, warnings };
+  const companions = await Promise.all(
+    pluginCompanionAssets(manifest).map(async ([file, asset]) =>
+      (await has(asset))
+        ? unlisted(asset)
+        : `Release ${tag} has no ${asset}, the companion file ${file}`
+    )
+  );
+  const problems = companions.filter(problem => problem !== undefined);
+  const platforms = published.filter(({ asset }) => unlisted(asset) === undefined);
+  const left = published.flatMap(({ asset }) => unlisted(asset) ?? []);
+  if (platforms.length === 0) return stopped(...left, ...problems);
+  if (problems.length > 0) return { ...stopped(...problems), warnings: left };
+  return { platforms: platforms.map(({ platform }) => platform), problems, warnings: left };
 }
 
 async function checkPublished(target: string, env: PluginEnvironment): Promise<PluginCheck> {

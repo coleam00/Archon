@@ -9,6 +9,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rm,
   stat,
   symlink,
   writeFile,
@@ -715,6 +716,58 @@ describe('archon plugin: workflow packs', () => {
       inRepo('add', '--force', 'packs/kit/review/review.yaml');
       expect((await checkFolder(folder)).code).toBe(0);
     });
+
+    test('run from a commit hook, leaves the index being committed alone', async () => {
+      const { folder, inRepo } = await packFolder();
+      inRepo('add', '.');
+      await writeFile(join(folder, 'untracked.md'), 'x');
+      const before = inRepo('ls-files', '--stage');
+      const inherited = process.env.GIT_INDEX_FILE;
+      process.env.GIT_INDEX_FILE = join(folder, '.git', 'index');
+      try {
+        expect((await checkFolder(folder)).code).toBe(0);
+      } finally {
+        if (inherited === undefined) delete process.env.GIT_INDEX_FILE;
+        else process.env.GIT_INDEX_FILE = inherited;
+      }
+      expect(inRepo('ls-files', '--stage')).toBe(before);
+    });
+
+    test('refuses a submodule that is not checked out', async () => {
+      const { folder, inRepo } = await packFolder();
+      inRepo('update-index', '--add', '--cacheinfo', `160000,${commit('v1')},vendor`);
+      await mkdir(join(folder, 'vendor'));
+      const { code, err } = await checkFolder(folder);
+      expect(code).toBe(1);
+      expect(err).toContain('"vendor" is a submodule');
+    });
+
+    test('a pack folder that is ignored as a whole is not sound, and a deleted file is not in it', async () => {
+      const { folder, inRepo } = await packFolder({ 'notes.md': 'x' }, { path: 'kit' });
+      inRepo('add', '.');
+      await rm(join(folder, 'notes.md'));
+      expect((await checkFolder(folder)).code).toBe(0);
+      await rm(join(folder, 'review', 'review.yaml'));
+      expect((await checkFolder(folder)).err).toContain('which is not in the pack');
+      const ignored = await packFolder({}, { path: 'kit' });
+      await writeFile(join(ignored.folder, '..', '.gitignore'), 'kit\n');
+      expect((await checkFolder(ignored.folder)).code).toBe(1);
+    });
+
+    // Root reads every folder, and Windows has no such mode.
+    test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'a tracked folder that cannot be read is an error',
+      async () => {
+        const { folder, inRepo } = await packFolder({ 'docs/a.md': 'x' });
+        inRepo('add', '.');
+        await chmod(join(folder, 'docs'), 0);
+        try {
+          expect((await checkFolder(folder)).code).toBe(1);
+        } finally {
+          await chmod(join(folder, 'docs'), 0o755);
+        }
+      }
+    );
 
     test('checks a folder outside Git', async () => {
       const { folder } = await packFolder({}, { inGit: false });
