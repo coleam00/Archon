@@ -529,7 +529,7 @@ function refuseOnFileStore(capability: string): () => Promise<never> {
 }
 
 /**
- * Drain every host this install's trigger files name, after a hold withdrawal or allow or a
+ * Drain every host this install covers (`installHosts`), after a hold withdrawal or allow or a
  * capacity change opened room, each failure as the operator reads it. Preparing a binding
  * start reads the trusted forge env, so the drain builds its own executing host.
  */

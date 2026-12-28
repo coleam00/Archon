@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { writeEventFiles } from './event-files.test-fixture';
 import {
   installHosts,
   installTriggerHost,
-  rememberTriggerFileHosts,
+  rememberFileHosts,
   type RecordedHostsStore,
 } from './trigger-host';
 
@@ -138,9 +139,51 @@ describe('installTriggerHost', () => {
   });
 });
 
-describe('the hosts trigger files have named', () => {
-  const written = () => JSON.parse(readFileSync(path(), 'utf8')) as Record<string, unknown>;
+const written = () => JSON.parse(readFileSync(path(), 'utf8')) as Record<string, unknown>;
 
+/** An event source's file, observing or not, with one binding file for each of `hosts`. */
+const eventBindings = (sourceInstanceId: string, observes: boolean, hosts: unknown[]) =>
+  writeEventFiles([
+    {
+      sourceInstanceId,
+      module: 'archon:github',
+      config: {},
+      ...(observes && { observe: { everySeconds: 60 } }),
+      bindings: hosts.map((hostId, index) => ({
+        binding: { bindingId: `${sourceInstanceId}-${String(index)}`, hostId },
+      })),
+    },
+  ]);
+
+describe('the hosts the bindings of an observing event source name', () => {
+  test('one is drained, also after its binding is removed, until the operator releases it', async () => {
+    const files = await eventBindings('forge', true, ['build-host']);
+    const install = await installHosts(none);
+    expect(install.hostIds).toContain('build-host');
+    // It is the binding's host only: the install still records its own starts on its own.
+    expect(written()).toMatchObject({ fileHostIds: ['build-host'] });
+    expect(written().hostId).not.toBe('build-host');
+
+    rmSync(files['forge-0'] ?? '');
+    expect((await installHosts(none)).hostIds).toEqual(install.hostIds);
+    writeFileSync(path(), JSON.stringify({ ...written(), fileHostIds: [] }));
+    expect((await installHosts(none)).hostIds).not.toContain('build-host');
+  });
+
+  test('a host that is blank or no text is skipped, and the file still reads', async () => {
+    await eventBindings('forge', true, [' ', 7, undefined, 'build-host']);
+    await installHosts(none);
+    expect(written().fileHostIds).toEqual(['build-host']);
+    expect((await installHosts(none)).hostIds).toContain('build-host');
+  });
+
+  test("a source that only takes deliveries adds no host: it may be another machine's", async () => {
+    await eventBindings('forge', false, ['build-host']);
+    expect((await installHosts(none)).hostIds).not.toContain('build-host');
+  });
+});
+
+describe('the hosts trigger files have named', () => {
   test('a host stays drained after its last file is removed, until the operator releases it', async () => {
     triggerFile('a', 'here');
     triggerFile('b', 'elsewhere');
@@ -154,13 +197,13 @@ describe('the hosts trigger files have named', () => {
 
   test('a new host is added once, and an unchanged list is not rewritten', async () => {
     triggerFile('a', 'here');
-    await rememberTriggerFileHosts(none, {}, () => 'machine');
+    await rememberFileHosts(none, {}, () => 'machine');
     triggerFile('b', 'elsewhere');
-    await rememberTriggerFileHosts(none, {}, () => 'machine');
+    await rememberFileHosts(none, {}, () => 'machine');
     expect(written().fileHostIds).toEqual(['here', 'elsewhere']);
     const before = readFileSync(path(), 'utf8');
     writeFileSync(path(), before.trimEnd());
-    await rememberTriggerFileHosts(none, {}, () => 'machine');
+    await rememberFileHosts(none, {}, () => 'machine');
     expect(readFileSync(path(), 'utf8')).toBe(before.trimEnd());
   });
 

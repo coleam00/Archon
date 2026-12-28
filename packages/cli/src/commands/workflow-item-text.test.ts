@@ -597,6 +597,7 @@ test('an item read prints a start waiting for capacity with the id that withdraw
   expect(section[1]).toContain('archon trigger drain --host host');
   const elsewhere = itemReadLines(read, new Set());
   expect(elsewhere.join('\n')).toContain('this install does not drain host host');
+  expect(elsewhere.join('\n')).not.toContain('wake watcher');
   // The host that must drain the start shows when it is next, too.
   const next = itemReadLines(
     {
