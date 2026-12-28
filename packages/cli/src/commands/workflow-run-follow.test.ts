@@ -1,6 +1,6 @@
 /**
- * What a followed `archon workflow run` prints of a run that failed before its first node, and of
- * one paused on a wait, what it says when Ctrl-C stops it, and when it starts a wake pass for a
+ * What a followed `archon workflow run` prints of a run that failed before its first node, of one
+ * paused on a wait and of one its full resource keeps waiting, what it says when Ctrl-C stops it, and when it starts a wake pass for a
  * paused run.
  */
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
@@ -12,16 +12,19 @@ import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
 import { removeCredential, saveCredential, setDefault } from '@archon/core/db/named-credentials';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { createCodebase } from '@archon/core/db/codebases';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { bindingRefusalText, runAttentionLines } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { deadlineWaitCursor, type IWorkflowStore } from '@archon/workflows/store';
+import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import { WorkflowCredentialPreflightError } from '@archon/workflows/run-preflight';
 import { RunModelPresetValidationError } from '@archon/workflows/model-validation';
 import { failureStopReason } from '@archon/workflows/workflow-run-failure';
+import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 
 // The launch is recorded instead of made: no test here starts a process.
@@ -34,6 +37,7 @@ mock.module('../utils/run-job-escape', () => ({
 const { followStartedRun } = await import('./workflow-run-follow');
 const { workflowLogsCommand } = await import('./workflow-query');
 const { followOwner } = await import('./workflow-follow-owner');
+const { capacityWaitLines, readCapacityWaitNow } = await import('./capacity-wait-text');
 const { pendingDurableWait } = await import('./workflow-wait-continuation');
 
 const track = trackTempRoots();
@@ -698,21 +702,33 @@ interface StoredFollow {
   onPoll?: (store: IWorkflowStore, run: WorkflowRun) => Promise<unknown>;
 }
 
-/**
- * Follow, on a scratch database, a run that paused on a wait after credential `work` ran out.
- * Returns how often the due list was read.
- */
-async function followStoredRun(follows: StoredFollow): Promise<number> {
+/** Run `body` on a scratch database in the scratch home. */
+async function onScratchStore<T>(body: (store: IWorkflowStore) => Promise<T>): Promise<T> {
   const previousUrl = process.env.DATABASE_URL;
   const previousKey = process.env.TOKEN_ENCRYPTION_KEY;
   delete process.env.DATABASE_URL;
   process.env.TOKEN_ENCRYPTION_KEY = 'f'.repeat(64);
   resetDatabase();
   try {
+    return await body(createWorkflowStore());
+  } finally {
+    await closeDatabase();
+    if (previousUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+    else process.env.TOKEN_ENCRYPTION_KEY = previousKey;
+  }
+}
+
+/**
+ * Follow, on a scratch database, a run that paused on a wait after credential `work` ran out.
+ * Returns how often the due list was read.
+ */
+function followStoredRun(follows: StoredFollow): Promise<number> {
+  return onScratchStore(async store => {
     for (const name of ['work', 'personal'])
       await saveCredential({ vendor: 'anthropic', name, kind: 'api_key', apiKey: `${name}-key` });
     await useDefault('work');
-    const store = createWorkflowStore();
     const { id } = await store.createWorkflowRun({ workflow_name: 'limited', user_message: 'go' });
     await store.claimPendingWorkflowRun(id);
     await store.persistWorkflowEvent({
@@ -756,13 +772,7 @@ async function followStoredRun(follows: StoredFollow): Promise<number> {
       })
     );
     return listDue.mock.calls.length;
-  } finally {
-    await closeDatabase();
-    if (previousUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = previousUrl;
-    if (previousKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
-    else process.env.TOKEN_ENCRYPTION_KEY = previousKey;
-  }
+  });
 }
 
 /** Follow a run paused for an hour on a usage limit for 20 seconds, with `change` a second in. */
@@ -891,4 +901,123 @@ test('a second limit with the same reset is announced and woken as its own wait'
   );
   expect(lines.filter((line: string) => line === DEADLINE_LINE)).toHaveLength(2);
   expect(launches).toHaveLength(2);
+});
+
+/** `run` as the store leaves it once its continuation was refused for capacity. */
+const refusedUntil = (run: WorkflowRun, continuation_retry_at: string): WorkflowRun => ({
+  ...run,
+  metadata: {
+    ...run.metadata,
+    capacity_wait: { since: '2026-12-28T21:39:22.000Z' },
+    continuation_retry_at,
+  },
+});
+
+const FIRST_RETRY = '2026-12-28T21:40:22.000Z';
+const SECOND_RETRY = '2026-12-28T21:41:22.000Z';
+
+/**
+ * Follow a due run whose first two wake passes are refused for its full resource, then its
+ * completion. `slots` answers each read of the resource.
+ */
+async function followRefusedTwice(slots: IWorkflowStore['listResourceSlots']) {
+  const due = pausedRun('time', -1_000);
+  // Long enough on each row for one read of the due list, which is polled every five seconds.
+  const polls = (run: WorkflowRun) => Array<WorkflowRun>(12).fill(run);
+  const reads = [
+    ...polls(due),
+    ...polls(refusedUntil(due, FIRST_RETRY)),
+    ...polls(refusedUntil(due, SECOND_RETRY)),
+  ];
+  const { code, lines } = await onPollClock(() =>
+    followOn(due, {
+      getWorkflowRun: async () => reads.shift() ?? { ...due, status: 'completed', metadata: {} },
+      listDueWorkflowContinuations: async () => [due],
+      getResourceStartRequest: async () => ({ ...QUEUED_START.request, status: 'admitted' }),
+      listResourceSlots: slots,
+      listHolds: async () => ({ holds: [], allows: [] }),
+    })
+  );
+  // However the read went, each refusal still gets its wake pass and the follow goes on.
+  expect(launches).toHaveLength(3);
+  expect(code).toBe(0);
+  return lines;
+}
+
+const waitingUntil = (retryAt: string): string[] => [
+  "Waiting for resource 'plan-slot': 1 of 1 held by",
+  '  run holder (plan)',
+  `The run is ready to continue and needs no answer. The first wake pass after ${retryAt} tries it again.`,
+];
+
+test('says once which full resource a refused run waits for, and reads it once', async () => {
+  const slots = mock(async () => [QUEUED_START.slot]);
+  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(FIRST_RETRY));
+  expect(slots).toHaveBeenCalledTimes(1);
+});
+
+test('says it after the next refusal when the first read of the resource failed', async () => {
+  const slots = mock(async () => [QUEUED_START.slot]);
+  slots.mockRejectedValueOnce(new Error('database is locked'));
+  expect(await followRefusedTwice(slots)).toEqual(waitingUntil(SECOND_RETRY));
+});
+
+test('keeps following in silence when the resource cannot be read, once per refusal', async () => {
+  const slots = mock(() => Promise.reject(new Error('damaged request')));
+  expect(await followRefusedTwice(slots)).toEqual([]);
+  expect(slots).toHaveBeenCalledTimes(2);
+});
+
+test('a run the store refused for capacity waits for the run that holds its resource, until it resumes', async () => {
+  await onScratchStore(async store => {
+    const project = await createCodebase({ name: 'slots', default_cwd: home });
+    const { start } = resourceStartFixtures(project.id, 'cli-conversation');
+    const admit = async (): Promise<string> => {
+      const intent = start();
+      expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
+      await store.claimPendingWorkflowRun(intent.launch.run.id);
+      return intent.launch.run.id;
+    };
+    const waitNow = async () => {
+      const run = await store.getWorkflowRun(waiter);
+      if (run === null) throw new Error('the run is gone');
+      return readCapacityWaitNow(store, run);
+    };
+
+    const waiter = await admit();
+    const due = {
+      owner: 'node',
+      nodeId: 'pause',
+      kind: 'time',
+      pauseId: 'pause-1',
+      waitingSince: '2026-12-28T21:39:09.000Z',
+      resumeAt: '2026-12-28T21:39:21.000Z',
+    } as const;
+    const cursor = deadlineWaitCursor(due);
+    await store.pauseWorkflowRunForWait(waiter, due, { kind: 'started', stepName: 'pause' });
+    await store.releasePausedRunSlot(waiter, cursor);
+    const holder = await admit();
+    expect(await waitNow()).toBeNull();
+
+    await expect(store.resumeWorkflowRun(waiter, cursor)).rejects.toThrow();
+    const retryAt = new Date(Date.now() + 60_000).toISOString();
+    await store.deferWorkflowContinuation(waiter, retryAt, cursor);
+    const wait = await waitNow();
+    expect(wait).toMatchObject({
+      retryAt,
+      slot: {
+        resource: 'resource',
+        limit: 1,
+        holders: [{ runId: holder, workflowName: 'conformance' }],
+      },
+      runHolds: [],
+    });
+    expect(wait && capacityWaitLines(wait).join('\n')).toContain(holder);
+
+    await store.completeWorkflowRun(holder, { duration_ms: 1 });
+    // The resource has room: the mark stays until the run resumes, and names nothing full.
+    expect(await waitNow()).toBeNull();
+    expect((await store.resumeWorkflowRun(waiter, cursor)).status).toBe('running');
+    expect(await waitNow()).toBeNull();
+  });
 });

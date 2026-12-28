@@ -24,6 +24,7 @@ import {
   type RunTarget,
 } from './run-target';
 import { describeWaitingStart } from './queued-start-text';
+import { capacityWaitJson, readCapacityWaitNow } from './capacity-wait-text';
 import {
   buildLeaveBehind,
   type LeaveBehind,
@@ -99,6 +100,7 @@ export async function workflowGetCommand(
   if (!history) return 1;
   const { events, terminalRecord, throughputReport } = history;
   const usage = await readRunUsageReport(host.deps.store, run);
+  const capacityWait = await readCapacityWaitNow(host.deps.store, run);
 
   // Leave-behind view (#2747): what did this run leave, and where. Assembled
   // from existing data — status/outcome, adoption chain, and its artifact file
@@ -120,7 +122,13 @@ export async function workflowGetCommand(
   const origin = await requestedBy(host, run.metadata);
   if (json) {
     return writeWorkflowGetJson(
-      { ...run, requested_by: origin, usage, event_wait_ref: eventWaitRef(run) ?? null },
+      {
+        ...run,
+        requested_by: origin,
+        usage,
+        event_wait_ref: eventWaitRef(run) ?? null,
+        capacity_wait: capacityWait && capacityWaitJson(capacityWait),
+      },
       transcriptPath,
       terminalRecord,
       leaveBehind,
@@ -133,7 +141,12 @@ export async function workflowGetCommand(
 
   const limit = await readRunLimit(host.deps.store, run);
   const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, limit };
-  printRunDetail(run, { ...detail, requestedBy: origin, throughput: throughputReport });
+  printRunDetail(run, {
+    ...detail,
+    requestedBy: origin,
+    throughput: throughputReport,
+    capacityWait: capacityWait ?? undefined,
+  });
   return 0;
 }
 
@@ -143,6 +156,8 @@ async function writeWorkflowGetJson(
     usage: RunUsageReport;
     /** The ref `workflow signal --ref` takes for the event wait the run is paused at. */
     event_wait_ref: string | null;
+    /** The full resource the run waits for, or null; undefined, so left out, when unread. */
+    capacity_wait: ReturnType<typeof capacityWaitJson> | null | undefined;
   },
   transcriptPath: string | null,
   terminalRecord: ReturnType<typeof getTerminalRecord>,
