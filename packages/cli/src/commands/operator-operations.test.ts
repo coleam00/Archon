@@ -309,24 +309,21 @@ test('at every operator operation, a call that leaves a flag out names flags tha
         flag === undefined ? [] : [[key, SAMPLE[flag.kind]] as const]
       )
     );
-    // No flag, each flag alone, then each of those completed the ways its refusal names.
-    const calls: Record<string, unknown>[] = [
-      {},
-      ...[...sample].map(([key, value]) => ({ [key]: value })),
-    ];
-    for (const raw of calls) {
+    // The flags of each call: none, each alone, then those with each way its refusal names.
+    const calls: string[][] = [[], ...[...sample.keys()].map(key => [key])];
+    for (const given of calls) {
+      const raw = Object.fromEntries(given.map(key => [key, sample.get(key)]));
       const parsed = parseOperationInput(operation, raw);
       if (parsed.ok) continue;
-      for (const way of parsed.missing)
-        if (way.every(key => sample.has(key)))
-          calls.push({ ...raw, ...Object.fromEntries(way.map(key => [key, sample.get(key)])) });
+      // A way that asks for a key no flag carries cannot be completed, so it is not walked.
+      const ways = parsed.missing.filter(way => way.every(key => sample.has(key)));
+      calls.push(...ways.map(way => [...given, ...way]));
       // Naming no flag is right only when every complaint is about a value the call gave.
       const issues = operation.input.safeParse(raw).error?.issues ?? [];
-      const onlyMalformed = issues.every(({ path }) => path.length > 0 && String(path[0]) in raw);
-      if (
-        parsed.missing.some(way => way.some(key => !sample.has(key))) ||
-        (parsed.missing.length === 0 && !onlyMalformed)
-      )
+      const onlyMalformed = issues.every(({ path }) => given.includes(String(path[0])));
+      const named =
+        parsed.missing.length > 0 ? ways.length === parsed.missing.length : onlyMalformed;
+      if (!named)
         unnamed.push(`${operation.name} ${JSON.stringify(raw)}: ${parsed.refusal.message}`);
     }
   }
