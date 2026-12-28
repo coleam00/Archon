@@ -148,6 +148,16 @@ export function isOAuthProviderPath(path: string): boolean {
   return OAUTH_PROVIDER_PATHS.test(path);
 }
 
+/** The two endpoints that admit or refuse a client. */
+export type ClientAdmissionEndpoint = 'register' | 'authorize';
+
+/** Which of them `path` is, or null. */
+export function clientAdmissionEndpoint(path: string): ClientAdmissionEndpoint | null {
+  if (path === '/api/auth/oauth2/register') return 'register';
+  if (path === '/api/auth/oauth2/authorize') return 'authorize';
+  return null;
+}
+
 /**
  * `request` as Better Auth must see it: an OAuth-provider request (the discovery documents,
  * `/api/auth/oauth2/*`) is moved onto the public origin, any other request is returned as it

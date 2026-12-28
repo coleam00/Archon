@@ -143,10 +143,16 @@ metadata:
   `temporarily_unavailable` with a `Retry-After` in seconds, and can try again then. Archon
   keeps at most 1000 DCR clients nobody has signed in with, removing the oldest first.
 
-A client id Archon cannot validate is refused. Without web login, or with a public URL that
-carries a path, none of this is served: the 401 asks for an operator token, a registration
-attempt gets a 404 that says what to configure, and the server logs `mcp_oauth.unavailable`
-with the reason at startup.
+A client id Archon cannot validate is refused. The server logs each client it refuses at
+registration or authorization as `mcp_oauth.client_refused`, with the client id (for a
+registration, the client's name and address), the OAuth error and its description. When a client's
+metadata document could not be fetched, the server also logs
+`mcp_oauth.client_metadata_fetch_failed` with the URL and the cause, such as a host that does not
+resolve to a public address.
+
+Without web login, or with a public URL that carries a path, none of this is served: the 401 asks
+for an operator token, a registration attempt gets a 404 that says what to configure, and the
+server logs `mcp_oauth.unavailable` with the reason at startup.
 
 A claim's holder answers under the name it claimed with, so give each operator its own token.
 A claude.ai header connector on a Team or Enterprise plan is the exception: everyone in the
