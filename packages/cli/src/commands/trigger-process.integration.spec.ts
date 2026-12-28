@@ -730,20 +730,19 @@ nodes:
     // The drain admits the declared binding and fails for the two it refuses.
     await inProcess(archonHome, async host => {
       const admitted: string[] = [];
-      await expect(
-        triggerCommand(
-          host,
-          'drain',
-          [],
-          { host: 'integration-host' },
-          {
-            dispatch: async requestId => {
-              admitted.push(requestId);
-              return null;
-            },
-          }
-        )
-      ).rejects.toThrow();
+      const status = await triggerCommand(
+        host,
+        'drain',
+        [],
+        { host: 'integration-host' },
+        {
+          dispatch: async requestId => {
+            admitted.push(requestId);
+            return null;
+          },
+        }
+      );
+      expect(status).toBe(1);
       expect(admitted).toHaveLength(1);
       for (const requestId of admitted)
         expect((await execute(host, 'integration-host', requestId)).success).toBe(true);

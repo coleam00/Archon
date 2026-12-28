@@ -13,6 +13,7 @@ import {
   remoteIdentity,
   type RemoteAliases,
 } from '@archon/core/services/project-registration-identity';
+import { compareRemoteClaims } from '@archon/core/services/registration-remote';
 import { installRemoteAliases } from '@archon/core/services/remote-aliases';
 import { inspectLocalProject } from '@archon/core/handlers/register-local-project';
 import { storageKeyToRecord } from '@archon/paths/archon-paths';
@@ -42,7 +43,7 @@ const listCodebasesRoute = createRoute({
   method: 'get',
   path: '/api/codebases',
   tags: ['Codebases'],
-  summary: 'List codebases with the newest representative of each resolved repository remote',
+  summary: 'List codebases with the project that owns each resolved repository remote',
   responses: {
     200: {
       content: { 'application/json': { schema: codebaseListResponseSchema } },
@@ -193,7 +194,7 @@ export function registerCodebaseRoutes(
           continue;
         }
         const existing = seen.get(key);
-        if (!existing || cb.updated_at > existing.updated_at) {
+        if (!existing || compareRemoteClaims(cb, existing) < 0) {
           seen.set(key, cb);
         }
       }

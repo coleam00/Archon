@@ -31,6 +31,7 @@ import {
   mockGetById,
   mockLoadRepoConfig,
   mockInspectRemoteBranch,
+  mockIsWorktreeRegistered,
   mockLogger,
   mergedSweepFinds,
   resetCleanupMocks,
@@ -165,6 +166,31 @@ describe('cleanupMergedWorktrees', () => {
     ]);
     expect(result.removed).toEqual([]);
     expect(mockDestroy).not.toHaveBeenCalled();
+  });
+
+  // What a removal that stopped partway leaves: no pass can remove it, so each names the way out.
+  test('a failed merge check says what to do about a directory Git no longer tracks', async () => {
+    mergedSweepFinds(worktreeEnv('leftover'));
+    mockGetDefaultBranch.mockRejectedValue(new Error('not a git repository'));
+    mockIsWorktreeRegistered.mockResolvedValue(false);
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+    expect(result.errors).toEqual([
+      {
+        branchName: 'leftover',
+        error:
+          'merge check failed: Git integration check failed. Archon keeps the directory at /workspace/repo/worktrees/leftover because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and the next cleanup clears the environment.',
+      },
+    ]);
+    expect(mockDestroy).not.toHaveBeenCalled();
+  });
+
+  test('advises no deletion when Git cannot say what it tracks', async () => {
+    mergedSweepFinds(worktreeEnv('unknown'));
+    mockGetPrState.mockResolvedValue(prAt('MERGED'));
+    mockDestroy.mockRejectedValue(new Error('removal refused'));
+    mockIsWorktreeRegistered.mockRejectedValue(new Error('list failed'));
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+    expect(result.errors).toEqual([{ branchName: 'unknown', error: 'removal refused' }]);
   });
 
   test('removes merged branches without uncommitted changes', async () => {

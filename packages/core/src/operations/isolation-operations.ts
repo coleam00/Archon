@@ -37,6 +37,7 @@ import {
   releasedFailedRunSchema,
 } from '../services/cleanup/reports';
 import { checkRemoval, sweepRemoteTips, type RemoteTipsReader } from '../services/cleanup/run-lock';
+import { cleanupFailureMessage } from '../services/cleanup/unverified-checkout';
 import {
   assertAbsoluteDefaultCwd,
   relativePathProblem,
@@ -394,7 +395,8 @@ async function cleanupStaleWorktree(
   } catch (error) {
     const err = error as Error;
     getLog().warn({ err, envId: env.id, path: env.working_path }, 'stale_cleanup_failed');
-    return { ...target, warnings: [], outcome: 'failed', reason: err.message };
+    const reason = await cleanupFailureMessage(env, checkout, err);
+    return { ...target, warnings: [], outcome: 'failed', reason };
   }
 }
 

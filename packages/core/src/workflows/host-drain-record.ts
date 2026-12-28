@@ -12,7 +12,7 @@ import { drainFailureReasons } from '../operations/queued-start-drain';
  * The cause a failed drain of a host records, from the error it threw: worded as an operation
  * reports a drain failure (`drainFailureReasons`), redacted, then cut to what a refusal
  * stores. A drain records it without the starts it refused (`drainFault`), which
- * `archon trigger drain` prints too.
+ * `archon trigger drain` reports apart from this cause.
  */
 export function hostDrainCause(error: unknown): string {
   return storedProblem(drainFailureReasons([error]));

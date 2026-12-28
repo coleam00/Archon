@@ -185,10 +185,10 @@ export async function execute(
   });
 }
 
-/** `trigger drain`, then runs here each start it admitted. */
+/** `trigger drain`, then runs here each start it admitted. Throws when the drain exits non-zero. */
 export async function drain(host: WorkflowHost, hostId: string): Promise<string[]> {
   const admitted: string[] = [];
-  await triggerCommand(
+  const status = await triggerCommand(
     host,
     'drain',
     [],
@@ -200,6 +200,7 @@ export async function drain(host: WorkflowHost, hostId: string): Promise<string[
       },
     }
   );
+  if (status) throw new Error(`trigger drain --host ${hostId} exited ${String(status)}`);
   for (const requestId of admitted) await execute(host, hostId, requestId);
   return admitted;
 }

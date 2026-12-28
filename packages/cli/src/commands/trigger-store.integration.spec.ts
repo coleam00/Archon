@@ -788,6 +788,37 @@ test('fire reports why preparation refused, and the receipt keeps the stage with
   }
 });
 
+test('fire says its start was refused and how to retry it, then the reason as it was worded', async () => {
+  const { host, configPath, restore } = await fireFixture();
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  // This refusal's text ends in its own full stop.
+  config.binding.launch.workflowName = 'missing';
+  await writeFile(configPath, JSON.stringify(config));
+  try {
+    const failure = await triggerCommand(
+      host,
+      'fire',
+      [],
+      { binding: configPath },
+      { dispatch: noDispatch, env: NO_RUN }
+    ).then(
+      () => undefined,
+      (error: unknown) => error as Error
+    );
+    const [receipt] = await host.deps.store.listStartReceipts(10);
+    expect(failure?.message).toContain(
+      `Receipt ${receipt.id} is retained, but its start was refused.`
+    );
+    expect(failure?.message).toContain(
+      `archon trigger retry --receipt ${receipt.id} --binding fired`
+    );
+    expect(failure?.message).toEndWith("workflow 'missing' is not in this project.");
+    expect(failure?.message).not.toContain('..');
+  } finally {
+    restore();
+  }
+});
+
 test('fire redacts credential values from the refusal it prints', async () => {
   const { host, configPath, inputsPath, restore } = await fireFixture();
   // The refusal names the offending input, so a credential-valued name reaches the message.
@@ -930,9 +961,11 @@ test.each([true, false])(
       expect(printed.id).not.toBe(older.id);
       expect(printed.bindings[0]?.requestStatus).toBe('admitted');
       expect(stderr).toContain(request.id);
-      await expect(
+      const drained = await captureStreams(() =>
         triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch: noDispatch })
-      ).rejects.toThrow(
+      );
+      expect(drained.value).toBe(1);
+      expect(drained.stderr).toContain(
         `The drain of host host failed: Queued request '${request.id}' is invalid; withdraw it: archon trigger withdraw --request ${request.id}`
       );
     } finally {
@@ -940,6 +973,104 @@ test.each([true, false])(
     }
   }
 );
+
+/** Accepts a start whose preparation is refused: its workflow is not in the project. */
+async function acceptRefusedStart(
+  { host, project, userId }: Awaited<ReturnType<typeof fireFixture>>,
+  bindingId: string
+): Promise<{ receiptId: string; bindingId: string }> {
+  const accepted = acceptance(
+    {
+      bindingId,
+      bindingRevision: null,
+      hostId: 'host',
+      runAsUserId: userId,
+      resource: bindingId,
+      capacity: 1,
+      overlap: 'queue',
+      launch: {
+        cwd: project,
+        workflowName: 'missing',
+        inputs: {},
+        isolation: { kind: 'in-place' },
+      },
+    },
+    bindingId
+  );
+  await host.deps.store.acceptStartReceipt(accepted);
+  return { receiptId: accepted.receipt.id, bindingId };
+}
+
+const drainFixtureHost = (host: WorkflowHost) =>
+  captureStreams(() =>
+    triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch: noDispatch })
+  );
+
+test('trigger drain names each start it refused with the command that starts it again', async () => {
+  const fixture = await fireFixture();
+  try {
+    const refused = [
+      await acceptRefusedStart(fixture, 'one'),
+      await acceptRefusedStart(fixture, 'two'),
+    ];
+    const first = await drainFixtureHost(fixture.host);
+    expect(first.value).toBe(1);
+    for (const { receiptId, bindingId } of refused) {
+      expect(first.stderr).toContain(`(binding ${bindingId}) was refused:`);
+      expect(first.stderr).toContain(
+        `archon trigger retry --receipt ${receiptId} --binding ${bindingId}`
+      );
+    }
+    expect(first.stderr).toContain("workflow 'missing' is not in this project");
+    expect(first.stderr).not.toContain('trigger drain');
+    const report = lastDocument(first.stdout);
+    expect(report).toMatchObject({ hostId: 'host', drained: true });
+    expect(report).not.toHaveProperty('error');
+    expect(report.refusedStarts).toHaveLength(2);
+    expect(report.refusedStarts).toEqual(
+      expect.arrayContaining(refused.map(start => expect.objectContaining(start)))
+    );
+    // Each is reported once: the next drain has nothing to prepare.
+    const second = await drainFixtureHost(fixture.host);
+    expect(second.value).toBeUndefined();
+    expect(lastDocument(second.stdout)).toMatchObject({ drained: true, refusedStarts: [] });
+  } finally {
+    fixture.restore();
+  }
+});
+
+test('trigger drain reports a refused start apart from a failure a later drain can clear', async () => {
+  const fixture = await fireFixture(true);
+  try {
+    const refused = await acceptRefusedStart(fixture, 'refused');
+    const damaged = await acceptRefusedStart(fixture, 'damaged');
+    const path = join(
+      fixture.stateRoot,
+      `resource/receipts/${createHash('sha256').update(damaged.receiptId).digest('hex')}.json`
+    );
+    const document = JSON.parse(await readFile(path, 'utf8'));
+    document.bindings[0].intent = '{';
+    await writeFile(path, JSON.stringify(document));
+
+    const drained = await drainFixtureHost(fixture.host);
+    expect(drained.value).toBe(1);
+    const report = lastDocument(drained.stdout);
+    expect(report).toMatchObject({ drained: false, refusedStarts: [refused] });
+    expect(report.refusedStarts).toHaveLength(1);
+    expect(report.error).toContain(`Unreadable start binding 'damaged'`);
+    // Attention's cause for the host is the same text.
+    expect(await fixture.host.deps.store.listFailedHostDrains()).toMatchObject([
+      { hostId: 'host', cause: report.error },
+    ]);
+    expect(report.error).not.toContain("'missing'");
+    expect(drained.stderr).toContain(`The drain of host host failed: ${report.error}`);
+    expect(drained.stderr).toContain(
+      `archon trigger retry --receipt ${refused.receiptId} --binding refused`
+    );
+  } finally {
+    fixture.restore();
+  }
+});
 
 test('a damaged receipt does not stop preparing a healthy binding on the same host', async () => {
   const { host, project, userId, stateRoot, restore } = await fireFixture(true);

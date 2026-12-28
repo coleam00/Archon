@@ -52,8 +52,8 @@ export interface RepoWithRunner {
  * - `list`, `list-merged-branches`: they only read.
  * - `lock`, `unlock`: a refusal leaves the lock as it was. `already locked` stays a failure,
  *   because the lock may be an operator's or an unfinished setup's.
- * - `remove`: a removal that got partway exits 255, so it runs once and keeps its own error
- *   instead of the `is not a working tree` a repeat would report.
+ * - `remove`: a removal that got partway exits 255 (`removalStoppedPartway`), so it runs once
+ *   and keeps its own error instead of the `is not a working tree` a repeat would report.
  * - `force-delete-branch`: 128 comes before the ref is touched; a missing or checked-out
  *   branch exits 1.
  * - `add`: a post-checkout hook can exit 128 as well, after the checkout exists. It is
@@ -89,6 +89,14 @@ export async function runWorktreeCommand(
       exitedUnclassified(error, [128]) && (command.run !== 'add' || (await nothingAt(command.path)))
   );
   return stdout;
+}
+
+/**
+ * Whether a failed `remove` had already begun deleting. Git refuses one with exit 128 before
+ * it changes anything, and exits 255 when it could not delete everything it set out to.
+ */
+export function removalStoppedPartway(error: unknown): boolean {
+  return exitedUnclassified(error, [255]);
 }
 
 function runnerFor(repo: HostRepo | RepoWithRunner): RepoWithRunner {
