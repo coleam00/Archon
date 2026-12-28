@@ -281,7 +281,7 @@ export async function prepareRunPaths(
     );
     const shown = formatFailureMessage(
       platform,
-      `**Workflow failed**: Could not create artifacts directory \`${artifactsDir}\`: ${err.message}`,
+      `❌ **Workflow failed**: Could not create artifacts directory \`${artifactsDir}\`: ${err.message}`,
       'Could not create artifacts directory.'
     );
     await sendCriticalMessage(platform, conversationId, shown);

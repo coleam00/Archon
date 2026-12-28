@@ -149,7 +149,6 @@ async function validateFileScripts(
       error: {
         workflowName: workflow.name,
         error,
-        publicError: error,
         errorType: 'validation_error',
       },
     };

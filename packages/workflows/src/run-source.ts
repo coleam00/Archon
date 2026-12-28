@@ -551,7 +551,7 @@ async function failRunOnSource(run: SourceRun, message: string): Promise<RunPhas
     conversationId,
     formatFailureMessage(
       platform,
-      `**Workflow failed**: ${message}`,
+      `❌ **Workflow failed**: ${message}`,
       'Workflow failed: its frozen source is unavailable.'
     )
   );

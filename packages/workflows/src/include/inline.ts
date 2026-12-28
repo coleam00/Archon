@@ -220,9 +220,8 @@ function inlineInclude(
   }
   if (scope.missingInputs.size > 0) {
     const names = [...scope.missingInputs].sort().map(name => `$INPUTS.${name}`);
-    throw new IncludeExpansionError(
-      `Node '${includeNode.id}': included block '${includeNode.include}' references missing input${names.length === 1 ? '' : 's'} ${names.join(', ')}. Pass ${names.length === 1 ? 'it' : 'them'} through 'with:'.`
-    );
+    const msg = `Node '${includeNode.id}': included block '${includeNode.include}' references missing input${names.length === 1 ? '' : 's'} ${names.join(', ')}. Pass ${names.length === 1 ? 'it' : 'them'} through 'with:'.`;
+    throw new IncludeExpansionError(msg, 'validation_error', undefined, msg);
   }
 
   assertPackSettingReadsPassed(scope, namedScripts);

@@ -358,7 +358,8 @@ async function failAtCompletion(
       );
     }
   );
-  const msg = formatFailureMessage(platform, failMsg, `DAG workflow '${workflow.name}' failed.`);
+  const pub = `DAG workflow '${workflow.name}' failed.`;
+  const msg = formatFailureMessage(platform, `❌ ${failMsg}`, pub);
   await safeSendMessage(platform, conversationId, msg, { workflowId: workflowRun.id });
   await failRun(deps, workflowRun, workflow.name, failMsg, exitReason, site, {
     failedWorkflow: workflow,
@@ -400,7 +401,7 @@ async function failOnNodeOutcome(
   );
   const msg = formatFailureMessage(
     platform,
-    failMsg,
+    `❌ ${failMsg}`,
     noneCompleted ? failMsg : `${partialFailureMessage(workflow.name, nodeOutputs, false)}.`
   );
   await safeSendMessage(platform, conversationId, msg, { workflowId: workflowRun.id });
@@ -640,6 +641,7 @@ async function sendRetentionWarning(
   path: string,
   why: string
 ): Promise<void> {
+  getLog().info({ workflowRunId: ctx.workflowRun.id, path, why }, 'workflow.worktree_retained');
   const detail = isPublicThreadSurface(ctx.platform)
     ? '; the server log has the details'
     : ` ${path}: ${why}`;

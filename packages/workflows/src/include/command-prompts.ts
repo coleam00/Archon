@@ -110,8 +110,7 @@ function materializeCommandAgent(
     throw new IncludeExpansionError(
       compiled.error,
       isReadError ? 'read_error' : 'validation_error',
-      { cause: isReadError ? content.cause : undefined },
-      isReadError ? null : compiled.error
+      { cause: isReadError ? content.cause : undefined }
     );
   }
   // The node's own `with:` map has no home on the inline variant, so it moves to the

@@ -770,7 +770,7 @@ async function failItemInputs(
     conversationId,
     formatFailureMessage(
       platform,
-      `**Workflow failed**: ${reason}`,
+      `❌ **Workflow failed**: ${reason}`,
       'Unable to read the earlier runs its item inputs name.'
     )
   );

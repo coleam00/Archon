@@ -192,12 +192,12 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
   // Cycle + depth are checked BEFORE the memo so a node memoized via a shallow path
   // can never mask a too-deep or cyclic reference reaching it via a longer path.
   if (stack.includes(name)) {
-    throw new IncludeExpansionError(`include cycle detected: ${[...stack, name].join(' -> ')}`);
+    const msg = `include cycle detected: ${[...stack, name].join(' -> ')}`;
+    throw new IncludeExpansionError(msg, 'validation_error', undefined, msg);
   }
   if (stack.length > INCLUDE_MAX_DEPTH) {
-    throw new IncludeExpansionError(
-      `include depth limit exceeded (max ${String(INCLUDE_MAX_DEPTH)} levels): ${[...stack, name].join(' -> ')}`
-    );
+    const msg = `include depth limit exceeded (max ${String(INCLUDE_MAX_DEPTH)} levels): ${[...stack, name].join(' -> ')}`;
+    throw new IncludeExpansionError(msg, 'validation_error', undefined, msg);
   }
 
   const cached = expansion.memo.get(name);
@@ -236,7 +236,7 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
     // Only here: a producer inside an included block is invisible before flattening.
     validateTypedOutputOrder(expanded.nodes);
   if (structureError) {
-    throw new IncludeExpansionError(structureError);
+    throw new IncludeExpansionError(structureError, 'validation_error', undefined, structureError);
   }
 
   const dedupedRequires = [...new Set(requires)];
@@ -258,7 +258,7 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
   const contractError =
     validateWorkflowResultContract(authoredResult) ?? validateRunBudgetShape(authoredResult);
   if (contractError !== null) {
-    throw new IncludeExpansionError(contractError);
+    throw new IncludeExpansionError(contractError, 'validation_error', undefined, contractError);
   }
   const result = resolveWorkflow(authoredResult);
   expansion.memo.set(name, result);
@@ -313,7 +313,7 @@ function missingTargetError(
     unreadable === undefined
       ? missing
       : unreadable.publicError === undefined
-        ? null
+        ? undefined
         : named !== undefined
           ? `include target '${name}' failed to load: ${unreadable.publicError}`
           : `${missing}; it may be declared in an unreadable source (${unreadable.publicError})`;
@@ -385,7 +385,8 @@ function expandNodeList(
   // Refuse it: a caller's `with:` text is already inside the block, so a reference there
   // cannot be told apart from the block's own.
   const idError = checkNodeIds([...nodes.filter(isIncludeDirective), ...list.expandedNodes]);
-  if (idError !== null) throw new IncludeExpansionError(idError);
+  if (idError !== null)
+    throw new IncludeExpansionError(idError, 'validation_error', undefined, idError);
   return bindIncludeRefs(list);
 }
 
@@ -403,7 +404,7 @@ function expandTarget(
         `Node '${node.id}': ${e.message}`,
         e.errorType,
         { cause: e },
-        e.publicError === undefined ? null : `Node '${node.id}': ${e.publicError}`
+        e.publicError === undefined ? undefined : `Node '${node.id}': ${e.publicError}`
       );
     }
     throw e;

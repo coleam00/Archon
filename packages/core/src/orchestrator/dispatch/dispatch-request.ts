@@ -105,15 +105,18 @@ function refusalReply(workflowName: string, refusal: RunStartRefusal): ReplyText
   const inspect = (receiptId: string): string =>
     `Inspect it: \`archon trigger inspect ${receiptId}\``;
   switch (refusal.code) {
-    case 'refused':
+    case 'refused': {
+      const publicCause =
+        refusal.refusal?.reason === 'no_provider_installed'
+          ? `The start of **${workflowName}** was refused: no AI provider is installed on the host.`
+          : publicFailureLine(`The start of **${workflowName}** was refused.`);
       return {
         message:
           `The start of **${workflowName}** was refused: ${refusal.reason}\n` +
           `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
-        publicMessage:
-          `${publicFailureLine(`The start of **${workflowName}** was refused.`)}\n` +
-          `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
+        publicMessage: `${publicCause}\nFix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
       };
+    }
     case 'missing_inputs': {
       const names = refusal.inputs.map(name => `'${name}'`).join(', ');
       return {

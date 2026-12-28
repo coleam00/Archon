@@ -347,7 +347,7 @@ async function reportRunFailure(
 
   const shown = formatFailureMessage(
     platform,
-    `**Workflow failed**: ${err.message}`,
+    `❌ **Workflow failed**: ${err.message}`,
     'Workflow failed.'
   );
   const delivered = await sendCriticalMessage(platform, conversationId, shown);

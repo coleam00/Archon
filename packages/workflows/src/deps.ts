@@ -152,7 +152,7 @@ export function formatFailureMessage(
   fullMsg: string,
   publicSentence: string
 ): string {
-  return isPublicThreadSurface(platform) ? publicFailureLine(publicSentence) : `❌ ${fullMsg}`;
+  return isPublicThreadSurface(platform) ? publicFailureLine(publicSentence) : fullMsg;
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */
