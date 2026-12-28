@@ -6,7 +6,7 @@
  *
  * It also holds the results of the cards' run actions (`useRunActions`). When an action with a
  * result to show closes its card, the result is shown above the list, until it is dismissed or
- * the page is left. A successful abandon has none.
+ * the page is left. An abandon has one only when it left something behind.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';

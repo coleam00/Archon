@@ -7,6 +7,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
+import type { components } from '@/lib/api.generated';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { displayItemKey } from '../lib/item-key';
 import type {
@@ -1120,4 +1121,73 @@ test("a refused restart's card offers that restart again, shows its refusal, and
   } finally {
     server.restore();
   }
+});
+
+/**
+ * Abandons the only card, confirmed, against a server that answers with `left` and then lists
+ * nothing; returns the page once that list is read.
+ */
+async function abandonOnlyCard(
+  left: Partial<components['schemas']['RunAbandonResult']['runs'][number]>
+): Promise<HTMLElement> {
+  const answer: components['schemas']['RunAbandonResult'] = {
+    runs: [
+      {
+        runId: 'run-1',
+        workflowName: 'stage-build',
+        cancelled: true,
+        owner: { outcome: 'stopped', pid: 42 },
+        releasedWorktrees: [],
+        cleanupWarnings: [],
+        ...left,
+      },
+    ],
+  };
+  const originalFetch = globalThis.fetch;
+  const originalConfirm = globalThis.confirm;
+  const posted: unknown[] = [];
+  globalThis.confirm = () => true;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === '/api/run/abandon') {
+        posted.push(JSON.parse(String(init?.body)));
+        return Response.json(answer);
+      }
+      if (path === '/api/workflows/runs/run-1') return Response.json(detailFixture);
+      return Response.json(path.startsWith('/api/runs/attention') ? nothingListed : {});
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Abandon');
+    await listRead();
+    expect(posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector('[data-attention-entry]')).toBeNull();
+    return root;
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.confirm = originalConfirm;
+  }
+}
+
+test('what an abandon left behind stays on the page after its card closes, until dismissed', async () => {
+  const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
+  const root = await abandonOnlyCard({ cascadeFailures: 2, cleanupWarnings: [warning] });
+  const shown = root.querySelector('[data-action-result]');
+  expect(shown?.textContent).toContain('2 sub-run(s) could not be stopped');
+  expect(shown?.textContent).toContain(warning);
+  await pressIn(shown ?? undefined, 'Dismiss');
+  expect(root.querySelector('[data-action-result]')).toBeNull();
+});
+
+test('an abandon that left a parent paused names it after its card closes', async () => {
+  const root = await abandonOnlyCard({ blockedParentRunId: 'parent-99' });
+  expect(root.querySelector('[data-action-result]')?.textContent).toContain('Parent run parent-99');
+});
+
+test('an abandon that left nothing behind closes its card without a result', async () => {
+  const root = await abandonOnlyCard({});
+  expect(root.querySelector('[data-action-result]')).toBeNull();
 });

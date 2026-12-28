@@ -90,25 +90,46 @@ export async function getRun(
   };
 }
 
+/** The fields in which a cancel or an abandon answers what it left behind. */
+type LeftBehind = Pick<
+  components['schemas']['RunAbandonResult']['runs'][0],
+  'cleanupWarnings' | 'cascadeFailures' | 'blockedParentRunId'
+>;
+
+/**
+ * What ending a run left behind, one sentence each: sub-runs it could not stop, a parent that
+ * stays paused, and what its cleanup kept, a run hold among them.
+ */
+function leftBehind({
+  cascadeFailures = 0,
+  blockedParentRunId,
+  cleanupWarnings,
+}: LeftBehind): string[] {
+  return [
+    ...(cascadeFailures > 0
+      ? [`${String(cascadeFailures)} sub-run(s) could not be stopped and may still be running.`]
+      : []),
+    ...(blockedParentRunId === undefined
+      ? []
+      : [
+          `Parent run ${blockedParentRunId} was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`,
+        ]),
+    ...cleanupWarnings,
+  ];
+}
+
 /**
  * Cancels the run; resolves to what the console tells the operator: that it is still stopping,
- * the sub-runs the cancel could not reach, and what its cleanup left, a run hold among them.
- * Null when it ended with nothing to say.
+ * and what the cancel left behind. Null when it ended with nothing to say.
  */
 export async function cancelRun(id: string): Promise<string | null> {
   const { runs } = await requestJson('/api/run/cancel', 'post', { body: { run: id } });
-  const said = runs.flatMap(run => {
-    const missed = 'cascadeFailures' in run ? (run.cascadeFailures ?? 0) : 0;
-    return [
-      ...(run.stop === 'stopping'
-        ? ['Cancel requested; the run reads cancelled once its executor has stopped it.']
-        : []),
-      ...(missed > 0
-        ? [`${String(missed)} sub-run(s) could not be stopped and may still be running.`]
-        : []),
-      ...run.cleanupWarnings,
-    ];
-  });
+  const said = runs.flatMap(run => [
+    ...(run.stop === 'stopping'
+      ? ['Cancel requested; the run reads cancelled once its executor has stopped it.']
+      : []),
+    ...leftBehind(run),
+  ]);
   return said.length === 0 ? null : said.join(' ');
 }
 
@@ -167,8 +188,11 @@ export async function restartRun(id: string): Promise<Restarted> {
   return { status, newRunId };
 }
 
-export async function abandonRun(id: string): Promise<void> {
-  await requestJson('/api/run/abandon', 'post', { body: { run: id } });
+/** Abandons the run; resolves to what the abandon left behind, null when nothing. */
+export async function abandonRun(id: string): Promise<string | null> {
+  const { runs } = await requestJson('/api/run/abandon', 'post', { body: { run: id } });
+  const left = runs.flatMap(leftBehind);
+  return left.length === 0 ? null : left.join(' ');
 }
 
 /**
