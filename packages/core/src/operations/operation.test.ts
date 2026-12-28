@@ -322,6 +322,33 @@ test('a refusal for missing input names each missing field once, and keeps every
   );
 });
 
+test('a refused choice still names a misspelt key or a malformed value', () => {
+  const scope = z.union(
+    [
+      z.strictObject({ project: z.string(), reason: z.string().optional() }),
+      z.strictObject({ install: z.literal(true), reason: z.string().optional() }),
+    ],
+    { error: 'Name project or install' }
+  );
+  const refused = (raw: unknown) => {
+    const parsed = parseOperationInput({ input: scope }, raw);
+    if (parsed.ok) throw new Error('the input parsed');
+    return parsed.refusal.message;
+  };
+
+  // One variant is meant: its own issues say what is wrong.
+  expect(refused({ project: 'p', typo: 1 })).toBe('input: Unrecognized key: "typo"');
+  expect(refused({ install: true, reason: 5 })).toBe(
+    'reason: Invalid input: expected string, received number'
+  );
+  // None or both are: the choice, after any key that no variant takes.
+  expect(refused({})).toBe('input: Name project or install');
+  expect(refused({ project: 'p', install: true })).toBe('input: Name project or install');
+  expect(refused({ typo: 1, other: 2 })).toBe(
+    'input: Unrecognized keys: "typo", "other"; input: Name project or install'
+  );
+});
+
 test('a refused input says which keys were left out, one list per way to complete it', () => {
   const flat = z.strictObject({
     project: z.string(),
@@ -355,6 +382,13 @@ test('a refused input says which keys were left out, one list per way to complet
   expect(missing(choice, { run: '' })).toEqual([]);
   expect(missing(choice, { project: '', item: '' })).toEqual([]);
   expect(missing(choice, { run: 'r', item: 'x' })).toEqual([]);
+
+  // A way that asks for more than another does is not listed beside it.
+  const nameOrClear = z.union([
+    z.strictObject({ vendor: z.string(), name: z.string(), clear: z.boolean().optional() }),
+    z.strictObject({ vendor: z.string(), clear: z.boolean() }),
+  ]);
+  expect(missing(nameOrClear, { clear: true })).toEqual([['vendor']]);
 });
 
 test('the missing keys stay with the parse: a surface gets only the refusal', async () => {

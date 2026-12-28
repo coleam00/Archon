@@ -3142,10 +3142,11 @@ refused.
 `--json` prints `{ ok: true, ref, action: "label", runId, revision, labels }`, with the labels
 after the write. A refusal exits `2` with `{ ok: false, refusal }`: `unknown_ref`,
 `not_permitted`, `run_deleted`, `item_moved` (with `movedTo`), `item_closed` (the wait was
-answered or its run moved on), `takes_no_answer`, `not_labelable`, or `input_invalid` (no key
-to set or unset, a key both set and unset, or a malformed key such as `__proto__`); a refused
-write changes nothing. A `--set` without `=`, or a key given twice, is a usage error (exit
-`1`). The HTTP equivalent is `POST /api/attention/label` with `{ ref, set?, unset? }`.
+answered or its run moved on), `takes_no_answer`, `not_labelable`, or `input_invalid` (a key
+both set and unset, a malformed key such as `__proto__`, or `--data-file` JSON with no key to
+set or unset); a refused write changes nothing. A call with neither `--set` nor `--unset`, a
+`--set` without `=`, or a key given twice, is a usage error (exit `1`). The HTTP equivalent is
+`POST /api/attention/label` with `{ ref, set?, unset? }`.
 
 In chat, the `attentionLabel` tool takes the same input as `--data-file`, and replies with
 the same JSON this command prints with `--json`:
@@ -4907,7 +4908,7 @@ archon project remove --project <project-id> --force --json   # { "ok": true, "r
 | `registration_changed` | A worktree's registration changed, or another process is removing it, when the removal claimed it |
 | `worktree_cleanup_failed` | Git refused to remove a worktree. Refused with nothing removed when the check finds it first: the worktree is locked, holds an initialized submodule, holds uncommitted or untracked work, or is missing from disk while Git still registers it (storage that may only be unmounted). When Git refuses a removal that check did not foresee, the message names the worktrees already removed |
 | `workspace_retained` | The registration is gone but the managed clone could not be removed from disk; the message names the path |
-| `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, or neither, both `url` and `path`, or a relative `path` in `--data-file` input |
+| `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, both `url` and `path`, or a relative `path` in `--data-file` input |
 
 Exit `1` is a [usage error](#operator-operation-input) (`{ ok: false, error }`), such as a flag left out, a positional or both `--data-file` and an input flag, or a failure of Archon's own. Rename, move and removal read the database directly, so an install with `store: files` refuses `project rename`, `project move` and `project remove` with exit `1` and keeps the project.
 
@@ -5299,7 +5300,7 @@ Each is an operator operation: the CLI, `POST /api/credential/use` and `GET /api
 
 For each vendor a run needs, at its start and every resume, it spends its project's default; a project without one spends the install's. A default whose credential was removed refuses the run (`missing: true` in `list`); a project's default never falls back to the install's. With stored credentials for a vendor and no default anywhere, the run refuses; with nothing stored for the vendor, the provider uses its own login. Chat turns and titles follow the same rule. See [Which credential a run spends](/getting-started/ai-assistants/#which-credential-a-run-spends).
 
-A refusal exits 2: `unknown_vendor`, `unknown_credential` (no credential is stored under `--name`), `unknown_project`, `project_ambiguous`, `input_invalid` (both `--name` and `--clear`, or neither), and, over HTTP, `not_permitted`. `--chat-project-id` does not apply: a default's scope is its `--project`.
+A refusal exits 2: `unknown_vendor`, `unknown_credential` (no credential is stored under `--name`), `unknown_project`, `project_ambiguous`, `input_invalid` (both `--name` and `--clear`), and, over HTTP, `not_permitted`. A call with neither `--name` nor `--clear` is a [usage error](#operator-operation-input) instead, exit 1. `--chat-project-id` does not apply: a default's scope is its `--project`.
 
 ### `event`
 
@@ -5350,11 +5351,11 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--run <run-id>` | `withdraw` only: the [run hold](#run-holds) on an ended run, by its full id |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
-| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, reason? }` as JSON (`{ project?, item?, install?, setId? }` for `withdraw`), from a file or stdin |
+| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, refusedStarts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, setByOther, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `refusedStarts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (a `set` or `withdraw` with neither `--project` nor `--install`, or with both, an `--item` without `--project` on either, an item key over 200 characters, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold allow` without `--project`, and `hold set` or `hold withdraw` with no flags, are a [usage error](#operator-operation-input) instead, exit 1. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (more than one of `--project`, `--install` and `--run`, an `--item` with `--install` or `--run`, an item key over 200 characters, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. A call that names no scope, or an `--item` without its `--project`, is a [usage error](#operator-operation-input) instead, exit 1. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
 
 Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey, project }`, `{ scope: "item", item, project }` or `{ scope: "run", runId }`, where `project` is the registered project the key belongs to now, as `{ id, name }`, or null when none has it. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
 
@@ -5588,7 +5589,7 @@ A command that does not do what was asked says which of two things happened:
 
 Without `--json` the message goes to stderr. The usage errors are:
 
-- A flag the call needs is left out, or the rest of a choice it began: `workflow resume --item <key>` without `--project`. The message names the missing flags and ends with the command's usage line, and it comes before any refusal of a malformed value in the same call. A few commands check a choice between flags in the operation instead, such as `project set --project <name>` with nothing to set, and refuse it as `input_invalid`; with no flags at all they are a usage error too.
+- A flag the call needs is left out, or the rest of a choice it began: `workflow resume --item <key>` without `--project`. The message names the missing flags and ends with the command's usage line, and it comes before any refusal of a malformed value in the same call.
 - Input flags and `--data-file` together.
 - A file that cannot be read, a `--data-file` that is not JSON, or a document flag's file that is not YAML or JSON.
 - A `key=value` flag without `=`, or with a key given twice.

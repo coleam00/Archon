@@ -530,17 +530,24 @@ const attentionWithdraw = operation(operatorDeclarations.attentionWithdraw, {
   },
 });
 
+const LABEL_KEYS_NEEDED = 'A label write needs at least one key to set or unset';
+const labelsToSet = attentionLabelsSchema.describe(
+  'The labels to set, each replacing any value its key had'
+);
+const labelsToUnset = z.array(attentionLabelKeySchema).describe('The label keys to remove');
+
 export const labelAttentionItemInputSchema = z
-  .strictObject({
-    ref: refSchema,
-    set: attentionLabelsSchema
-      .optional()
-      .describe('The labels to set, each replacing any value its key had'),
-    unset: z.array(attentionLabelKeySchema).optional().describe('The label keys to remove'),
-  })
-  .refine(body => Object.keys(body.set ?? {}).length > 0 || (body.unset?.length ?? 0) > 0, {
-    message: 'A label write needs at least one key to set or unset',
-  })
+  .union(
+    [
+      z.strictObject({ ref: refSchema, set: labelsToSet, unset: labelsToUnset.optional() }),
+      z.strictObject({ ref: refSchema, unset: labelsToUnset, set: labelsToSet.optional() }),
+    ],
+    { error: LABEL_KEYS_NEEDED }
+  )
+  .refine(
+    body => Object.keys(body.set ?? {}).length > 0 || (body.unset?.length ?? 0) > 0,
+    LABEL_KEYS_NEEDED
+  )
   .superRefine((body, ctx) => {
     for (const key of body.unset ?? [])
       if (body.set !== undefined && Object.hasOwn(body.set, key))

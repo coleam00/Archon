@@ -13420,15 +13420,25 @@ export interface components {
         [key: string]: string;
       };
     };
-    AttentionLabelInput: {
-      ref: string;
-      /** @description The labels to set, each replacing any value its key had */
-      set?: {
-        [key: string]: string;
-      };
-      /** @description The label keys to remove */
-      unset?: string[];
-    };
+    AttentionLabelInput:
+      | {
+          ref: string;
+          /** @description The labels to set, each replacing any value its key had */
+          set: {
+            [key: string]: string;
+          };
+          /** @description The label keys to remove */
+          unset?: string[];
+        }
+      | {
+          ref: string;
+          /** @description The label keys to remove */
+          unset: string[];
+          /** @description The labels to set, each replacing any value its key had */
+          set?: {
+            [key: string]: string;
+          };
+        };
     AttentionFeedResult:
       | {
           /** @enum {string} */
@@ -13782,14 +13792,18 @@ export interface components {
       };
       registered: boolean;
     };
-    ProjectAddInput: {
-      url?: string;
-      path?: string;
-      /** @enum {boolean} */
-      folder?: true;
-      baseBranch?: string;
-      name?: string;
-    };
+    ProjectAddInput:
+      | {
+          url: string;
+          baseBranch?: string;
+        }
+      | {
+          path: string;
+          /** @enum {boolean} */
+          folder?: true;
+          baseBranch?: string;
+          name?: string;
+        };
     ProjectRenameResult: {
       project: {
         id: string;
@@ -13823,12 +13837,16 @@ export interface components {
       };
       baseBranch: string | null;
     };
-    ProjectSetInput: {
-      project: string;
-      baseBranch?: string;
-      /** @enum {boolean} */
-      clearBaseBranch?: true;
-    };
+    ProjectSetInput:
+      | {
+          project: string;
+          baseBranch: string;
+        }
+      | {
+          project: string;
+          /** @enum {boolean} */
+          clearBaseBranch: true;
+        };
     ProjectRemoveResult: {
       removed: {
         id: string;
@@ -18902,17 +18920,21 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    HoldSetInput: {
-      project?: string;
-      /** @description With project: the item in it, and the items part_of it */
-      item?: string;
-      /**
-       * @description The whole install, every new run on it, instead of project
-       * @enum {boolean}
-       */
-      install?: true;
-      reason?: string;
-    };
+    HoldSetInput:
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item?: string;
+          reason?: string;
+        }
+      | {
+          /**
+           * @description The whole install, every new run on it, instead of project
+           * @enum {boolean}
+           */
+          install: true;
+          reason?: string;
+        };
     HoldAllowResult: {
       allows: {
         target:
@@ -19702,20 +19724,29 @@ export interface components {
           }[];
           undrainedHosts: string[];
         };
-    HoldWithdrawInput: {
-      project?: string;
-      /** @description With project: the item in it, and the items part_of it */
-      item?: string;
-      /**
-       * @description The whole install, every new run on it, instead of project
-       * @enum {boolean}
-       */
-      install?: true;
-      /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
-      run?: string;
-      /** @description Withdraw only the scope's hold, and only while its setId is this one */
-      setId?: string;
-    };
+    HoldWithdrawInput:
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item?: string;
+          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          setId?: string;
+        }
+      | {
+          /**
+           * @description The whole install, every new run on it, instead of project
+           * @enum {boolean}
+           */
+          install: true;
+          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          setId?: string;
+        }
+      | {
+          /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
+          run: string;
+          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          setId?: string;
+        };
     HoldListResult: {
       holds: {
         id: string;
@@ -19881,12 +19912,18 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    CredentialUseInput: {
-      vendor: string;
-      name?: string;
-      project?: string;
-      clear?: boolean;
-    };
+    CredentialUseInput:
+      | {
+          vendor: string;
+          project?: string;
+          name: string;
+          clear?: boolean;
+        }
+      | {
+          vendor: string;
+          project?: string;
+          clear: boolean;
+        };
     CredentialListResult: {
       credentials: {
         vendor: string;

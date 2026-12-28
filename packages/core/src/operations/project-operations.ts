@@ -211,18 +211,20 @@ function registrationRefusal(error: unknown) {
   return undefined;
 }
 
-export const setBaseBranchInputSchema = z
-  .strictObject({
-    /** The project's ID or exact name. */
-    project: z.string().min(1),
+/** The project's ID or exact name. */
+const namedProject = { project: z.string().min(1) };
+
+export const setBaseBranchInputSchema = z.union(
+  [
     /** The branch its worktrees start from. */
-    baseBranch: z.string().min(1).optional(),
+    z.strictObject({ ...namedProject, baseBranch: z.string().min(1) }),
     /** Follow the remote's default branch instead of a pinned one. */
-    clearBaseBranch: z.literal(true).optional(),
-  })
-  .refine(input => (input.baseBranch === undefined) !== (input.clearBaseBranch === undefined), {
-    message: 'Give baseBranch or clearBaseBranch, not both',
-  });
+    z.strictObject({ ...namedProject, clearBaseBranch: z.literal(true) }),
+  ],
+  {
+    error: 'Name a branch with baseBranch, or clear it with clearBaseBranch: true: one of the two.',
+  }
+);
 
 export const setBaseBranchResultSchema = z.object({
   project: targetProjectSchema,
@@ -249,7 +251,7 @@ const projectSet = operation(operatorDeclarations.projectSet, {
       const updated = await setProjectBaseBranch(
         projects.codebases,
         project,
-        input.baseBranch ?? null
+        'baseBranch' in input ? input.baseBranch : null
       );
       return {
         ok: true,
@@ -324,25 +326,30 @@ const localPathSchema = z
     message: 'path must be absolute, or start with ~',
   });
 
-export const addProjectInputSchema = z
-  .strictObject({
+/** The branch its worktrees start from; omitted, it follows the remote's default branch. */
+const addedBaseBranch = { baseBranch: z.string().trim().min(1).optional() };
+
+/** A local directory to register in place. */
+export const addLocalProjectInputSchema = z.strictObject({
+  path: localPathSchema,
+  /** Register `path`, with or without git, as a folder project that runs in place. */
+  folder: z.literal(true).optional(),
+  ...addedBaseBranch,
+  /** The project's name; a clone is named after its owner and repository. */
+  name: z.string().trim().min(1).max(255).optional(),
+});
+
+export const addProjectInputSchema = z.union(
+  [
     /** A repository URL to clone as a managed checkout. */
-    url: z.string().min(1).optional(),
-    /** A local directory to register in place. */
-    path: localPathSchema.optional(),
-    /** Register `path`, with or without git, as a folder project that runs in place. */
-    folder: z.literal(true).optional(),
-    /** The branch its worktrees start from; omitted, it follows the remote's default branch. */
-    baseBranch: z.string().trim().min(1).optional(),
-    /** The project's name, for `path`; a clone is named after its owner and repository. */
-    name: z.string().trim().min(1).max(255).optional(),
-  })
-  .refine(input => (input.url === undefined) !== (input.path === undefined), {
-    message: 'Give exactly one of url or path',
-  })
-  .refine(input => input.url === undefined || (input.folder === undefined && !input.name), {
-    message: 'folder and name apply only to path',
-  });
+    z.strictObject({ url: z.string().min(1), ...addedBaseBranch }),
+    addLocalProjectInputSchema,
+  ],
+  {
+    error:
+      'Name a repository to clone with url, or a local directory with path: one of the two. folder and name go with path.',
+  }
+);
 
 /** One registered project as an operator reads it, the row `projectList` and `projectAdd` return. */
 export const projectRowSchema = targetProjectSchema.extend({
@@ -430,14 +437,14 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
     const { codebases } = projects;
     let registered;
     try {
-      if (input.url !== undefined)
+      if ('url' in input)
         registered = await cloneRepository(codebases, input.url, {
           baseBranch: input.baseBranch,
           githubAppAuth: projects.githubAppAuth,
         });
       else {
         const local = await registerLocalProject(codebases, {
-          path: input.path ?? '',
+          path: input.path,
           folder: input.folder,
           name: input.name,
           baseBranch: input.baseBranch,
