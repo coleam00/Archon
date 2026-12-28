@@ -356,8 +356,8 @@ interface ChatTurnRequestInput {
    */
   turnCredential: string | undefined;
   /**
-   * Whether the user the turn acts as may use `admin` operations (`adminMay`); decides which
-   * operations the prompt teaches. Independent of `turnCredential`: an admin's turn carries one.
+   * Whether the message's sender may use `admin` operations (`adminMay`), whoever the
+   * assistant's shell acts as; becomes the prompt's `PromptAudience.mayAdmin`.
    */
   mayAdmin: boolean;
 }

@@ -212,7 +212,7 @@ export interface PromptAudience {
    * operator, so it is not told to run commands the CLI refuses it.
    */
   readonly member: boolean;
-  /** Whether the user the turn acts as may use `admin` operations (`adminMay`). */
+  /** Whether the message's sender may use `admin` operations (`adminMay`). */
   readonly mayAdmin: boolean;
 }
 
@@ -224,16 +224,25 @@ const PROJECT_OPERATIONS = {
 } as const satisfies Partial<Record<keyof typeof operatorDeclarations, string>>;
 type ProjectOperation = keyof typeof PROJECT_OPERATIONS;
 
-/** Which project operations the prompt teaches: those whose declared permission admits the user. */
+/** Which project operations the prompt teaches: those the actor each one runs as may use. */
 type TaughtOperations = { readonly [N in ProjectOperation]: boolean };
 
-function taughtProjectOperations(mayAdmin: boolean): TaughtOperations {
-  const teaches = (name: ProjectOperation): boolean =>
-    roleAdmits(operatorDeclarations[name].permission, mayAdmin);
+/**
+ * `projectAdd` and `projectMove` run as the message's sender when they are tools, and as the
+ * shell's actor when they are `archon` commands: the operator, unless the shell acts as the
+ * member. `/remove-project` is a chat command, which checks the sender on both channels.
+ */
+function taughtProjectOperations(
+  channel: LaunchChannel,
+  { member, mayAdmin }: PromptAudience
+): TaughtOperations {
+  const teaches = (name: ProjectOperation, actorMayAdmin: boolean): boolean =>
+    roleAdmits(operatorDeclarations[name].permission, actorMayAdmin);
+  const toolOrCommandMayAdmin = mayAdmin || (channel === 'cli' && !member);
   return {
-    projectAdd: teaches('projectAdd'),
-    projectMove: teaches('projectMove'),
-    projectRemove: teaches('projectRemove'),
+    projectAdd: teaches('projectAdd', toolOrCommandMayAdmin),
+    projectMove: teaches('projectMove', toolOrCommandMayAdmin),
+    projectRemove: teaches('projectRemove', mayAdmin),
   };
 }
 
@@ -341,7 +350,7 @@ ${projectMaintenance(taught, workspaces)}`;
  * When projectName is provided, rule #4 defaults to that project instead of asking.
  * A `member`'s shell acts as that member (its turn credential), so it is not told to run
  * commands the CLI refuses it, nor that its launches use the CLI's identity. A project
- * operation is taught only when its declared permission admits the audience (`roleAdmits`).
+ * operation is taught only when the actor it runs as may use it (`taughtProjectOperations`).
  */
 export function buildRoutingRulesWithProject(
   channel: LaunchChannel,
@@ -349,7 +358,7 @@ export function buildRoutingRulesWithProject(
   projectName?: string
 ): string {
   const { member } = audience;
-  const taught = taughtProjectOperations(audience.mayAdmin);
+  const taught = taughtProjectOperations(channel, audience);
   const rule4 = projectName
     ? `4. If ambiguous which project → use **${projectName}** (the active project)`
     : '4. If ambiguous which project → ask the user';
@@ -462,7 +471,7 @@ You can answer questions directly or invoke workflows for structured development
 `;
 
   if (codebases.length === 0) {
-    prompt += taughtProjectOperations(audience.mayAdmin).projectAdd
+    prompt += taughtProjectOperations(channel, audience).projectAdd
       ? 'No projects registered yet. Ask the user to add a project or clone a repository.\n\n'
       : 'No projects registered yet. Registering one needs an admin.\n\n';
   } else {

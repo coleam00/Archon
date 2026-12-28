@@ -1002,9 +1002,9 @@ describe("a member's turn credential", () => {
   const member = { kind: 'user', userId: 'member-1' } as const;
   const turnEnv = (): Record<string, string> | undefined =>
     (mockSendQuery.mock.calls.at(-1)?.[3] as { env?: Record<string, string> }).env;
-  const memberInstall = (role: 'admin' | 'member'): OperatorDeps =>
+  const memberInstall = (role: 'admin' | 'member', distinctUsers = true): OperatorDeps =>
     operatorDepsWith({
-      nodeSessions: installSessions(true),
+      nodeSessions: installSessions(distinctUsers),
       userOf: async () => ({ role, display_name: null, email: null }),
     });
 
@@ -1033,19 +1033,20 @@ describe("a member's turn credential", () => {
   });
 
   test("teaches the prompt the member's admin standing, from the role the table reads", async () => {
-    for (const role of ['member', 'admin'] as const) {
-      await handleMessage(makePlatform(), 'conv-1', 'add my repo', {
-        operatorDeps: memberInstall(role),
-        actor: member,
-      });
-      expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
-        { member: true, mayAdmin: role === 'admin' }
-      );
-    }
+    for (const distinctUsers of [true, false])
+      for (const role of ['member', 'admin'] as const) {
+        await handleMessage(makePlatform(), 'conv-1', 'add my repo', {
+          operatorDeps: memberInstall(role, distinctUsers),
+          actor: member,
+        });
+        expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          { member: distinctUsers, mayAdmin: role === 'admin' }
+        );
+      }
   });
 
   test('is revoked when the turn throws', async () => {

@@ -277,6 +277,34 @@ describe('buildOrchestratorSystemAppend', () => {
       }
   });
 
+  test("teaches a member whose shell acts as the operator only what each call's actor may run", async () => {
+    const singleUserMember: PromptAudience = { member: false, mayAdmin: false };
+    for (const codebaseId of [null, 'cb-1']) {
+      const prompt = (channel: 'cli' | 'tools', projects = codebases): Promise<string> =>
+        buildOrchestratorSystemAppend(
+          makeConversation(codebaseId),
+          projects,
+          workflows,
+          channel,
+          singleUserMember
+        );
+      // The tools run as the sender, whom the table refuses.
+      const tools = await prompt('tools');
+      for (const refused of ['`projectAdd`', '`projectMove`', '/remove-project'])
+        expect(tools).not.toContain(refused);
+      expect(tools).toContain('To register, move or remove a project, the user needs an admin.');
+      expect(await prompt('tools', [])).toContain('Registering one needs an admin.');
+
+      // The commands run as the operator; the chat's own `/remove-project` checks the sender.
+      const cli = await prompt('cli');
+      expect(cli).toContain('archon project add');
+      expect(cli).toContain('archon project move');
+      expect(cli).not.toContain('/remove-project');
+      expect(cli).toContain('To remove a project, the user needs an admin.');
+      expect(await prompt('cli', [])).not.toContain('Registering one needs an admin.');
+    }
+  });
+
   test('returns orchestrator prompt when no codebase is scoped', async () => {
     const result = await buildOrchestratorSystemAppend(
       makeConversation(null),
