@@ -19,6 +19,7 @@ import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-li
 import { countedTrees, liveAdmissionRunsSql, liveItemRuns } from '../resource-slots';
 import { checkoutHoldersQuery } from '../isolation-env-users';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
+import { disposableEventBatchSql } from '../workflow-run-writes';
 import { startHoldersSql } from '../isolation-env-users';
 import { stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
@@ -300,6 +301,24 @@ test.each([
   await new SqliteAdapter(path).close();
   const plan = raw_query(path, `EXPLAIN QUERY PLAN ${sql()}`) as { detail: string }[];
   expect(plan.map(row => row.detail).join('\n')).toContain(index);
+});
+
+test('a retention batch reads only its event_order window without planner statistics', async () => {
+  const path = await upgradeFixturePath();
+  await new SqliteAdapter(path).close();
+  expect(raw_query(path, "SELECT name FROM sqlite_master WHERE name = 'sqlite_stat1'")).toEqual([]);
+  const plan = (table: Parameters<typeof disposableEventBatchSql>[0]): string[] =>
+    (
+      raw_query(path, `EXPLAIN QUERY PLAN ${disposableEventBatchSql(table)}`) as {
+        detail: string;
+      }[]
+    ).map(row => row.detail);
+  expect(plan('remote_agent_workflow_events')).toContain(
+    'SEARCH remote_agent_workflow_events USING INDEX idx_workflow_events_order (event_order>? AND event_order<?)'
+  );
+  expect(plan('remote_agent_workflow_event_archive')).toContain(
+    'SEARCH remote_agent_workflow_event_archive USING INDEX idx_workflow_event_archive_order (event_order>? AND event_order<?)'
+  );
 });
 
 describe('dashboard run list indexes', () => {
