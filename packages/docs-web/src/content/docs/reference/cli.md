@@ -5116,12 +5116,25 @@ It exits 1 only when a project could not be scanned at all (`misconfigured` or `
 
 `tracker release --project <key>` lets go of a project's pass when its holder is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. `<key>` is the project as the `itemTracker` config names it. It is an operator operation: it takes its input as JSON with `--data-file <path|->` instead of the flag, and only the operator or an admin may run it. `--json` prints `{ project, outcome }`, where `outcome` is `released`, or `not_held` when no pass held the project; both exit 0. It refuses, exiting 2, as `owner_running` when the holder runs on this host and is still alive, and as `untracked_project` when the `itemTracker` config does not list the project. Over HTTP it is `POST /api/tracker/release`. It cannot check a holder on another host: release only after confirming that process is gone, since a holder still running its pass overlaps the next one and can post a comment twice or edit the status comment out of order. A pass held by a gone process on the same host needs no release: the next pass takes it over.
 
-### `chat <message>`
+### `chat [--project <id|name|key>] <message>`
 
-Send one message to the orchestrator, print its response and exit. Each invocation creates a new conversation. Multi-turn conversations and project selection through `/setproject <name>` are available in the Web UI and chat adapters. Projectless chat can answer questions; use `archon workflow run --workflow <name> --project <owner/repo>` to launch work for a registered repository from the CLI.
+Send one message to the orchestrator, print its response and exit. Each invocation creates a new conversation, so a later call never continues it; multi-turn conversations are available in the Web UI and chat adapters.
+
+The conversation acts on one registered project:
+
+- `--project` names it by id, name or key. One that names no project, or a name several share, is refused with exit code 2 before the message is sent.
+- Without it, the project is the registered one the current folder is in. A linked worktree belongs to its repository's project, and the chat uses that project's registered checkout and its workflows, not the worktree's.
+- A folder that matches several registered projects is refused with exit code 1; name one with `--project`.
+- In a folder of no registered project, the chat has none, and nothing is registered. It can still answer questions, and the reply to `/workflow run` says how to choose a project.
 
 ```bash
 archon chat "What does the orchestrator do?"
+
+# From a registered project's folder: start one of its workflows
+archon chat "/workflow run <name>"
+
+# From anywhere
+archon chat --project <id|name|key> "/workflow run <name>"
 ```
 
 Chat prints text; `--json` is not supported.
