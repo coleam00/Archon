@@ -30,6 +30,7 @@ function feed(runs: Run[], view: RunsFeedProps['view']): string {
           view={view}
           expanded={false}
           notice={null}
+          keep={() => undefined}
         />
       </MemoryRouter>
     )
@@ -84,6 +85,7 @@ describe('a run a binding started with no message', () => {
             view={view}
             expanded={false}
             notice={null}
+            keep={() => undefined}
           />
         </MemoryRouter>
       );

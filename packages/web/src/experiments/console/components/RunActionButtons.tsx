@@ -142,7 +142,10 @@ export function ActionFeedback({
       </span>
     );
   return notice !== null ? (
-    <span role="status" className="ml-2 font-mono text-console-11 text-text-secondary">
+    <span
+      role="status"
+      className="ml-2 min-w-0 font-mono text-console-11 text-text-secondary [overflow-wrap:anywhere]"
+    >
       {notice}
     </span>
   ) : null;

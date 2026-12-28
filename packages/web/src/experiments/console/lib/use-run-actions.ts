@@ -57,10 +57,11 @@ export interface RunActions {
   busy: RunAction | null;
   error: string | null;
   /**
-   * What the server said a cancel, pause or resume did. A cancelled run stops at its executor's
-   * next check. A pause only takes effect once the running
-   * nodes finish, and a resumed run that fails again the same way leaves the page unchanged,
-   * so the click needs its own acknowledgement.
+   * What the server said a cancel, pause, resume or abandon did. A cancelled run stops at its
+   * executor's next check. A pause only takes effect once the running nodes finish, and a resumed
+   * run that fails again the same way leaves the page unchanged, so the click needs its own
+   * acknowledgement. A cancel or an abandon also says what it left behind; an abandon that left
+   * nothing says nothing, since the operator has just confirmed it.
    */
   notice: string | null;
   /**
@@ -104,8 +105,7 @@ async function perform(action: RunAction, runId: string): Promise<Partial<Action
     case 'restart':
       return { restarted: await skill.restartRun(runId) };
     case 'abandon':
-      await skill.abandonRun(runId);
-      return {};
+      return { notice: await skill.abandonRun(runId) };
   }
 }
 

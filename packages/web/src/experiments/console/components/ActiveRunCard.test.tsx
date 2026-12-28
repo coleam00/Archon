@@ -445,7 +445,13 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
       render(run),
       renderToStaticMarkup(
         <MemoryRouter>
-          <ActiveRunRows runs={[run]} showProject={false} selectedRunId={null} expanded={false} />
+          <ActiveRunRows
+            runs={[run]}
+            showProject={false}
+            selectedRunId={null}
+            expanded={false}
+            keep={() => undefined}
+          />
         </MemoryRouter>
       ),
     ]) {

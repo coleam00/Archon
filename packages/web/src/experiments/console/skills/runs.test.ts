@@ -3,7 +3,14 @@ import type { components } from '@/lib/api.generated';
 import { detailFixture } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
 import { HttpError } from '../lib/http';
-import { getRun, listRuns, fetchArtifact, listRunsNeedingAttention } from './runs';
+import {
+  abandonRun,
+  cancelRun,
+  fetchArtifact,
+  getRun,
+  listRuns,
+  listRunsNeedingAttention,
+} from './runs';
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -398,4 +405,39 @@ describe('an entry no run holds that is not an ask', () => {
       );
     }
   });
+});
+
+test('a cancel and an abandon say what they left behind in the same words, and nothing when nothing was', async () => {
+  type Abandoned = components['schemas']['RunAbandonResult']['runs'][0];
+  const answers = (
+    left: Pick<Abandoned, 'cleanupWarnings' | 'cascadeFailures' | 'blockedParentRunId'>
+  ): {
+    cancel: components['schemas']['RunCancelResult'];
+    abandon: components['schemas']['RunAbandonResult'];
+  } => {
+    const run = { runId: 'run-1', workflowName: 'deliver', ...left };
+    const owner = { outcome: 'stopped' as const, pid: 42 };
+    return {
+      cancel: { runs: [{ ...run, stop: 'stopped', pid: 42 }] },
+      abandon: { runs: [{ ...run, cancelled: true, owner, releasedWorktrees: [] }] },
+    };
+  };
+
+  const left = answers({
+    cascadeFailures: 1,
+    blockedParentRunId: 'parent-42',
+    cleanupWarnings: ['Retained checkout /x for run run-1'],
+  });
+  const said =
+    "1 sub-run(s) could not be stopped and may still be running. Parent run parent-42 was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too. Retained checkout /x for run run-1";
+  respond(left.cancel);
+  expect(await cancelRun('run-1')).toBe(said);
+  respond(left.abandon);
+  expect(await abandonRun('run-1')).toBe(said);
+
+  const nothing = answers({ cleanupWarnings: [] });
+  respond(nothing.cancel);
+  expect(await cancelRun('run-1')).toBeNull();
+  respond(nothing.abandon);
+  expect(await abandonRun('run-1')).toBeNull();
 });

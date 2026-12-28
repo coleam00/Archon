@@ -185,7 +185,7 @@ test.each([
             typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
           method: init?.method,
         });
-        return Response.json({ success: true });
+        return Response.json({ runs: [] });
       },
       { preconnect: originalFetch.preconnect }
     );

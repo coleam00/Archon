@@ -1,10 +1,10 @@
 /**
- * Where a run action's result goes when its card may close: a page that lists cards gives each
- * one a keeper here, `useRunActions` reports to it, and the page shows the result if the action
- * closed the card. A surface without a keeper shows its results in place only.
+ * Where a run action's result goes when its card may close: a page gives each card, or the run
+ * page its action bar, a keeper here, `useRunActions` reports to it, and the page shows the
+ * result if the action closed the card.
  */
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
-import type { RunsAttention } from '../primitives/run';
+import type { Run, RunsAttention } from '../primitives/run';
 import type { ActionResult, ActionRun } from './use-run-actions';
 
 type ReportResult = (run: ActionRun, result: ActionResult) => void;
@@ -15,6 +15,15 @@ export interface ActedCard {
   key: string;
   item?: { key: string };
   projectName: string | null;
+}
+
+/** The card of a run the server listed, as its actions' results name it. */
+export function runCard({ id, itemKey, projectName }: Run): ActedCard {
+  return {
+    key: id,
+    item: itemKey == null ? undefined : { key: itemKey },
+    projectName: projectName ?? null,
+  };
 }
 
 export interface KeptResult {

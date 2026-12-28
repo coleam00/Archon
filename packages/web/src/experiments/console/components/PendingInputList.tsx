@@ -8,7 +8,7 @@ import { AttentionEntryList, entryCard } from './AttentionEntryList';
 import { AskRows, type AskName } from './AskRows';
 import { StuckRunActions, StuckRunReason } from './StuckRunActions';
 import type { ItemAsks } from './ItemAsksSection';
-import { CardResults, type ActedCard, type KeepResult } from '../lib/action-results';
+import { CardResults, runCard, type ActedCard, type KeepResult } from '../lib/action-results';
 import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
@@ -31,21 +31,11 @@ export interface PendingInputListProps {
   openSingleAsk?: boolean;
 }
 
-const itemOf = (key: string | null | undefined): { key: string } | undefined =>
-  key == null ? undefined : { key };
-
 /** A stuck run's card, as its actions' results name it. */
 const stuckCard = ({ runId, itemKey, projectName }: StuckRun): ActedCard => ({
   key: runId,
-  item: itemOf(itemKey),
+  item: itemKey === null ? undefined : { key: itemKey },
   projectName,
-});
-
-/** A waiting run's card, as its actions' results name it. */
-const waitingCard = ({ id, itemKey, projectName }: Run): ActedCard => ({
-  key: id,
-  item: itemOf(itemKey),
-  projectName: projectName ?? null,
 });
 
 /** The key of every card that can hold a run's actions, as the cards report their results under. */
@@ -54,7 +44,7 @@ export function listedCardKeys({
   stuck,
   entries,
 }: PendingInputListProps['waiting']): ReadonlySet<string> {
-  const cards = [...entries.map(entryCard), ...stuck.map(stuckCard), ...runs.map(waitingCard)];
+  const cards = [...entries.map(entryCard), ...stuck.map(stuckCard), ...runs.map(runCard)];
   return new Set(cards.map(card => card.key));
 }
 
@@ -76,7 +66,7 @@ export function PendingInputList({
         </CardResults>
       ))}
       {runs.map(run => (
-        <CardResults key={run.id} card={waitingCard(run)} keep={keep}>
+        <CardResults key={run.id} card={runCard(run)} keep={keep}>
           <PendingInputCard run={run} showProject={showProject} />
         </CardResults>
       ))}
