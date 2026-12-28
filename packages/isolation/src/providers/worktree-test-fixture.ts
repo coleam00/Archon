@@ -53,6 +53,7 @@ export const mockLstat = mock(
 );
 export const mockReadFile = mock((_path?: unknown): Promise<string> => Promise.resolve(''));
 export const mockRm = mock((_path?: unknown): Promise<void> => Promise.resolve());
+export const mockChmod = mock((_path?: unknown): Promise<void> => Promise.resolve());
 // create() requires the registered project path to be a directory.
 const mockStat = mock((_path?: unknown) => Promise.resolve({ isDirectory: () => true }));
 const realFsPromises = await import('node:fs/promises');
@@ -61,7 +62,9 @@ mock.module('node:fs/promises', () => ({
   // The real module first, so an export this mock does not name keeps its implementation.
   ...realFsPromises,
   access: mockAccess,
+  chmod: mockChmod,
   lstat: mockLstat,
+  readdir: mock(() => Promise.resolve([])),
   readFile: mockReadFile,
   rm: mockRm,
   stat: mockStat,
@@ -186,6 +189,7 @@ export function resetWorktreeMocks(): void {
     mockLstat,
     mockReadFile,
     mockRm,
+    mockChmod,
     addSafeDirectorySpy,
     execSpy,
     mkdirSpy,
@@ -214,6 +218,7 @@ export function resetWorktreeMocks(): void {
   });
   mockReadFile.mockRejectedValue(errno('ENOENT'));
   mockRm.mockResolvedValue(undefined);
+  mockChmod.mockResolvedValue(undefined);
 
   addSafeDirectorySpy.mockResolvedValue(false);
   execSpy.mockImplementation(async (_cmd, args) => gitAnswer(args));

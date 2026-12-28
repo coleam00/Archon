@@ -164,6 +164,9 @@ import type { EventSetSnapshot } from '@archon/core/workflows/event-set';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { workflowContinuationCommand } from './workflow-continuations';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
+import { refusedStartFields } from '@archon/workflows/refused-start';
+import { captureCommand } from '../test-support/command';
 import { envChange, followedWakeJob, lastPassRecorder } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
@@ -1382,11 +1385,103 @@ test('a host whose drain failed is drained again on the next pass, with no new o
       ok: false,
       action: 'observe',
       drain: 'build-host',
+      refusedStarts: [],
       error: "host 'build-host' drain failed: database unavailable",
       hint: 'A running watch retries it on its next pass; otherwise run archon trigger drain --host build-host.',
     });
     expect(observedDrains()).toEqual(['build-host', 'build-host']);
   });
+});
+
+/** Drains of the observed host refuse its start on the first pass, and also fail with `fault`. */
+function refuseObservedStart(fault?: Error): void {
+  let refused = false;
+  drain.mockImplementation(async drained => {
+    if (drained.hostId === INSTALL_HOST || refused) return;
+    refused = true;
+    drained.startRefused?.(
+      refusedStartFields({
+        receiptId: 'woken',
+        bindingId: 'build',
+        hostId: 'build-host',
+        workflow: 'missing',
+        itemKey: null,
+        refusal: { reason: 'launch_preparation_failed', problem: 'the workflow is gone' },
+        causedBy: null,
+        restartOf: null,
+        retryable: true,
+      })
+    );
+    throw new ResourceStartDrainError([
+      { receiptId: 'woken', error: new Error('the workflow is gone'), refused: true },
+      ...(fault ? [{ error: fault }] : []),
+    ]);
+  });
+}
+
+/** A watch whose first pass observes a start on `build-host`; its third pass stops it. */
+async function watchObservedStart(): Promise<void> {
+  const observed = observation(['woken']);
+  const [report] = await observed.pass();
+  if (!report) throw new Error('Expected an observed report');
+  observed.pass
+    .mockImplementationOnce(async () => [report])
+    .mockImplementationOnce(async () => [])
+    .mockImplementation(async () => {
+      process.emit('SIGTERM');
+      return [];
+    });
+  await withoutSleeps(() =>
+    workflowContinuationCommand(host, [], { json: true, watch: true }, async () => observed.value)
+  );
+}
+
+const RETRY_WOKEN = 'archon trigger retry --receipt woken --binding build';
+const drainLines = () => output.filter(line => 'drain' in (line as object));
+
+test('a start an observed host refused is reported with its retry, and its host is not drained again', async () => {
+  refuseObservedStart();
+  await watchObservedStart();
+  expect(drainLines()).toEqual([
+    {
+      ok: false,
+      action: 'observe',
+      drain: 'build-host',
+      refusedStarts: [
+        expect.objectContaining({
+          receiptId: 'woken',
+          bindingId: 'build',
+          lines: expect.arrayContaining([expect.stringContaining(RETRY_WOKEN)]),
+        }),
+      ],
+    },
+  ]);
+  expect(JSON.stringify(drainLines())).not.toContain('trigger drain');
+  expect(observedDrains()).toEqual(['build-host']);
+});
+
+test('an observed drain that refused a start and failed reports both and is drained again', async () => {
+  refuseObservedStart(new Error('database unavailable'));
+  await watchObservedStart();
+  expect(drainLines()).toEqual([
+    expect.objectContaining({
+      refusedStarts: [expect.objectContaining({ receiptId: 'woken' })],
+      error: "host 'build-host' drain failed: database unavailable",
+      hint: expect.stringContaining('archon trigger drain --host build-host'),
+    }),
+  ]);
+  expect(observedDrains()).toEqual(['build-host', 'build-host']);
+});
+
+test('a one-shot wake that only refused an observed start exits 1 and prints its retry as text', async () => {
+  refuseObservedStart();
+  const observed = observation(['woken']);
+  const { status, stderr } = await captureCommand({}, () =>
+    workflowContinuationCommand(host, [], {}, async () => observed.value)
+  );
+  expect(status).toBe(1);
+  expect(stderr).toContain(RETRY_WOKEN);
+  expect(stderr).not.toContain('trigger drain');
 });
 
 test('a host whose start is still queued is drained again while its label is observed', async () => {

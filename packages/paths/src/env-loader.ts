@@ -125,20 +125,7 @@ export function loadArchonEnv(
   const env = options.env ?? process.env;
   const logLevelBefore = process.env.LOG_LEVEL;
   const { user: homePath, repo: repoPath } = archonEnvFiles(cwd, env);
-  if (existsSync(homePath)) {
-    const result = config({ path: homePath, processEnv: {}, quiet: true });
-    if (result.error) {
-      console.error(`Error loading .env from ${homePath}: ${result.error.message}`);
-      console.error('Hint: Check for syntax errors in your .env file.');
-      process.exit(1);
-    }
-    const parsed = result.parsed ?? {};
-    Object.assign(env, settledByHomeEnv(parsed, env));
-    const count = Object.keys(parsed).length;
-    if (count > 0 && isVerboseBoot()) {
-      process.stderr.write(`[archon] loaded ${count} keys from ${displayPath(homePath)}\n`);
-    }
-  }
+  loadUserEnv(homePath, env);
 
   options.afterUserLoad?.();
 
@@ -174,6 +161,26 @@ export function repoScopeRefusal(
     `${INSTALL_ONLY_KEYS.join(', ')}; set them in the environment or in ` +
     `${displayPath(homePath)} instead.`
   );
+}
+
+/**
+ * Apply the user-scope file at `homePath` to `env`, over what it already holds. Alone, it gives
+ * the install's environment without any repository's.
+ */
+export function loadUserEnv(homePath: string, env: NodeJS.ProcessEnv): void {
+  if (!existsSync(homePath)) return;
+  const result = config({ path: homePath, processEnv: {}, quiet: true });
+  if (result.error) {
+    console.error(`Error loading .env from ${homePath}: ${result.error.message}`);
+    console.error('Hint: Check for syntax errors in your .env file.');
+    process.exit(1);
+  }
+  const parsed = result.parsed ?? {};
+  Object.assign(env, settledByHomeEnv(parsed, env));
+  const count = Object.keys(parsed).length;
+  if (count > 0 && isVerboseBoot()) {
+    process.stderr.write(`[archon] loaded ${count} keys from ${displayPath(homePath)}\n`);
+  }
 }
 
 /** Apply a repository's `.archon/.env` to `env`. Returns the telemetry keys it left out. */

@@ -155,6 +155,14 @@ describe('owned worktree release policy', () => {
     expect(existsSync(env.working_path)).toBe(true);
   });
 
+  test("a run in the project's own checkout keeps it without a warning", async () => {
+    run.metadata = {};
+    run.working_path = repo;
+    expect(await reclaimRunWorktree(run, store)).toEqual({ warnings: [] });
+    expect(existsSync(repo)).toBe(true);
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
   test('a record write failure before removal keeps the checkout', async () => {
     const real = store;
     store = {

@@ -92,7 +92,7 @@ function assertBindingsRead(receiptId: string, retained: StartReceiptInspection 
   const damaged = retained?.damagedBindings ?? [];
   if (damaged.length === 0) return;
   throw new Error(
-    `Receipt ${receiptId} is retained, but binding(s) ${damaged.map(entry => entry.bindingId).join(', ')} do not read: ${damaged.map(entry => entry.error).join('; ')}. Inspect that receipt before recovery.`
+    `Receipt ${receiptId} is retained, but binding(s) ${damaged.map(entry => entry.bindingId).join(', ')} do not read. Inspect that receipt before recovery.\n  The cause: ${damaged.map(entry => entry.error).join('; ')}`
   );
 }
 
@@ -162,7 +162,7 @@ export async function drainReceipt(
   } catch (error) {
     if (!(error instanceof ResourceStartDrainError)) {
       throw new Error(
-        `Receipt ${receiptId} is retained, but its host drain failed: ${drainFailureReasons([error])}. Inspect that receipt before recovery.`,
+        `Receipt ${receiptId} is retained, but its host drain failed. Inspect that receipt before recovery.\n  The cause: ${drainFailureReasons([error])}`,
         { cause: error }
       );
     }
@@ -175,8 +175,12 @@ export async function drainReceipt(
         receiptId,
         (await host.deps.store.getStartReceipt(receiptId))?.bindings ?? []
       );
+      const what = own.every(failure => failure.refused === true)
+        ? 'its start was refused'
+        : 'its host drain failed';
+      // The cause comes last, so nothing is appended to text that may end in its own period.
       throw new Error(
-        `Receipt ${receiptId} is retained, but its host drain failed: ${drainFailureReasons(own.map(failure => failure.error))}. Inspect that receipt before recovery.${offers.map(offer => ` ${offer}`).join('')}`,
+        `Receipt ${receiptId} is retained, but ${what}. Inspect that receipt before recovery.${offers.map(offer => ` ${offer}`).join('')}\n  The cause: ${drainFailureReasons(own.map(failure => failure.error))}`,
         { cause: error }
       );
     }

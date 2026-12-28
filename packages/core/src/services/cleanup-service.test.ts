@@ -36,6 +36,7 @@ import {
   mockIsBranchMerged,
   mockIsPatchEquivalent,
   mockLocalBranchExists,
+  mockIsWorktreeRegistered,
   mockGetLastCommitDate,
   mockIsRevCoveredBy,
   mockCountCommitsNotReachedBy,
@@ -358,6 +359,24 @@ describe('runScheduledCleanup', () => {
     expect(report.errors).toEqual([]);
     expect(mockMarkDestroyed).toHaveBeenCalledTimes(1);
     expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'age-based' }));
+  });
+
+  test('logs and reports what to do about a directory Git no longer tracks', async () => {
+    const env = makeEnvironmentWithCodebase();
+    scheduledSweepFinds(env);
+    const failure = new Error('ownership check failed');
+    mockDestroy.mockRejectedValueOnce(failure);
+    mockIsWorktreeRegistered.mockResolvedValue(false);
+    mockLogger.error.mockClear();
+
+    const report = await runScheduledCleanup();
+
+    const reason = `ownership check failed. Archon keeps the directory at ${env.working_path} because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and the next cleanup clears the environment.`;
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      { err: failure, envId: env.id, reason },
+      'env_cleanup_error'
+    );
+    expect(report.errors).toEqual([{ id: env.id, error: reason }]);
   });
 
   test('scheduled cleanup without configured platform policies fails and deletes nothing', async () => {
