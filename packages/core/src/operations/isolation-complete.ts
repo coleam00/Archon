@@ -97,13 +97,17 @@ function notRemovable(branch: string, reason: string): CompleteBranchOutcome {
 }
 
 /** What an incomplete removal already did, for the operator who retries it. */
-function incompleteMessage(branch: string, removal: RemoveEnvironmentResult): string {
+function incompleteMessage(
+  branch: string,
+  workingPath: string,
+  removal: RemoveEnvironmentResult
+): string {
   const worktree = removal.worktreeRemoved
     ? 'its worktree was removed but the directory is not clean'
     : 'its worktree was not removed';
   const localBranch = `its local branch was ${{ true: 'deleted', false: 'not deleted', null: 'not attempted' }[String(removal.branchDeleted)]}`;
   const warnings = removal.warnings.length > 0 ? ` Warnings: ${removal.warnings.join('; ')}.` : '';
-  return `Completing ${branch} did not finish: ${worktree}, and ${localBranch}. Its registration stays active; completing it again finishes the removal.${warnings}`;
+  return `Completing ${branch} did not finish: ${worktree}, and ${localBranch}. Its registration stays active. Once nothing is left at ${workingPath}, completing it again finishes the removal.${warnings}`;
 }
 
 /**
@@ -135,7 +139,10 @@ export async function completeBranch(input: {
     });
   } catch (error) {
     if (!(error instanceof IsolationFailure && error.kind === 'ownership_unverified')) throw error;
-    return notRemovable(branch, `${error.message}; force does not override an ownership check`);
+    return notRemovable(
+      branch,
+      `${error.message}; force does not override an ownership check. Check the directory at ${env.working_path}: if nothing in it is needed, delete it by hand and complete the branch again.`
+    );
   }
   const { outcome } = removal;
   switch (outcome.kind) {
@@ -169,7 +176,7 @@ export async function completeBranch(input: {
     case 'incomplete':
       return refuse({
         code: 'removal_incomplete',
-        message: incompleteMessage(branch, removal),
+        message: incompleteMessage(branch, env.working_path, removal),
       });
     default: {
       const unhandled: never = outcome;

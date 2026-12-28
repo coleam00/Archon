@@ -750,7 +750,7 @@ describe('completeBranch', () => {
         ok: false,
         refusal: {
           code: 'not_removable',
-          message: `Branch done kept: ${unproven.message}; force does not override an ownership check`,
+          message: `Branch done kept: ${unproven.message}; force does not override an ownership check. Check the directory at /w/done: if nothing in it is needed, delete it by hand and complete the branch again.`,
         },
       });
     }
@@ -773,7 +773,7 @@ describe('completeBranch', () => {
       refusal: {
         code: 'removal_incomplete',
         message:
-          'Completing done did not finish: its worktree was removed but the directory is not clean, and its local branch was not attempted. Its registration stays active; completing it again finishes the removal. Warnings: could not prune.',
+          'Completing done did not finish: its worktree was removed but the directory is not clean, and its local branch was not attempted. Its registration stays active. Once nothing is left at /w/done, completing it again finishes the removal. Warnings: could not prune.',
       },
     });
   });

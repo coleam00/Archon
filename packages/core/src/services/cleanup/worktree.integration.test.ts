@@ -1122,6 +1122,26 @@ test.each(['a clone', 'a directory without a Git entry'] as const)(
   }
 );
 
+// Windows has no mode that keeps a directory's files, and root ignores the mode.
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'ordinary cleanup finishes a removal Git stopped at an ignored read-only directory',
+  async () => {
+    const readOnly = join(env.working_path, 'readonly');
+    await writeFile(join(repo, '.git', 'info', 'exclude'), 'readonly/\n');
+    await mkdir(readOnly);
+    await writeFile(join(readOnly, 'file'), 'build output');
+    await chmod(readOnly, 0o555);
+
+    const result = await removeEnvironment(env);
+
+    expect(result.outcome).toEqual({ kind: 'removed' });
+    expect(result.warnings).toEqual([]);
+    expect(existsSync(env.working_path)).toBe(false);
+    expect(await status()).toBe('destroyed');
+    expect(await branchExists(env.branch_name)).toBe(false);
+  }
+);
+
 test('ordinary cleanup removes a proven checkout and its branch', async () => {
   const result = await removeEnvironment(env);
   expect(result.worktreeRemoved).toBe(true);
