@@ -3,7 +3,12 @@
  * it, confirm Git no longer tracks it, then delete its branches best-effort.
  */
 
-import { runWorktreeCommand, type RemovalForce } from '@archon/git/worktree-command';
+import {
+  removalStoppedPartway,
+  runWorktreeCommand,
+  type RemovalForce,
+  type WorktreeCommand,
+} from '@archon/git/worktree-command';
 import { chmod, readdir, readFile, rm } from 'fs/promises';
 import { join } from 'path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -21,11 +26,7 @@ import {
   verifyWorktreeOwnership,
 } from '@archon/git';
 import type { RepoPath, WorktreePath } from '@archon/git';
-import {
-  IsolationFailure,
-  WorktreeLeftoverError,
-  WorktreeUncommittedChangesError,
-} from '../../errors';
+import { IsolationFailure, WorktreeUncommittedChangesError } from '../../errors';
 import type { DestroyResult, WorktreeDestroyOptions } from '../../types';
 import { deleteBranchTracked } from './branches';
 import {
@@ -44,7 +45,8 @@ type GuardedRemoval = NonNullable<WorktreeDestroyOptions['guardedRemoval']>;
  *
  * Cleanup behavior:
  * - Present checkout: requires repository registration and matching creation proof
- * - Git removal failures propagate; surviving directories are retained and reported
+ * - A removal Git refuses propagates; one Git stopped partway is finished (`removeWithGit`)
+ * - A directory that is still there afterwards is reported, and its branch is kept
  * - Branch deletion: Best-effort, logs but doesn't fail
  *
  * Throws on unproven ownership, permissions, and Git removal failures.
@@ -134,13 +136,22 @@ async function releaseGuarded(
   }
   // Abandon discards the checkout, uncommitted work and initialized submodules included,
   // and the removal has to pass our own lock.
-  try {
-    await runWorktreeCommand(repoPath, { run: 'remove', path, force: 'locked' });
-  } catch (error) {
-    await finishFailedRelease(repoPath, path, error);
-  }
   const warnings: string[] = [];
-  const directoryClean = await leftPathGone(worktreePath, warnings);
+  let directoryClean: boolean;
+  try {
+    directoryClean = await removeWithGit(repoPath, path, 'locked', warnings);
+  } catch (error) {
+    // Drop the release lock so a retry can take it again.
+    await unlockWorktree(repoPath, path).catch((unlockError: unknown) => {
+      getLog().error(
+        { err: unlockError, worktreePath: path },
+        'isolation.release_lock_drop_failed'
+      );
+      if (error instanceof Error)
+        error.message += `; the release lock on ${path} could not be removed: ${(unlockError as Error).message}`;
+    });
+    throw error;
+  }
   if (directoryClean && addedSafeDirectory) await dropSafeDirectory(worktreePath, warnings);
   return {
     worktreeRemoved: true,
@@ -248,18 +259,60 @@ async function removalForce(
 }
 
 async function removeCheckout(
-  repoPath: string,
+  repoPath: RepoPath,
   worktreePath: string,
   options: WorktreeDestroyOptions,
   result: DestroyResult
 ): Promise<void> {
-  await runWorktreeCommand(repoPath, {
-    run: 'remove',
-    path: worktreePath,
-    force: () => removalForce(worktreePath, options),
-  });
+  result.directoryClean = await removeWithGit(
+    repoPath,
+    worktreePath,
+    () => removalForce(worktreePath, options),
+    result.warnings
+  );
   result.worktreeRemoved = true;
-  result.directoryClean = await leftPathGone(worktreePath, result.warnings);
+}
+
+/**
+ * Remove a checkout proven ours earlier in this call; returns whether its path is gone.
+ *
+ * Git unregisters a worktree even when it cannot delete every file (a read-only directory
+ * does this), and no later call can prove what is left is ours. So a removal Git stopped
+ * partway is finished here. Its exit code shows that this command did the unregistering:
+ * after any other failure, or while Git still lists the worktree, nothing is deleted.
+ */
+async function removeWithGit(
+  repoPath: RepoPath,
+  path: string,
+  force: Extract<WorktreeCommand, { run: 'remove' }>['force'],
+  warnings: string[]
+): Promise<boolean> {
+  try {
+    await runWorktreeCommand(repoPath, { run: 'remove', path, force });
+  } catch (error) {
+    if (!removalStoppedPartway(error)) throw error;
+    const registered = await isWorktreeRegistered(repoPath, path).catch((checkError: unknown) => {
+      throw new Error(
+        `Could not check whether Git still tracks ${path} after its removal failed: ${(checkError as Error).message}`,
+        { cause: error }
+      );
+    });
+    if (registered) throw error;
+    try {
+      // Git may have deleted the whole checkout and failed on its own admin entry.
+      if (await pathExists(path)) {
+        await makeTreeWritable(path);
+        await rm(path, { recursive: true, force: true });
+      }
+    } catch (deleteError) {
+      warnings.push(
+        `Git unregistered the worktree at ${path} but stopped partway (${(error as Error).message.trim()}), ` +
+          `and Archon could not delete the rest (${(deleteError as Error).message}); delete ${path} by hand`
+      );
+      return false;
+    }
+  }
+  return leftPathGone(path, warnings);
 }
 
 /**
@@ -307,62 +360,6 @@ async function confirmUnregistered(
     result.worktreeRemoved = false;
     getLog().warn({ worktreePath, repoPath }, 'worktree_removal_verification_failed');
     result.warnings.push(warning);
-  }
-}
-
-/**
- * Recover from a guarded `worktree remove` that failed.
- *
- * Still registered: drop the release lock so a retry can take it again, and
- * rethrow the removal error. Unregistered: Git dropped its admin entry before
- * failing to delete every file (a read-only subdirectory does this). No retry
- * can prove that directory ours again, but it was proven ours under our lock
- * just before the removal, and Git refuses to add a worktree over a non-empty
- * directory, so finish deleting it here.
- */
-async function finishFailedRelease(
-  repoPath: RepoPath,
-  path: WorktreePath,
-  removeError: unknown
-): Promise<void> {
-  let registered: boolean;
-  try {
-    registered = await isWorktreeRegistered(repoPath, path);
-  } catch (checkError) {
-    // Unknown registration: delete nothing, and drop the lock so a retry can take it.
-    const lockNote = await unlockWorktree(repoPath, path).then(
-      () => '',
-      (unlockError: unknown) => {
-        getLog().error(
-          { err: unlockError, worktreePath: path },
-          'isolation.release_lock_drop_failed'
-        );
-        return `; the release lock could not be removed: ${(unlockError as Error).message}`;
-      }
-    );
-    throw new Error(
-      `Could not check whether Git still tracks ${path} after its removal failed: ${(checkError as Error).message}${lockNote}`,
-      { cause: removeError }
-    );
-  }
-  if (registered) {
-    try {
-      await unlockWorktree(repoPath, path);
-    } catch (unlockError) {
-      getLog().error(
-        { err: unlockError, worktreePath: path },
-        'isolation.release_lock_drop_failed'
-      );
-      if (removeError instanceof Error)
-        removeError.message += `; the release lock on ${path} could not be removed: ${(unlockError as Error).message}`;
-    }
-    throw removeError;
-  }
-  try {
-    await makeTreeWritable(path);
-    await rm(path, { recursive: true, force: true });
-  } catch (error) {
-    throw new WorktreeLeftoverError(path, removeError, (error as Error).message);
   }
 }
 

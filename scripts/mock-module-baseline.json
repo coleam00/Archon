@@ -1192,7 +1192,6 @@
     "packages/isolation/src/index.ts": [
       "ContainerBackend",
       "MissingProjectDirectoryError",
-      "WorktreeLeftoverError",
       "WorktreePostCreateError",
       "WorktreeProvider",
       "WorktreeRegistrationChangedError",

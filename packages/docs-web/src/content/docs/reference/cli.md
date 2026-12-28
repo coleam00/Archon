@@ -4151,8 +4151,13 @@ Archon's marker and Git registration in the expected repository. Replacement
 repositories and checkouts without matching stored proof, including newly registered
 adoptions and older records, are retained for operator inspection. Reusing a registered
 checkout sets `adopted: true` while preserving its creation proof, so that checkout
-can remain eligible for cleanup. If Git removal leaves a directory behind, cleanup reports it
-and keeps the environment active; inspect that path before removing it manually.
+can remain eligible for cleanup. When Git stops partway through a removal, for example at a
+read-only directory, cleanup deletes the rest itself; only when that fails too does it report
+the environment as failed and keep it active.
+
+A directory cleanup cannot verify stays, such as the rest of a removal an older Archon version
+left unfinished. Every pass reports it as failed and names its path: check the directory, and
+if nothing in it is needed, delete it by hand. The next cleanup then clears the environment.
 
 Ordinary age-based cleanup deletes an environment's local branch only when Archon
 created that branch. It keeps pre-existing local branches and branches on legacy
@@ -4540,10 +4545,15 @@ A refusal exits `2`, and with `--json` prints `{ "ok": false, "refusal": { "code
 - `not_removable`: the removal is not Archon's to make: an environment of a platform that is
   no longer registered, or a worktree whose ownership Archon cannot prove (no creation proof,
   or not registered with the project's repository), which is kept for inspection. `--force`
-  does not override it.
-- `removal_incomplete`: Git left part of the checkout behind. The message says whether the
-  worktree and the local branch were removed; the environment stays active, and completing
-  the branch again finishes the removal.
+  does not override it. When nothing in such a worktree's directory is needed, such as the
+  rest of a removal an older Archon version left unfinished, delete the directory by hand and
+  complete the branch again.
+- `removal_incomplete`: something is left that Archon could not delete, or it could not confirm
+  that Git no longer tracks the worktree. When Git stops partway through a removal, for example
+  at a read-only directory, Archon deletes the rest itself, so this refusal means that failed
+  too. The message says whether the worktree and the local branch were removed, and names the
+  path; the environment stays active, and once nothing is left at that path, completing the
+  branch again finishes the removal.
 
 Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
 failed run that can still be resumed, or a start handed its worktree that still waits.
