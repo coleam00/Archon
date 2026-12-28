@@ -2,13 +2,15 @@ import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { Holds } from '@archon/workflows/schemas/hold';
 import type { BindingSource } from '@archon/workflows/schemas/run-metadata';
 import { passHolds, skipHeldBinding } from './resource-start-holds';
-import type {
-  HeldPreparation,
-  RefusedPreparation,
-  PendingStartBindingInspection,
-  QueuedResourceStartInspection,
-  StartBindingInspection,
+import {
+  awaitingExecution,
+  type HeldPreparation,
+  type RefusedPreparation,
+  type PendingStartBindingInspection,
+  type QueuedResourceStartInspection,
+  type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { createRunWorktreeSetupExecutor } from './worktree-setup';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import {
@@ -73,6 +75,7 @@ import type {
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   runInputsMetadata,
+  START_EXECUTOR_METADATA_KEY,
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
@@ -83,6 +86,7 @@ import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
+import { observeStartExecutor } from '../services/run-attention-watch';
 import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner';
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
@@ -655,10 +659,46 @@ export async function startReceiptBindings(
 }
 
 /**
- * One host pass: admit this host's queued requests while their slots have capacity, then
- * prepare all its pending receipt bindings, handing each admitted start to the host.
- * Queued requests go first because a new start yields to an older runnable request of its
- * host (`decideStart`): after a hold, a held `overlap: skip` binding
+ * Re-dispatch pending admitted starts on this host that this process proves `unowned`
+ * (`hand_off_failed`, or a recorded local process that is gone). Unknown starts are never
+ * touched. Clearing the stale `start_executor` record before handing off ensures that an
+ * uncertain or interrupted re-dispatch leaves the run `unknown` rather than looping.
+ */
+async function redispatchUnownedStarts(
+  host: ResourceStartHost,
+  failures: ResourceStartDrainFailure[]
+): Promise<void> {
+  const { store } = host.deps;
+  const unfinished = await store.listUnfinishedRuns();
+  for (const entry of unfinished) {
+    if (isAttentionDegraded(entry)) continue;
+    if (entry.status !== 'pending' || entry.parent_run_id !== null) continue;
+    const request = await store.getResourceStartRequest(entry.id);
+    if (request?.status !== 'admitted' || request.hostId !== host.hostId) continue;
+    const waiting = await awaitingExecution(request, entry, {
+      observe: pending => observeStartExecutor(store, pending),
+    });
+    if (waiting?.state !== 'unowned') continue;
+    // Clear the stale absence proof while still pending; false means an executor claimed it.
+    const cleared = await store.updateWorkflowRunMetadataIfPending(request.id, {
+      [START_EXECUTOR_METADATA_KEY]: null,
+    });
+    if (!cleared) continue;
+    const receiptId = readResourceStartReceiptId(entry.metadata);
+    log.info(
+      { requestId: request.id, hostId: host.hostId, ...(receiptId ? { receiptId } : {}) },
+      'resource_start.unowned_redispatched'
+    );
+    await startAdmittedRequest(host, failures, request.id, receiptId);
+  }
+}
+
+/**
+ * One host pass: re-dispatch this host's provably `unowned` admitted starts, admit its queued
+ * requests while their slots have capacity, then prepare all its pending receipt bindings,
+ * handing each admitted start to the host.
+ * Queued requests go before pending bindings because a new start yields to an older runnable
+ * request of its host (`decideStart`): after a hold, a held `overlap: skip` binding
  * would otherwise be dropped behind requests the hold left undrained. A damaged receipt is
  * reported after the pass. Safe to run concurrently with other hosts and processes: the
  * store claims preparation and admission atomically.
@@ -694,6 +734,8 @@ async function drainHostPass(host: ResourceStartHost, holds: Holds): Promise<voi
   const failures: ResourceStartDrainFailure[] = [];
   const start = (requestId: string, receiptId?: string): Promise<void> =>
     startAdmittedRequest(host, failures, requestId, receiptId);
+
+  await redispatchUnownedStarts(host, failures);
 
   const pass = followPass(host, holds);
   const listed = await host.deps.store.listQueuedResourceStartsForHost(host.hostId);

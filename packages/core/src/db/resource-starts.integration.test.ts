@@ -2097,6 +2097,162 @@ for (const handOff of ['handed_off', 'hand_off_failed', 'uncertain'] as const) {
   });
 }
 
+test('a drain re-dispatches unowned admitted starts for its host and leaves unknown or foreign starts alone', async () => {
+  const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+  const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+  const { HandOffUncertainError } = await import('../workflows/start-executor');
+  const host = createSqlWorkflowHost();
+  const uid = process.getuid?.();
+  // No process has this id, so signal 0 reports ESRCH.
+  const gonePid = 2147483646;
+
+  const admitPending = async (
+    resource: string,
+    hostId: string,
+    startExecutor?: Record<string, unknown>
+  ): Promise<string> => {
+    const prepared = launch(crypto.randomUUID());
+    await host.deps.store.admitResourceStart({
+      resource,
+      capacity: 1,
+      hostId,
+      overlap: 'queue',
+      launch: prepared,
+    });
+    if (startExecutor !== undefined) {
+      await host.deps.store.updateWorkflowRunMetadataIfPending(prepared.run.id, {
+        start_executor: startExecutor,
+      });
+    }
+    return prepared.run.id;
+  };
+
+  const failedId = await admitPending('res-failed', 'host', { kind: 'hand_off_failed' });
+  const deadPidId = await admitPending('res-dead-pid', 'host', {
+    kind: 'handed_off',
+    host: hostname(),
+    pid: gonePid,
+    ...(uid === undefined ? {} : { uid }),
+  });
+  const unrecordedId = await admitPending('res-unrecorded', 'host');
+  const livePidId = await admitPending('res-live-pid', 'host', {
+    kind: 'handed_off',
+    host: hostname(),
+    pid: process.pid,
+    ...(uid === undefined ? {} : { uid }),
+  });
+  const remoteHostId = await admitPending('res-remote-host', 'host', {
+    kind: 'handed_off',
+    host: 'other-host.invalid',
+    pid: gonePid,
+    ...(uid === undefined ? {} : { uid }),
+  });
+  const foreignHostId = await admitPending('res-foreign-host', 'other-host', {
+    kind: 'hand_off_failed',
+  });
+
+  const dispatched: string[] = [];
+  await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      dispatched.push(requestId);
+      return { pid: process.pid };
+    },
+  });
+
+  expect([...dispatched].sort()).toEqual([failedId, deadPidId].sort());
+  for (const id of [failedId, deadPidId]) {
+    const run = await getWorkflowRun(id);
+    expect(run?.metadata.start_executor).toMatchObject({
+      kind: 'handed_off',
+      host: hostname(),
+      pid: process.pid,
+    });
+  }
+  // A second drain sees the live pid (unknown) and dispatches nothing further.
+  dispatched.length = 0;
+  await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      dispatched.push(requestId);
+      return { pid: process.pid };
+    },
+  });
+  expect(dispatched).toEqual([]);
+  // Untouched runs keep their original metadata.
+  expect((await getWorkflowRun(unrecordedId))?.metadata.start_executor).toBeUndefined();
+  expect((await getWorkflowRun(livePidId))?.metadata.start_executor).toMatchObject({
+    kind: 'handed_off',
+    pid: process.pid,
+  });
+  expect((await getWorkflowRun(remoteHostId))?.metadata.start_executor).toMatchObject({
+    kind: 'handed_off',
+    host: 'other-host.invalid',
+    pid: gonePid,
+  });
+  expect((await getWorkflowRun(foreignHostId))?.metadata.start_executor).toEqual({
+    kind: 'hand_off_failed',
+  });
+
+  // An uncertain re-dispatch clears the stale absence proof so later drains treat it as unknown.
+  const uncertainId = await admitPending('res-uncertain', 'host', { kind: 'hand_off_failed' });
+  const err = await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      dispatched.push(requestId);
+      throw new HandOffUncertainError('relay lost');
+    },
+  }).catch((caught: unknown) => caught);
+  expect(err).toBeInstanceOf(Error);
+  expect(dispatched).toEqual([uncertainId]);
+
+  dispatched.length = 0;
+  await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      dispatched.push(requestId);
+      return { pid: process.pid };
+    },
+  });
+  expect(dispatched).toEqual([]);
+});
+
+test('a drain does not re-dispatch a start whose hand-off failed in the same pass', async () => {
+  const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+  const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+  const host = createSqlWorkflowHost();
+  const [holder, next] = [launch(crypto.randomUUID()), launch(crypto.randomUUID())];
+  for (const prepared of [holder, next])
+    await host.deps.store.admitResourceStart({
+      resource: 'resource',
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: prepared,
+    });
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1",
+    [holder.run.id]
+  );
+
+  const attempts: string[] = [];
+  const err = await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      attempts.push(requestId);
+      throw new Error('spawn failed');
+    },
+  }).catch((caught: unknown) => caught);
+
+  expect(err).toBeInstanceOf(Error);
+  expect(attempts).toEqual([next.run.id]);
+});
+
 test('a run end prepares every start it caused, past one page of receipts and one page of bindings', async () => {
   const { createSqlWorkflowHost } = await import('../workflows/sql-host');
   const { startReceiptBindings } = await import('../workflows/resource-start-host');
