@@ -223,11 +223,11 @@ function workflowUsage(input: WorkflowCommand): CommandReply {
 
 /**
  * The directory a conversation's workflows and commands are read from, with or without a
- * project context, or the reply that refuses to read them. The check looks at the conversation's
- * own directory, before a worktree resolves to its canonical repository.
+ * project context, or the reply that refuses to read them.
  *
  * `/workflow` keeps the default check, which lets a removed `cwd` override pass while the
- * project's directory is there: a start then cuts a worktree of its own.
+ * project's directory is there, so bundled and home workflows still start. The project's own
+ * workflows are not found then: discovery looks for them in the removed directory.
  */
 export async function resolveWorkflowCwd(
   conversation: Conversation,
@@ -240,7 +240,15 @@ export async function resolveWorkflowCwd(
   const refusal = refusalOf(conversation, codebase, surface);
   if (refusal) return { refusal };
   const cwd = codebase ? (conversation.cwd ?? codebase.default_cwd) : getArchonWorkspacesPath();
-  return { cwd: (await resolveWorkflowSourceRoot(cwd)) ?? cwd };
+  try {
+    return { cwd: (await resolveWorkflowSourceRoot(cwd)) ?? cwd };
+  } catch (error) {
+    // A live linked worktree reads its source from the project's directory, so when that is
+    // gone the override does not help: check the project as if there were none.
+    const projectGone = projectDirectoryRefusal({ ...conversation, cwd: null }, codebase, surface);
+    if (projectGone) return { refusal: projectGone };
+    throw error;
+  }
 }
 
 /**

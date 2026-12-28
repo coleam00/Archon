@@ -282,7 +282,7 @@ const mention = (number: number, text?: string): Promise<void> =>
   deliver(number, 'repo', { to: turnAdapter, text });
 
 /** What a platform nobody else can read is sent for a message in an existing conversation. */
-async function privateReplies(conversationId: string): Promise<string[]> {
+async function privateReplies(conversationId: string, text = 'run it'): Promise<string[]> {
   const sent: string[] = [];
   const platform: IPlatformAdapter = {
     capabilities: { messagePersistence: 'core' },
@@ -293,7 +293,7 @@ async function privateReplies(conversationId: string): Promise<string[]> {
     start: async () => {},
     stop: () => {},
   };
-  await handleMessage(platform, conversationId, 'run it', {
+  await handleMessage(platform, conversationId, text, {
     operatorDeps: unusedOperatorDeps,
     actor: { kind: 'operator' },
   });
@@ -451,6 +451,46 @@ test('a missing project directory is answered with what to do, and its path only
     expect(await privateReplies('example/repo#25')).toEqual([
       expect.stringContaining(`\`${repository}\``),
     ]);
+  } finally {
+    await rename(moved, repository);
+  }
+});
+
+test('commands that read workflows through a live worktree say the project directory is gone', async () => {
+  await deliver(26);
+  const conversationId = 'example/repo#26';
+  const worktree = join(root, 'worktree');
+  const git = async (...args: string[]): Promise<void> => {
+    expect(await Bun.spawn(['git', '-C', repository, ...args]).exited).toBe(0);
+  };
+  const author = ['-c', 'user.name=test', '-c', 'user.email=test@example.com'];
+  await git(...author, 'commit', '-q', '--allow-empty', '-m', 'initial');
+  await git('worktree', 'add', '-q', '--detach', worktree);
+  await getDatabase().query(
+    'UPDATE remote_agent_conversations SET cwd = $1 WHERE platform_conversation_id = $2',
+    [worktree, conversationId]
+  );
+  const moved = join(root, 'moved');
+  await rename(repository, moved);
+  try {
+    for (const command of [
+      '/workflow run hello',
+      '/workflow list',
+      '/workflow reload',
+      '/commands',
+    ]) {
+      posted.length = 0;
+      await handleMessage(turnAdapter, conversationId, command, {
+        operatorDeps: unusedOperatorDeps,
+        actor: { kind: 'operator' },
+      });
+      expect(posted).toEqual([expect.stringContaining('project directory no longer exists')]);
+      expect(posted[0]).toContain(`archon project move --project ${registration.codebaseId}`);
+      expect(posted[0]).not.toContain(root);
+      expect(await privateReplies(conversationId, command)).toEqual([
+        expect.stringContaining(`\`${repository}\``),
+      ]);
+    }
   } finally {
     await rename(moved, repository);
   }

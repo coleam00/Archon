@@ -48,7 +48,8 @@ export const projectDirectoryRefusal: DirectoryCheck = (conversation, project, s
     };
   }
 
-  // A conversation working in a live `cwd` override does not use the project's root.
+  // A turn in a live `cwd` override runs there, not in the project's directory. Reading workflow
+  // source from a linked worktree does need that directory; `resolveWorkflowCwd` handles it.
   const worksElsewhere = conversation.cwd !== null && existsSync(conversation.cwd);
   if (worksElsewhere || existsSync(project.default_cwd)) return null;
   getLog().warn(logged, 'orchestrator.codebase_cwd_missing');

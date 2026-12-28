@@ -395,14 +395,14 @@ describe('provider cwd resolution', () => {
       );
     });
 
-    test('/workflow run still starts from a removed cwd override when the project is there', async () => {
+    test('/workflow run still starts a bundled workflow when only the cwd override is gone', async () => {
       mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-        workflows: [makeTestWorkflowWithSource({ name: 'hello' })],
+        workflows: [makeTestWorkflowWithSource({ name: 'archon-plan' }, 'bundled')],
         errors: [],
       });
       const start = startOperatorDeps(project, makeConversation({ codebase_id: project.id }));
       await send(
-        '/workflow run hello',
+        '/workflow run archon-plan',
         { cwd: '/worktrees/removed', gone: ['/worktrees/removed'] },
         makePlatform(),
         start.deps
