@@ -5,7 +5,6 @@
  * refusals belong to, are in `./isolation-operations`.
  */
 import { toRepoPath } from '@archon/git';
-import { IsolationFailure } from '@archon/isolation';
 import { z } from 'zod';
 import { getCodebase } from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
@@ -19,6 +18,10 @@ import {
   removeEnvironment,
   type RemoveEnvironmentResult,
 } from '../services/cleanup/remove-environment';
+import {
+  isOwnershipUnverified,
+  unverifiedCheckoutAdvice,
+} from '../services/cleanup/unverified-checkout';
 import type { IsolationRefusal } from './isolation-operations';
 
 export const completeBranchResultSchema = z.object({
@@ -138,10 +141,10 @@ export async function completeBranch(input: {
       deleteLocalBranch: true,
     });
   } catch (error) {
-    if (!(error instanceof IsolationFailure && error.kind === 'ownership_unverified')) throw error;
+    if (!isOwnershipUnverified(error)) throw error;
     return notRemovable(
       branch,
-      `${error.message}; force does not override an ownership check. Check the directory at ${env.working_path}: if nothing in it is needed, delete it by hand and complete the branch again.`
+      `${error.message}; force does not override an ownership check. ${unverifiedCheckoutAdvice(env.working_path, 'complete the branch again')}`
     );
   }
   const { outcome } = removal;

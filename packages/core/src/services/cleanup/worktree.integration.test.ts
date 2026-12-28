@@ -1142,6 +1142,50 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   }
 );
 
+test.each(['without its .git file', 'with a .git file that leads nowhere'] as const)(
+  'every sweep says how to clear the rest of an unfinished removal: %s',
+  async rest => {
+    setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
+    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
+    const dotGit = await readFile(join(env.working_path, '.git'), 'utf8');
+    await git(repo, 'worktree', 'remove', env.working_path);
+    await mkdir(env.working_path);
+    await writeFile(join(env.working_path, 'rest'), 'build output');
+    if (rest === 'with a .git file that leads nowhere')
+      await writeFile(join(env.working_path, '.git'), dotGit);
+    await git(repo, 'remote', 'rename', 'upstream', 'origin');
+    await db.query(
+      `UPDATE remote_agent_isolation_environments SET created_by_platform = 'cli', created_at = datetime('now', '-30 days') WHERE id = $1`,
+      [env.id]
+    );
+    const noPr = spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' });
+    const noCommitPr = spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({
+      state: 'NONE',
+    });
+    try {
+      const failures = [
+        ...(await sweepMerged(codebaseId, repo)).errors.map(failure => failure.error),
+        ...(await sweepStaleCleanup(1)).projects.flatMap(project =>
+          project.worktrees.map(tree => (tree.outcome === 'failed' ? tree.reason : tree.outcome))
+        ),
+        ...(await runScheduledCleanup()).errors.map(failure => failure.error),
+      ];
+      expect(failures).toHaveLength(3);
+      for (const failure of failures)
+        expect(failure).toContain(`Archon keeps the directory at ${env.working_path}`);
+      expect(await readFile(join(env.working_path, 'rest'), 'utf8')).toBe('build output');
+      expect(await status()).toBe('active');
+
+      await rm(env.working_path, { recursive: true });
+      expect((await sweepMerged(codebaseId, repo)).errors).toEqual([]);
+      expect(await status()).toBe('destroyed');
+    } finally {
+      noPr.mockRestore();
+      noCommitPr.mockRestore();
+    }
+  }
+);
+
 test('ordinary cleanup removes a proven checkout and its branch', async () => {
   const result = await removeEnvironment(env);
   expect(result.worktreeRemoved).toBe(true);

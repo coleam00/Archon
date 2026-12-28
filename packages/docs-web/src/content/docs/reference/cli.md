@@ -4148,8 +4148,13 @@ Archon's marker and Git registration in the expected repository. Replacement
 repositories and checkouts without matching stored proof, including newly registered
 adoptions and older records, are retained for operator inspection. Reusing a registered
 checkout sets `adopted: true` while preserving its creation proof, so that checkout
-can remain eligible for cleanup. If Git removal leaves a directory behind, cleanup reports it
-and keeps the environment active; inspect that path before removing it manually.
+can remain eligible for cleanup. When Git stops partway through a removal, for example at a
+read-only directory, cleanup deletes the rest itself; only when that fails too does it report
+the environment as failed and keep it active.
+
+A directory cleanup cannot verify stays, such as the rest of a removal an older Archon version
+left unfinished. Every pass reports it as failed and names its path: check the directory, and
+if nothing in it is needed, delete it by hand. The next cleanup then clears the environment.
 
 Ordinary age-based cleanup deletes an environment's local branch only when Archon
 created that branch. It keeps pre-existing local branches and branches on legacy

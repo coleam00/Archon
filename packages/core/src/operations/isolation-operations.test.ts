@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { setPlatformPolicies } from '../platforms/registry';
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
+import * as git from '@archon/git';
 import type * as IsolationDb from '../db/isolation-environments';
 import type * as Codebases from '../db/codebases';
 import type * as CompletionChecks from '../services/cleanup/completion-checks';
@@ -10,7 +11,11 @@ import type * as RemoveEnvironment from '../services/cleanup/remove-environment'
 import type * as RunLock from '../services/cleanup/run-lock';
 import { IsolationFailure, type CheckoutHolder } from '@archon/isolation';
 
-beforeEach(() => setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-based' }]));
+const isWorktreeRegisteredSpy = spyOn(git, 'isWorktreeRegistered');
+beforeEach(() => {
+  setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-based' }]);
+  isWorktreeRegisteredSpy.mockReset().mockResolvedValue(true);
+});
 
 // ---------------------------------------------------------------------------
 // Mock modules before importing the module under test
@@ -438,6 +443,19 @@ describe('sweepStaleCleanup', () => {
     expect(totals).toEqual({ cleaned: 1, skipped: 0, failed: 2, notChecked: 0 });
   });
 
+  test('a failed check says what to do about a directory Git no longer tracks', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([stale]);
+    mockCheckRemoval.mockRejectedValueOnce(new Error('fatal: not a git repository'));
+    isWorktreeRegisteredSpy.mockResolvedValue(false);
+
+    expect((await sweptProject()).project.worktrees).toMatchObject([
+      {
+        outcome: 'failed',
+        reason: `fatal: not a git repository. Archon keeps the directory at ${stale.working_path} because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and the next cleanup clears the environment.`,
+      },
+    ]);
+  });
+
   test('counts container failures with the worktrees', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([]);
     mockReapContainerEnvironments.mockResolvedValueOnce({
@@ -750,7 +768,7 @@ describe('completeBranch', () => {
         ok: false,
         refusal: {
           code: 'not_removable',
-          message: `Branch done kept: ${unproven.message}; force does not override an ownership check. Check the directory at /w/done: if nothing in it is needed, delete it by hand and complete the branch again.`,
+          message: `Branch done kept: ${unproven.message}; force does not override an ownership check. Archon keeps the directory at /w/done because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and complete the branch again.`,
         },
       });
     }
