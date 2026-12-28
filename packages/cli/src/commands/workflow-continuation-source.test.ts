@@ -22,9 +22,12 @@ const stdout = mock(async (_text: string) => undefined);
 mock.module('../utils/stdout', () => ({ writeStdout: stdout }));
 const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { workflowWakeScheduleConfig } = await import('./wake-schedule');
+const { recordLoadedPlugins } = await import('../utils/loaded-plugins');
 const trackTempRoot = trackTempRoots();
 
 async function wakeScheduled(host: WorkflowHost) {
+  // The CLI records its plugins as it registers them, before any command runs.
+  recordLoadedPlugins();
   const config = workflowWakeScheduleConfig();
   expect(config.programArguments).toContain('--watch');
   // A watch also runs the retention loop, which writes its own lines as fast as the
