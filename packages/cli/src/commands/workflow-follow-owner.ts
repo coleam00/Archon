@@ -1,29 +1,14 @@
 import { observeRunOwner, ownerReads } from '@archon/core/services/run-attention-watch';
 import { DETACHED_RUN_STOP_HANDOFF_GRACE_MS } from '@archon/core/services/run-stop-bounds';
-import { resolveRunAttention } from '@archon/workflows/run-attention-resolution';
+import { runNeedingProcess } from '@archon/workflows/run-attention-resolution';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
-import {
-  TERMINAL_WORKFLOW_STATUSES,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { executionClaim } from '@archon/workflows/store';
 import { ownerLostMoves } from './workflow-attention-text';
 import { getLog } from './workflow-shared';
 import { WAIT_CONTINUATION_POLL_MS } from './workflow-wait-continuation';
 
 type OwnerStore = Parameters<typeof observeRunOwner>[0];
-
-/** The run to move on once no process is left for `run`: a sub-run it waits on, or itself. */
-async function runToMoveOn(store: OwnerStore, run: WorkflowRun): Promise<WorkflowRun> {
-  const resolution = await resolveRunAttention(ownerReads(store), run);
-  if (resolution.kind !== 'owner_required') return run;
-  const { activeRuns } = resolution;
-  const unfinished = activeRuns.find(({ status }) => !TERMINAL_WORKFLOW_STATUSES.includes(status));
-  if (unfinished !== undefined) return unfinished;
-  // A finished sub-run is continued by its parent, which may be a sub-run of `run` itself.
-  const parent = activeRuns[0]?.parent_run_id;
-  return (parent ? await store.getWorkflowRun(parent) : null) ?? run;
-}
 
 /**
  * Whether the process a followed run waits on is gone, asked on each poll: answers the run to move
@@ -61,7 +46,7 @@ export function followOwner(host: {
       }
       goneSince ??= Date.now();
       if (Date.now() - goneSince >= DETACHED_RUN_STOP_HANDOFF_GRACE_MS)
-        lost = await runToMoveOn(store, run);
+        lost = await runNeedingProcess(ownerReads(store), run);
     } catch (error) {
       // A failed read says nothing about the owner: the last answer stands until the next one.
       getLog().warn({ err: error as Error, runId: run.id }, 'cli.follow_owner_read_failed');

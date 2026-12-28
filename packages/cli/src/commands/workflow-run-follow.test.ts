@@ -247,24 +247,52 @@ test.each([
   }
 );
 
-test('a parent whose finished and unfinished sub-runs have no process left names the unfinished one', async () => {
-  const { parent, child } = parentOfLostChild();
-  const finished: WorkflowRun = { ...child, id: 'child-0', status: 'completed' };
-  const wait = {
-    ...(parent.metadata.wait as object),
-    childRunIds: ['child-0', 'child-1'],
-    unspawnedItems: 1,
-  };
-  const fanOut = { ...parent, metadata: { ...parent.metadata, wait } };
-  const rows = new Map([fanOut, finished, child].map(row => [row.id, row]));
+/** `parent` paused on `childRunIds`, with items it has not started yet. */
+function fanOutOf(parent: WorkflowRun, childRunIds: string[], unspawnedItems = 1): WorkflowRun {
+  const wait = { ...(parent.metadata.wait as object), childRunIds, unspawnedItems };
+  return { ...parent, metadata: { ...parent.metadata, wait } };
+}
+
+/** Follow `parent`, whose tree has no process left, and expect the end to name `runId`. */
+async function expectNamed(runId: string, parent: WorkflowRun, below: WorkflowRun[]) {
+  const rows = new Map([parent, ...below].map(row => [row.id, row]));
   const { code, lines } = await onPollClock(() =>
-    followOn(fanOut, {
+    followOn(parent, {
       getWorkflowRun: async id => rows.get(id) ?? null,
-      findChildRuns: async id => (id === 'run-1' ? [finished, child] : []),
+      findChildRuns: async id => below.filter(row => row.parent_run_id === id),
     })
   );
   expect(code).toBe(1);
-  expect(lines[0]).toContain('Run run-1 waits on its sub-run child-1');
+  expect(lines[0]).toContain(`Run run-1 waits on its sub-run ${runId}`);
+}
+
+test.each([
+  ['a finished sub-run before the lost one', ['child-0', 'child-1']],
+  ['the lost sub-run first', ['child-1', 'child-0']],
+])('a parent with %s names the lost one', async (_, childRunIds) => {
+  const { parent, child } = parentOfLostChild();
+  const finished: WorkflowRun = { ...child, id: 'child-0', status: 'completed' };
+  await expectNamed('child-1', fanOutOf(parent, childRunIds), [finished, child]);
+});
+
+test('a parent whose sub-run waits on its own finished sub-run names that sub-run, as attention does', async () => {
+  const { parent, child } = parentOfLostChild();
+  const finished: WorkflowRun = { ...child, id: 'child-0', status: 'completed' };
+  const middle: WorkflowRun = {
+    ...fanOutOf(parent, ['grandchild-1'], 0),
+    id: 'child-1',
+    parent_run_id: 'run-1',
+  };
+  const grandchild: WorkflowRun = {
+    ...finished,
+    id: 'grandchild-1',
+    parent_run_id: 'child-1',
+  };
+  await expectNamed('child-1', fanOutOf(parent, ['child-0', 'child-1']), [
+    finished,
+    middle,
+    grandchild,
+  ]);
 });
 
 test('a loss is asked for only every few seconds, outlives a failed read, and ends with the execution', async () => {

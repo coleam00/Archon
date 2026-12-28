@@ -16,6 +16,7 @@ import {
   type RepoPath,
 } from '@archon/git';
 import { landingSourceText, resolveItemLanding } from '@archon/workflows/item-landing';
+import { RunPreflightRefusedError } from '@archon/workflows/run-preflight-refusal';
 import type { ResolvedItemLanding } from '@archon/workflows/schemas/item-landing';
 import { projectSelector } from '@archon/workflows/schemas/registered-project';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
@@ -26,7 +27,7 @@ import { loadRepoConfig } from '../config/config-loader';
 import type { Codebase } from '../schemas/codebase';
 
 /** The item's landing branch cannot be used: not on the remote, unreadable, or the run works in place. */
-export class LandingBranchRefusedError extends Error {
+export class LandingBranchRefusedError extends RunPreflightRefusedError {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'LandingBranchRefusedError';

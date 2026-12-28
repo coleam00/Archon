@@ -178,6 +178,28 @@ export async function needsOwnProcess(
 }
 
 /**
+ * The run in the tree under `run` that a lost process is reported under: the first one that waits
+ * on a process itself (`needsOwnProcess`), a finished sub-run standing for the parent it continues.
+ * `run` when none does.
+ */
+export async function runNeedingProcess(
+  store: RunAttentionReadStore,
+  run: WorkflowRun
+): Promise<WorkflowRun> {
+  if (await needsOwnProcess(store, run)) return run;
+  const resolution = await resolveRunAttention(store, run);
+  if (resolution.kind !== 'owner_required') return run;
+  for (const active of resolution.activeRuns) {
+    const waiting =
+      isTerminalRunStatus(active.status) && active.parent_run_id !== null
+        ? await store.getWorkflowRun(active.parent_run_id)
+        : active;
+    if (waiting !== null && (await needsOwnProcess(store, waiting))) return waiting;
+  }
+  return run;
+}
+
+/**
  * Resolve the sub-run tree under `run` while retaining whether its current state needs a
  * live process. A parent blocked on children is never its own item: the walk goes depth
  * first through the children in item order. The first child that has attention wins;
