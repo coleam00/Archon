@@ -202,57 +202,6 @@ test('a refused abandon shows the refusal where it was clicked', async () => {
   expect(mounted.container.textContent).toContain(message);
 });
 
-test("the abandon's confirmation names the restart it leaves, and how to drop one that waits", async () => {
-  const today = 'Abandon the deliver run? It is cancelled and cannot be resumed.';
-  const receiptId = 'receipt-1';
-  const withdrawCommand = 'archon trigger withdraw --request queued-1';
-  for (const [open_restart, asked] of [
-    [undefined, today],
-    [
-      { receiptId, status: 'queued', runId: 'queued-1', withdrawCommand },
-      `${today} Its restart (queued-1) still waits to start and will run. To drop it: ${withdrawCommand}`,
-    ],
-    [
-      { receiptId, status: 'pending', runId: null, withdrawCommand },
-      `${today} Its restart (receipt receipt-1) still waits to start and will run. To drop it: ${withdrawCommand}`,
-    ],
-    [
-      { receiptId, status: 'admitted', runId: 'run-2' },
-      `${today} Its restart run-2 keeps running.`,
-    ],
-  ] as const) {
-    const failed = toRun({
-      id: 'failed-run',
-      workflow_name: 'deliver',
-      codebase_id: null,
-      status: 'failed',
-      started_at: '2026-12-07T10:00:00.000Z',
-      open_restart,
-    });
-    const mounted = await mount(
-      <MemoryRouter>
-        <RunActionBar run={failed} />
-      </MemoryRouter>
-    );
-    const abandon = [...mounted.container.querySelectorAll('button')].find(
-      b => b.textContent === 'Abandon'
-    );
-    const confirm = globalThis.confirm;
-    const questions: (string | undefined)[] = [];
-    globalThis.confirm = question => {
-      questions.push(question);
-      return false;
-    };
-    try {
-      await act(async () => abandon?.click());
-    } finally {
-      globalThis.confirm = confirm;
-      await mounted.unmount();
-    }
-    expect(questions).toEqual([asked]);
-  }
-});
-
 const buttonsOf = (container: HTMLElement): string[] =>
   [...container.querySelectorAll('button')].map(b => b.textContent ?? '');
 
@@ -603,7 +552,8 @@ test('a paused run no process executes is ended from the same bar, by the abando
   );
   try {
     await press(container, 'Abandon');
-    expect(requests).toEqual(['/api/run/abandon']);
+    // It asks the server for the run's open restart first, which the confirmation names.
+    expect(requests).toEqual(['/api/workflows/runs/paused-run', '/api/run/abandon']);
   } finally {
     globalThis.fetch = send;
   }

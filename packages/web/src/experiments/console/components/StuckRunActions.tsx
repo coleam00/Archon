@@ -1,28 +1,24 @@
 /** What moves a run nothing else moves (`StuckRun`): the same steps on Needs you and its page. */
 import type { ReactElement } from 'react';
 import { useRunActions } from '../lib/use-run-actions';
-import type { Run, StuckRun } from '../primitives/run';
+import type { StuckRun } from '../primitives/run';
 import { AbandonButton, ActionFeedback, RestartButton, ResumeButton } from './RunActionButtons';
 
 /**
  * Resume, restart and abandon for a run nothing else moves. Restart is offered where the run's
  * entry offers a restart from its record (`restartable`). A second click starts nothing: the
- * server answers it with the restart already open, which Abandon's confirmation names
- * (`openRestart`).
+ * server answers it with the restart already open.
  */
 export function StuckRunActions({
   stuck,
   restartable = false,
-  openRestart,
 }: {
   stuck: Pick<StuckRun, 'runId' | 'workflow' | 'resumable'>;
   restartable?: boolean;
-  openRestart?: Run['openRestart'];
 }): ReactElement {
   const { busy, error, notice, resumeRefused, restarted, call } = useRunActions({
     id: stuck.runId,
     workflow: stuck.workflow,
-    openRestart,
   });
   return (
     <div className="flex flex-wrap items-center gap-2.75">

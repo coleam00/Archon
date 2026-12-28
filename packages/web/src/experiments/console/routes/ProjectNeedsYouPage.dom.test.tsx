@@ -16,6 +16,7 @@ import type {
   RunFailedEntry,
   StoppedEntry,
 } from '../primitives/run';
+import { detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -439,20 +440,24 @@ test('a failed run whose restart is queued says so on a fresh page, and offers R
     answerRefusals: {},
     lines: { [entry.ref]: [line] },
   });
-  let response = listed(
-    item({
-      receiptId: 'receipt-1',
-      status: 'queued',
-      runId: 'queued-1',
-      withdrawCommand: withdraw,
-    }),
-    queued
-  );
+  const open_restart = {
+    receiptId: 'receipt-1',
+    status: 'queued',
+    runId: 'queued-1',
+    withdrawCommand: withdraw,
+  } as const;
+  let response = listed(item(open_restart), queued);
   const originalFetch = globalThis.fetch;
   const originalConfirm = globalThis.confirm;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) =>
-      Response.json(String(input).startsWith('/api/runs/attention') ? response : {}),
+      Response.json(
+        String(input).startsWith('/api/runs/attention')
+          ? response
+          : String(input) === '/api/workflows/runs/run-6'
+            ? { ...detailFixture, run: { ...detailFixture.run, open_restart } }
+            : {}
+      ),
     { preconnect: originalFetch.preconnect }
   );
   try {
@@ -479,6 +484,7 @@ test('a failed run whose restart is queued says so on a fresh page, and offers R
         .querySelector<HTMLButtonElement>('[data-attention-entry="run-failed:run-6"] button')
         ?.click()
     );
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
     expect(questions).toEqual([
       `Abandon the inspect run? It is cancelled and cannot be resumed. Its restart (queued-1) still waits to start and will run. To drop it: ${withdraw}`,
     ]);

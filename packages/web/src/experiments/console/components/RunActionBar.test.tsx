@@ -192,7 +192,9 @@ test.each([
     try {
       click?.();
       await new Promise(resolve => setTimeout(resolve, 0));
-      expect(requests).toEqual(confirmed ? [{ path: '/api/run/abandon', method: 'POST' }] : []);
+      expect(requests.filter(({ method }) => method === 'POST')).toEqual(
+        confirmed ? [{ path: '/api/run/abandon', method: 'POST' }] : []
+      );
     } finally {
       globalThis.fetch = originalFetch;
       globalThis.confirm = originalConfirm;
