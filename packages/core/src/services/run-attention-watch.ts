@@ -445,12 +445,7 @@ export async function observeRunOwner(
   store: RunExecutorReadStore,
   run: WorkflowRun
 ): Promise<RunOwnerObservation | null> {
-  // A process that died mid-call leaves tool-call attention on a running row, as in
-  // `runOwnerLossWatch`, so the observation asks for the owner instead.
-  const ownerStore: RunExecutorReadStore = {
-    findChildRuns: id => store.findChildRuns(id),
-    getWorkflowRun: async id => withoutRunningAttention(await store.getWorkflowRun(id)),
-  };
+  const ownerStore = ownerReads(store);
   let current: WorkflowRun | null = run;
   for (let read = 1; ; read++) {
     if (current === null || isTerminalRunStatus(current.status)) return null;
@@ -521,6 +516,17 @@ function provesAbsence(record: StartExecutorRecord | undefined): boolean {
   if (record === undefined) return false;
   if (record.kind === 'hand_off_failed') return true;
   return isOwnerEndpointLocal(record) && isPidProvablyGone(record.pid);
+}
+
+/**
+ * `store` as a question about owners reads it. A process that died mid-call leaves tool-call
+ * attention on its running row, so such a row reads without it and asks for its owner instead.
+ */
+export function ownerReads(store: RunExecutorReadStore): RunExecutorReadStore {
+  return {
+    findChildRuns: id => store.findChildRuns(id),
+    getWorkflowRun: async id => withoutRunningAttention(await store.getWorkflowRun(id)),
+  };
 }
 
 function withoutRunningAttention(run: WorkflowRun): WorkflowRun;

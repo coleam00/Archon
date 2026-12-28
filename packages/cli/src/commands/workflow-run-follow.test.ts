@@ -15,6 +15,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { runAttentionLines } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { WorkflowCredentialPreflightError } from '@archon/workflows/run-preflight';
@@ -31,6 +32,7 @@ mock.module('../utils/run-job-escape', () => ({
 }));
 const { followStartedRun } = await import('./workflow-run-follow');
 const { workflowLogsCommand } = await import('./workflow-query');
+const { followOwner } = await import('./workflow-follow-owner');
 
 const track = trackTempRoots();
 const previousHome = process.env.ARCHON_HOME;
@@ -175,9 +177,10 @@ test.each(['running', 'paused'] as const)(
   }
 );
 
-test('a parent waiting on a sub-run whose process is gone ends the follow and names the sub-run', async () => {
+/** A parent paused on `child-1`, a running sub-run whose process is gone. */
+function parentOfLostChild(childMetadata: WorkflowRun['metadata'] = {}) {
   const child: WorkflowRun = {
-    ...runningRun(hostname(), GONE_PID),
+    ...runningRun(hostname(), GONE_PID, childMetadata),
     id: 'child-1',
     parent_run_id: 'run-1',
   };
@@ -194,14 +197,73 @@ test('a parent waiting on a sub-run whose process is gone ends the follow and na
     }),
     status: 'paused',
   };
-  const { code, lines } = await followOn(parent, {
-    getWorkflowRun: async id => (id === 'child-1' ? child : parent),
-    findChildRuns: async id => (id === 'run-1' ? [child] : []),
-  });
-  expect(code).toBe(1);
-  expect(lines).toHaveLength(1);
-  expect(lines[0]).toContain('Run run-1 waits on its sub-run child-1');
-  expect(lines[0]).toContain('archon workflow resume --run child-1');
+  return { parent, child };
+}
+
+const LONG_CALL: ToolCallAttention = {
+  streamId: 'stream-1',
+  nodeId: 'build',
+  provider: 'claude',
+  toolCallId: 'call-1',
+  name: 'Bash',
+  startedAt: '2026-08-28T10:00:00.000Z',
+  lastProgressAt: '2026-08-28T10:00:00.000Z',
+  raisedAt: '2026-08-28T10:01:00.000Z',
+  thresholdMs: 1_000,
+};
+
+test.each([
+  ['whose process is gone', {}],
+  ['whose process died in a long tool call', { tool_call_attention: [LONG_CALL] }],
+])(
+  'a parent waiting on a sub-run %s ends the follow and names the sub-run',
+  async (_, metadata) => {
+    const { parent, child } = parentOfLostChild(metadata);
+    const { code, lines } = await followOn(parent, {
+      getWorkflowRun: async id => (id === 'child-1' ? child : parent),
+      findChildRuns: async id => (id === 'run-1' ? [child] : []),
+    });
+    expect(code).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Run run-1 waits on its sub-run child-1');
+    expect(lines[0]).toContain('archon workflow resume --run child-1');
+  }
+);
+
+test('a lost sub-run stays the answer without new reads, and through a read that fails', async () => {
+  const { parent, child } = parentOfLostChild();
+  let reads = 0;
+  let failing = false;
+  const store = {
+    getWorkflowRun: async (id: string) => {
+      reads++;
+      if (failing) throw new Error('database is locked');
+      return id === 'child-1' ? child : parent;
+    },
+    findChildRuns: async (id: string) => (id === 'run-1' ? [child] : []),
+  } as Partial<IWorkflowStore> as IWorkflowStore;
+  const clock = spyOn(Date, 'now');
+  const owner = followOwner({ deps: { store } });
+  try {
+    let lost: WorkflowRun | undefined;
+    for (let poll = 0; lost === undefined && poll < 100; poll++) {
+      lost = await owner.lost(parent);
+      await Bun.sleep(20);
+    }
+    expect(lost?.id).toBe('child-1');
+    reads = 0;
+    clock.mockReturnValue(Date.now());
+    expect((await owner.lost(parent))?.id).toBe('child-1');
+    expect(reads).toBe(0);
+
+    failing = true;
+    clock.mockReturnValue(Date.now() + 60_000);
+    expect((await owner.lost(parent))?.id).toBe('child-1');
+    expect(reads).toBeGreaterThan(0);
+  } finally {
+    owner.close();
+    clock.mockRestore();
+  }
 });
 
 test('logs --follow says once that the process is gone, and follows the run to its end', async () => {
