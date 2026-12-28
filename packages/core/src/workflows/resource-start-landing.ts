@@ -21,7 +21,8 @@ type Lane = PreparedWorkflowLaunch['execution']['isolation'];
 /**
  * The base an operator named for this start, which outranks the item's landing branch. Only
  * an operator start's: a binding's `baseOverride` is the trigger file's static base and a
- * restart's is the base its run read, so for those the landing branch still wins.
+ * restart's comes from the record of the run it replaces (`restartBase`), so for those the
+ * landing branch still wins.
  */
 export function operatorBase(
   bindingId: string | undefined,

@@ -49,7 +49,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { firstFailedNodeState, observeTerminalArtifacts } from '@archon/workflows/terminal-record';
 import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
-import { failureEventData, failureStopReason } from '@archon/workflows/workflow-run-failure';
+import { failureEventData, failureReasonMetadata } from '@archon/workflows/workflow-run-failure';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
@@ -477,7 +477,7 @@ export async function completeWorkflowRun(
  * `exitReason` is the run's categorical cause, recorded on the terminal event and — with
  * `signal`, when a signal arriving at the owning process is what stopped the run — on the
  * run row as `metadata.stop_reason` for the operator surfaces to read (#3479). A
- * `preflightRefusal` is recorded beside it on both.
+ * `preflightRefusal` is recorded beside it on both, and `baseChanged` on the run row only.
  */
 export async function failWorkflowRun(
   id: string,
@@ -491,7 +491,6 @@ export async function failWorkflowRun(
     changeSize,
     startReceipts = [],
   } = options;
-  const stopReason = failureStopReason(options);
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
   // Clear the previous failure and pause fields with top-level nulls in the patch.
@@ -531,7 +530,7 @@ export async function failWorkflowRun(
             error,
             ...(locked && runFailedMetadata(locked)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
-            ...(stopReason !== undefined ? { [RUN_STOP_REASON_METADATA_KEY]: stopReason } : {}),
+            ...failureReasonMetadata(options),
           }),
           ...(pendingLaunchToken !== undefined ? [pendingLaunchToken] : []),
           ...(typeof expectedExecutionClaim === 'string' ? [expectedExecutionClaim] : []),
