@@ -656,9 +656,8 @@ describe('terminal workflow transitions — real SQLite', () => {
 
   test('a new failure replaces a prior stop reason instead of merging into it', async () => {
     // Merging a reason-only record into a signalled one would leave the old signal
-    // attached to the new reason, the #2673 defect. A row can reach 'running'
-    // again still carrying a stop reason: recoverCancelledFanOutRun puts a 'cancelled' run
-    // back without touching metadata, and cancelWorkflowRun accepts a 'failed' run.
+    // attached to the new reason, the #2673 defect. A 'running' row can still carry a stop
+    // reason: an older binary recovered a cancelled fan-out child without clearing it.
     await seed('terminal-restopped', 'running', "datetime('now')", {
       stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
     });
