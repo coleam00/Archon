@@ -3,7 +3,14 @@ import type { components } from '@/lib/api.generated';
 import { detailFixture } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
 import { HttpError } from '../lib/http';
-import { getRun, listRuns, fetchArtifact, listRunsNeedingAttention } from './runs';
+import {
+  abandonRun,
+  cancelRun,
+  fetchArtifact,
+  getRun,
+  listRuns,
+  listRunsNeedingAttention,
+} from './runs';
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -397,5 +404,65 @@ describe('an entry no run holds that is not an ask', () => {
         `Attention endpoint listed ${item.ref} without its text`
       );
     }
+  });
+});
+
+describe('cancelRun and abandonRun notices', () => {
+  const baseAbandoned: components['schemas']['RunAbandonResult']['runs'][number] = {
+    runId: 'run-1',
+    workflowName: 'deliver',
+    cancelled: true,
+    owner: { outcome: 'stopped', pid: 42 },
+    releasedWorktrees: [],
+    cleanupWarnings: [],
+  };
+
+  test('abandonRun returns null when nothing was left behind', async () => {
+    respond({ runs: [baseAbandoned] });
+    expect(await abandonRun('run-1')).toBeNull();
+  });
+
+  test('abandonRun and cancelRun word unreached sub-runs and cleanup warnings identically', async () => {
+    const warning = 'Retained checkout /x for run run-1';
+    respond({
+      runs: [{ ...baseAbandoned, cascadeFailures: 1, cleanupWarnings: [warning] }],
+    });
+    const abandoned = await abandonRun('run-1');
+
+    respond({
+      runs: [
+        {
+          runId: 'run-1',
+          workflowName: 'deliver',
+          stop: 'stopped',
+          pid: 42,
+          cascadeFailures: 1,
+          cleanupWarnings: [warning],
+        },
+      ],
+    });
+    const cancelled = await cancelRun('run-1');
+
+    const expected = `1 sub-run(s) could not be stopped and may still be running. ${warning}`;
+    expect(abandoned).toBe(expected);
+    expect(cancelled).toBe(expected);
+  });
+
+  test('abandonRun names a paused parent blocked on the abandoned sub-run', async () => {
+    respond({
+      runs: [{ ...baseAbandoned, blockedParentRunId: 'parent-42' }],
+    });
+    expect(await abandonRun('run-1')).toBe(
+      "Parent run parent-42 was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too."
+    );
+  });
+
+  test('abandonRun surfaces a run hold warning from cleanupWarnings', async () => {
+    const holdWarning =
+      'Run run-1 is held because residual commands could not be confirmed stopped (archon hold list).';
+    respond({
+      runs: [{ ...baseAbandoned, cleanupWarnings: [holdWarning] }],
+    });
+    expect(await abandonRun('run-1')).toBe(holdWarning);
   });
 });

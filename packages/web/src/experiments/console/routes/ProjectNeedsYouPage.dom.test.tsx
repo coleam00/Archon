@@ -1094,3 +1094,105 @@ test("a refused restart's card offers that restart again, shows its refusal, and
     server.restore();
   }
 });
+
+/** Serve the abandon route with `answer`, auto-confirming the dialog, and each attention read. */
+function serveAbandon(
+  answer: Response | Promise<Response>,
+  listed: object = nothingListed
+): { posted: unknown[]; restore: () => void } {
+  const originalFetch = globalThis.fetch;
+  const originalConfirm = globalThis.confirm;
+  const posted: unknown[] = [];
+  globalThis.confirm = () => true;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === '/api/run/abandon') {
+        posted.push(JSON.parse(String(init?.body)));
+        return answer;
+      }
+      if (path.startsWith('/api/runs/attention')) return Response.json(listed);
+      return Response.json({});
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  return {
+    posted,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+      globalThis.confirm = originalConfirm;
+    },
+  };
+}
+
+const abandonedRunBase = {
+  runId: 'run-1',
+  workflowName: 'stage-build',
+  cancelled: true,
+  owner: { outcome: 'stopped' as const, pid: 42 },
+  releasedWorktrees: [],
+  cleanupWarnings: [] as string[],
+};
+
+test('an abandon whose answer leaves a cleanup warning and cascade failure keeps both on Needs you after the card closes', async () => {
+  const warning =
+    'Retained checkout for run run-1: descendants could not all be accounted for. Abandon or stop each remaining descendant first, then abandon this run again to retry worktree removal.';
+  const server = serveAbandon(
+    Response.json({
+      runs: [{ ...abandonedRunBase, cascadeFailures: 2, cleanupWarnings: [warning] }],
+    })
+  );
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Abandon');
+    await listRead();
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector('[data-attention-entry]')).toBeNull();
+    expect(root.querySelector('header [role="status"]')?.textContent).toBe('0 waiting');
+
+    const shown = root.querySelector('[data-action-result]');
+    expect(shown?.textContent).toContain(
+      '2 sub-run(s) could not be stopped and may still be running.'
+    );
+    expect(shown?.textContent).toContain(warning);
+
+    await pressIn(shown ?? undefined, 'Dismiss');
+    expect(root.querySelector('[data-action-result]')).toBeNull();
+  } finally {
+    server.restore();
+  }
+});
+
+test('an abandon that left a paused parent blocked names that parent on Needs you after the card closes', async () => {
+  const server = serveAbandon(
+    Response.json({
+      runs: [{ ...abandonedRunBase, blockedParentRunId: 'parent-99' }],
+    })
+  );
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Abandon');
+    await listRead();
+    expect(root.querySelector('[data-attention-entry]')).toBeNull();
+
+    const shown = root.querySelector('[data-action-result]');
+    expect(shown?.textContent).toContain('parent-99');
+    expect(shown?.textContent).toContain('stays paused');
+  } finally {
+    server.restore();
+  }
+});
+
+test('an abandon that leaves nothing behind closes its card without leaving a notice on Needs you', async () => {
+  const server = serveAbandon(Response.json({ runs: [abandonedRunBase] }));
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Abandon');
+    await listRead();
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector('[data-attention-entry]')).toBeNull();
+    expect(root.querySelector('[data-action-result]')).toBeNull();
+  } finally {
+    server.restore();
+  }
+});

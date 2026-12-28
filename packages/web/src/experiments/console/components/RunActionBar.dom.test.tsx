@@ -553,7 +553,51 @@ test('a paused run no process executes is ended from the same bar, by the abando
   try {
     await press(container, 'Abandon');
     expect(requests).toEqual(['/api/run/abandon']);
+    expect(container.querySelector('[role="status"]')).toBeNull();
   } finally {
     globalThis.fetch = send;
+  }
+});
+
+test('an abandon shows what it left behind: unreached sub-runs, blocked parent and cleanup warnings', async () => {
+  const warning = 'Retained checkout /tmp/worktree for run failed-run';
+  answer = () =>
+    Response.json({
+      runs: [
+        {
+          runId: 'failed-run',
+          workflowName: 'deliver',
+          cancelled: true,
+          owner: { outcome: 'stopped', pid: 12 },
+          releasedWorktrees: [],
+          cleanupWarnings: [warning],
+          cascadeFailures: 1,
+          blockedParentRunId: 'parent-7',
+        },
+      ],
+    });
+  const failedRun = toRun({
+    id: 'failed-run',
+    workflow_name: 'deliver',
+    codebase_id: null,
+    status: 'failed',
+    started_at: '2026-12-07T10:00:00.000Z',
+  });
+  const confirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  try {
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar run={failedRun} />
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    await press(mounted.container, 'Abandon');
+    const said = mounted.container.querySelector('[role="status"]')?.textContent;
+    expect(said).toContain('1 sub-run(s) could not be stopped and may still be running.');
+    expect(said).toContain('parent-7');
+    expect(said).toContain(warning);
+  } finally {
+    globalThis.confirm = confirm;
   }
 });
