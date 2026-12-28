@@ -33,6 +33,8 @@ import {
   mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
+  mockChooseRemote,
+  mockExecFileAsync,
   mockIsBranchMerged,
   mockIsPatchEquivalent,
   mockLocalBranchExists,
@@ -384,6 +386,46 @@ describe('runScheduledCleanup', () => {
     expect(report.errors).toEqual([{ id: 'env-error', error: 'destroy failed' }]);
     expect(report.removed).toEqual(['env-pr-1 (path missing)']);
   });
+
+  for (const stored of ['code/broken', '.']) {
+    for (const worktree of ['present', 'missing']) {
+      test(`a project stored at '${stored}' is reported with its repair and only the next one is cleaned (worktree ${worktree})`, async () => {
+        const broken = makeEnvironmentWithCodebase({
+          id: 'env-broken',
+          codebase_name: 'broken',
+          codebase_default_cwd: stored,
+          working_path: '/workspace/worktrees/broken',
+          created_at: daysAgo(30),
+        });
+        scheduledSweepFinds(broken, sweptWorktreeEnv('healthy', { created_at: daysAgo(30) }));
+        mockWorktreeExists.mockResolvedValue(worktree === 'present');
+
+        const report = await runScheduledCleanup();
+
+        expect(report.errors).toEqual([
+          {
+            id: 'env-broken',
+            error: expect.stringContaining('archon project move --project broken'),
+          },
+        ]);
+        expect(report.removed).toEqual([
+          `env-healthy (${worktree === 'present' ? 'stale' : 'path missing'})`,
+        ]);
+        expect(mockMarkDestroyed.mock.calls.map(([env]) => env.id)).toEqual(['env-healthy']);
+        expect(mockDestroy).toHaveBeenCalledTimes(1);
+        const readers = [
+          mockLoadRepoConfig,
+          mockChooseRemote,
+          mockExecFileAsync,
+          mockLocalBranchExists,
+          mockIsBranchMerged,
+          mockDestroy,
+        ];
+        for (const reader of readers)
+          expect(JSON.stringify(reader.mock.calls)).not.toContain(JSON.stringify(stored));
+      });
+    }
+  }
 
   test('deletes old sessions during scheduled cleanup', async () => {
     mockDeleteOldSessions.mockResolvedValue(5);

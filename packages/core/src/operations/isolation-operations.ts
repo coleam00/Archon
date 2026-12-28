@@ -37,6 +37,12 @@ import {
   releasedFailedRunSchema,
 } from '../services/cleanup/reports';
 import { checkRemoval, sweepRemoteTips, type RemoteTipsReader } from '../services/cleanup/run-lock';
+import {
+  assertAbsoluteDefaultCwd,
+  relativePathProblem,
+  storedCheckoutProblemSchema,
+  type StoredCheckoutProblem,
+} from '../utils/codebase-path';
 import { completeBranch, completeBranchResultSchema } from './isolation-complete';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { notPermittedRefusalSchema } from './run-authorization';
@@ -49,13 +55,17 @@ import { operatorDeclarations } from './operator-declarations';
 /** A codebase that has active environments, as the sweeps name it. */
 export interface EnvironmentCodebase {
   codebaseId: string;
+  name: string;
   repositoryUrl: string | null;
+  /** As stored, so it can be relative: a sweep checks it before it uses the checkout. */
   defaultCwd: string;
 }
 
 type EnvironmentWithAge = Awaited<ReturnType<typeof isolationDb.listByCodebaseWithAge>>[number];
 
 export interface CodebaseEnvironments extends EnvironmentCodebase {
+  /** Why the stored path cannot be used; absent when it is absolute. */
+  problem?: StoredCheckoutProblem;
   environments: readonly (EnvironmentWithAge & { cleanupSkipReason?: string })[];
 }
 
@@ -63,6 +73,7 @@ export interface CodebaseEnvironments extends EnvironmentCodebase {
 function extractCodebases(
   allEnvs: readonly {
     codebase_id: string;
+    codebase_name: string;
     codebase_repository_url: string | null;
     codebase_default_cwd: string;
   }[]
@@ -72,6 +83,7 @@ function extractCodebases(
     if (!map.has(env.codebase_id)) {
       map.set(env.codebase_id, {
         codebaseId: env.codebase_id,
+        name: env.codebase_name,
         repositoryUrl: env.codebase_repository_url,
         defaultCwd: env.codebase_default_cwd,
       });
@@ -96,6 +108,8 @@ export async function listWorktreeCodebases(): Promise<EnvironmentCodebase[]> {
  * is listed as it is. Retiring it is a cleanup's to do (the stale sweep, or the merged sweep,
  * which releases a gone repository's records only on `releaseGone`); a listing that retired
  * it could erase a record of an unmounted disk from the report that would release it.
+ * A project whose stored path is relative is listed with its `problem`. Checkouts are not
+ * read, so one that cannot be read never stops the listing.
  */
 export async function listEnvironments(): Promise<CodebaseEnvironments[]> {
   getRegisteredPlatformPolicies();
@@ -105,8 +119,10 @@ export async function listEnvironments(): Promise<CodebaseEnvironments[]> {
   for (const codebase of codebases) {
     const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
     if (envs.length === 0) continue;
+    const problem = relativePathProblem(codebase.defaultCwd, codebase.name);
     listed.push({
       ...codebase,
+      ...(problem ? { problem } : {}),
       environments: envs.map(env => {
         const reason = unknownPlatformReason(env.created_by_platform);
         return reason ? { ...env, cleanupSkipReason: reason } : env;
@@ -208,6 +224,8 @@ export const listIsolationEnvironmentsResultSchema = z.object({
   /** Each project with active environments, and its environments. */
   projects: z.array(
     projectSchema.extend({
+      /** Why every cleanup leaves this project alone until it is repaired. */
+      problem: storedCheckoutProblemSchema.optional(),
       environments: z.array(
         z.object({
           id: z.string(),
@@ -241,6 +259,7 @@ const isolationList = operation(operatorDeclarations.isolationList, {
       result: {
         projects: listed.map(codebase => ({
           ...projectOf(codebase),
+          ...(codebase.problem === undefined ? {} : { problem: codebase.problem }),
           environments: codebase.environments.map(env => ({
             id: env.id,
             branchName: env.branch_name,
@@ -295,8 +314,9 @@ export type StaleWorktreeCleanup = z.infer<typeof staleWorktreeCleanupSchema>;
  * kept for an unregistered platform), its stale worktrees and its containers.
  * `repositoryGone` holds the worktree records of a project whose checkout is missing: age
  * says nothing about whether a disk is unplugged, so they are kept, with the reason and the
- * merged cleanup call that releases them. `error` names the step that stopped the
- * project's pass; what is reported beside it was done. The next project is swept either way.
+ * merged cleanup call that releases them. `error` says what stopped the project's pass; what
+ * is reported beside it was done. A relative stored path stops it before anything is done, and
+ * its `error` names the repair. The next project is swept either way.
  */
 export const staleCleanupProjectSchema = projectSchema.extend({
   repositoryGone: keptGoneCheckoutsSchema.optional(),
@@ -333,8 +353,8 @@ type StaleEnvironment = Awaited<ReturnType<typeof isolationDb.findStaleEnvironme
  */
 async function cleanupStaleWorktree(
   env: StaleEnvironment,
-  days: number,
-  remoteTips: RemoteTipsReader
+  checkout: string,
+  { days, remoteTips }: { days: number; remoteTips: RemoteTipsReader }
 ): Promise<StaleWorktreeCleanup> {
   const target = {
     envId: env.id,
@@ -343,7 +363,7 @@ async function cleanupStaleWorktree(
     workingPath: env.working_path,
   };
   try {
-    const check = await checkRemoval(env, toRepoPath(env.codebase_default_cwd), {
+    const check = await checkRemoval(env, toRepoPath(checkout), {
       kind: 'stale',
       staleDays: days,
       remoteTips,
@@ -379,15 +399,17 @@ async function cleanupStaleWorktree(
 }
 
 /**
- * Reconcile one project's records into its report. A project whose checkout is missing is
- * not reconciled: its worktree records are kept in `repositoryGone`, as the merged sweep
- * reports a gone repository. Otherwise its ghosts (worktrees missing on disk that nothing
- * holds) are retired, and the records kept for an unregistered platform are named.
+ * Reconcile one project's records into its report. Throws on a relative stored path, before
+ * any record is judged against it. A project whose checkout is missing is not reconciled: its
+ * worktree records are kept in `repositoryGone`, as the merged sweep reports a gone repository.
+ * Otherwise its ghosts (worktrees missing on disk that nothing holds) are retired, and the
+ * records kept for an unregistered platform are named.
  */
 async function reconcileProject(
   codebase: EnvironmentCodebase,
   report: StaleCleanupProject
 ): Promise<'present' | 'gone'> {
+  assertAbsoluteDefaultCwd(codebase.defaultCwd, codebase.name);
   const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
   if (!(await checkoutExists(codebase.defaultCwd))) {
     getLog().warn(
@@ -423,7 +445,9 @@ function stopProject(codebase: EnvironmentCodebase, report: StaleCleanupProject,
  * server sweep's selection; each is decided and removed by the same owners
  * (cleanupStaleWorktree). The worktrees of a project whose checkout is missing are not
  * candidates; its containers still are. A project whose reconciliation or container reap
- * throws keeps what it did in its report, with the error, and the next project is swept.
+ * throws keeps what it did in its report, with the error, and the next project is swept. A
+ * project whose stored path is relative stops at reconciliation, so nothing of it is touched,
+ * its containers included.
  */
 export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResult> {
   getRegisteredPlatformPolicies();
@@ -474,7 +498,7 @@ async function sweepStaleProject(
 ): Promise<void> {
   try {
     for (const env of sweep.candidates)
-      report.worktrees.push(await cleanupStaleWorktree(env, sweep.days, sweep.remoteTips));
+      report.worktrees.push(await cleanupStaleWorktree(env, codebase.defaultCwd, sweep));
     // A paused run's container is awaited state, never reaped.
     report.containers = await reapContainerEnvironments(sweep.days, codebase.codebaseId);
   } catch (error) {
@@ -570,9 +594,9 @@ function mergedCleanupCounts(report: MergedCleanupProject): MergedCleanupTotals 
 
 /**
  * Sweep every project with an active worktree for merged worktrees, one after another. A
- * project whose sweep throws is reported as failed and the next one still runs. A gone
- * repository's records are released only on `releaseGone`: code cannot tell a deleted
- * repository from an unmounted disk.
+ * project whose sweep throws, or whose stored path is relative, is reported as failed and the
+ * next one still runs. A gone repository's records are released only on `releaseGone`: code
+ * cannot tell a deleted repository from an unmounted disk.
  */
 export async function sweepMergedCleanup(options: {
   includeClosed?: boolean;
@@ -585,6 +609,7 @@ export async function sweepMergedCleanup(options: {
   for (const codebase of codebases) {
     const project = projectOf(codebase);
     try {
+      assertAbsoluteDefaultCwd(codebase.defaultCwd, codebase.name);
       projects.push({
         ...project,
         ...(await cleanupMergedWorktrees(codebase.codebaseId, codebase.defaultCwd, options)),
