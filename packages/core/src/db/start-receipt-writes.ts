@@ -7,6 +7,7 @@ import {
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   startCause,
+  type StartCause,
 } from '@archon/workflows/schemas/resource-start';
 import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
 import { foreignRepo } from '../services/registration-remote';
@@ -17,6 +18,7 @@ import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } fr
 import { ensureItemInProject } from './items';
 import { dropRestartRefusals, dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
 import { recordRefusalRunsSeen } from './refused-starts';
+import { openRestarts } from './start-receipt-reads';
 import type { TransactionQuery as Query } from './resource-slots';
 import { getLog } from './workflow-run-shared';
 
@@ -39,6 +41,7 @@ import { getLog } from './workflow-run-shared';
  * (`recordStartGrant`); a replay records none and throws, rolling back.
  * With `startsSeen`, it is recorded only while its item still has that many receipts
  * (`assertItemUnmoved`).
+ * A restart of a run whose earlier restart is open is a replay of that one (`replayedRestart`).
  */
 export async function acceptStartReceipt(
   input: SourceReceiptAcceptance,
@@ -67,16 +70,19 @@ export async function acceptStartReceipt(
     });
   }
   const items = await startItems(input, projectKeyOf);
+  const cause = startCause(input.receipt);
   return getDatabase().withTransaction(async query => {
     await assertItemUnmoved(query, input, startsSeen);
-    const accepted = await insertStartReceipt(
-      query,
-      input,
-      prepared.size === 0
-        ? undefined
-        : async claimed =>
-            metSomeWait(input, await resolveWakes(query, claimed, prepared, wakes?.start))
-    );
+    const accepted =
+      (await replayedRestart(query, cause)) ??
+      (await insertStartReceipt(
+        query,
+        input,
+        prepared.size === 0
+          ? undefined
+          : async claimed =>
+              metSomeWait(input, await resolveWakes(query, claimed, prepared, wakes?.start))
+      ));
     if (grant !== undefined) {
       if (accepted.replay)
         throw new StartGrantRefusedError({ kind: 'retried', receiptId: accepted.receiptId });
@@ -94,7 +100,6 @@ export async function acceptStartReceipt(
         for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
           await dropRetriedRefusal(query, { receiptId: retries, bindingId });
       // A restart replaces its run's earlier refused restarts on that run's stop the same way.
-      const cause = startCause(input.receipt);
       if (cause.kind === 'restart') await dropRestartRefusals(query, cause.runId);
       await recordRefusedHandoffStops(query, [input]);
     }
@@ -120,9 +125,32 @@ export function countItemStartReceipts(itemKey: string): Promise<number> {
 }
 
 /**
+ * Make the writes decided on `key` take turns until each transaction ends: on PostgreSQL by a
+ * lock, so a read after it sees what the previous holder wrote; on SQLite by the writer lock the
+ * transaction already holds.
+ */
+async function takeTurn(query: Query, key: readonly [kind: string, id: string]): Promise<void> {
+  if (getDatabaseType() === 'postgresql')
+    await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(key)]);
+}
+
+/**
+ * For a restart of a run whose earlier restart is open (`openRestarts`), the replay of that
+ * one; undefined for every other start. Restarts of one run take turns.
+ */
+async function replayedRestart(
+  query: Query,
+  cause: StartCause
+): Promise<{ receiptId: string; replay: true } | undefined> {
+  if (cause.kind !== 'restart') return undefined;
+  await takeTurn(query, ['restart', cause.runId]);
+  const open = (await openRestarts([cause.runId], query)).get(cause.runId);
+  return open && { receiptId: open.receiptId, replay: true };
+}
+
+/**
  * Refuses a guarded write (one with `startsSeen`) unless the receipt's item key still has that
- * many receipts. Guarded writes on one key take turns: on PostgreSQL by the lock, whose holder's
- * receipt the count after it sees; on SQLite by the writer lock the transaction already holds.
+ * many receipts. Guarded writes on one key take turns (`takeTurn`).
  */
 async function assertItemUnmoved(
   query: Query,
@@ -132,10 +160,7 @@ async function assertItemUnmoved(
   if (startsSeen === undefined) return;
   const { itemKey } = input.receipt;
   if (itemKey === undefined) throw new Error('A guarded start must name its item.');
-  if (getDatabaseType() === 'postgresql')
-    await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      JSON.stringify(['item-starts', itemKey]),
-    ]);
+  await takeTurn(query, ['item-starts', itemKey]);
   if ((await countItemReceipts(query, itemKey)) !== startsSeen)
     throw new ItemStartsMovedError(itemKey);
 }

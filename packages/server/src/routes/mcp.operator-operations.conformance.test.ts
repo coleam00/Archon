@@ -26,7 +26,12 @@ import {
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
 import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
 import { ATTENTION_SKILL_NAME, attentionSkillTree } from '@archon/core/operations/attention-skill';
-import { MCP_OPERATION_TOOLS, MCP_WAIT_SECONDS } from '../mcp/mcp-tools';
+import {
+  callOperate,
+  MCP_OPERATION_TOOLS,
+  MCP_WAIT_SECONDS,
+  OPERATE_TOOLS,
+} from '../mcp/mcp-tools';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** Who may call `/mcp`: only a live named token. */
@@ -481,9 +486,63 @@ function mcpAttentionWalk(host: ConformanceHost): void {
   });
 }
 
+/** An MCP agent driving a batch that stops on a caller lookup failure gets structured outcomes. */
+function mcpInterruptedBatch(host: ConformanceHost): void {
+  test('a batch interrupted by a caller lookup failure replies with one structured outcome per run', async () => {
+    const item = 'mcp-batch-lookup';
+    const users = await import('@archon/core/db/users');
+    const owner = await users.findOrCreateUserByPlatformIdentity(
+      'web',
+      'mcp-batch-owner',
+      'mcp-batch-owner'
+    );
+    const runIds: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const run = await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        origin: { userId: owner.id },
+        item_key: item,
+      });
+      runIds.push(run.id);
+    }
+    const cause = new Error('synthetic role lookup interruption');
+    const lookup = spyOn(users, 'getUserById')
+      .mockResolvedValueOnce(owner)
+      .mockRejectedValueOnce(cause);
+    try {
+      const reply = await callOperate(
+        OPERATE_TOOLS.operate_write,
+        host.deps,
+        { name: 'runCancel', input: { project: 'conformance', item, all: true } },
+        { kind: 'user', userId: owner.id }
+      );
+      expect(reply).toEqual({
+        ok: false,
+        error: expect.stringContaining('already applied'),
+        outcomes: [
+          {
+            runId: runIds[0],
+            outcome: 'applied',
+            result: expect.objectContaining({ runId: runIds[0], stop: 'pending' }),
+          },
+          { runId: runIds[1], outcome: 'not_attempted' },
+          { runId: runIds[2], outcome: 'not_attempted' },
+        ],
+      });
+      expect((await host.store.getWorkflowRun(runIds[0]!))?.status).toBe('cancelled');
+      expect((await host.store.getWorkflowRun(runIds[1]!))?.status).toBe('pending');
+      expect((await host.store.getWorkflowRun(runIds[2]!))?.status).toBe('pending');
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+}
+
 runOperatorConformance(
   'MCP',
   ({ deps }) => mcpSurface(operatorApp(deps)),
-  [mcpCallers, mcpCatalog, mcpAttentionWalk],
+  [mcpCallers, mcpCatalog, mcpAttentionWalk, mcpInterruptedBatch],
   { namesOperator: true, transcribed: true }
 );

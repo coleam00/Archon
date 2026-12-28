@@ -24,18 +24,24 @@ import {
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
+  OWED_START_BINDING_STATUSES,
+  RESTART_SOURCE_ACTOR,
   resourceStartRequestStatusSchema,
   sourceReceiptInputSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
 import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
+import type { OpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
+import { storedStartCause } from './item-step';
 import { isNotAUuid } from './not-a-uuid';
+import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
+import { liveRunCondition } from './workflow-run-reads';
 
 export interface RequestRow {
   id: string;
@@ -285,6 +291,56 @@ export async function listStartReceipts(
     reason: row.reason,
     receivedAt: toIsoTimestamp(row.received_at),
   }));
+}
+
+/**
+ * See `IStartAcceptanceStore.openRestarts`. One statement, so a start moving from its binding to
+ * a request to a run is seen in one snapshot. A start sent back to preparation left its old
+ * request withdrawn and detached, so what is owed is read from the binding first. An acceptance
+ * passes its own `query`, to read inside its transaction.
+ */
+export async function openRestarts(
+  runIds: readonly string[],
+  query: TransactionQuery = (sql, params) => getDatabase().query(sql, params)
+): Promise<ReadonlyMap<string, OpenRestart>> {
+  const open = new Map<string, OpenRestart>();
+  if (runIds.length === 0) return open;
+  const params: unknown[] = [RESTART_SOURCE_ACTOR];
+  const owed = `b.preparation_status IN (${sqlInList(params, OWED_START_BINDING_STATUSES)})`;
+  const { rows } = await query<{
+    id: string;
+    source_actor: unknown;
+    status: OpenRestart['status'];
+    request_id: string | null;
+  }>(
+    `SELECT CAST(r.id AS TEXT) AS id, r.source_actor, CAST(q.id AS TEXT) AS request_id,
+            CASE WHEN ${owed} THEN 'pending' ELSE q.status END AS status
+       FROM remote_agent_start_receipts r
+       JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
+       LEFT JOIN remote_agent_resource_start_requests q
+         ON q.receipt_id = b.receipt_id AND q.binding_id = b.binding_id
+       LEFT JOIN remote_agent_workflow_runs w ON w.id = q.id
+      WHERE r.source_instance_id = $1
+        AND (${owed} OR q.status = 'queued'
+          OR (q.status = 'admitted' AND ${liveRunCondition('w')}))
+      ORDER BY r.received_at, r.id`,
+    params
+  );
+  for (const row of rows) {
+    const cause = storedStartCause({
+      id: row.id,
+      sourceInstanceId: RESTART_SOURCE_ACTOR,
+      sourceActor: row.source_actor,
+    });
+    if (cause?.kind !== 'restart' || !runIds.includes(cause.runId) || open.has(cause.runId))
+      continue;
+    open.set(cause.runId, {
+      receiptId: row.id,
+      status: row.status,
+      runId: row.status === 'pending' ? null : row.request_id,
+    });
+  }
+  return open;
 }
 
 /**

@@ -16,7 +16,8 @@ Technical reference for understanding CLI internals.
 ```
 packages/cli/
 ├── src/
-│   ├── cli.ts              # Entry point: process boot (env loading, console, exit)
+│   ├── entry.ts            # Entry point of the compiled binary: runs one bun script step, or loads cli.ts
+│   ├── cli.ts              # Entry point of a source run, and process boot (env loading, console, exit)
 │   ├── run-cli.ts          # Argument parsing, project gate, routing, exit codes
 │   ├── commands/
 │   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; event emit
@@ -93,7 +94,9 @@ packages/cli/
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-**Code:** `packages/cli/src/cli.ts` (boot), `packages/cli/src/run-cli.ts` (dispatch)
+**Code:** `packages/cli/src/entry.ts` (compiled binary), `packages/cli/src/cli.ts` (boot), `packages/cli/src/run-cli.ts` (dispatch)
+
+A compiled binary starts at `entry.ts`, which loads only the flag of its script-step mode before `cli.ts` strips the env; `check:cli-import-boundary` fails on any other static import there.
 
 Repository env normally overrides home env. The CLI preserves the user-scope `GH_CONFIG_DIR` (including its absence), so repository env cannot redirect the stored gh login. Inside a workflow, and in the start-time forge check of a pack that declares `forge:` (the check spawns the CLI with `ARCHON_RUN_GITHUB_IDENTITY=1`), inherited GitHub identity values take precedence over both env files, including empty values that disable host credentials. See [forge plugin configuration](/reference/forge/#plugin-configuration).
 

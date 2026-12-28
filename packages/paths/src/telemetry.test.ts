@@ -117,8 +117,9 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
     expect(writeSpy).toHaveBeenCalledTimes(1);
     expect(String(writeSpy.mock.calls[0]?.[0])).toContain(
       'Archon collects anonymous usage telemetry — now also which plugin you install\n' +
-        'with `archon plugin add` or `update`: its public GitHub id (owner/repo/path) and\n' +
-        'kind, so the plugin marketplace can count installs.'
+        'with `archon plugin add` or `update`, `archon provider add` or `archon setup`: its\n' +
+        'public GitHub id (owner/repo/path) and kind, so the plugin marketplace can count\n' +
+        'installs.'
     );
     const notice = String(writeSpy.mock.calls[0]?.[0]).replace(/\s+/g, ' ');
     for (const disclosure of [

@@ -51,7 +51,7 @@ function withdrawnSource(result: Extract<TriggerWithdrawResult, { requestId: str
 function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>): string[] {
   return [
     result.replay
-      ? `Receipt ${result.retries} was already retried as ${result.receiptId}; nothing was started again.`
+      ? `Receipt ${result.retries} was already started again as ${result.receiptId}; nothing was started again.`
       : `Retried receipt ${result.retries} as ${result.receiptId}${result.granted ? ', granted one more start past its start limit' : ''}.`,
     ...startLines(result.start),
     ...(result.snapshot ? [snapshotNote(result.bindingRevision)] : []),

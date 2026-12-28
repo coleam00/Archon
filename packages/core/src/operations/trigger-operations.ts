@@ -161,7 +161,8 @@ export const triggerRetryInputSchema = z.union(
 
 /**
  * A retry that was not refused again: its receipt, linked to the refused one (`retries`), and
- * where its start stands. `replay` when this start was retried before. `snapshot` when the
+ * where its start stands. `replay` when this start was already started again, by an earlier retry
+ * or, for a restart, by a later restart of its run that is still open: `receiptId` is that one's. `snapshot` when the
  * start ran as recorded at binding revision `bindingRevision` (a fire, a schedule, a webhook
  * or a label): a fix to the binding since then is not in it, so fire the binding to run its
  * current definition. A start a run caused is checked against its unchanged trigger file.

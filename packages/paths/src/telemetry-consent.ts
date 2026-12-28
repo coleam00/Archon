@@ -266,10 +266,11 @@ export function maybeShowFirstRunNotice(): void {
 
   const message =
     'Archon collects anonymous usage telemetry — now also which plugin you install\n' +
-    'with `archon plugin add` or `update`: its public GitHub id (owner/repo/path) and\n' +
-    'kind, so the plugin marketplace can count installs. Also sent: cache-read and\n' +
-    'cache-write token counts for direct chat turns, plus whether cache totals are\n' +
-    'partial (numbers only, never message content); the shape of each workflow\n' +
+    'with `archon plugin add` or `update`, `archon provider add` or `archon setup`: its\n' +
+    'public GitHub id (owner/repo/path) and kind, so the plugin marketplace can count\n' +
+    'installs. Also sent: cache-read and cache-write token counts for direct chat\n' +
+    'turns, plus whether cache totals are partial (numbers only, never message\n' +
+    'content); the shape of each workflow\n' +
     '(node-type counts, depth, fan-out, how many commands it uses, a\n' +
     'prompt-size bucket) and, for a copy of a bundled workflow, which bundled one\n' +
     "it came from — never your own workflow's name, description or text;\n" +

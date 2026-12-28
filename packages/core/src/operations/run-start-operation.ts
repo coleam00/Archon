@@ -17,6 +17,7 @@ import {
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
+import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -52,7 +53,6 @@ import {
   readStartBack,
   type RefusedStart,
   startStandingOf,
-  startStandingSchema,
   startUnreadableRefusalSchema,
 } from './start-read-back';
 import { WorkflowAdoptionError } from './workflow-adoption';

@@ -3502,6 +3502,11 @@ declare module 'archon:script' {
       };
       readonly restart: 'record' | 'binding';
       readonly resumable: boolean;
+      readonly openRestart?: {
+        readonly status: 'admitted' | 'queued' | 'pending';
+        readonly runId: string | null;
+        readonly receiptId: string;
+      };
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4937,6 +4942,11 @@ declare module 'archon:script' {
         };
         readonly restart: 'record' | 'binding';
         readonly resumable: boolean;
+        readonly openRestart?: {
+          readonly status: 'admitted' | 'queued' | 'pending';
+          readonly runId: string | null;
+          readonly receiptId: string;
+        };
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;

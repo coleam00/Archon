@@ -44,7 +44,8 @@ the operation's own declaration, so a client that asks before a write, as ChatGP
 the read tools without asking. An operation with a tool of its own, such as `attentionFeed`, is
 run only by that tool, and an operation called on a tool that does not run it is refused naming
 the tool that does. Every reply is `{"ok":true,...}` or
-`{"ok":false,"refusal":{"code","message"}}`.
+`{"ok":false,"refusal":{"code","message"}}`; when a caller lookup fails partway through an
+item-wide batch it is `{"ok":false,"error","outcomes":[...]}` instead.
 
 `tools/list` lists the attention tools in the order a client calls them, and each
 description names the tool before and after it, so a client that shows the skill below only

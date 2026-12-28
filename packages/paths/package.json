@@ -24,6 +24,7 @@
     "./strip-cwd-env": "./src/strip-cwd-env.ts",
     "./turn-credential-env": "./src/turn-credential-env.ts",
     "./strip-cwd-env-boot": "./src/strip-cwd-env-boot.ts",
+    "./embedded-script-flag": "./src/embedded-script-flag.ts",
     "./env-loader": "./src/env-loader.ts",
     "./test-utils": "./src/test-utils.ts",
     "./telemetry": "./src/telemetry.ts",

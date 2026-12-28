@@ -115,7 +115,9 @@ mock.module('@archon/paths/server-discovery', () => ({
   writeServerRecord: (): void => undefined,
   removeServerRecord: (): void => undefined,
 }));
+const realCliCommand = await import('@archon/paths/cli-command');
 mock.module('@archon/paths/cli-command', () => ({
+  ...realCliCommand,
   publishArchonCliCommand: (): void => undefined,
   readArchonCliCommand: (): undefined => undefined,
   archonCliShimPath: (): undefined => undefined,

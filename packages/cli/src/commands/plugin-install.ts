@@ -38,12 +38,18 @@ function assertInstallAllowed(
   }
 }
 
+interface InstallResult {
+  kind: PluginReceipt['manifest']['kind'];
+  /** False when it replaced a copy already installed, also one whose receipt is broken. */
+  added: boolean;
+}
+
 export async function installPlugin(
   ref: PluginRef,
   mode: InstallMode,
   env: PluginEnvironment,
   expectedCommit?: string
-): Promise<PluginReceipt['manifest']['kind']> {
+): Promise<InstallResult> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
   const previous = receipts.find(receipt => receipt.id === ref.id);
   const brokenSelf = broken.find(entry => entry.id === ref.id);
@@ -77,7 +83,7 @@ export async function installPlugin(
       `  Replaced the ${brokenSelf.unavailableReason ? 'unavailable' : 'unreadable'} receipt ${brokenSelf.file}. File ownership could not be verified; any this install did not overwrite remain under ${env.pluginsDir}.`
     );
   }
-  return source.kind;
+  return { kind: source.kind, added: !previous && !brokenSelf };
 }
 
 export async function installPinnedPlugin(
@@ -92,8 +98,8 @@ export async function installPinnedPlugin(
   );
 }
 
-export async function replacePlugin(ref: string, env: PluginEnvironment): Promise<void> {
-  await withPluginMutationLock(env.pluginsDir, () =>
+export async function replacePlugin(ref: string, env: PluginEnvironment): Promise<InstallResult> {
+  return await withPluginMutationLock(env.pluginsDir, () =>
     installPlugin(parsePluginRef(ref), 'replace', env)
   );
 }

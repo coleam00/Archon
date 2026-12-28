@@ -28,6 +28,7 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
 import { queuedStartLines, readQueuedStart } from './queued-start-text';
 
@@ -171,22 +172,35 @@ async function queuedLines(id: string, store: OperationTextStore): Promise<strin
   ];
 }
 
-/** A restart starts a new run, detached; it says which, and how to follow it once admitted. */
+/**
+ * A restart starts a new run, detached; it says which, and how to follow it once admitted. One
+ * whose run was already being restarted started nothing: it names that restart instead.
+ */
 async function restartedLines(run: RunRestarted, store: OperationTextStore): Promise<string[]> {
+  const { alreadyRequested } = run;
+  const already = `Nothing was started: workflow run ${run.runId} is already being restarted`;
   if (run.newRunId === null)
     return [
-      `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
+      alreadyRequested
+        ? `${already}, as receipt ${run.receiptId}, which waits for its host to prepare it.`
+        : `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
       `Workflow: ${run.workflowName}`,
       `Inspect it: archon trigger inspect ${run.receiptId}`,
+      ...(alreadyRequested ? [`Withdraw it: ${withdrawCommand(run.receiptId)}`] : []),
     ];
   if (run.status === 'queued')
     return [
-      `Restart of workflow run ${run.runId} recorded as ${run.newRunId}`,
+      alreadyRequested
+        ? `${already} as ${run.newRunId}, which is queued.`
+        : `Restart of workflow run ${run.runId} recorded as ${run.newRunId}`,
       ...(await queuedLines(run.newRunId, store)),
     ];
   return [
-    `Restarted workflow run ${run.runId} as ${run.newRunId}`,
+    alreadyRequested
+      ? `${already} as ${run.newRunId}, which has not ended.`
+      : `Restarted workflow run ${run.runId} as ${run.newRunId}`,
     `Workflow: ${run.workflowName}`,
+    ...(alreadyRequested ? [`Inspect it: archon workflow get ${run.newRunId}`] : []),
     `Follow it: archon workflow logs ${run.newRunId} --follow`,
   ];
 }

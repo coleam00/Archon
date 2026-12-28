@@ -53,13 +53,14 @@ export async function validateScriptNode(
     });
   }
 
-  // Warn when deps is specified with bun (bun auto-installs, deps is a no-op)
+  // Warn when deps is specified with bun (source and container runs auto-install imported packages; deps is a no-op)
   if (node.runtime === 'bun' && node.deps && node.deps.length > 0) {
     issues.push({
       level: 'warning',
       nodeId: node.id,
       field: 'deps',
-      message: "'deps' is ignored for bun runtime (bun auto-installs packages at runtime)",
+      message:
+        "'deps' is ignored for bun runtime (a source or container run auto-installs imported packages; a compiled Archon needs them installed in the project)",
       hint: 'Remove deps or switch to runtime: uv if you need explicit dependency management',
     });
   }
