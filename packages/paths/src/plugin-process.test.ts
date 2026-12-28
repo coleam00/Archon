@@ -62,6 +62,10 @@ describe.skipIf(process.platform === 'win32')('terminateTree POSIX', () => {
   let kill: ReturnType<typeof spyOn<typeof process, 'kill'>>;
   const refused = Object.assign(new Error('signal refused'), { code: 'EPERM' });
   const originalLevel = getLogLevel();
+  const originalPlatform = process.platform;
+  const onPlatform = (value: NodeJS.Platform): void => {
+    Object.defineProperty(process, 'platform', { value });
+  };
   let lines: string[];
   beforeEach(() => {
     lines = [];
@@ -74,6 +78,7 @@ describe.skipIf(process.platform === 'win32')('terminateTree POSIX', () => {
     });
   });
   afterEach(() => {
+    onPlatform(originalPlatform);
     kill.mockRestore();
     setLogSink(undefined);
     setLogLevel(originalLevel);
@@ -102,6 +107,98 @@ describe.skipIf(process.platform === 'win32')('terminateTree POSIX', () => {
     await expect(terminateTree(12, undefined, async () => listing)).rejects.toBe(refused);
     expect(kill.mock.calls).toEqual([[-12, 'SIGKILL']]);
   });
+
+  test.each(['12 ?E\n', '12 SE\n', '12 RE\n', '12 UE\n', '12 ?E+\n', '12 ?E\n12 Z\n120 R\n'])(
+    'waits for macOS exiting group %p until members leave the listing',
+    async exitingListing => {
+      onPlatform('darwin');
+      const responses = [exitingListing, ''];
+      const list = mock(async () => responses.shift() ?? '');
+      await terminateTree(12, 'SIGKILL', list);
+      expect(kill.mock.calls).toEqual([[-12, 'SIGKILL']]);
+      expect(list).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  test('waits for macOS exiting group until remaining members become zombies', async () => {
+    onPlatform('darwin');
+    const responses = ['12 ?E\n', '12 ?E\n', '12 Z\n'];
+    const list = mock(async () => responses.shift() ?? '12 Z\n');
+    await terminateTree(12, 'SIGKILL', list);
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  test('treats macOS ZE state as ended immediately without polling', async () => {
+    onPlatform('darwin');
+    const list = mock(async () => '12 ZE\n');
+    await terminateTree(12, 'SIGKILL', list);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['12 ?E\n12 S\n', '12 S\n12 ?E\n', '12 ?E\n12 Z\n12 R\n', '12 E\n'])(
+    'retains original EPERM immediately on macOS when a live member accompanies %p',
+    async listing => {
+      onPlatform('darwin');
+      const list = mock(async () => listing);
+      await expect(terminateTree(12, 'SIGKILL', list)).rejects.toBe(refused);
+      expect(list).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test('retains original EPERM if a live member appears while waiting for exiting members', async () => {
+    onPlatform('darwin');
+    const responses = ['12 ?E\n', '12 S\n'];
+    const list = mock(async () => responses.shift() ?? '12 S\n');
+    await expect(terminateTree(12, 'SIGKILL', list)).rejects.toBe(refused);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  test('logs failed inspection and retains EPERM if a later poll fails while waiting', async () => {
+    onPlatform('darwin');
+    let calls = 0;
+    const list = mock(async () => {
+      calls++;
+      if (calls === 1) return '12 ?E\n';
+      throw new Error('ps failed on poll 2');
+    });
+    await expect(terminateTree(12, 'SIGKILL', list)).rejects.toBe(refused);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(lines.map(line => JSON.parse(line).msg)).toEqual(['process_group_inspection_failed']);
+  });
+
+  test('retains original EPERM if a malformed listing follows an exiting member', async () => {
+    onPlatform('darwin');
+    const list = mock(async () => '12 ?E\ninvalid');
+    await expect(terminateTree(12, 'SIGKILL', list)).rejects.toBe(refused);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(lines.map(line => JSON.parse(line).msg)).toEqual(['process_group_inspection_failed']);
+  });
+
+  test('retains original EPERM when exiting members do not finish before the timeout', async () => {
+    onPlatform('darwin');
+    let now = 0;
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const list = mock(async () => {
+      now += 3_000;
+      return '12 ?E\n';
+    });
+    try {
+      await expect(terminateTree(12, 'SIGKILL', list)).rejects.toBe(refused);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(['12 ?E\n', '12 SE\n', '12 RE\n', '12 ?E\n12 Z\n'])(
+    'does not treat E state flag as exiting on non-darwin platform for %p',
+    async listing => {
+      onPlatform('linux');
+      const list = mock(async () => listing);
+      await expect(terminateTree(12, 'SIGKILL', list)).rejects.toBe(refused);
+      expect(list).toHaveBeenCalledTimes(1);
+    }
+  );
 
   test('logs failed inspection and retains EPERM', async () => {
     await expect(
