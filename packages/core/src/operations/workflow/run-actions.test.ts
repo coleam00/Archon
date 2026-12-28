@@ -272,6 +272,7 @@ describe('resumeWorkflow', () => {
       getItem: async () => null,
       getItemPriority: async () => null,
       getProjectIdentity: async () => null,
+      getWorkflowRun: async () => null,
       getItemMerge: async () => null,
       getHoldingItemEnd: async () => null,
       listItemStarts: async () => [],

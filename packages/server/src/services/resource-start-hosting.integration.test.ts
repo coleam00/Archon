@@ -1165,14 +1165,23 @@ describe('server resource-start host', () => {
     expect((await bindingOf('second')).disposition?.status).toBe('admitted');
   });
 
-  test('a checkout_handoff launch failure observes a merged pull request on its branch and leaves attention', async () => {
+  test('a checkout_handoff launch failure observes a merged pull request using the run credential and leaves attention', async () => {
     const { deliver, engine } = await fixture(false, { kind: 'worktree' });
     expect((await deliver('merged-outside', 'queue', { itemKey: 'issue-8469' })).status).toBe(200);
     const requestId = await admitWithoutStarting();
     const run = await getWorkflowRun(requestId);
     if (!run || !run.item_id || !run.codebase_id)
       throw new Error('Expected admitted run on item and project');
-    const host = { ...createSqlWorkflowHost(), engine };
+    const base = createSqlWorkflowHost();
+    const host = {
+      ...base,
+      deps: {
+        ...base.deps,
+        isPerUserGitHubEnabled: () => true,
+        getUserGithubToken: async () => 'run-user-token',
+      },
+      engine,
+    };
     await getDatabase().query(
       'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
       ['https://forge.test/o/r', run.codebase_id]
@@ -1183,6 +1192,19 @@ describe('server resource-start host', () => {
       codebase_id: run.codebase_id,
       item_key: 'issue-8469',
     });
+    const nowMs = Date.now();
+    const priorStartedAt = new Date(nowMs - 180_000).toISOString();
+    const priorCompletedAt = new Date(nowMs - 120_000).toISOString();
+    const mergedAt = new Date(nowMs - 60_000).toISOString();
+    const createdAt = new Date(nowMs - 150_000).toISOString();
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'completed', started_at = $1, completed_at = $2 WHERE id = $3",
+      [priorStartedAt, priorCompletedAt, priorRun.id]
+    );
+    await getDatabase().query(
+      'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2',
+      [new Date(nowMs).toISOString(), requestId]
+    );
     await host.deps.store.updateWorkflowRun(requestId, {
       metadata: {
         ...run.metadata,
@@ -1197,13 +1219,11 @@ describe('server resource-start host', () => {
     const fakeCli = join(root, 'fake-archon-forge.ts');
     const prUrl = 'https://forge.test/o/r/pull/42';
     const mergeCommit = 'c'.repeat(40);
-    const mergedAt = new Date(
-      Math.max(priorRun.started_at.getTime(), run.started_at.getTime()) + 60_000
-    ).toISOString();
     await writeFile(
       fakeCli,
       `
 import { readFileSync } from 'node:fs';
+if (process.env.GH_TOKEN !== 'run-user-token') process.exit(1);
 const args = process.argv.slice(2);
 const sub = args[1];
 const dataFile = args[args.indexOf('--data-file') + 1];
@@ -1231,14 +1251,14 @@ if (sub === 'resolve') {
           base: 'main',
           is_draft: false,
           state: 'merged',
-          head_repo: null,
+          head_repo: repo,
           head_revision: null,
           base_revision: null,
           maintainer_can_modify: null,
         },
         title: 'Merged outside Archon',
         body: '',
-        timestamps: { created_at: '2026-12-27T08:00:00Z', merged_at: ${JSON.stringify(mergedAt)}, closed_at: ${JSON.stringify(mergedAt)} },
+        timestamps: { created_at: ${JSON.stringify(createdAt)}, merged_at: ${JSON.stringify(mergedAt)}, closed_at: ${JSON.stringify(mergedAt)} },
         merge_commit: ${JSON.stringify(mergeCommit)},
       },
     },

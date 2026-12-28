@@ -14,7 +14,8 @@
  * no answer. Asks, waits and starts refused before the end on an item whose end holds are
  * left out too. A failed run no stop shows, one that observes its item, one on no item or one
  * that failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
- * launch is listed whatever its item's state.
+ * launch stays listed whatever its item's state, except a `checkout_handoff` launch failure
+ * whose hand-off source run ended before the item's recorded merge.
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
@@ -439,17 +440,19 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getItem'
     | 'getItemPriority'
     | 'getProjectIdentity'
+    | 'getWorkflowRun'
     | 'openRestarts'
   >;
 
 /**
  * The failed runs no stop shows (`runFailureListed`), for `AttentionQueueSource.itemsWithoutRun`:
  * a run that observes its item, but for one on an item that needs nothing more (`isItemDone`),
- * a top-level run on no item, and a run that failed at launch, whatever its item's state. The
- * one rule for the list, the read by ref and the watch: `listRunFailures` decides what a later
- * run of the same work, a resume or an abandon closed. None of them says where its item
- * stands (`itemStanding`). An entry whose run's restart is open carries it (`openRestart`) and
- * stays listed until that restart's run closes it.
+ * a top-level run on no item, and a run that failed at launch, whatever its item's state except
+ * a `checkout_handoff` launch failure whose hand-off source run ended before the item's recorded
+ * merge. The one rule for the list, the read by ref and the watch: `listRunFailures` decides
+ * what a later run of the same work, a resume or an abandon closed. None of them says where its
+ * item stands (`itemStanding`). An entry whose run's restart is open carries it (`openRestart`)
+ * and stays listed until that restart's run closes it.
  * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
  * other run's change can, but for a step that reopens an ended item, which the next whole read
  * shows.

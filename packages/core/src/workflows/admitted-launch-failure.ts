@@ -1,7 +1,7 @@
 /**
  * Record an admitted resource start's launch failure (`launch_failed`) and observe the merge
  * of its item's change when the run's configuration was already prepared. Runs in the
- * project's checkout (`cwd`), since a failed launch never produced a worktree.
+ * project's checkout (`cwd`), since a launch can fail before a worktree exists.
  */
 import { observeItemMerge } from '@archon/workflows/item-merge-observe';
 import { runForgeCliContext } from '@archon/workflows/run-forge-access';
@@ -40,7 +40,7 @@ export async function recordAdmittedLaunchFailure(
     deps.store.failWorkflowRun(runId, message, failure),
     { workflowRunId: runId, site: 'resource_start.launch_failed', failure: error }
   );
-  if (failed && prepared && prepared.run.item_id !== null) {
+  if (failed && prepared) {
     await observeItemMerge(
       deps.store,
       prepared.run,

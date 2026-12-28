@@ -18,11 +18,7 @@ import { recordForgeMerge, type ForgeMergeFacts, type ForgeMergeRecord } from '.
 import { readArchonCliCommand } from '@archon/paths/cli-command';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 import { forgeThroughCli, type ForgeCliAnswer, type ForgeCliContext } from './run-forge-access';
-import {
-  CHECKOUT_HANDOFF_METADATA_KEY,
-  checkoutHandoffRunMetadataSchema,
-  type CheckoutHandoffRunMetadata,
-} from './schemas/start-checkout';
+import { readCheckoutHandoff } from './schemas/start-checkout';
 import type { IWorkflowStore } from './store';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -81,16 +77,12 @@ type PrViewValue = NonNullable<
  * run. It runs in the run's checkout. `runEnv` is read only when the forge is.
  */
 export function observeRunItemMerge(
-  store: ItemMergeStore & Partial<Pick<IWorkflowStore, 'getCodebase'>>,
-  run: ObserveItemMergeRun &
-    Pick<WorkflowRun, 'working_path'> & { codebase_id?: WorkflowRun['codebase_id'] },
-  runEnv: () => Promise<NodeJS.ProcessEnv>,
-  options?: ObserveItemMergeOptions
+  store: ItemMergeStore & Pick<IWorkflowStore, 'getCodebase'>,
+  run: ObserveItemMergeRun & Pick<WorkflowRun, 'working_path' | 'codebase_id'>,
+  runEnv: () => Promise<NodeJS.ProcessEnv>
 ): Promise<void> {
-  const remote =
-    options?.remote ??
-    (async () =>
-      run.codebase_id ? (await store.getCodebase?.(run.codebase_id))?.repository_url : null);
+  const remote = async () =>
+    run.codebase_id === null ? null : (await store.getCodebase(run.codebase_id))?.repository_url;
   return observeItemMerge(
     store,
     run,
@@ -205,7 +197,7 @@ async function resolveBranchObservation(
   call: typeof forgeThroughCli,
   options?: ObserveItemMergeOptions
 ): Promise<ResolvedObservation | null> {
-  const handoff = readHandoff(run);
+  const handoff = readCheckoutHandoff({ id: run.id, metadata: run.metadata });
   if (handoff === undefined || (await store.getItemMerge(itemId)) !== null) return null;
   const sourceRun = await store.getWorkflowRun(handoff.runId);
   if (sourceRun === null || sourceRun.item_id !== itemId) return null;
@@ -221,7 +213,7 @@ async function resolveBranchObservation(
     call
   );
   if (read === 'not_merged') return null;
-  return { item, change: 'outcome' in read ? read.change : read.change, read };
+  return { item, change: read.change, read };
 }
 
 async function alreadyObserved(
@@ -234,14 +226,6 @@ async function alreadyObserved(
     merge !== null &&
     ('type' in merge || merge.change !== change || (await store.getItemLanding(itemId)) !== null)
   );
-}
-
-/** The checkout hand-off recorded on `run`, or undefined when absent or unreadable. */
-function readHandoff(run: ObserveItemMergeRun): CheckoutHandoffRunMetadata | undefined {
-  const raw = run.metadata?.[CHECKOUT_HANDOFF_METADATA_KEY];
-  if (raw === undefined) return undefined;
-  const parsed = checkoutHandoffRunMetadataSchema.safeParse(raw);
-  return parsed.success ? parsed.data : undefined;
 }
 
 /** The forge's facts of the change's merge, `not_merged` while it is open or closed unmerged. */

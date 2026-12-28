@@ -2516,8 +2516,10 @@ have been: 0 for an applied merge, 1 for an already-merged refusal (on which `fo
 `archon:script` throws `ForgeError`).
 
 A change merged any other way, such as with `gh pr merge`, the forge's web UI or a merge
-queue, is recorded when a run on the item ends, once the item has a
-[change](#item-change-record) on record and no merge (`via: engine`, `fromRun: null`).
+queue, is recorded when a run on the item ends (a launch failure included), once the item has
+a [change](#item-change-record) on record — or the run carries a `checkout_handoff` whose
+branch has a pull request merged after its source run started — and no merge (`via: engine`,
+`fromRun: null`).
 
 ### `item order`
 
@@ -2797,12 +2799,17 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 ### `item change-record`
 
 Record the change proposed for an item, such as its pull request URL. When a run on the item
-ends and the item has no merge on record, the engine reads the change's merge from the forge
-and records a merge the forge reports, with its landing branch, under the rules
-[`item merge-record`](#item-merge-record) and [`landing record`](#landing) describe
-for `archon forge pr.merge`, however the change was merged. A completing run reads it before
-its completion write, so a stage that run's end starts sees the merge; a run that fails or is
-cancelled while it executes reads it after its terminal write. A paused run is not read,
+ends (including a launch failure after its credentials are prepared) and the item has no merge
+on record, the engine reads the change's merge from the forge and records a merge the forge
+reports, with its landing branch, under the rules [`item merge-record`](#item-merge-record)
+and [`landing record`](#landing) describe for `archon forge pr.merge`, however the change was
+merged. When the item has no recorded change yet and the run carries a `checkout_handoff`,
+the engine falls back to looking up a pull request on `checkout_handoff.branch` in the
+project's repository at each run end and launch failure, accepting it only when the hand-off's
+source run belongs to the item and the pull request merged after that run started. A
+completing run reads it before its completion write, so a stage that run's end starts sees
+the merge; a run that fails or is cancelled while it executes (or fails at launch after its
+configuration is prepared) reads it after its terminal write. A paused run is not read,
 and neither is a run an operator ends with no executor left to finish it:
 [`workflow abandon`](#workflow-abandon),
 or [`workflow cancel`](#workflow-cancel) of a pending run or of one whose owner it stops. Its

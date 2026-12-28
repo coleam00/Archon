@@ -70,7 +70,9 @@ export function runFailedMetadata(run: {
  * item's stop: it is failed, and the key above is `true` or it failed at launch
  * (`launch_failed`) and no deleted later run closed it. A launch failure ran no node, so whatever
  * its role on the item no stop shows it while it is failed, and only its own restart, resume or
- * abandon closes it, not another stage on the item. Once abandoned it is cancelled, no longer a
+ * abandon closes it, not another stage on the item — except a `checkout_handoff` launch failure
+ * whose hand-off source run ended before the item's recorded merge, which attention hides once
+ * that merge is recorded (`isRunFailureHidden`). Once abandoned it is cancelled, no longer a
  * run failure, and a step's abandoned launch failure is its item's cancelled stop like any other
  * abandoned step. It is read from its stop reason, so one written before this rule is listed too.
  */

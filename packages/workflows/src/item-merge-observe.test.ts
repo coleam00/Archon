@@ -373,4 +373,19 @@ describe('observeItemMerge', () => {
       expect(fake.events).toEqual([]);
     }
   });
+
+  test('an invalid checkout_handoff record emits an unobserved error event instead of skipping silently', async () => {
+    const fake = fakeStore({ change: null });
+    const remote = fakeForge();
+    const invalidRun = { ...run, metadata: { checkout_handoff: { branch: '' } } };
+    await observeItemMerge(fake.store, invalidRun, forge, remote.call, { remote: remoteUrl });
+    expect(remote.asked).toEqual([]);
+    expect(fake.merges).toEqual([]);
+    expect(fake.events).toEqual([
+      expect.objectContaining({
+        event_type: 'item_merge_observed',
+        data: expect.objectContaining({ outcome: 'unobserved', reason: 'error' }),
+      }),
+    ]);
+  });
 });
