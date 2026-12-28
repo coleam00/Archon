@@ -3,7 +3,16 @@ import { registerFolder } from '@archon/core/handlers/clone';
 import { createPluginRepo } from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -611,6 +620,108 @@ describe('archon plugin: workflow packs', () => {
       expect(`${out}\n${err}`).toContain(message);
     }
     expect(await snapshot(env.pluginsDir)).toEqual({});
+  });
+
+  describe('check on a folder', () => {
+    /** A sound pack folder at `<repo>/<path>`, with extra files, in a repository unless told otherwise. */
+    async function packFolder(
+      files: Record<string, string> = {},
+      { path = '.', inGit = true }: { path?: string; inGit?: boolean } = {}
+    ): Promise<{ folder: string; inRepo: (...args: string[]) => string }> {
+      const top = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-check-folder-')));
+      const inRepo = (...args: string[]): string => {
+        const result = Bun.spawnSync(['git', ...args], { cwd: top });
+        if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+        return result.stdout.toString();
+      };
+      if (inGit) inRepo('init', '-q');
+      const folder = join(top, path);
+      const all = {
+        'archon-plugin.json': manifest('review-kit', { review: 'review/review.yaml' }),
+        'review/review.yaml': 'name: review\n',
+        ...files,
+      };
+      for (const [name, content] of Object.entries(all)) {
+        await mkdir(dirname(join(folder, name)), { recursive: true });
+        await writeFile(join(folder, name), content);
+      }
+      return { folder, inRepo };
+    }
+    const checkFolder = async (folder: string) => run(await environment(), 'check', folder);
+
+    test.skipIf(process.platform === 'win32').each([
+      [
+        'a symlink',
+        (folder: string) => symlink('review/review.yaml', join(folder, 'link.yaml')),
+        '"link.yaml" is a symlink',
+      ],
+      [
+        'a drive-letter name',
+        (folder: string) => writeFile(join(folder, 'C:evil'), 'x'),
+        '"C:evil" contains \\ or :',
+      ],
+      [
+        'a nested repository',
+        async (folder: string) => {
+          const nested = join(folder, 'vendor');
+          await createPluginRepo(nested);
+          await writeFile(join(nested, 'file'), 'x');
+          for (const args of [
+            ['add', '.'],
+            ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'x'],
+          ])
+            Bun.spawnSync(['git', ...args], { cwd: nested });
+        },
+        '"vendor" is a submodule',
+      ],
+    ])('refuses %s, as the published pack is', async (_case, add, message) => {
+      const { folder } = await packFolder();
+      await add(folder);
+      const { code, err } = await checkFolder(folder);
+      expect(code).toBe(1);
+      expect(err).toContain(message);
+    });
+
+    test('compares names exactly, also on a disk that ignores case', async () => {
+      const { folder } = await packFolder({
+        'archon-plugin.json': JSON.stringify({
+          ...JSON.parse(manifest('review-kit', { review: 'review/review.yaml' })),
+          document: 'readme.md',
+        }),
+        'README.md': 'docs\n',
+      });
+      const { code, err } = await checkFolder(folder);
+      expect(code).toBe(1);
+      expect(err).toContain('document names readme.md, which is not in the pack');
+    });
+
+    test('reads what a commit would hold, and changes nothing in the repository', async () => {
+      const { folder, inRepo } = await packFolder(
+        { 'node_modules/dep/index.js': 'x', 'review/built.js': 'x' },
+        { path: 'packs/kit' }
+      );
+      await writeFile(join(folder, '..', '..', '.gitignore'), 'node_modules\nbuilt.js\n');
+      // Ignored, so a bad name in it does not matter.
+      if (process.platform !== 'win32') await writeFile(join(folder, 'node_modules', 'a:b'), 'x');
+      const before = [inRepo('status', '--porcelain'), inRepo('count-objects', '-v')];
+      const sound = await checkFolder(folder);
+      expect(sound.err).toBe('');
+      expect(sound.code).toBe(0);
+      expect([inRepo('status', '--porcelain'), inRepo('count-objects', '-v')]).toEqual(before);
+      // An entrypoint that is ignored is missing from the published pack.
+      await writeFile(join(folder, '..', '..', '.gitignore'), 'node_modules\nreview.yaml\n');
+      expect((await checkFolder(folder)).err).toContain('which is not in the pack');
+      // One that is tracked anyway is not.
+      inRepo('add', '--force', 'packs/kit/review/review.yaml');
+      expect((await checkFolder(folder)).code).toBe(0);
+    });
+
+    test('checks a folder outside Git', async () => {
+      const { folder } = await packFolder({}, { inGit: false });
+      expect((await checkFolder(folder)).code).toBe(0);
+      await writeFile(join(folder, 'review', 'second.yaml'), 'name: second\n');
+      expect((await checkFolder(folder)).err).toContain('must contain exactly one');
+    });
   });
 
   test('check accepts a pack that installs, names its commit and installs nothing', async () => {

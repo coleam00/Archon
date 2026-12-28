@@ -86,19 +86,33 @@ export function checksumFor(checksums: string, asset: string): string {
   throw new Error(`checksums.txt has no entry for ${asset}`);
 }
 
+/**
+ * The digest a release's `checksums.txt` lists for each asset. Throws when the release has no
+ * such file; the returned lookup throws for an asset it does not list.
+ */
+export async function releaseChecksums({
+  repo,
+  tag,
+  file,
+}: Release): Promise<(asset: string) => string> {
+  const checksums = await file('checksums.txt');
+  if (!checksums) throw new Error(`Release ${tag} of ${repo} has no checksums.txt`);
+  const text = new TextDecoder().decode(checksums);
+  return asset => {
+    try {
+      return checksumFor(text, asset);
+    } catch (error) {
+      throw new Error(`Release ${tag} of ${repo}: ${(error as Error).message}`, { cause: error });
+    }
+  };
+}
+
 /** `asset` of `release`, returned only once it matches the release's `checksums.txt`. */
 export async function downloadVerifiedAsset(release: Release, asset: string): Promise<Uint8Array> {
   const { repo, tag } = release;
   const bytes = await release.file(asset);
   if (!bytes) throw new Error(`Release ${tag} of ${repo} has no ${asset} for this platform`);
-  const checksums = await release.file('checksums.txt');
-  if (!checksums) throw new Error(`Release ${tag} of ${repo} has no checksums.txt`);
-  let expected: string;
-  try {
-    expected = checksumFor(new TextDecoder().decode(checksums), asset);
-  } catch (error) {
-    throw new Error(`Release ${tag} of ${repo}: ${(error as Error).message}`, { cause: error });
-  }
+  const expected = (await releaseChecksums(release))(asset);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest !== expected)
     throw new Error(

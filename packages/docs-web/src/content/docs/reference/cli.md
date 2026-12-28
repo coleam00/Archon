@@ -490,7 +490,7 @@ archon plugin check <folder|owner/repo[/path][@<tag>]> [--json]    # for publish
 `check` tells a publisher whether `add` would take a plugin. It installs nothing and never starts the plugin's executable. It exits 1 when an install would be refused, by the plugin's files, its release or the version of Archon that runs the check.
 
 - **On GitHub**, `owner/repo[/path]` is looked up as `add` does. A workflow pack is fetched and checked. For a forge, provider or chat plugin it lists the platforms the release can be installed on: those with an executable that `checksums.txt` lists. It does not download the executables, so it proves neither their digests nor that they answer Archon; install the plugin once for that.
-- **On disk**, name the folder as `.`, `./<folder>` or an absolute path. Its manifest, and a pack's files, are checked. Check a pack's workflows with `archon validate workflows --workflow-source <folder>`.
+- **On disk**, name the folder as `.`, `./<folder>` or an absolute path. Its manifest is checked, and for a workflow pack every file a commit would hold, with the refusals of an install: files Git ignores are left out. The folder needs no commit, and its repository is not changed. Check a pack's workflows with `archon validate workflows --workflow-source <folder>`.
 - **A warning** names what works today and will not last or not everywhere: an upper limit on the Archon version, or an executable that `checksums.txt` leaves out.
 
 `--json` prints `installable`, `target`, `kind`, `name`, `problems` and `warnings`, with `tag`, `commit` and `platforms` where they apply. A lookup or a file that is refused outright is an error on stderr, as with `add`.

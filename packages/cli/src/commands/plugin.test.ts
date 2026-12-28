@@ -368,13 +368,14 @@ describe('archon plugin check', () => {
     // Not an executable at all, so starting it would fail.
     releases.set(TAG, {
       assets: {
+        [hostAsset]: new Uint8Array([2]),
         'archon-forge-github-linux-x64': new Uint8Array([2]),
         'archon-forge-github-windows-x64.exe': new Uint8Array([2]),
       },
     });
     const { code, out } = await check(`${ID}@${TAG}`);
     expect(code).toBe(0);
-    expect(out).toContain('platforms: linux-x64, windows-x64\n');
+    expect(out).toMatch(/platforms: .*linux-x64.*, windows-x64\n/);
   });
 
   test('refuses a release without the plugin and says whose release an install reads', async () => {
@@ -399,11 +400,40 @@ describe('archon plugin check', () => {
     const some = await check(`${ID}@${TAG}`);
     expect(some.code).toBe(0);
     expect(some.out).toContain('platforms: linux-x64\n');
-    expect(some.out).toContain('warning: Release v4.0.0: checksums.txt has no entry for');
+    expect(some.out).toContain(
+      'warning: Release v4.0.0 of owner/repo: checksums.txt has no entry for'
+    );
     releases.set(TAG, { assets: linux, checksums: '' });
     const none = await check(`${ID}@${TAG}`);
     expect(none.code).toBe(1);
-    expect(none.out).toContain('problem: Release v4.0.0: checksums.txt has no entry for');
+    expect(none.out).toContain(
+      'problem: Release v4.0.0 of owner/repo: checksums.txt has no entry for'
+    );
+  });
+
+  test('a companion file is required on every platform', async () => {
+    const at = commits.get(TAG) ?? '';
+    const forge = manifests.get(at);
+    manifests.set(at, {
+      ...manifest(),
+      kind: 'provider',
+      executable: 'archon-provider-x',
+      companions: ['codec.wasm'],
+    });
+    const executable = { 'archon-provider-x-linux-x64': new Uint8Array([2]) };
+    const complete = { ...executable, 'archon-provider-x-codec.wasm': new Uint8Array([3]) };
+    try {
+      releases.set(TAG, { assets: executable });
+      expect((await check(`${ID}@${TAG}`)).out).toContain('has no archon-provider-x-codec.wasm');
+      releases.set(TAG, { assets: complete, checksums: checksumsFor(executable) });
+      expect((await check(`${ID}@${TAG}`)).out).toContain(
+        'no entry for archon-provider-x-codec.wasm'
+      );
+      releases.set(TAG, { assets: complete });
+      expect((await check(`${ID}@${TAG}`)).code).toBe(0);
+    } finally {
+      if (forge) manifests.set(at, forge);
+    }
   });
 
   test('refuses a version range this Archon is outside of', async () => {

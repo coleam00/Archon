@@ -9,16 +9,16 @@ import { isAbsolute, join, resolve } from 'node:path';
 import {
   describeIssues,
   PLUGIN_MANIFEST_FILE,
-  pluginCompanionAsset,
+  pluginCompanionAssets,
   pluginManifestSchema,
   pluginReleaseAsset,
   type PluginManifest,
 } from '@archon/plugin-manifest';
 import { RELEASE_PLATFORMS } from '@archon/paths/release-asset';
 import { writeJsonLine } from '../utils/stdout';
-import { checksumFor, githubRelease, releaseHasFile } from '../utils/github-release';
+import { githubRelease, releaseChecksums, releaseHasFile } from '../utils/github-release';
 import { acceptsArchon, assertCompatible, type PluginEnvironment } from './plugin-common';
-import { assertPackFolder, verifyPublishedPack } from './plugin-pack';
+import { verifyPackFolder, verifyPublishedPack } from './plugin-pack';
 import { parsePluginRef, resolveSource, type PluginRef } from './plugin-source';
 
 export interface PluginCheck {
@@ -94,17 +94,19 @@ async function releaseFindings(
       ],
     };
   }
-  const checksums = await release.file('checksums.txt');
-  if (!checksums)
-    return { platforms: [], warnings: [], problems: [`Release ${tag} has no checksums.txt`] };
-  const listed = new TextDecoder().decode(checksums);
+  let digestOf: (asset: string) => string;
+  try {
+    digestOf = await releaseChecksums(release);
+  } catch (error) {
+    return { platforms: [], warnings: [], problems: [(error as Error).message] };
+  }
   /** Why an install refuses this asset, or undefined. The digest itself needs the download. */
   const unlisted = (asset: string): string | undefined => {
     try {
-      checksumFor(listed, asset);
+      digestOf(asset);
       return undefined;
     } catch (error) {
-      return `Release ${tag}: ${(error as Error).message}`;
+      return (error as Error).message;
     }
   };
   const platforms: string[] = [];
@@ -118,8 +120,7 @@ async function releaseFindings(
   const problems: string[] = [];
   if (platforms.length === 0) problems.push(...warnings.splice(0));
   // Every platform installs every companion, so one that is missing stops them all.
-  for (const file of manifest.kind === 'provider' ? (manifest.companions ?? []) : []) {
-    const asset = pluginCompanionAsset(executable, file);
+  for (const [file, asset] of pluginCompanionAssets(manifest)) {
     const refusal = (await has(asset))
       ? unlisted(asset)
       : `Release ${tag} has no ${asset}, the companion file ${file}`;
@@ -168,7 +169,7 @@ async function checkFolder(folder: string, env: PluginEnvironment): Promise<Plug
   const parsed = pluginManifestSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
   const manifest = parsed.data;
-  if (manifest.kind === 'workflow-pack') await assertPackFolder(folder, manifest, folder);
+  if (manifest.kind === 'workflow-pack') await verifyPackFolder(folder);
   return {
     target: folder,
     kind: manifest.kind,

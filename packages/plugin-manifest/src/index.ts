@@ -364,6 +364,17 @@ export function pluginCompanionAsset(executable: string, file: string): string {
   return `${executable}-${file}`;
 }
 
+/** Each companion file a manifest declares, as installed, with the release asset it comes from. */
+export function pluginCompanionAssets(manifest: {
+  executable: string;
+  companions?: readonly string[];
+}): [file: string, asset: string][] {
+  return (manifest.companions ?? []).map(file => [
+    file,
+    pluginCompanionAsset(manifest.executable, file),
+  ]);
+}
+
 /**
  * Every file a binary plugin install owns in the plugins directory on
  * `platform`, executable first, then a provider's companion files. The installer

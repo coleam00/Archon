@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   isMaintainedProviderPlugin,
   maintainedProviderPluginId,
-  pluginCompanionAsset,
+  pluginCompanionAssets,
   pluginInstalledFiles,
   pluginReleaseAsset,
   isBinaryReceipt,
@@ -125,16 +125,13 @@ export async function downloadBinary(
   const { tag, manifest } = source;
   const platform = env.platform ?? process.platform;
   const release = githubRelease(`${ref.owner}/${ref.repo}`, tag, env.githubUrl);
-  const [executableFile, ...companions] = pluginInstalledFiles(manifest, platform);
+  const [executableFile] = pluginInstalledFiles(manifest, platform);
   const files: [path: string, asset: string][] = [
     [
       executableFile,
       pluginReleaseAsset(manifest.executable, bunTarget(platform, env.arch ?? process.arch)),
     ],
-    ...companions.map((file): [string, string] => [
-      file,
-      pluginCompanionAsset(manifest.executable, file),
-    ]),
+    ...pluginCompanionAssets(manifest),
   ];
   const artifacts: BinaryPluginArtifact[] = [];
   for (const [path, asset] of files) {
