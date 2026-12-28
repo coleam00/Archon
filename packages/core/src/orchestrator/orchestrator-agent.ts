@@ -11,7 +11,6 @@ import {
   requireStartActor,
   type StartActor,
 } from '../operations/run-authorization';
-import { existsSync } from 'fs';
 import type { IPlatformAdapter, HandleMessageContext, Conversation, Codebase } from '../types';
 import type { SendQueryOptions } from '@archon/providers/types';
 import * as codebaseDb from '../db/codebases';
@@ -23,7 +22,7 @@ import { replyText } from '../utils/public-message';
 import { toError } from '../utils/error';
 import { parseSlashCommand } from '../utils/command-args';
 import { adminMay } from '../operations/run-authorization';
-import { defaultCwdProblem, moveProjectRemedy } from '../utils/codebase-path';
+import { workingDirectoryRefusal } from '../utils/conversation-directory';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
 import { operatorOperations } from '../operations/operator-operations';
@@ -149,32 +148,22 @@ export async function handleMessage(
       return 'answered';
     }
 
-    // Runs before the persist below so a refused turn leaves no `user` row without its
-    // `assistant` pair, and after the deterministic-command early-returns above so
-    // the commands that get out of this state keep working.
-    if (await refuseMissingCwdOverride(platform, conversationId, conversation)) {
-      return 'answered';
-    }
-
     // 3. Load codebases, discover workflows, build prompt
     //
-    // The codebase load sits ABOVE the user-message persist so the missing-project
-    // guard below can read `default_cwd` without paying a second query. It reads
-    // `remote_agent_codebases` while the persist writes `remote_agent_messages`, so
-    // the two are independent in both directions, and every OTHER consumer of
-    // `codebases` runs far below (the guard just under this line is the one that
-    // needed the hoist). Keep it here: moved back down, the guard would have to
-    // refuse AFTER the user row is written, which is exactly the orphaned-row bug
-    // this ordering exists to prevent.
+    // The directory check runs after the deterministic commands above, so the commands that get
+    // a conversation out of this state keep working, and before the persist below, so a refused
+    // turn leaves no `user` row without its `assistant` pair.
     const codebases = await codebaseDb.listCodebaseClaims();
-    if (await refuseUnusableProjectDirectory(platform, conversationId, conversation, codebases)) {
+    const project = codebases.find(c => c.id === conversation.codebase_id) ?? null;
+    const refusal = workingDirectoryRefusal(conversation, project, platform);
+    if (refusal) {
+      await platform.sendMessage(conversationId, replyText(platform, refusal));
       return 'answered';
     }
 
     // Persist inbound turns only when core owns message storage.
     // Placed AFTER every early return that declines the turn — deterministic
-    // commands, the missing-cwd guard and
-    // the missing-project guard above — so only AI-bound turns get a user row (no
+    // commands and the directory check above — so only AI-bound turns get a user row (no
     // orphaned user message without an assistant reply), and BEFORE the AI call so
     // the user row's timestamp precedes the assistant row's. A plain message at a
     // gate is NOT a refusal since #2577; it flows into the AI turn and earns its
@@ -182,7 +171,7 @@ export async function handleMessage(
     //
     // A new refusal that needs nothing computed below belongs above this block. One
     // that needs data from further down (workflow discovery, gate lookup) has to
-    // hoist that dependency first, the way `codebases` was hoisted here — putting
+    // hoist that dependency first, the way `codebases` was hoisted above — putting
     // the refusal below the persist instead is what orphans the row.
     // Fire-and-forget: a DB failure must not break platform delivery (#1182).
     if (platform.capabilities.messagePersistence === 'core') {
@@ -500,131 +489,6 @@ async function handleDeterministicCommand(
     pullRequest: context.pullRequest,
   });
   return true;
-}
-
-// A conversation's `cwd` override can outlive the directory it names. Every
-// path that tears a worktree down (`archon isolation cleanup`, the periodic
-// reaper, the isolation API route, a user's own `rm -rf`) marks the env row
-// destroyed without touching the conversation row, so `cwd` keeps pointing at
-// a path that is gone. Only the WORKFLOW path re-resolves isolation and
-// notices; a chat turn reads `cwd` verbatim and hands it to the provider,
-// which spawns its subprocess there and fails ENOENT — an error the Claude
-// SDK reports as a binary/libc mismatch, sending the operator after entirely
-// the wrong thing.
-//
-// Deliberately does NOT fall back to codebase.default_cwd: this conversation
-// asked to work in an isolated worktree, and quietly relocating the agent
-// into the live checkout would widen its write scope without consent.
-// `/setproject` clears the cwd override whether or not a worktree is still
-// attached, so it is the one remedy offered.
-async function refuseMissingCwdOverride(
-  platform: IPlatformAdapter,
-  conversationId: string,
-  conversation: Conversation
-): Promise<boolean> {
-  if (conversation.codebase_id !== null && conversation.cwd !== null) {
-    if (!existsSync(conversation.cwd)) {
-      getLog().warn(
-        {
-          conversationId: conversation.id,
-          cwd: conversation.cwd,
-          isolationEnvId: conversation.isolation_env_id,
-        },
-        'orchestrator.conversation_cwd_missing'
-      );
-      const gone = "This conversation's working directory no longer exists";
-      const remedy = 'Run `/setproject <name>` to rebind this conversation to a project.';
-      await platform.sendMessage(
-        conversationId,
-        replyText(platform, {
-          message: `${gone}:\n\`${conversation.cwd}\`\n\n${remedy}`,
-          publicMessage: `${gone}.\n\n${remedy}`,
-        })
-      );
-      return true;
-    }
-  }
-  return false;
-}
-
-// A registered project's directory can vanish under a long-lived conversation —
-// the clone deleted, the folder moved, the volume holding it unmounted.
-// Providers pass `cwd` straight to their subprocess, and `posix_spawn` reports
-// a missing WORKING DIRECTORY as ENOENT against the EXECUTABLE's path, so the
-// failure surfaces as "No such file or directory (os error 2)" on Codex or a
-// bogus libc/architecture mismatch on Claude. Neither names the directory
-// (#2663).
-//
-// A stored path that is not absolute names no directory at all, and is refused whatever
-// `conversation.cwd` holds: discovery reads the project's workflows and config from the stored
-// path and swallows the refusal, so the turn would otherwise run without them and say nothing.
-//
-// The missing-directory check is scoped to `conversation.cwd === null` on purpose. A
-// conversation WITH a cwd override is a different situation with different recovery advice,
-// handled by `refuseMissingCwdOverride` (#2551). Those two conditions are disjoint on the same
-// field with no mutation between the reads, which is what lets them sit side by side.
-//
-// `&& conversation.cwd === null` is load-bearing. Dropping it while leaving the
-// target as `default_cwd` refuses a healthy turn: a conversation working in a
-// live worktree, whose project root happens to be gone, would be told its
-// project directory no longer exists and offered `projectMove` for a
-// directory that turn never touches. Covered by `runs the turn when the cwd
-// override is healthy but default_cwd is gone`.
-//
-// Widening it the other way — to `conversation.cwd ?? default_cwd`, moving the
-// target with the condition — is instead unobservable here, because the guard
-// `refuseMissingCwdOverride` already returns for every `cwd !== null` case. No test holds you to
-// that one. Keep it narrow anyway: it becomes observable the moment that guard
-// is moved, narrowed, or removed, at which point this guard would answer
-// for a stale worktree with project-root advice.
-//
-// Refuses rather than falling back to the workspaces root the way the
-// `scopedCodebase === undefined` branch in `handleMessage` does: relocating the agent into a
-// directory the user did not scope would widen its write scope without consent.
-async function refuseUnusableProjectDirectory(
-  platform: IPlatformAdapter,
-  conversationId: string,
-  conversation: Conversation,
-  codebases: readonly Codebase[]
-): Promise<boolean> {
-  if (conversation.codebase_id === null) return false;
-  const scoped = codebases.find(c => c.id === conversation.codebase_id);
-  if (scoped === undefined) return false;
-  const switchProject = `- ${platform.projectChoice ?? '`/setproject <name>` to switch this conversation to a different project'}`;
-  const problem = defaultCwdProblem(scoped.default_cwd, scoped.name);
-  if (problem) {
-    getLog().warn(
-      { conversationId, codebaseId: scoped.id, cwd: scoped.default_cwd },
-      'orchestrator.codebase_cwd_not_absolute'
-    );
-    await platform.sendMessage(
-      conversationId,
-      `${replyText(platform, problem)}\n\n${switchProject}`
-    );
-    return true;
-  }
-  if (conversation.cwd === null && !existsSync(scoped.default_cwd)) {
-    getLog().warn(
-      { conversationId, codebaseId: scoped.id, cwd: scoped.default_cwd },
-      'orchestrator.codebase_cwd_missing'
-    );
-    const gone = "This conversation's project directory no longer exists";
-    const remedy =
-      `The project "${scoped.name}" is still registered, but its folder is gone — ` +
-      'deleted, moved, or on a volume that is no longer mounted.\n\n' +
-      // By id: the row is already known, and a name another project shares is refused.
-      `- Move it to the new location: ${moveProjectRemedy(scoped.id, '<new-path>')}\n` +
-      switchProject;
-    await platform.sendMessage(
-      conversationId,
-      replyText(platform, {
-        message: `${gone}:\n\`${scoped.default_cwd}\`\n\n${remedy}`,
-        publicMessage: `${gone}.\n\n${remedy}`,
-      })
-    );
-    return true;
-  }
-  return false;
 }
 
 /**

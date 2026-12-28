@@ -33,6 +33,7 @@ import {
   type WorktreeCreationEnvironment,
 } from '@archon/isolation';
 import { join } from 'path';
+import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as gitUtils from '@archon/git';
 import * as workflowDiscovery from '@archon/workflows/workflow-discovery';
@@ -264,7 +265,8 @@ export let spyIsWorktreePath: ReturnType<typeof spyOn>;
 export let spyFindWorktreeByBranch: ReturnType<typeof spyOn>;
 export let spyMkdirAsync: ReturnType<typeof spyOn>;
 
-// Spies for fs/promises (avoid global mock.module pollution)
+// Spies for fs and fs/promises (avoid global mock.module pollution)
+export let spyExistsSync: ReturnType<typeof spyOn>;
 export let spyFsAccess: ReturnType<typeof spyOn>;
 export let spyFsMkdir: ReturnType<typeof spyOn>;
 export let spyFsReaddir: ReturnType<typeof spyOn>;
@@ -580,6 +582,9 @@ export function setupSpies(): void {
   spyFindWorktreeByBranch = spyOn(gitUtils, 'findWorktreeByBranch').mockResolvedValue(null);
   spyMkdirAsync = spyOn(gitUtils, 'mkdirAsync').mockResolvedValue();
 
+  // The fixtures' project directories are not on disk.
+  spyExistsSync = spyOn(fs, 'existsSync').mockReturnValue(true);
+
   // fs/promises spies (avoid global mock.module pollution)
   spyFsAccess = spyOn(fsPromises, 'access').mockImplementation(() =>
     Promise.reject(new Error('ENOENT'))
@@ -609,6 +614,7 @@ export function restoreSpies(): void {
   spyIsWorktreePath?.mockRestore();
   spyFindWorktreeByBranch?.mockRestore();
   spyMkdirAsync?.mockRestore();
+  spyExistsSync?.mockRestore();
   spyFsAccess?.mockRestore();
   spyFsMkdir?.mockRestore();
   spyFsReaddir?.mockRestore();

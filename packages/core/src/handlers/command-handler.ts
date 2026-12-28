@@ -122,14 +122,14 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: "List this project's command files and the shared ones in ~/.archon/commands",
     group: 'projects',
     phase: 'conversation',
-    handler: ({ conversation }) => listProjectCommands(conversation),
+    handler: ({ conversation, surface }) => listProjectCommands(conversation, surface),
   },
   {
     name: 'init',
     summary: "Create the .archon folder in this conversation's project",
     group: 'projects',
     phase: 'conversation',
-    handler: ({ conversation }) => handleInitCommand(conversation),
+    handler: ({ conversation, surface }) => handleInitCommand(conversation, surface),
   },
   {
     name: 'status',

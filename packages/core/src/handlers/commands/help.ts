@@ -3,9 +3,9 @@ import { listCommands, type CommandListing } from '@archon/workflows/command-res
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import type { CommandReply, Conversation } from '../../types';
 import { loadConfig } from '../../config/config-loader';
-import { isCheckoutMissing } from '../../services/registration-remote';
+import { workingDirectoryRefusal } from '../../utils/conversation-directory';
 import { toError } from '../../utils/error';
-import { failureReply, publicFailureLine } from '../../utils/public-message';
+import { failureReply } from '../../utils/public-message';
 import { getLog } from './log';
 import {
   WORKFLOW_COMMAND,
@@ -119,26 +119,23 @@ ${runControlLines.join('\n')}
  * `/commands`: the command files a run of this conversation's project can name, read from disk
  * when asked.
  */
-export async function listProjectCommands(conversation: Conversation): Promise<CommandReply> {
+export async function listProjectCommands(
+  conversation: Conversation,
+  surface: WorkflowCommandSurface
+): Promise<CommandReply> {
   if (!conversation.codebase_id) {
     return { success: false, message: 'No codebase configured.' };
   }
 
   let listing: CommandListing;
   try {
-    const root = await resolveWorkflowCwd(conversation);
     // A missing directory reads as an empty one, which would answer "no commands".
-    if (await isCheckoutMissing(root)) {
-      getLog().warn(
-        { codebaseId: conversation.codebase_id, root },
-        'cmd.commands_checkout_missing'
-      );
-      return {
-        success: false,
-        message: `This project's checkout is missing: ${root}`,
-        publicMessage: publicFailureLine("This project's checkout is missing on the server."),
-      };
-    }
+    const { cwd: root, refusal } = await resolveWorkflowCwd(
+      conversation,
+      surface,
+      workingDirectoryRefusal
+    );
+    if (refusal) return { success: false, ...refusal };
     const { commands: configured } = await loadConfig(root);
     listing = await listCommands(liveSourceRoots(root), { commandFolder: configured.folder });
   } catch (error) {

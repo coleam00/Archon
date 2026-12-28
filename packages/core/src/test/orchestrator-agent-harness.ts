@@ -56,7 +56,6 @@ import { toBranchName } from '@archon/git';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/types';
 import type * as Git from '@archon/git';
 import type * as ConfigLoader from '../config/config-loader';
-import type * as CommandHandler from '../handlers/command-handler';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as TitleGenerator from '../services/title-generator';
@@ -163,16 +162,13 @@ mock.module('../services/codebase-checkout-resolver', () => ({
   findRegisteredCheckout: async () => null,
 }));
 // Routing reads the real chat command table, and the real handler runs unless a
-// test stubs a reply; only the run-route start is replaced.
+// test stubs a reply.
 const realCommandHandler = await import('../handlers/command-handler');
 const realHandleCommand = realCommandHandler.handleCommand;
 export const mockHandleCommand = mock(realHandleCommand);
 mock.module('../handlers/command-handler', () => ({
   ...realCommandHandler,
   handleCommand: mockHandleCommand,
-  startWorkflow: mock<typeof CommandHandler.startWorkflow>(() =>
-    Promise.resolve({ success: true, message: 'ok' })
-  ),
 }));
 
 mock.module('@archon/workflows/utils/tool-formatter', () => ({

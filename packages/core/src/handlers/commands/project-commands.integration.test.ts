@@ -94,7 +94,7 @@ describe('/commands', () => {
     const reply = await commands();
     expect(reply.success).toBe(false);
     expect(reply.message).toContain(project);
-    expect(reply.publicMessage).toContain('checkout is missing');
+    expect(reply.publicMessage).toContain('project directory no longer exists');
     expect(reply.publicMessage).not.toContain(root);
   });
 
