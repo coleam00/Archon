@@ -51,6 +51,7 @@ export function landingConformance(host: ConformanceHost): void {
         id: codebase.id,
         name: codebase.name,
         key: projectRefForCodebase(codebase).key,
+        checkout,
         bare,
       };
     }
@@ -107,10 +108,14 @@ export function landingConformance(host: ConformanceHost): void {
         },
       });
       expect(remoteHas(project.bare, 'feat/created')).toBe(tip);
+      // The start point now descends from the branch, so a plain push would fast-forward it.
+      git(project.checkout, 'commit', '-q', '--allow-empty', '-m', 'ahead');
+      git(project.checkout, 'push', '-q', 'origin', 'main');
       expect(await call('landingRecord', input)).toEqual({
         ok: true,
         result: expect.objectContaining({ create: { remote: 'origin', status: 'exists' } }),
       });
+      expect(remoteHas(project.bare, 'feat/created')).toBe(tip);
       expect(await landingOf(project.key, 'landing-create')).toMatchObject({
         branch: 'feat/created',
       });

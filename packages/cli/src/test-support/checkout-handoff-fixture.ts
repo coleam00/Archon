@@ -65,6 +65,13 @@ nodes:
       required: [outcome]
 `;
 
+const LAND = `name: land
+description: Complete.
+nodes:
+  - id: land
+    bash: 'true'
+`;
+
 /** A read-only check; its body records what it saw and decides. */
 const check = (body: string) => `name: check
 description: Check the built commit.
@@ -182,10 +189,7 @@ export async function makeFixture(
   const workflows = join(repo, '.archon', 'workflows');
   writeFileSync(join(workflows, 'build.yaml'), BUILD);
   writeFileSync(join(workflows, 'check.yaml'), check(checkBody.replaceAll('$ROOT', root)));
-  writeFileSync(
-    join(workflows, 'land.yaml'),
-    `name: land\ndescription: Record what landed.\nnodes:\n  - id: land\n    bash: echo "$(git branch --show-current) $(git rev-parse HEAD)" > "${root}/landed"\n`
-  );
+  writeFileSync(join(workflows, 'land.yaml'), LAND);
   writeFileSync(join(workflows, 'pinned.yaml'), PINNED);
   writeFileSync(join(workflows, 'ask-build.yaml'), ASK_BUILD);
   writeFileSync(join(workflows, 'ask-look.yaml'), leavesAsk('ask-look', true, 'true'));
@@ -299,11 +303,10 @@ export async function makeFixture(
   };
 }
 
-/** The build, check, build loop: three bindings, and `land` once a check passes. */
+/** The build, check, build loop: a check on every build, and a build on every return. */
 export function bindLoop(fixture: Fixture): void {
   fixture.bind('check-after-build', 'build', 'built', 'check');
   fixture.bind('build-after-return', 'check', 'return', 'build');
-  fixture.bind('land-after-pass', 'check', 'pass', 'land');
 }
 
 export interface RunRow {
