@@ -90,7 +90,8 @@ interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;
 }
-const systemClock: Clock = { now: () => Date.now(), sleep: ms => Bun.sleep(ms) };
+/** Measures waits only, so it must not follow the wall clock, which can be set back. */
+const systemClock: Clock = { now: () => performance.now(), sleep: ms => Bun.sleep(ms) };
 
 export async function renameReplacing(source: string, target: string): Promise<number> {
   const { retries } = await retryWindowsHandles('rename', target, () => rename(source, target));

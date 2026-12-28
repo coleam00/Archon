@@ -1,5 +1,5 @@
 // @archon-test-windows
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import * as fsPromises from 'node:fs/promises';
 import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -410,6 +410,22 @@ describe('file store filesystem primitives', () => {
     await expect(readReplacedFile(absent, { clock: virtualClock() })).rejects.toMatchObject({
       code: 'EIO',
     });
+  });
+
+  test('a wall clock set back during a read does not lengthen its wait for a missing file', async () => {
+    const root = await fixture();
+    onPlatform('win32');
+    const startedAt = performance.now();
+    setSystemTime(new Date(Date.now() + 60_000));
+    let read: Promise<unknown>;
+    try {
+      read = readReplacedFile(join(root, 'absent.json'));
+      await Bun.sleep(20);
+    } finally {
+      setSystemTime();
+    }
+    await read;
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
   });
 
   test('readReplacedFile reports ENOENT immediately off Windows and protects snapshot head reads', async () => {
