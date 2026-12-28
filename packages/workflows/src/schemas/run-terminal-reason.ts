@@ -119,6 +119,18 @@ export function launchFailureReason(
 }
 
 /**
+ * Metadata key for a start refused because its base became another branch than its definitions
+ * were read from (core's `BaseChangedRefusedError`). The store writes it in the update that
+ * fails the run. A restart reads it: the branch the run read is then not the base to keep.
+ */
+export const BASE_CHANGED_METADATA_KEY = 'base_changed';
+
+/** Whether the run was refused because its base changed while its start waited. */
+export function refusedForBaseChange(metadata: Record<string, unknown>): boolean {
+  return metadata[BASE_CHANGED_METADATA_KEY] === true;
+}
+
+/**
  * Metadata key for a run ended by its own `cancel:` node: which node, and the reason it gave.
  * The store writes it in the update that cancels the run, only when that cancellation wins.
  */

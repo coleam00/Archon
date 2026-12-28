@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { refusedForBaseChange } from '../schemas/run-terminal-reason';
 import { DETACHED_LAUNCH_METADATA_KEY, executionClaim } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
@@ -92,6 +93,22 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
       );
       expect(failed?.data).toMatchObject({ exit_reason: 'launch_failed', ...recorded });
       if (!preflightRefusal) expect(failed?.data).not.toHaveProperty('preflight_refusal');
+    }
+  );
+  test.each([true, false])(
+    'a launch failure records on its row that its base changed only when it did: %s',
+    async baseChanged => {
+      const { store } = getHarness();
+      const run = await store.createWorkflowRun({ workflow_name: 'refused', user_message: '' });
+      await store.failWorkflowRun(run.id, 'the base changed', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+        preflightRefusal: true,
+        baseChanged,
+      });
+      const metadata = (await store.getWorkflowRun(run.id))?.metadata ?? {};
+      expect(refusedForBaseChange(metadata)).toBe(baseChanged);
+      expect(metadata.stop_reason).toEqual({ reason: 'launch_failed', preflight_refusal: true });
     }
   );
   for (const claimedBefore of [false, true]) {

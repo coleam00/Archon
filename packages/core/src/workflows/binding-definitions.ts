@@ -4,6 +4,8 @@
  */
 import { toBranchName, type BranchName } from '@archon/git';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { RunPreflightRefusedError } from '@archon/workflows/run-preflight-refusal';
 import {
   disposeWorkflowSource,
   prepareWorkflowSource,
@@ -28,6 +30,7 @@ import type { WorkflowHost } from './host-store';
 import { LandingBranchRefusedError } from './item-landing';
 import { prepareLaunchBase, remoteReadEnv } from './launch-base';
 import { operatorBase } from './resource-start-landing';
+import { restartRefusalOf } from './run-restart';
 import type { StartItemPlace } from './start-configuration';
 
 /**
@@ -156,18 +159,28 @@ export async function bindingItem(
   return { projectKey, key: itemKey, item: found?.item ?? null };
 }
 
+/** The base a start would run on is another branch than its definitions were read from. */
+export class BaseChangedRefusedError extends RunPreflightRefusedError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BaseChangedRefusedError';
+  }
+}
+
 /**
  * The commit a run's worktree is cut from when its definitions came from the base branch:
  * the one they were captured at, so code and definitions are one commit. A start that
  * waited in the queue runs on a base as old as its wait. Refused when the base the run
  * now takes is another branch than its definitions came from, since the run would then
- * propose against one branch with the definitions of another. That base is resolved as
- * worktree creation resolves it, so an item that lost its landing branch while it waited
- * (an inherited `part_of` link ended) is compared with the project default, not waved on.
- * With no base named, that reads the remote's default branch, as the run's user (`remoteEnv`).
+ * propose against one branch with the definitions of another. The refusal names the restart,
+ * which reads the definitions again from the base the start takes then (`restartBase`).
+ * The base compared is resolved as worktree creation resolves it, so an item that lost its landing
+ * branch while it waited (an inherited `part_of` link ended) is compared with the project
+ * default, not waved on. With no base named, that reads the remote's default branch, as the
+ * run's user (`remoteEnv`).
  */
 export async function definitionsStartCommit(
-  run: Pick<WorkflowRun, 'id' | 'metadata'>,
+  run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>,
   codebase: Pick<Codebase, 'default_cwd' | 'default_branch'>,
   baseOverride: string | undefined,
   remoteEnv: () => Promise<NodeJS.ProcessEnv>
@@ -182,9 +195,11 @@ export async function definitionsStartCommit(
     remoteEnv,
   });
   if (branch !== definitions.branch)
-    throw new Error(
+    throw new BaseChangedRefusedError(
       `Run '${run.id}' read its definitions from ${baseRefName(definitions)}, ` +
-        `but now starts on base '${branch}'. Start it again so both come from one branch.`
+        `but its base is now '${branch}', so it was not started. ` +
+        (restartRefusalOf(run)?.message ??
+          `Start it again on its current base: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}`)
     );
   return { commit: definitions.commit, branch: toBranchName(definitions.branch) };
 }
