@@ -1177,11 +1177,17 @@ describe('server resource-start host', () => {
       'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
       ['https://forge.test/o/r', run.codebase_id]
     );
+    const priorRun = await host.deps.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: run.codebase_id,
+      item_key: 'issue-8469',
+    });
     await host.deps.store.updateWorkflowRun(requestId, {
       metadata: {
         ...run.metadata,
         checkout_handoff: {
-          runId: 'missing-prior-run',
+          runId: priorRun.id,
           branch: 'feat/merged-outside',
           commit: 'a'.repeat(40),
           lane: 'continue',
@@ -1191,7 +1197,9 @@ describe('server resource-start host', () => {
     const fakeCli = join(root, 'fake-archon-forge.ts');
     const prUrl = 'https://forge.test/o/r/pull/42';
     const mergeCommit = 'c'.repeat(40);
-    const mergedAt = '2026-12-28T08:00:00.000Z';
+    const mergedAt = new Date(
+      Math.max(priorRun.started_at.getTime(), run.started_at.getTime()) + 60_000
+    ).toISOString();
     await writeFile(
       fakeCli,
       `

@@ -2,9 +2,10 @@
  * Whether a failed run listed by `listRunFailures` is hidden from attention because its item
  * needs nothing more. Ordinary failures leave attention whenever the item is closed (ended or
  * merged). A launch failure ran no node, so a post-merge or post-end stage stays listed until
- * restarted or abandoned; a launch failure carrying `checkout_handoff`, however, was started
- * on a prior run's branch before the change landed, so once the item's merge is recorded there
- * is nothing left on that branch to continue and it leaves attention too.
+ * restarted or abandoned; a launch failure carrying `checkout_handoff` that started strictly
+ * before the item's recorded merge time (`merge.at`), however, was waiting on a prior run's
+ * branch before the change landed, so once that merge is recorded there is nothing left on
+ * that branch to continue and it leaves attention too.
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import {
@@ -28,16 +29,20 @@ function hasCheckoutHandoff(run: WorkflowRun): boolean {
 }
 
 /**
- * Whether item `itemId` has a readable merge on record. An unreadable merge row reads as not
- * merged, so it does not hide what is listed.
+ * Whether `run`'s item has a readable merge whose merge time (`merge.at`) is strictly later
+ * than `run.started_at`. An unreadable merge row or an unparseable timestamp reads as not
+ * hiding the failure, and a run started at or after the merge stays listed (#7281).
  */
-async function isItemMerged(
+async function mergedAfterRunStarted(
   store: RunFailureVisibilityStore,
-  itemId: string | null
+  run: WorkflowRun
 ): Promise<boolean> {
-  if (itemId === null) return false;
-  const merge = await store.getItemMerge(itemId);
-  return merge !== null && !('type' in merge);
+  if (run.item_id === null) return false;
+  const merge = await store.getItemMerge(run.item_id);
+  if (merge === null || 'type' in merge) return false;
+  const mergedAt = Date.parse(merge.at);
+  const startedAt = run.started_at.getTime();
+  return Number.isFinite(mergedAt) && Number.isFinite(startedAt) && startedAt < mergedAt;
 }
 
 /** Whether a failed run from `listRunFailures` should be omitted from `runFailedItems`. */
@@ -46,7 +51,7 @@ export async function isRunFailureHidden(
   run: WorkflowRun
 ): Promise<boolean> {
   if (isLaunchFailure(run)) {
-    return hasCheckoutHandoff(run) && (await isItemMerged(store, run.item_id));
+    return hasCheckoutHandoff(run) && (await mergedAfterRunStarted(store, run));
   }
   return run.item_id !== null && (await readOwnClose(store, run.item_id)) !== null;
 }

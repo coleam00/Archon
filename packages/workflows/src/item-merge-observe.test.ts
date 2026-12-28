@@ -4,6 +4,7 @@ import { observeItemMerge, type ItemMergeStore } from './item-merge-observe';
 import type { ForgeCliAnswer } from './run-forge-access';
 import type { ItemMerge, ItemMergeReport } from './schemas/item-merge';
 import type { ObservabilityEventInput } from './store';
+import type { WorkflowRun } from './schemas/workflow-run';
 
 const url = 'https://forge.test/o/r/pull/7';
 const repo = { host: 'forge.test', path: 'o/r' };
@@ -26,12 +27,24 @@ interface Fake {
 }
 
 function fakeStore(
-  options: { change?: string | 'unreadable' | null; merge?: ItemMerge; landing?: string } = {}
+  options: {
+    change?: string | 'unreadable' | null;
+    merge?: ItemMerge;
+    landing?: string;
+    runs?: Record<string, Pick<WorkflowRun, 'id' | 'item_id' | 'started_at'>>;
+  } = {}
 ): Fake {
   const merges: ItemMerge[] = options.merge ? [options.merge] : [];
   const landings: string[] = options.landing ? [options.landing] : [];
   const events: ObservabilityEventInput[] = [];
   const change = options.change === undefined ? url : options.change;
+  const runs = options.runs ?? {
+    'earlier-run': {
+      id: 'earlier-run',
+      item_id: item.id,
+      started_at: new Date('2026-11-29T10:00:00Z'),
+    },
+  };
   const store: ItemMergeStore = {
     getItem: async id => (id === item.id ? item : null),
     getItemChange: async () => {
@@ -57,6 +70,7 @@ function fakeStore(
       landings.unshift(branch);
       return { branch, recordedAt: mergedAt, fromRun: null };
     },
+    getWorkflowRun: async id => (runs[id] as WorkflowRun | undefined) ?? null,
     createWorkflowEvent: async event => {
       events.push(event);
     },
@@ -72,6 +86,7 @@ function fakeForge(
     timestamps?: boolean;
     /** `absent`: a plugin released before `pr.view` reported the merge commit. */
     mergeCommit?: string | null | 'absent';
+    mergedAt?: string;
     notFound?: boolean;
   } = {}
 ) {
@@ -105,7 +120,7 @@ function fakeForge(
       : {
           timestamps: {
             created_at: '2026-11-29T12:00:00Z',
-            merged_at: state === 'merged' ? mergedAt : null,
+            merged_at: state === 'merged' ? (options.mergedAt ?? mergedAt) : null,
             // A close time apart from the merge time: the merge time is the one recorded.
             closed_at: state === 'open' ? null : '2026-11-30T12:00:05Z',
           },
@@ -323,6 +338,38 @@ describe('observeItemMerge', () => {
       const remote = fakeForge();
       await observeItemMerge(fake.store, handoffRun, forge, remote.call, { remote: remoteOption });
       expect(remote.asked).toEqual([]);
+      expect(fake.events).toEqual([]);
+    }
+  });
+
+  test('an older merged pull request on a reused checkout_handoff.branch records nothing', async () => {
+    for (const olderMergedAt of ['2026-11-28T09:00:00Z', '2026-11-29T10:00:00Z']) {
+      const fake = fakeStore({ change: null });
+      const remote = fakeForge({ mergedAt: olderMergedAt });
+      await observeItemMerge(fake.store, handoffRun, forge, remote.call, { remote: remoteUrl });
+      expect(fake.merges).toEqual([]);
+      expect(fake.landings).toEqual([]);
+      expect(fake.events).toEqual([]);
+    }
+  });
+
+  test('a checkout_handoff whose source run is missing or belongs to another item makes no forge call and records nothing', async () => {
+    const cases: Array<Record<string, Pick<WorkflowRun, 'id' | 'item_id' | 'started_at'>>> = [
+      {},
+      {
+        'earlier-run': {
+          id: 'earlier-run',
+          item_id: 'other-item',
+          started_at: new Date('2026-11-29T10:00:00Z'),
+        },
+      },
+    ];
+    for (const runs of cases) {
+      const fake = fakeStore({ change: null, runs });
+      const remote = fakeForge();
+      await observeItemMerge(fake.store, handoffRun, forge, remote.call, { remote: remoteUrl });
+      expect(remote.asked).toEqual([]);
+      expect(fake.merges).toEqual([]);
       expect(fake.events).toEqual([]);
     }
   });

@@ -289,49 +289,62 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
   );
 
   withHarness(
-    'a checkout_handoff launch failure leaves attention once its item merge is recorded',
+    'a checkout_handoff launch failure started before the merge leaves attention while one started after the merge stays listed',
     async harness => {
       const { store } = harness;
-      const handoffFailed = await createOnItem(harness, 'merge-watch', 'pr-11', false);
-      await store.updateWorkflowRun(handoffFailed, {
-        metadata: {
-          checkout_handoff: {
-            runId: 'prior-run',
-            branch: 'feat/merged-outside',
-            commit: 'a'.repeat(40),
-            lane: 'continue',
-          },
-        },
-      });
+      const handoff = {
+        runId: 'prior-run',
+        branch: 'feat/merged-outside',
+        commit: 'a'.repeat(40),
+        lane: 'continue',
+      };
+      const preMergeHandoff = await createOnItem(harness, 'merge-watch', 'pr-11', false);
+      await store.updateWorkflowRun(preMergeHandoff, { metadata: { checkout_handoff: handoff } });
       await store.failWorkflowRun(
-        handoffFailed,
+        preMergeHandoff,
         'neither its worktree nor its branch still exists',
-        {
-          pendingOnly: true,
-          exitReason: 'launch_failed',
-        }
+        { pendingOnly: true, exitReason: 'launch_failed' }
       );
       const postMerge = await createOnItem(harness, 'landed', 'pr-11', true);
       await store.failWorkflowRun(postMerge, 'remote could not be read', {
         pendingOnly: true,
         exitReason: 'launch_failed',
       });
-      // Before the merge is recorded, both launch failures are listed.
-      expect((await failures(harness)).sort()).toEqual([handoffFailed, postMerge].sort());
+      const postMergeHandoff = await createOnItem(harness, 'follow-up', 'pr-11', true);
+      await store.updateWorkflowRun(postMergeHandoff, { metadata: { checkout_handoff: handoff } });
+      await store.failWorkflowRun(postMergeHandoff, 'remote could not be read', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+      });
+      // Place preMergeHandoff strictly before mergeAt and postMergeHandoff strictly after mergeAt
+      // so the test is independent of SQLite's 1-second timestamp granularity.
+      const mergeAt = new Date(Date.now() + 60_000);
+      await harness.db.query(
+        'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2',
+        [new Date(mergeAt.getTime() - 120_000).toISOString(), preMergeHandoff]
+      );
+      await harness.db.query(
+        'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2',
+        [new Date(mergeAt.getTime() + 120_000).toISOString(), postMergeHandoff]
+      );
+      // Before the merge is recorded, all three launch failures are listed.
+      expect((await failures(harness)).sort()).toEqual(
+        [preMergeHandoff, postMerge, postMergeHandoff].sort()
+      );
       const projectKey =
-        (await readItemOfRun(itemDeps(harness).queue, handoffFailed))?.item.projectKey ?? '';
+        (await readItemOfRun(itemDeps(harness).queue, preMergeHandoff))?.item.projectKey ?? '';
       await store.recordItemMerge({
         projectKey,
         key: 'pr-11',
         change: 'https://example.test/pull/11',
         commit: 'b'.repeat(40),
-        at: new Date().toISOString(),
+        at: mergeAt.toISOString(),
         via: 'engine',
         fromRun: null,
       });
-      // Once the item's merge is recorded, the checkout_handoff launch failure leaves attention
-      // while the post-merge stage's launch failure stays listed.
-      expect(await failures(harness)).toEqual([postMerge]);
+      // Once the item's merge is recorded, only the pre-merge checkout_handoff launch failure
+      // leaves attention; both post-merge launch failures stay listed even with a hand-off.
+      expect((await failures(harness)).sort()).toEqual([postMerge, postMergeHandoff].sort());
     }
   );
 

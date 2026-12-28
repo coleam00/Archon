@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { observeItemMerge, type ItemMergeStore } from '@archon/workflows/item-merge-observe';
 import type { ItemMerge } from '@archon/workflows/schemas/item-merge';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { handleGithubOperation } from './operations';
 
 const url = 'https://github.com/archon/test/pull/7';
@@ -61,6 +62,7 @@ test('a pull request merged into a base branch deleted since is recorded with it
       landings.push(branch);
       return { branch, recordedAt: mergedAt, fromRun: null };
     },
+    getWorkflowRun: async () => null,
     createWorkflowEvent: async () => undefined,
   };
   const requested: string[] = [];
@@ -108,6 +110,14 @@ test('a pull request merged outside Archon with no recorded change is observed v
       landings.push(branch);
       return { branch, recordedAt: mergedAt, fromRun: null };
     },
+    getWorkflowRun: async id =>
+      id === 'earlier-run'
+        ? ({
+            id: 'earlier-run',
+            item_id: item.id,
+            started_at: new Date('2026-11-29T10:00:00Z'),
+          } as WorkflowRun)
+        : null,
     createWorkflowEvent: async () => undefined,
   };
   const requested: string[] = [];

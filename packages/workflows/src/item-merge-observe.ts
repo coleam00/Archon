@@ -4,10 +4,12 @@
  * forge's web UI or a merge queue. It only reads, through the typed `resolve` and `pr.view`
  * operations: `pr.view` reports whether the pull request merged, its merge commit and its
  * merge time, with no comparison against its base branch, which may be gone. When the item
- * has no recorded change URL yet and the run carries `metadata.checkout_handoff.branch` with
- * a project remote, it falls back to looking up the pull request on that head branch in the
- * project's repository (`selector.kind: 'head'`, `state: 'any'`). It records through
- * `recordForgeMerge`, the rule `pr.merge` records with.
+ * has no recorded change URL yet and the run carries `metadata.checkout_handoff` with a
+ * project remote, it falls back to looking up the pull request on `checkout_handoff.branch`
+ * in the project's repository (`selector.kind: 'head'`, `state: 'any'`), accepting it only
+ * when the hand-off's source run (`checkout_handoff.runId`) belongs to this item and the
+ * pull request merged after that run started. It records through `recordForgeMerge`, the
+ * rule `pr.merge` records with.
  * A change the forge reports open, or closed without merging, records nothing.
  */
 import { createLogger } from '@archon/paths';
@@ -19,6 +21,7 @@ import { forgeThroughCli, type ForgeCliAnswer, type ForgeCliContext } from './ru
 import {
   CHECKOUT_HANDOFF_METADATA_KEY,
   checkoutHandoffRunMetadataSchema,
+  type CheckoutHandoffRunMetadata,
 } from './schemas/start-checkout';
 import type { IWorkflowStore } from './store';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -54,6 +57,7 @@ export type ItemMergeStore = Pick<
   | 'recordItemMerge'
   | 'getItemLanding'
   | 'recordItemLanding'
+  | 'getWorkflowRun'
   | 'createWorkflowEvent'
 >;
 
@@ -201,13 +205,21 @@ async function resolveBranchObservation(
   call: typeof forgeThroughCli,
   options?: ObserveItemMergeOptions
 ): Promise<ResolvedObservation | null> {
-  const branch = readHandoffBranch(run);
-  if (branch === undefined || (await store.getItemMerge(itemId)) !== null) return null;
+  const handoff = readHandoff(run);
+  if (handoff === undefined || (await store.getItemMerge(itemId)) !== null) return null;
+  const sourceRun = await store.getWorkflowRun(handoff.runId);
+  if (sourceRun === null || sourceRun.item_id !== itemId) return null;
   const remote = await options?.remote?.();
   if (!remote) return null;
   const item = await store.getItem(itemId);
   if (item === null) return null;
-  const read = await readMergeByBranch(remote, branch, await forge(), call);
+  const read = await readMergeByBranch(
+    remote,
+    handoff.branch,
+    sourceRun.started_at,
+    await forge(),
+    call
+  );
   if (read === 'not_merged') return null;
   return { item, change: 'outcome' in read ? read.change : read.change, read };
 }
@@ -224,12 +236,12 @@ async function alreadyObserved(
   );
 }
 
-/** The hand-off head branch recorded on `run`, or undefined when absent or unreadable. */
-function readHandoffBranch(run: ObserveItemMergeRun): string | undefined {
+/** The checkout hand-off recorded on `run`, or undefined when absent or unreadable. */
+function readHandoff(run: ObserveItemMergeRun): CheckoutHandoffRunMetadata | undefined {
   const raw = run.metadata?.[CHECKOUT_HANDOFF_METADATA_KEY];
   if (raw === undefined) return undefined;
   const parsed = checkoutHandoffRunMetadataSchema.safeParse(raw);
-  return parsed.success ? parsed.data.branch : undefined;
+  return parsed.success ? parsed.data : undefined;
 }
 
 /** The forge's facts of the change's merge, `not_merged` while it is open or closed unmerged. */
@@ -265,11 +277,14 @@ async function readMerge(
 
 /**
  * The forge's facts of a pull request opened from `branch` in the repository `remote`
- * resolves to, `not_merged` when no pull request exists or it is open or closed unmerged.
+ * resolves to, `not_merged` when no pull request exists, it is open or closed unmerged, or
+ * it merged at or before `handoffRunStartedAt` (an older pull request from a reused branch
+ * name).
  */
 async function readMergeByBranch(
   remote: string,
   branch: string,
+  handoffRunStartedAt: Date,
   forge: ItemMergeForge,
   call: typeof forgeThroughCli
 ): Promise<ForgeMergeFacts | Unobserved | 'not_merged'> {
@@ -295,8 +310,22 @@ async function readMergeByBranch(
   );
   if ('outcome' in viewed) return viewed;
   if (viewed.op !== 'pr.view') return invalidResponse('pr.view');
-  if (viewed.value === null) return 'not_merged';
+  if (viewed.value === null || viewed.value.pr.state !== 'merged') return 'not_merged';
+  if (!mergedAfterHandoffRunStarted(viewed.value, handoffRunStartedAt)) return 'not_merged';
   return extractMergeFacts(viewed.value);
+}
+
+/**
+ * Whether a merged pull request's merge time is strictly later than `handoffRunStartedAt`.
+ * Returns true when `merged_at` is absent so `extractMergeFacts` still reports `no_merge_time`
+ * rather than silently treating a plugin missing timestamps as unmerged.
+ */
+function mergedAfterHandoffRunStarted(view: PrViewValue, handoffRunStartedAt: Date): boolean {
+  const mergedAt = view.timestamps?.merged_at;
+  if (!mergedAt) return true;
+  const mergedMs = Date.parse(mergedAt);
+  const startedMs = handoffRunStartedAt.getTime();
+  return Number.isFinite(mergedMs) && Number.isFinite(startedMs) && mergedMs > startedMs;
 }
 
 function extractMergeFacts(view: PrViewValue): ForgeMergeFacts | Unobserved | 'not_merged' {

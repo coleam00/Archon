@@ -530,7 +530,11 @@ describe('a launch failure on a merged item', () => {
     commit: 'a'.repeat(40),
     lane: 'continue',
   };
-  const launchFailedRun = (id: string, metadata: Record<string, unknown> = {}): WorkflowRun => ({
+  const launchFailedRun = (
+    id: string,
+    metadata: Record<string, unknown> = {},
+    startedAt: Date = new Date('2026-12-14T09:55:00.000Z')
+  ): WorkflowRun => ({
     origin: null,
     id,
     workflow_name: 'merge-watch',
@@ -548,8 +552,8 @@ describe('a launch failure on a merged item', () => {
       ...metadata,
     },
     active_phase_started_at: null,
-    started_at: new Date('2026-12-14T10:00:00.000Z'),
-    completed_at: new Date('2026-12-14T10:01:00.000Z'),
+    started_at: startedAt,
+    completed_at: new Date(startedAt.getTime() + 60_000),
     last_activity_at: null,
     working_path: null,
     user_id: null,
@@ -587,12 +591,35 @@ describe('a launch failure on a merged item', () => {
       openRestarts: async () => new Map(),
     });
 
-  test('hides a checkout_handoff launch failure once its item merge is recorded, while keeping post-merge launch failures listed', async () => {
-    const withHandoff = launchFailedRun('run-handoff', { checkout_handoff: handoff });
-    const postMerge = launchFailedRun('run-post-merge');
-    const items = await listWith([withHandoff, postMerge], async () => merge);
+  test('hides a checkout_handoff launch failure started before the merge, while keeping post-merge launch failures (with or without a hand-off) listed', async () => {
+    const preMergeHandoff = launchFailedRun(
+      'run-handoff-pre-merge',
+      { checkout_handoff: handoff },
+      new Date('2026-12-14T09:55:00.000Z')
+    );
+    const postMergeNoHandoff = launchFailedRun(
+      'run-post-merge',
+      {},
+      new Date('2026-12-14T10:00:00.000Z')
+    );
+    const postMergeWithHandoff = launchFailedRun(
+      'run-handoff-post-merge',
+      { checkout_handoff: handoff },
+      new Date('2026-12-14T10:00:00.000Z')
+    );
+    const atMergeWithHandoff = launchFailedRun(
+      'run-handoff-at-merge',
+      { checkout_handoff: handoff },
+      new Date('2026-12-14T09:59:00.000Z')
+    );
+    const items = await listWith(
+      [preMergeHandoff, postMergeNoHandoff, postMergeWithHandoff, atMergeWithHandoff],
+      async () => merge
+    );
     expect(items.map(item => ('ref' in item ? item.ref : item))).toEqual([
       'run-failed:run-post-merge',
+      'run-failed:run-handoff-post-merge',
+      'run-failed:run-handoff-at-merge',
     ]);
   });
 
