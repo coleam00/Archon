@@ -875,6 +875,8 @@ archon workflow run --workflow archon-ship --project my-app \
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, a refusal from preparation or admission (`refused`), or a recorded start that does not read (`start_unreadable`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
+A follow also ends with exit `1` when the process of the run, or of the sub-run it waits on, is gone, by the rule [`workflow wait`](#workflow-wait) uses for `owner_lost`. The last lines name that run and the commands that continue or end it. The run is left as it is.
+
 Ctrl-C only stops following: it cancels and withdraws nothing. The command says what it leaves behind and prints the command for it:
 
 | Left behind | Command |
@@ -1754,7 +1756,8 @@ left out; `--format jsonl`, the default, keeps every row.
 A missing or empty snapshot exits `1`; for a live run the diagnostic points to
 `--follow`. Follow mode waits while the run is live, performs a final read after a
 terminal status, and exits `1` if a terminal run never produced content or if the file
-shrinks. Stopping the follower only stops the reader. It never resumes, cancels, or
+shrinks. When the process that executes the run is gone, it says so once on stderr, names
+the commands that continue or abandon the run, and keeps following. Stopping the follower only stops the reader. It never resumes, cancels, or
 otherwise changes the run.
 
 A start that is still [queued](#workflow-run) has no transcript yet. Without `--follow`, the

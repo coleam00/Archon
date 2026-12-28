@@ -40,6 +40,7 @@ import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
+import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { formatWaitOutcome } from './workflow-inspect';
 import { endedStartText } from './run-target';
 import { followRunTranscript } from './workflow-query';
@@ -226,7 +227,10 @@ function printStoppedFollowing(run: WorkflowRun): void {
   console.error(`Stopped following; run ${run.id} ${left}`);
 }
 
-/** Follow run `runId`'s transcript until it ends or waits for an operator, or `signal` stops it. */
+/**
+ * Follow run `runId`'s transcript until it ends, waits for an operator or loses the process that
+ * executes it, or `signal` stops it.
+ */
 async function followRun(
   host: Follow,
   runId: string,
@@ -244,12 +248,19 @@ async function followRun(
     decoder: new TextDecoder(),
     output: transcriptOutput('text'),
   };
+  const settles = settlesFollow(host, cwd);
+  const lostOwner = followOwner(host);
+  let lost: WorkflowRun | undefined;
   const run = await followRunTranscript(
     host,
     runId,
     transcriptPath,
     state,
-    settlesFollow(host, cwd),
+    async read => {
+      if (await settles(read)) return true;
+      lost = await lostOwner(read);
+      return lost !== undefined;
+    },
     signal
   );
   await drainTranscript(transcriptPath, state);
@@ -257,6 +268,10 @@ async function followRun(
   if (signal.aborted) {
     printStoppedFollowing(run);
     return INTERRUPTED_EXIT;
+  }
+  if (lost !== undefined) {
+    console.error(ownerLostText(run, lost));
+    return 1;
   }
   const { line, code } = endOf(run);
   if (line !== undefined) console.error(line);
@@ -267,9 +282,9 @@ async function followRun(
 
 /**
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
- * its own `cancel:` node ended it, 1 when it failed or was cancelled otherwise, 0 when it waits
- * for an operator, which the last line says, and 130 when Ctrl-C stopped the follow, which leaves
- * the start or its run as it is. `onAdmitted` hears the run id once the start is admitted, before
+ * its own `cancel:` node ended it, 1 when it failed, was cancelled otherwise or lost the process
+ * that executes it, 0 when it waits for an operator, which the last line says, and 130 when Ctrl-C
+ * stopped the follow, which leaves the start or its run as it is. `onAdmitted` hears the run id once the start is admitted, before
  * its transcript.
  */
 export async function followStartedRun(

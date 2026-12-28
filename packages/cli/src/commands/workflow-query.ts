@@ -14,6 +14,7 @@ import { readItem, readItemOfRun } from '@archon/workflows/item-read';
 import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
+import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
@@ -300,9 +301,17 @@ export async function workflowLogsCommand(
     }
 
     await writeStderr(`Following transcript: ${transcriptPath}\n`);
-    run = await followRunTranscript(host, resolvedId, transcriptPath, state, ended =>
-      TERMINAL_WORKFLOW_STATUSES.includes(ended.status)
-    );
+    const lostOwner = followOwner(host);
+    // It stays attached, as across a pause: the run may be resumed, or abandoned.
+    let saidLost = false;
+    run = await followRunTranscript(host, resolvedId, transcriptPath, state, async read => {
+      if (TERMINAL_WORKFLOW_STATUSES.includes(read.status)) return true;
+      const lost = await lostOwner(read);
+      if (lost !== undefined && !saidLost)
+        await writeStderr(`${ownerLostText(read, lost)}\nStill following.\n`);
+      saidLost = lost !== undefined;
+      return false;
+    });
     if (state.offset === 0) {
       await writeStderr(`${transcriptUnavailableMessage(run, transcriptPath, true)}\n`);
       return 1;
