@@ -6,13 +6,13 @@
  * process has decided but not yet applied is not seen, so the snapshot is the store as it
  * was just before that commit.
  */
-import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { IWorkflowStore, RunFilesRetention } from '../store';
 import { listArchivedRunIds, readRunEventCount } from './commit';
 import { readHeldRuns } from './admission-transaction';
+import { readReplacedFile } from './lock';
 import { createTransactionView } from './transaction-view';
 
 /**
@@ -41,7 +41,7 @@ export async function readFileStoreSnapshot(
   root: string,
   getCodebase: IWorkflowStore['getCodebase']
 ): Promise<FileStoreSnapshot | 'absent'> {
-  if (!existsSync(join(root, 'head.json'))) return 'absent';
+  if ((await readReplacedFile(join(root, 'head.json'))).value === undefined) return 'absent';
   const runs = new Map<string, WorkflowRun>();
   const events = new Map<string, number>();
   for (const dir of await readdir(join(root, 'runs'), { withFileTypes: true })) {
