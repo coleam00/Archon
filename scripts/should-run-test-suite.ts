@@ -352,6 +352,7 @@ const PUSH_ONLY_MODES = {
     'docker-entrypoint.sh',
     'scripts/prepare-docker-plugins.ts',
     'scripts/provision-docker-plugins.ts',
+    'scripts/test-docker-cancel.sh',
     'scripts/test-docker-slack-upgrade.sh',
   ],
   'serve-binary': [

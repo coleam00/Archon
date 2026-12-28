@@ -100,7 +100,7 @@ async function fixture(uid = '1001') {
     const result = run(['bash', entrypoint], overrides);
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stdout).toBe(
-      'entrypoint-test: run provision:docker\nentrypoint-test: run setup-auth\nentrypoint-test: run start\n'
+      'entrypoint-test: run provision:docker\nentrypoint-test: run setup-auth\nentrypoint-test: --cwd packages/server src/index.ts\n'
     );
     expect(result.stderr).toBe('');
     expect(result.stdout).not.toContain(patToken);

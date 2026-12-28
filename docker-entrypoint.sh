@@ -126,7 +126,9 @@ if [ -z "${CLAUDE_BIN_PATH:-}" ]; then
   unset _CLAUDE_BIN_CANDIDATE
 fi
 
-# exec ensures bun is PID 1 and receives SIGTERM for graceful shutdown
 $RUNNER bun run provision:docker
 $RUNNER bun run setup-auth
-exec $RUNNER bun run start
+# tini is PID 1 (Dockerfile ENTRYPOINT) and forwards SIGTERM to its one child, which exec makes the
+# server itself. `bun run start` would put script runners in between: they end on the signal, and
+# the container then stops before the server has shut down.
+exec $RUNNER bun --cwd packages/server src/index.ts
