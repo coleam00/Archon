@@ -145,10 +145,8 @@ async function listWorkflows(
       // Keys the engine silently drops (#2213). Rendered inline with the
       // workflow rather than in a trailer so the author sees which of their
       // workflows is affected without cross-referencing.
-      for (const warning of parseWarnings ?? []) {
-        msg += `  ⚠️ ${warning}\n`;
-      }
-      msg += '\n';
+      const warnings = (parseWarnings ?? []).map(warning => `  ⚠️ ${warning}\n`);
+      msg += `${warnings.join('')}\n`;
     }
   }
 
