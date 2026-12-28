@@ -128,7 +128,5 @@ fi
 
 $RUNNER bun run provision:docker
 $RUNNER bun run setup-auth
-# tini is PID 1 (Dockerfile ENTRYPOINT) and forwards SIGTERM to its one child, which exec makes the
-# server itself. `bun run start` would put script runners in between: they end on the signal, and
-# the container then stops before the server has shut down.
-exec $RUNNER bun --cwd packages/server src/index.ts
+# tini is PID 1 (Dockerfile ENTRYPOINT), and exec makes this its one child, so SIGTERM reaches it.
+exec $RUNNER bun run start

@@ -340,7 +340,7 @@ export function shouldRunEveryJob(
  *     is spread across the packages, so no list names it and only `shouldRunEveryJob` selects
  *     these.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
- *     upgrade test run. The image also copies every package, which is why the push builds it.
+ *     tests run. The image also copies every package, which is why the push builds it.
  *   - `serve-binary`: the scripts that build and compile the release binaries, and the release smoke entry
  *     point the job runs against them with the smoke scripts it calls.
  */

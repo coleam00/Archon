@@ -11,7 +11,7 @@
     "dev": "bun run scripts/dev.ts",
     "dev:server": "bun --filter @archon/server dev",
     "provision:docker": "bun --filter @archon/server provision:docker",
-    "start": "bun --filter @archon/server start",
+    "start": "bun run --cwd packages/server start",
     "build": "bun --filter '*' build",
     "build:binaries": "bash scripts/build-binaries.sh",
     "build:runner-image": "bash scripts/build-runner-image.sh",

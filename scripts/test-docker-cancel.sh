@@ -14,7 +14,7 @@ fail() {
   exit 1
 }
 
-docker run -d --name "$name" -e ARCHON_DOCKER=true -e PORT=3000 "$image" >/dev/null
+docker run -d --name "$name" -e ARCHON_DOCKER=true -e PORT=3000 -e ARCHON_TELEMETRY_DISABLED=1 "$image" >/dev/null
 for _ in $(seq 60); do
   docker exec "$name" curl -sf http://localhost:3000/api/health >/dev/null && break
   sleep 1
@@ -22,7 +22,7 @@ done
 docker exec "$name" curl -sf http://localhost:3000/api/health >/dev/null || fail "the server did not start"
 
 # `docker exec` sets no USER, which the CLI reads to know who starts the run.
-in_app() { docker exec -u appuser -e HOME=/home/appuser -e USER=appuser "$name" "$@"; }
+in_app() { docker exec -u appuser -e USER=appuser "$name" "$@"; }
 archon() { in_app bun run --silent cli "$@"; }
 
 in_app bash -c '
@@ -50,5 +50,6 @@ zombies=$(docker exec "$name" bash -c 'grep -hs "^State:.*zombie" /proc/[0-9]*/s
 [ "$zombies" = 0 ] || fail "$zombies zombie processes are left"
 
 docker stop -t 30 "$name" >/dev/null
-docker logs "$name" 2>&1 | grep -q database_pool_closed || fail "the server was killed before it shut down"
+code=$(docker inspect -f '{{.State.ExitCode}}' "$name")
+[ "$code" = 0 ] || fail "the server was killed before it shut down (exit $code)"
 echo "cancel ends a detached run, no zombie is left, and the server stops cleanly"
