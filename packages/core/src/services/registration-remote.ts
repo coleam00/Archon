@@ -356,6 +356,17 @@ export async function findRemoteOwner<T extends RemoteOwnerCandidate>(
   return remoteIdentityOwner(registered, identity, remoteAliases, known);
 }
 
+/**
+ * Orders projects that share a remote, its owner first: the oldest row. Everything that
+ * picks one project for a remote compares with this.
+ */
+export function compareRemoteClaims(
+  a: Pick<Codebase, 'created_at'>,
+  b: Pick<Codebase, 'created_at'>
+): number {
+  return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+}
+
 async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
   registered: readonly T[],
   identity: string,
@@ -365,7 +376,7 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
 ): Promise<T | null> {
   const identities = await readRemoteIdentities(registered, remoteAliases, known, read);
   const owners = registered.filter(project => identities.get(identityKey(project)) === identity);
-  owners.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+  owners.sort(compareRemoteClaims);
   if (owners.length > 1) {
     createLogger('registration.remote').warn(
       { owners: owners.map(project => ({ name: project.name, path: project.default_cwd })) },
