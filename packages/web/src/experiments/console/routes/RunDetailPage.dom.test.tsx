@@ -466,7 +466,7 @@ test('Resume on a page read before the restart was made starts nothing, and the 
   );
   expect(paths).toContain('/api/workflows/runs/run-1');
   expect(paths).not.toContain('/api/run/resume');
-  expect(root.textContent).toContain('Not resumed: its restart (run-2) is open');
+  expect(root.textContent).toContain('Not resumed: its restart (run-2) was open');
   expect(root.textContent).toContain('Its restart, run-2, is under way.');
   expect(actions(root)).toEqual(['Abandon']);
 });

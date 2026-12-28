@@ -50,7 +50,7 @@ async function refuseBesideRestart(runId: string): Promise<void> {
   const open = restartReplacing(run);
   if (open !== undefined)
     throw new Error(
-      `Not resumed: its restart (${restartName(open)}) is open, and both would do the work.`
+      `Not resumed: its restart (${restartName(open)}) was open, and both would have done the work.`
     );
 }
 
