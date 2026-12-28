@@ -27,7 +27,7 @@ const CHAT = CHAT_PROJECT_ID_ARG;
 export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   ai: ['scope', 'effort', 'name', 'token'],
   auth: [],
-  chat: [],
+  chat: ['project'],
   continue: [],
   doctor: [],
   event: [],

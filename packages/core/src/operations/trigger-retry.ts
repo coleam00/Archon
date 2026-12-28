@@ -23,6 +23,7 @@ export interface TriggerRetryDeps {
     /** `retryHandOff`, followed by the surface's start of what it wrote. */
     retryHandOff(runId: string): Promise<RetryHandOffResult>;
     getStartReceipt: IWorkflowStore['getStartReceipt'];
+    recordAnswerOwed: IWorkflowStore['recordAnswerOwed'];
     /** Checks the run a grant says it comes from (`itemAct`). */
     getWorkflowRun: IWorkflowStore['getWorkflowRun'];
   };
@@ -54,6 +55,7 @@ export function triggerRetryDeps(
         return result;
       },
       getStartReceipt: id => host.deps.store.getStartReceipt(id),
+      recordAnswerOwed: (id, owed) => host.deps.store.recordAnswerOwed(id, owed),
       getWorkflowRun: id => host.deps.store.getWorkflowRun(id),
     },
   };

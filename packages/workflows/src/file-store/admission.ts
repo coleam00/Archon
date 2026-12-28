@@ -233,6 +233,8 @@ export function createFileAdmissionStore(
     listPreparingStarts: async () => [],
     // The file store keeps no items, so no refused start is any item's step.
     listRefusedStarts: async () => [],
+    // It lists no refused start, so nothing would read what a caller is owed.
+    recordAnswerOwed: async () => undefined,
     refusedStartStanding: async () => null,
     countItemStartReceipts: async () => {
       throw new FileStoreUnsupportedError('items');

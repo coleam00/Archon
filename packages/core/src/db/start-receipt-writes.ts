@@ -107,6 +107,14 @@ export async function acceptStartReceipt(
   });
 }
 
+/** See `IStartAcceptanceStore.recordAnswerOwed`. */
+export async function recordAnswerOwed(receiptId: string, owed: boolean): Promise<void> {
+  await getDatabase().query(
+    `UPDATE remote_agent_start_receipts SET answer_owed = ${owed ? 'TRUE' : 'NULL'} WHERE id = $1`,
+    [receiptId]
+  );
+}
+
 async function countItemReceipts(query: Query, itemKey: string): Promise<number> {
   const counted = await query<{ receipts: number | string }>(
     `SELECT COUNT(*) AS receipts FROM remote_agent_start_receipts r

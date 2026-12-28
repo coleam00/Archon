@@ -1,20 +1,21 @@
 /**
- * Refused starts listed on their own item, or per binding when they name no item (see
- * `newerBindingStart`): binding starts a fire, a schedule, a webhook or a
- * label made, refused with a stored reason (`refusal`, see `bindingRefusalSchema`); a linked
- * start refused at its limit, which belongs to its own item rather than to the run that
- * caused it; and a linked start refused before launch, which the stop on its causing run
- * shows too, and which is listed here naming that run (`causedBy`). A refusal the stop of its
- * causing run on its own item records (`causingRunOf`, `refusalStopRun` in `item-stops.ts`)
- * is not here while that stop can show it: once a later step moved the item on, such as a
- * sibling binding of the same end that did start, it is listed here naming that run; once the
- * run is deleted the stop has nowhere to show, so it is listed here with no cause. Only what
- * that stop records is hidden, so a refusal no stop holds (one written before stops showed
- * it, or one whose stop write was skipped) is listed here rather than nowhere. A refusal of a
- * binding that cannot start (`binding` on its refusal) is always listed, naming its causing
- * run, so its kind never depends on whether a sibling started. A refused restart is listed
- * here (`restartOf`) only when its run's stop does not show it: a run attention lists as a
- * failed run, or one a later step moved past.
+ * Refused starts listed on their own item, or, when they name no item, a hand start by
+ * itself and any other start but a restart per binding (`newerBindingStart`): binding starts a
+ * fire, a schedule, a webhook or a label made, refused with a stored reason
+ * (`refusal`, see `bindingRefusalSchema`); a linked start refused at its limit, which belongs
+ * to its own item rather than to the run that caused it; and a linked start refused before
+ * launch, which the stop on its causing run shows too, and which is listed here naming that
+ * run (`causedBy`). A refusal the stop of its causing run on its own item records
+ * (`causingRunOf`, `refusalStopRun` in `item-stops.ts`) is not here while that stop can show
+ * it: once a later step moved the item on, such as a sibling binding of the same end that did
+ * start, it is listed here naming that run; once the run is deleted the stop has nowhere to
+ * show, so it is listed here with no cause. Only what that stop records is hidden, so a
+ * refusal no stop holds (one written before stops showed it, or one whose stop write was
+ * skipped) is listed here rather than nowhere. A refusal of a binding that cannot start
+ * (`binding` on its refusal) is always listed, naming its causing run, so its kind never
+ * depends on whether a sibling started. A refused restart is listed here (`restartOf`) only
+ * when its run's stop does not show it: a run attention lists as a failed run, or one a later
+ * step moved past.
  *
  * Whether a refused start still stops its item is decided in one place, `refusalStanding`,
  * by the runs-seen model item ends use (`item-runs-seen.ts`): the write that records a
@@ -98,14 +99,14 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
  * The refusals attention may list. A refusal a retry receipt retries is listed as that retry,
  * and a refused restart a later restart of the same run replaces is listed as that restart:
  * each takes the refusal it replaces off the causing run's stop as it is accepted
- * (`dropRetriedRefusal`, `dropRestartRefusals`). An operator's start or restart with no item is
- * not listed: its caller was told, and every one of them shares one binding. Which refusals on
- * no item are listed is `listStoredRefusedStarts`'s (`newerBindingStart`).
+ * (`dropRetriedRefusal`, `dropRestartRefusals`). On no item, a restart is not listed, and
+ * an operator's start only while its caller is owed the answer (`answer_owed`): one refused while
+ * its caller waited was told. Which refusals of another binding on no item are listed is
+ * `listStoredRefusedStarts`'s (`newerBindingStart`).
  */
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
-        -- A retried refusal is listed as its retry, not beside it. One on no item needs no such
-        -- read: its retry is a later start of its binding, which newerBindingStart reads.
-        AND (COALESCE(b.item_key, r.item_key) IS NULL OR NOT EXISTS (${retryingReceiptSql}))
+        -- A retried refusal is listed as its retry, not beside it.
+        AND NOT EXISTS (${retryingReceiptSql})
         -- A refused restart is listed as the later restart of its run, not beside it. Each
         -- restart of a run writes the same source actor text.
         AND NOT (r.source_instance_id = '${RESTART_SOURCE_ACTOR}'
@@ -114,7 +115,8 @@ export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
                          AND later.source_actor = r.source_actor
                          AND later.received_at > r.received_at))
         AND (COALESCE(b.item_key, r.item_key) IS NOT NULL
-          OR r.source_instance_id NOT IN ('${RESTART_SOURCE_ACTOR}', '${OPERATOR_START_SOURCE_ACTOR}'))
+          OR r.source_instance_id NOT IN ('${RESTART_SOURCE_ACTOR}', '${OPERATOR_START_SOURCE_ACTOR}')
+          OR (r.source_instance_id = '${OPERATOR_START_SOURCE_ACTOR}' AND r.answer_owed = TRUE))
       ORDER BY b.updated_at, b.binding_id`;
 
 interface RefusedStartRow {
@@ -138,8 +140,10 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   for (const row of rows) {
     // A refusal on no item has no item to stand on, so it is listed per binding: only the
     // binding's newest refusal, and only while nothing newer started it (`newerBindingStart`).
+    // Operators' starts share one binding without being starts of one thing: each stands alone.
     if (
       row.item_key === null &&
+      row.source_instance_id !== OPERATOR_START_SOURCE_ACTOR &&
       (newest.get(bindingOf(row)) !== row || (await newerBindingStart(query, row)))
     )
       continue;

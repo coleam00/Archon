@@ -9,7 +9,8 @@
  * Pack trees sit outside `installed/` on purpose: a pack may contain a file
  * named `receipt.json`, and the receipt walk must never read one as a receipt.
  */
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdirSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import { z } from 'zod';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
@@ -34,8 +35,13 @@ const providerProtocolReceiptSchema = providerReceiptSchema.extend({
 
 export const RECEIPT_FILE = 'receipt.json';
 
+/** The folder that holds every installed plugin's receipt. */
+export function installedPluginsPath(pluginsDir: string): string {
+  return join(pluginsDir, 'installed');
+}
+
 export function receiptPath(pluginsDir: string, id: string): string {
-  return join(pluginsDir, 'installed', ...id.split('/'), RECEIPT_FILE);
+  return join(installedPluginsPath(pluginsDir), ...id.split('/'), RECEIPT_FILE);
 }
 
 /** The installed tree of a workflow pack at one commit. */
@@ -86,27 +92,33 @@ export async function readReceipts(pluginsDir: string): Promise<PluginReceipt[]>
   return receipts;
 }
 
+/** Every receipt file, sorted, as its path under `installedPluginsPath`. */
+export function receiptEntries(pluginsDir: string): string[] {
+  const root = installedPluginsPath(pluginsDir);
+  // Existence is checked on its own: on Windows, Bun's recursive readdir reports a
+  // missing directory as EINVAL rather than ENOENT, which would turn "nothing
+  // installed" into an error on every install that never ran `archon plugin`.
+  try {
+    statSync(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter(entry => basename(entry) === RECEIPT_FILE)
+    .sort();
+}
+
 /**
  * Every receipt, sorted by path, with the broken ones returned beside the valid
  * ones. Runtime loaders report and skip broken receipts; plugin commands decide
  * per command what a broken receipt blocks, including executable ownership.
  */
 export async function scanReceipts(pluginsDir: string): Promise<ReceiptScan> {
-  const root = join(pluginsDir, 'installed');
-  // Existence is checked on its own: on Windows, Bun's recursive readdir reports a
-  // missing directory as EINVAL rather than ENOENT, which would turn "nothing
-  // installed" into an error on every install that never ran `archon plugin`.
-  try {
-    await stat(root);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { receipts: [], broken: [] };
-    throw error;
-  }
-  const entries = await readdir(root, { recursive: true });
+  const root = installedPluginsPath(pluginsDir);
   const receipts: PluginReceipt[] = [];
   const broken: BrokenReceipt[] = [];
-  for (const entry of entries.sort()) {
-    if (basename(entry) !== RECEIPT_FILE) continue;
+  for (const entry of receiptEntries(pluginsDir)) {
     const file = join(root, entry);
     const id = dirname(entry).split(sep).join('/');
     const result = await readReceipt(file, id, pluginsDir);

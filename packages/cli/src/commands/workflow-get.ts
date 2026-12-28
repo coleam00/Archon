@@ -19,16 +19,11 @@ import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import {
   type MissingTarget,
   missingRunLines,
-  missingStartMessage,
+  missingStartFields,
   readRunTarget,
   type RunTarget,
 } from './run-target';
-import {
-  type QueuedStart,
-  queuedStartJson,
-  queuedStartLines,
-  readQueuedStart,
-} from './queued-start-text';
+import { describeWaitingStart } from './queued-start-text';
 import {
   buildLeaveBehind,
   type LeaveBehind,
@@ -36,29 +31,30 @@ import {
   readParseWarningEvents,
 } from './workflow-inspect';
 
-/** Print an id that names no run; exits 0 for a queued start, which exists and waits. */
+type WaitingStart = { kind: 'waiting' } & Awaited<ReturnType<typeof describeWaitingStart>>;
+
+/** Print an id that names no run; exits 0 for a start that waits, which exists. */
 async function printRunless(
-  target: QueuedStart | MissingTarget,
+  target: WaitingStart | MissingTarget,
   runId: string,
   json: boolean | undefined
 ): Promise<number> {
-  if ('request' in target) {
-    if (json) await writeJsonLine(queuedStartJson(target));
-    else console.log(queuedStartLines(target).join('\n'));
+  if (target.kind === 'waiting') {
+    if (json) await writeJsonLine(target.json);
+    else console.log(target.lines.join('\n'));
     return 0;
   }
   // Not-found exits non-zero so `get <id> && ...` and CI checks see the
   // failure (the JSON envelope already carries ok:false for parsers).
-  const message = missingStartMessage(target);
   if (json)
-    await writeJsonLine({ ok: false, runId, error: 'not_found', ...(message ? { message } : {}) });
+    await writeJsonLine({ ok: false, runId, error: 'not_found', ...missingStartFields(target) });
   else console.log(missingRunLines(runId, target).join('\n'));
   return 1;
 }
 
 /**
- * Show detail for a single workflow run by ID (any status), or for a start still queued under
- * that id (`queued-start-text`).
+ * Show detail for a single workflow run by ID (any status), or for a start with that id that
+ * still waits (`queued-start-text`).
  *
  * Unlike `status` (active runs only), this resolves one run regardless of
  * status — so an agent can answer "did the review pass?" for a completed/failed
@@ -77,10 +73,13 @@ export async function workflowGetCommand(
   rawEvents?: boolean,
   throughput?: boolean
 ): Promise<number> {
-  let target: Exclude<RunTarget, { kind: 'queued' }> | QueuedStart;
+  let target: Extract<RunTarget, { kind: 'run' | 'missing' }> | WaitingStart;
   try {
     const read = await readRunTarget(host, runId, cwd);
-    target = read.kind === 'queued' ? await readQueuedStart(host.deps.store, read.request) : read;
+    target =
+      read.kind === 'run' || read.kind === 'missing'
+        ? read
+        : { kind: 'waiting', ...(await describeWaitingStart(host.deps.store, read)) };
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, runId }, 'cli.workflow_get_failed');
@@ -93,7 +92,7 @@ export async function workflowGetCommand(
     throw new Error(`Failed to get workflow run: ${err.message}`);
   }
 
-  if ('request' in target || target.kind === 'missing') return printRunless(target, runId, json);
+  if (target.kind !== 'run') return printRunless(target, runId, json);
   const { run } = target;
 
   const history = await readGetHistory(host, run, json, rawEvents, throughput);

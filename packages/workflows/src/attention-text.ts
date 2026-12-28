@@ -35,6 +35,7 @@ import {
   refusalRecordsStart,
   refusalRouteLine,
   refusalStartsAgainText,
+  itemlessRefusalClearsText,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import { runStopRequest } from './schemas/run-stop-request';
@@ -705,19 +706,16 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 /**
  * A start listed on its own item that was refused and that no step there has answered since:
  * what it was for, the run that caused it when one did, why, what fixes it, and what moves it
- * on. A run on the item, or the binding starting on it (on no item, its next start), closes it;
- * a refused restart only a step on the item. The item's end hides it while the end holds.
+ * on. A run on the item, or the binding starting on it, closes it; a refused restart only a step
+ * on the item. On no item see `itemlessRefusalClearsText`. The item's end hides it while the end holds.
  */
 function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   const { start } = item;
-  const { receiptId, bindingId, workflow, itemKey, limit, causedBy, restartOf } = start;
+  const { receiptId, workflow, itemKey, limit, causedBy, restartOf } = start;
   const lines = refusedStartDetailLines(start);
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
-  // one there (on no item, its next start). Closing the causing run's own stop clears nothing.
-  if (itemKey === null)
-    lines.push(
-      `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from any event or tick${start.retryable ? ', a retry included' : ''}, and a refusal of that start takes its place`
-    );
+  // one there. Closing the causing run's own stop clears nothing.
+  if (itemKey === null) lines.push(itemlessRefusalClearsText(start));
   else if (restartOf !== undefined) lines.push(`this clears when a step starts on item ${itemKey}`);
   else if (limit === undefined)
     lines.push(

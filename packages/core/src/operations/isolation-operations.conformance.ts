@@ -7,9 +7,16 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
+import type { z } from 'zod';
 import { setPlatformPolicies } from '../platforms/registry';
-import type { CleanupMergedResult, CleanupStaleResult } from './isolation-operations';
+import type {
+  CleanupMergedResult,
+  CleanupStaleResult,
+  listIsolationEnvironmentsResultSchema,
+} from './isolation-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+
+type ListIsolationEnvironmentsResult = z.infer<typeof listIsolationEnvironmentsResultSchema>;
 
 /** The result of an outcome that must have one. */
 function resultOf<R>(outcome: SurfaceOutcome): R {
@@ -154,6 +161,63 @@ export function isolationConformance(host: ConformanceHost): void {
         released: true,
       });
     });
+
+    // Used as a checkout, `.` names a directory that exists, so the missing worktree's record
+    // would be retired as a ghost, and `code/broken` one that does not, so the project would be
+    // reported as gone.
+    test.each(['code/broken', '.'])(
+      'a project stored at %j is reported with its repair, and the others are listed and judged',
+      async stored => {
+        const { pool } = await import('../db/connection');
+        const { getById } = await import('../db/isolation-environments');
+        const suffix = stored === '.' ? 'dot' : 'nested';
+        const name = `relative-${suffix}`;
+        const healthy = await project(`beside-${name}`);
+        await liveWorktree(healthy, `beside-${name}`);
+        const broken = await project(name);
+        const env = await worktree(broken, name, join(host.home, 'worktrees', `${name}-missing`));
+        const storePath = (path: string) =>
+          pool.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
+            path,
+            broken,
+          ]);
+        const repair = expect.stringContaining(`archon project move --project ${name}`);
+        const pick = <P extends { codebaseId: string }>(projects: P[], id: string) =>
+          projects.find(entry => entry.codebaseId === id);
+
+        await storePath(stored);
+        try {
+          const listed = resultOf<ListIsolationEnvironmentsResult>(await call('isolationList', {}));
+          expect(pick(listed.projects, broken)).toMatchObject({
+            path: stored,
+            problem: { kind: 'relative_path', message: repair },
+            environments: [{ id: env.id }],
+          });
+          expect(pick(listed.projects, healthy)?.environments).toHaveLength(1);
+          expect(pick(listed.projects, healthy)).not.toHaveProperty('problem');
+
+          const stale = resultOf<CleanupStaleResult>(
+            await call('isolationCleanupStale', { days: 1 })
+          );
+          expect(pick(stale.projects, broken)).toMatchObject({ error: repair, worktrees: [] });
+          expect(pick(stale.projects, healthy)).toBeDefined();
+          expect(pick(stale.projects, healthy)).not.toHaveProperty('error');
+
+          const merged = resultOf<CleanupMergedResult>(await call('isolationCleanupMerged', {}));
+          expect(pick(merged.projects, broken)).toMatchObject({ kind: 'failed', error: repair });
+          expect(pick(merged.projects, healthy)).toBeDefined();
+
+          expect((await getById(env.id))?.status).toBe('active');
+          const row = await pool.query<{ default_cwd: string }>(
+            'SELECT default_cwd FROM remote_agent_codebases WHERE id = $1',
+            [broken]
+          );
+          expect(row.rows[0]?.default_cwd).toBe(stored);
+        } finally {
+          await storePath(join(host.home, 'projects', name));
+        }
+      }
+    );
 
     // Forced, so no completion check reads git: each refusal comes before the removal.
     test.each([
