@@ -135,19 +135,29 @@ async function tryReadText(
   clock: Clock
 ): Promise<{ value: string | undefined; handleRetries: number }> {
   const options =
-    clock === systemClock ? undefined : { clock: { ...clock, sleepSync: () => undefined } };
-  try {
-    const { value, retries } = await retryWindowsHandles(
-      'read',
-      path,
-      () => readFile(path, 'utf8'),
-      options
-    );
-    return { value, handleRetries: retries };
-  } catch (error) {
-    if (hasCode(error, 'ENOENT')) return { value: undefined, handleRetries: 0 };
-    throw error;
-  }
+    clock === systemClock
+      ? undefined
+      : {
+          clock: {
+            now: () => clock.now(),
+            sleep: (ms: number) => clock.sleep(ms),
+            sleepSync: () => undefined,
+          },
+        };
+  const { value, retries } = await retryWindowsHandles(
+    'read',
+    path,
+    async () => {
+      try {
+        return await readFile(path, 'utf8');
+      } catch (error) {
+        if (hasCode(error, 'ENOENT')) return undefined;
+        throw error;
+      }
+    },
+    options
+  );
+  return { value, handleRetries: retries };
 }
 
 async function canRetryMissingRead(

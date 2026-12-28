@@ -357,6 +357,41 @@ describe('file store filesystem primitives', () => {
     transient = 1;
     expect(await readJson(target)).toEqual({ ok: true });
 
+    // Class-based Clock instances (prototype methods) work, and EPERM -> ENOENT -> success
+    // preserves both handleRetries and missingRetries.
+    class PrototypeClock {
+      private time = 0;
+      now(): number {
+        return this.time;
+      }
+      sleep(ms: number): Promise<void> {
+        this.time += ms;
+        return Promise.resolve();
+      }
+    }
+    const sequence: Error[] = [
+      Object.assign(new Error(`EPERM: operation not permitted, open '${target}'`), {
+        code: 'EPERM',
+      }),
+      missing(target),
+    ];
+    spy.mockImplementation(((
+      path: Parameters<typeof real>[0],
+      options?: Parameters<typeof real>[1]
+    ) => {
+      if (String(path) === target && sequence.length > 0) {
+        return Promise.reject(sequence.shift());
+      }
+      return real(path, options as never);
+    }) as typeof real);
+    const protoClock = new PrototypeClock();
+    expect(await readReplacedFile(target, { clock: protoClock })).toEqual({
+      value: '{"ok":true}',
+      missingRetries: 1,
+      handleRetries: 1,
+    });
+    expect(protoClock.now()).toBeGreaterThan(1);
+
     // A genuinely missing file in an existing directory returns undefined after the short bound.
     spy.mockRestore();
     const absent = join(root, 'absent.json');
