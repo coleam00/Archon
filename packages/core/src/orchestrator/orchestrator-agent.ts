@@ -252,10 +252,9 @@ export async function handleMessage(
         cwd,
         abortSignal: context.abortSignal,
         turnCredential,
-        // A turn without a credential acts as the operator, as its shell does.
-        mayAdmin:
-          turnCredential === undefined ||
-          (await adminMay(context.actor, context.operatorDeps.userOf)),
+        // The sender's own standing, credential or not: the operation tools run as the sender
+        // on every install. The prompt builder decides which operations it applies to.
+        mayAdmin: await adminMay(context.actor, context.operatorDeps.userOf),
       });
 
       // 5. Send to AI provider
@@ -307,7 +306,8 @@ export async function handleMessage(
  * (`TURN_CREDENTIAL_ENV`), so every `archon` call the assistant makes goes through the
  * operator table as that member. Only a member's turn on an install with distinct users gets
  * one: there the CLI would otherwise act as the install operator. The operator's turn, and
- * every turn on a single-user install, gets none and acts as the operator, as the CLI does.
+ * every turn on a single-user install, gets none, so the assistant's shell acts as the
+ * operator. The turn's operation tools run as the message's sender either way.
  * The credential is revoked when the turn ends, however it ends; a revoke that fails is
  * logged and left to the credential's expiry, so it never hides the turn's own outcome.
  */
