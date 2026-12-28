@@ -12,6 +12,7 @@ import type {
 import { CLAIMABLE_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
+import { startStateOf, type StartState } from './start-state';
 import { withdrawQueuedStart, type WithdrawnSource } from './queued-launch-source';
 
 export type WithdrawStartStore = Pick<
@@ -136,7 +137,9 @@ function withdrawableStart(
       message: `Receipt ${receipt.id} has a start that does not read, so it was not withdrawn: ${unread.error}`,
       receiptId: receipt.id,
     };
-  const stand = bindings.map(binding => `binding ${binding.bindingId} ${pastWithdrawal(binding)}`);
+  const stand = bindings.map(
+    ({ bindingId: id }) => `binding ${id} ${pastWithdrawal(startStateOf(receipt, id))}`
+  );
   return {
     code: 'not_queued',
     message: `Receipt ${receipt.id} has no start left to withdraw: ${stand.join('; ') || (receipt.reason ?? 'it started nothing')}. ${readIt(receipt.id)}`,
@@ -161,15 +164,23 @@ function beingPrepared(
 }
 
 /** Where a start that can no longer be withdrawn stands. */
-function pastWithdrawal({
-  withdrawn,
-  disposition,
-  status,
-}: Pick<StartBindingInspection, 'withdrawn' | 'disposition' | 'status'>): string {
-  if (withdrawn) return 'was already withdrawn';
-  if (disposition?.status === 'admitted') return `was admitted as run ${disposition.runId}`;
-  if (disposition?.status === 'skipped') return 'was skipped, so it will not run';
-  if (status === 'rejected') return 'was refused';
-  if (status === 'unmatched') return 'matched nothing to start';
-  return 'was prepared, but its start request does not read';
+function pastWithdrawal(state: StartState): string {
+  switch (state.status) {
+    case 'withdrawn':
+      return 'was already withdrawn';
+    case 'admitted':
+      return `was admitted as run ${state.runId}`;
+    case 'skipped':
+      return 'was skipped, so it will not run';
+    case 'refused':
+      return 'was refused';
+    case 'unmatched':
+      return 'matched nothing to start';
+    case 'unreadable':
+      return 'was prepared, but its start request does not read';
+    // `withdrawableStart` answers for these two before it asks.
+    case 'pending':
+    case 'queued':
+      return 'still waits';
+  }
 }

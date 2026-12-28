@@ -137,6 +137,8 @@ export type ResourceCapacityOverride = (resource: string) => Promise<number | un
 export const DIRECT_START_HOST_ID = 'direct-start';
 
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
+  /** The request that is its one disposition now, never one sent back to preparation. Not stored. */
+  requestId: string | null;
   requestStatus: ResourceStartRequestInspection['status'] | null;
   disposition: ResourceStartDisposition | null;
   /** The start was withdrawn before it ran (`startWithdrawn`). */
@@ -716,9 +718,8 @@ export interface IResourceStartStore
   /** The starts on item `itemId` whose status is `queued`, in queue order. */
   listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]>;
   /**
-   * Every queued start a provider's usage limit holds now (`UsageLimitedStart`), as the next
+   * Every queued start a provider's usage limit holds now, in no particular order, as the next
    * drain decides it: none while the install hold is set, since the drain admits nothing then.
-   * In no particular order.
    */
   listUsageLimitedStarts(): Promise<UsageLimitedStart[]>;
   /**
@@ -796,10 +797,9 @@ export interface IResourceStartStore
   }): Promise<boolean>;
   /**
    * Take a queued request of this receipt's binding, readable or not, out of its queue and put
-   * the binding back to pending, in one write under admission, to prepare again. The request is
-   * kept as withdrawn, no longer one of the binding's requests. Returns the launch it held,
-   * whose captured source the caller releases, or null when the request is no longer queued
-   * (another process admitted or withdrew it) or its launch does not read.
+   * the binding back to pending, in one write under admission, to prepare again. The request
+   * stays, withdrawn and no longer the binding's. Returns the launch it held, whose captured
+   * source the caller releases, or null when it is no longer queued or its launch does not read.
    */
   returnQueuedStartToPreparation(input: {
     requestId: string;
