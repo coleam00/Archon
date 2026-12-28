@@ -1,7 +1,7 @@
 import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { CommandReply, Conversation } from '../../types';
 import { listCommands, type CommandListing } from '@archon/workflows/command-resolution';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import type { CommandReply, Conversation } from '../../types';
 import { loadConfig } from '../../config/config-loader';
 import { isCheckoutMissing } from '../../services/registration-remote';
 import { toError } from '../../utils/error';
@@ -129,6 +129,10 @@ export async function listProjectCommands(conversation: Conversation): Promise<C
     const root = await resolveWorkflowCwd(conversation);
     // A missing directory reads as an empty one, which would answer "no commands".
     if (await isCheckoutMissing(root)) {
+      getLog().warn(
+        { codebaseId: conversation.codebase_id, root },
+        'cmd.commands_checkout_missing'
+      );
       return {
         success: false,
         message: `This project's checkout is missing: ${root}`,
