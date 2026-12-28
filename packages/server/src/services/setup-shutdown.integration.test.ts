@@ -127,6 +127,13 @@ test.skipIf(process.platform === 'win32')(
       await waitFor(() => ready('ready'));
       const descendantPid = Number(readFileSync(join(root, 'descendant.pid'), 'utf8'));
       expect(processHasExited(descendantPid)).toBe(false);
+      // A script runner above the server passes the same signal on once more.
+      const repeat = (): void => {
+        if (!output.includes('server_shutting_down')) return;
+        server.stdout?.off('data', repeat);
+        server.kill('SIGTERM');
+      };
+      server.stdout?.on('data', repeat);
       server.kill('SIGTERM');
       await waitFor(() => server.exitCode !== null || server.signalCode !== null);
       await exited;

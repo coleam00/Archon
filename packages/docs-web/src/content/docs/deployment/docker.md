@@ -368,7 +368,7 @@ Both files are gitignored, so your changes stay local.
 
 ### Running Archon in your own container
 
-The Archon image, and an image built from it that keeps its entrypoint, starts through an init process (`tini`). Any other container that runs Archon needs one too: start it with `docker run --init`, set `init: true` on the Compose service, or install `tini` and make it the entrypoint. Without one, a detached run you cancel cannot be ended.
+The Archon image, and an image built from it that keeps its entrypoint, starts through an init process (`tini`). Any other container that runs Archon needs one too: start it with `docker run --init`, set `init: true` on the Compose service, or install `tini` and make it the entrypoint. Without a first process that reaps orphans, a detached run you cancel cannot be ended.
 
 ## Maintenance
 
