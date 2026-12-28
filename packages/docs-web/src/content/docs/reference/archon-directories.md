@@ -209,7 +209,7 @@ any-repo/.archon/
 ```
 
 **Purpose:**
-- `commands/` - Slash commands (auto-loaded on clone)
+- `commands/` - Prompt files that workflows name, read when used
 - `workflows/` - YAML workflow definitions in flat, one-level grouped, or `<pack>/[<group>/]<workflow>/` packaged layouts
 - `scripts/` - Named scripts referenced by `script:` nodes
 - `config.yaml` - Project-specific settings

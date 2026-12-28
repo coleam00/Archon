@@ -68,7 +68,6 @@ mock.module('@archon/core', () => ({
   toError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
   onConversationClosed: mock(async () => {}),
   getArchonWorkspacesPath: () => '/workspace',
-  getCommandFolderSearchPaths: () => [],
   ConversationLockManager: class {
     async acquireLock(_id: string, handler: () => Promise<void>): Promise<{ status: 'started' }> {
       await handler();
@@ -152,8 +151,8 @@ mock.module('child_process', () => ({
   ),
 }));
 
-// Note: fs/promises is NOT mocked here. The functions that use readdir/access
-// (ensureRepoReady, autoDetectAndLoadCommands) are stubbed with spies below.
+// Note: fs/promises is NOT mocked here. ensureRepoReady, which reads the checkout,
+// is stubbed with a spy below.
 // Using mock.module('fs/promises') would leak globally and break
 // other tests (e.g., version.test.ts) since Bun's mock.module persists across files.
 
@@ -161,15 +160,10 @@ mock.module('child_process', () => ({
 
 import { GitHubAdapter } from './adapter';
 import * as readiness from './repository-readiness';
-import * as registration from './registration';
 
 const ensureRepoReadySpy = spyOn(readiness, 'ensureRepoReady').mockResolvedValue(undefined);
-const loadCommandsSpy = spyOn(registration, 'autoDetectAndLoadCommands').mockResolvedValue(
-  undefined
-);
 afterAll(() => {
   ensureRepoReadySpy.mockRestore();
-  loadCommandsSpy.mockRestore();
 });
 
 // --- Test helpers ---

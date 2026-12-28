@@ -217,8 +217,11 @@ function workflowUsage(input: WorkflowCommand): CommandReply {
 /** The part of a conversation that decides where its workflows are discovered. */
 type WorkflowScope = Pick<Conversation, 'codebase_id' | 'cwd'>;
 
-/** Workflow commands work with or without a project context. */
-async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> {
+/**
+ * The directory a conversation's workflows and commands are read from, with or without a
+ * project context.
+ */
+export async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> {
   const codebase = conversation.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;

@@ -198,12 +198,6 @@ export const mockFindCodebaseByDefaultCwd = mock<typeof CodebaseDb.findCodebaseB
 export const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
   Promise.resolve(makeCodebase())
 );
-export const mockGetCodebaseCommands = mock<typeof CodebaseDb.getCodebaseCommands>(() =>
-  Promise.resolve({})
-);
-export const mockUpdateCodebaseCommands = mock<typeof CodebaseDb.updateCodebaseCommands>(() =>
-  Promise.resolve()
-);
 export const mockDeleteCodebase = mock<typeof CodebaseDb.deleteCodebase>(() => Promise.resolve());
 export const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
   Promise.resolve([])
@@ -291,8 +285,6 @@ mock.module('../../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   createCodebase: mockCreateCodebase,
-  getCodebaseCommands: mockGetCodebaseCommands,
-  updateCodebaseCommands: mockUpdateCodebaseCommands,
   deleteCodebase: mockDeleteCodebase,
   listCodebaseClaims: mockListCodebaseClaims,
 }));
@@ -542,8 +534,6 @@ export function clearAllMocks(): void {
   mockGetCodebase.mockClear();
   mockFindCodebaseByDefaultCwd.mockClear();
   mockCreateCodebase.mockClear();
-  mockGetCodebaseCommands.mockClear();
-  mockUpdateCodebaseCommands.mockClear();
   mockDeleteCodebase.mockClear();
   mockListCodebaseClaims.mockClear();
   mockGetActiveSession.mockClear();

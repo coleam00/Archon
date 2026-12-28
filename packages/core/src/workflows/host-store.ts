@@ -38,8 +38,6 @@ export interface IWorkflowHostStore {
      */
     withRegistrationLock<T>(work: (registered: readonly Codebase[]) => Promise<T>): Promise<T>;
     updateCodebase(target: Pick<Codebase, 'id' | 'name'>, data: UpdateCodebaseInput): Promise<void>;
-    getCodebaseCommands(id: string): Promise<Codebase['commands']>;
-    updateCodebaseCommands(id: string, commands: Codebase['commands']): Promise<void>;
   };
   users: {
     getUserById(id: string): Promise<User | null>;
@@ -98,7 +96,6 @@ export interface WorkflowHostRecordsReader {
     | 'findCodebaseByPathPrefix'
     | 'findCodebaseByRepoUrl'
     | 'listCodebaseClaims'
-    | 'getCodebaseCommands'
   >;
   users: Pick<IWorkflowHostStore['users'], 'getUserById' | 'findUserByPlatformIdentity'>;
   conversations: Pick<IWorkflowHostStore['conversations'], 'getConversationById'>;

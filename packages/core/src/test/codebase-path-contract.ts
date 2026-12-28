@@ -26,9 +26,6 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     repository_url: 'https://example.test/repo',
     default_branch: 'main',
   });
-  await codebases.updateCodebaseCommands(project.id, {
-    probe: { path: 'probe.md', description: 'Probe' },
-  });
   const env = await environments.create({
     codebase_id: project.id,
     workflow_type: 'task',
@@ -88,9 +85,6 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     default_cwd: absolutePath,
     repository_url: project.repository_url,
     default_branch: project.default_branch,
-  });
-  expect(await codebases.getCodebaseCommands(project.id)).toEqual({
-    probe: { path: 'probe.md', description: 'Probe' },
   });
   expect((await environments.findStaleEnvironments(7)).map(row => row.id)).toEqual([env.id]);
   expect(

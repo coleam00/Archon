@@ -34,8 +34,6 @@ mock.module('../db/codebases', () => ({
   withRegistrationLock: async (work: (registered: readonly Codebase[]) => Promise<unknown>) =>
     work(rows),
   findCodebaseByRepoUrl: async () => rows[0] ?? null,
-  getCodebaseCommands: async () => ({}),
-  updateCodebaseCommands: async () => {},
 }));
 const { cloneRepository } = await import('./sql-registration');
 

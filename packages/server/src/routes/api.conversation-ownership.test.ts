@@ -248,10 +248,6 @@ mock.module('@archon/core/db/workflow-events', () => ({
   createWorkflowEvent: mock(async () => {}),
 }));
 
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
-}));
-
 // The heartbeat loop would otherwise hold an opened stream for 30 seconds.
 spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(async () => {
   throw new Error('aborted');

@@ -75,7 +75,6 @@ mock.module('@archon/core', () => ({
       name: 'test/repo',
       repositoryUrl: null,
       defaultCwd: '/test/path',
-      commandCount: 0,
       alreadyExisted: false,
     })
   ),
@@ -86,7 +85,6 @@ mock.module('@archon/core', () => ({
       repositoryUrl: null,
       defaultCwd: '/test/path',
       defaultBranch: null,
-      commandCount: 0,
       alreadyExisted: false,
     })
   ),
@@ -117,14 +115,14 @@ mock.module('@archon/core/config/config-loader', () => ({
 }));
 // The registration operation answers a row that already holds the path with these.
 const {
-  existingRegistration,
+  registrationResult,
   existingRepository,
   registeredAfterFailure,
   rejectExistingChoice,
   validateBaseBranch,
 } = await import('@archon/core/handlers/clone');
 mock.module('@archon/core/handlers/clone', () => ({
-  existingRegistration,
+  registrationResult,
   existingRepository,
   registeredAfterFailure,
   rejectExistingChoice,

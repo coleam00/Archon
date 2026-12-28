@@ -64,15 +64,6 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
       ): ReturnType<IWorkflowHostStore['codebases']['updateCodebase']> => {
         Object.assign(codebases.get(target.id) ?? {}, input);
       },
-      getCodebaseCommands: async id => structuredClone(codebases.get(id)?.commands ?? {}),
-      updateCodebaseCommands: async (
-        id,
-        commands
-      ): ReturnType<IWorkflowHostStore['codebases']['updateCodebaseCommands']> => {
-        const row = codebases.get(id);
-        if (!row) throw new Error('Codebase missing');
-        row.commands = structuredClone(commands);
-      },
     },
     users: {
       getUserById: async id => structuredClone(users.get(id) ?? null),

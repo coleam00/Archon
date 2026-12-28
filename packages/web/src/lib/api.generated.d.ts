@@ -11086,12 +11086,6 @@ export interface components {
       ai_assistant_type: string | null;
       /** @enum {string} */
       kind: 'repo' | 'folder';
-      commands: {
-        [key: string]: {
-          path: string;
-          description: string;
-        };
-      };
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
