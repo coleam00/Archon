@@ -313,7 +313,8 @@ export async function runTrigger({
         subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined,
     }
   );
-  // `trigger check` returns its status after printing its report; the other actions throw.
+  // `trigger check` and `trigger drain` return their status after printing their report; the
+  // other actions throw.
   return status ?? 0;
 }
 
