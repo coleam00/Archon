@@ -1,6 +1,5 @@
 import { observeRunOwner, ownerReads } from '@archon/core/services/run-attention-watch';
 import { DETACHED_RUN_STOP_HANDOFF_GRACE_MS } from '@archon/core/services/run-stop-bounds';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { resolveRunAttention } from '@archon/workflows/run-attention-resolution';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
@@ -8,7 +7,7 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { executionClaim } from '@archon/workflows/store';
-import { ownerLostCommands } from './workflow-attention-text';
+import { ownerLostMoves } from './workflow-attention-text';
 import { getLog } from './workflow-shared';
 import { WAIT_CONTINUATION_POLL_MS } from './workflow-wait-continuation';
 
@@ -71,19 +70,12 @@ export function followOwner(host: {
   };
 }
 
-/**
- * That nothing executes `lost`, the run or sub-run `run` waits on, and what moves it on. Only
- * abandon is named for a run asked to stop, since resuming it would undo that, and for a sub-run
- * that never started, which has nothing to resume. Attention names the same.
- */
+/** That nothing executes `lost`, the run or sub-run `run` waits on, and what moves it on. */
 export function ownerLostText(run: WorkflowRun, lost: WorkflowRun): string {
   const lead =
     lost.id === run.id
       ? `Run ${run.id} is ${run.status}`
       : `Run ${run.id} waits on its sub-run ${lost.id}, which is ${lost.status}`;
-  const next =
-    runStopRequest(lost) !== undefined || lost.status === 'pending'
-      ? `End it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', lost.id)}`
-      : ownerLostCommands(lost.id);
-  return `${lead} but its owner is gone. ${next}`;
+  const moves = ownerLostMoves(lost.id, lost.status, runStopRequest(lost) !== undefined);
+  return `${lead} but its owner is gone.\n  ${moves}`;
 }

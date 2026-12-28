@@ -281,9 +281,8 @@ async function followRun(
 /**
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
  * its own `cancel:` node ended it, 1 when it failed, was cancelled otherwise or lost the process
- * that executes it, 0 when it waits
- * for an operator, which the last line says, and 130 when Ctrl-C stopped the follow, which leaves
- * the start or its run as it is. `onAdmitted` hears the run id once the start is admitted, before
+ * that executes it, 0 when it waits for an operator, which the last line says, and 130 when Ctrl-C
+ * stopped the follow, which leaves the start or its run as it is. `onAdmitted` hears the run id once the start is admitted, before
  * its transcript.
  */
 export async function followStartedRun(

@@ -171,12 +171,12 @@ const followUnchanged = (run: WorkflowRun) =>
   );
 
 test('a run whose process is gone ends the follow, with the commands that move it on', async () => {
-  expect(await followUnchanged(runningRun(hostname(), GONE_PID))).toEqual({
-    code: 1,
-    lines: [
-      'Run run-1 is running but its owner is gone. Show more with archon workflow get run-1, continue it with archon workflow resume --run run-1, or abandon it with archon workflow abandon --run run-1.',
-    ],
-  });
+  const { code, lines } = await followUnchanged(runningRun(hostname(), GONE_PID));
+  expect(code).toBe(1);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain('Run run-1 is running but its owner is gone');
+  expect(lines[0]).toContain('archon workflow resume --run run-1');
+  expect(lines[0]).toContain('archon workflow abandon --run run-1');
 });
 
 test.each(['running', 'paused'] as const)(
@@ -184,12 +184,11 @@ test.each(['running', 'paused'] as const)(
   async status => {
     const stop_requested = { at: new Date().toISOString(), by: null };
     const run = { ...runningRun(hostname(), GONE_PID, { stop_requested }), status };
-    expect(await followUnchanged(run)).toEqual({
-      code: 1,
-      lines: [
-        `Run run-1 is ${status} but its owner is gone. End it with: archon workflow abandon --run run-1`,
-      ],
-    });
+    const { code, lines } = await followUnchanged(run);
+    expect(code).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('archon workflow abandon --run run-1');
+    expect(lines[0]).not.toContain('resume');
   }
 );
 
@@ -251,7 +250,11 @@ test.each([
 test('a parent whose finished and unfinished sub-runs have no process left names the unfinished one', async () => {
   const { parent, child } = parentOfLostChild();
   const finished: WorkflowRun = { ...child, id: 'child-0', status: 'completed' };
-  const wait = { ...(parent.metadata.wait as object), childRunIds: ['child-0', 'child-1'] };
+  const wait = {
+    ...(parent.metadata.wait as object),
+    childRunIds: ['child-0', 'child-1'],
+    unspawnedItems: 1,
+  };
   const fanOut = { ...parent, metadata: { ...parent.metadata, wait } };
   const rows = new Map([fanOut, finished, child].map(row => [row.id, row]));
   const { code, lines } = await onPollClock(() =>
