@@ -5,10 +5,8 @@
  */
 import { observeItemMerge } from '@archon/workflows/item-merge-observe';
 import { runForgeCliContext } from '@archon/workflows/run-forge-access';
-import {
-  isRunPreflightRefusal,
-  type PreparedRunAiConfiguration,
-} from '@archon/workflows/run-preflight';
+import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
+import { RunPreflightRefusedError } from '@archon/workflows/run-preflight-refusal';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
@@ -34,7 +32,7 @@ export async function recordAdmittedLaunchFailure(
   prepared: LaunchMergeObserveContext | undefined
 ): Promise<WorkflowExecutionResult | undefined> {
   const message = error instanceof Error ? error.message : String(error);
-  const preflightRefusal = isRunPreflightRefusal(error);
+  const preflightRefusal = error instanceof RunPreflightRefusedError;
   const failure = { pendingOnly: true, exitReason: 'launch_failed', preflightRefusal } as const;
   const { failed } = await requireTerminalStatusWrite(
     deps.store.failWorkflowRun(runId, message, failure),
