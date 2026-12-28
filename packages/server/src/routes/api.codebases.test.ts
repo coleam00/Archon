@@ -283,8 +283,11 @@ mock.module('@archon/core/db/items', () => ({ ...realItems, listItemPacks: mockL
 
 /** Rows as the list returns them when no project has an item on a pack stage. */
 /** The API rows of stored ones: the storage identity stays out of them. */
-const listed = <T extends { storage_key: string | null }>(rows: T[]) =>
-  rows.map(({ storage_key: _storageKey, ...row }) => ({ ...row, item_packs: [] }));
+const listed = <T extends { storage_key: string | null; commands: unknown }>(rows: T[]) =>
+  rows.map(({ storage_key: _storageKey, commands: _commands, ...row }) => ({
+    ...row,
+    item_packs: [],
+  }));
 
 mock.module('@archon/core/db/codebases', () => ({
   listCodebaseClaims: mockListCodebaseClaims,
@@ -345,10 +348,6 @@ mock.module('@archon/core/db/messages', () => ({
   listMessages: mock(async () => []),
 }));
 
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
-}));
-
 // Import the module under test AFTER all mock.module() calls
 import { registerApiRoutes } from './api';
 import * as registrationIdentity from '@archon/core/services/project-registration-identity';
@@ -369,12 +368,6 @@ const MOCK_CODEBASE = {
   commands: {},
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
-};
-
-const MOCK_CODEBASE_WITH_STRING_COMMANDS = {
-  ...MOCK_CODEBASE,
-  id: 'codebase-uuid-2',
-  commands: '{"plan":{"path":"/cmds/plan.md","description":"Plan"}}',
 };
 
 const MOCK_ENV = {
@@ -629,17 +622,17 @@ describe('GET /api/codebases', () => {
     }
   });
 
-  test('parses commands when stored as JSON string', async () => {
-    mockListCodebaseClaims.mockImplementationOnce(async () => [MOCK_CODEBASE_WITH_STRING_COMMANDS]);
+  test('neither project route returns the stored commands', async () => {
+    const stored = { ...MOCK_CODEBASE, commands: { plan: { path: 'plan.md', description: '' } } };
+    mockListCodebaseClaims.mockImplementationOnce(async () => [stored]);
+    mockGetCodebase.mockImplementationOnce(async () => stored);
 
     const app = makeApp();
-    const response = await app.request('/api/codebases');
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as Array<{ commands: unknown }>;
-    // Should be parsed object, not a string
-    expect(typeof body[0]?.commands).toBe('object');
-    expect(body[0]?.commands).not.toBeNull();
+    const list = await (await app.request('/api/codebases')).json();
+    expect(list).toEqual(listed([stored]));
+    const one = await (await app.request(`/api/codebases/${stored.id}`)).json();
+    expect(one).toMatchObject({ id: stored.id });
+    expect(one).not.toHaveProperty('commands');
   });
 
   test('returns 500 when DB throws', async () => {
@@ -676,20 +669,6 @@ describe('GET /api/codebases/:id', () => {
     mockGetCodebase.mockImplementationOnce(async () => null);
 
     expect((await makeApp().request('/api/codebases/unknown-id')).status).toBe(404);
-  });
-
-  test('returns empty commands object when JSON is corrupted', async () => {
-    mockGetCodebase.mockImplementationOnce(async () => ({
-      ...MOCK_CODEBASE,
-      commands: '{not valid json',
-    }));
-
-    const app = makeApp();
-    const response = await app.request('/api/codebases/codebase-uuid-1');
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { commands: unknown };
-    expect(body.commands).toEqual({});
   });
 
   test('returns 500 when DB throws', async () => {

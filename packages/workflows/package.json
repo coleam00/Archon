@@ -103,6 +103,7 @@
     "./script-discovery": "./src/script-discovery.ts",
     "./script-runtime": "./src/script-runtime.ts",
     "./script-api": "./src/script-api/preload.ts",
+    "./command-resolution": "./src/command-resolution.ts",
     "./command-validation": "./src/command-validation.ts",
     "./fixture-layout": "./src/fixture-layout.ts",
     "./defaults": "./src/defaults/bundled-defaults.ts",

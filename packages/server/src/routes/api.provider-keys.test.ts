@@ -268,10 +268,6 @@ mock.module('@archon/core/db/messages', () => ({
   listMessages: mock(async () => []),
 }));
 
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
-}));
-
 import { registerApiRoutes } from './api';
 // Import the REAL exemption check (../auth barrel is mocked above; ../auth/config is not).
 import { isArchonOwnedAuthPath } from '../auth/config';

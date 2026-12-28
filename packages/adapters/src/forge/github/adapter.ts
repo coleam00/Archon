@@ -28,7 +28,7 @@ import { getLog } from './log';
 import { signalCheckRunWaits } from './check-run-signal';
 import { BOT_RESPONSE_MARKER, CommentDelivery, buildConversationId } from './comment-delivery';
 import { ensureRepoReady } from './repository-readiness';
-import { autoDetectAndLoadCommands, getOrCreateCodebaseForRepo } from './registration';
+import { getOrCreateCodebaseForRepo } from './registration';
 import {
   buildCommentMessage,
   deliveryDedupKey,
@@ -529,8 +529,6 @@ export class GitHubAdapter implements IPlatformAdapter {
         isNew
       );
       await linkConversationToCodebase(conversationId, codebase.id, repoPath);
-      // Defaults are loaded at runtime, not copied
-      if (isNew) await autoDetectAndLoadCommands(repoPath, codebase.id);
       return true;
     } catch (error) {
       // The public text leaves the path out, so the log names it.

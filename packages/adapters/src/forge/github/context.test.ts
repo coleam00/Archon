@@ -68,7 +68,6 @@ mock.module('@archon/core', () => ({
   toError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
   onConversationClosed: mock(async () => {}),
   getArchonWorkspacesPath: () => '/workspace',
-  getCommandFolderSearchPaths: () => [],
   ConversationLockManager: class {
     async acquireLock(_id: string, handler: () => Promise<void>): Promise<{ status: 'started' }> {
       await handler();
@@ -161,15 +160,10 @@ mock.module('child_process', () => ({
 
 import { GitHubAdapter } from './adapter';
 import * as readiness from './repository-readiness';
-import * as registration from './registration';
 
 const ensureRepoReadySpy = spyOn(readiness, 'ensureRepoReady').mockResolvedValue(undefined);
-const loadCommandsSpy = spyOn(registration, 'autoDetectAndLoadCommands').mockResolvedValue(
-  undefined
-);
 afterAll(() => {
   ensureRepoReadySpy.mockRestore();
-  loadCommandsSpy.mockRestore();
 });
 
 // --- Test helpers ---

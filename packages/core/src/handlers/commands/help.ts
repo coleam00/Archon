@@ -1,7 +1,18 @@
 import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { CommandReply, Conversation } from '../../types';
-import * as codebaseDb from '../../db/codebases';
-import { WORKFLOW_COMMAND, WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
+import { listCommands, type CommandListing } from '@archon/workflows/command-resolution';
+import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import { loadConfig } from '../../config/config-loader';
+import { isCheckoutMissing } from '../../services/registration-remote';
+import { toError } from '../../utils/error';
+import { failureReply, publicFailureLine } from '../../utils/public-message';
+import { getLog } from './log';
+import {
+  WORKFLOW_COMMAND,
+  WORKFLOW_SUBCOMMANDS,
+  resolveWorkflowCwd,
+  spellingsOf,
+} from './workflow';
 import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS, insteadIn } from './removed';
 
 /** How `/help` presents one top-level chat command. */
@@ -104,24 +115,55 @@ ${runControlLines.join('\n')}
   };
 }
 
-/** `/commands`: the commands registered for this conversation's project. */
-export async function listRegisteredCommands(conversation: Conversation): Promise<CommandReply> {
+/**
+ * `/commands`: the command files a run of this conversation's project can name, read from disk
+ * when asked.
+ */
+export async function listProjectCommands(conversation: Conversation): Promise<CommandReply> {
   if (!conversation.codebase_id) {
     return { success: false, message: 'No codebase configured.' };
   }
 
-  const commands = await codebaseDb.getCodebaseCommands(conversation.codebase_id);
+  let listing: CommandListing;
+  try {
+    const root = await resolveWorkflowCwd(conversation);
+    // A missing directory reads as an empty one, which would answer "no commands".
+    if (await isCheckoutMissing(root)) {
+      return {
+        success: false,
+        message: `This project's checkout is missing: ${root}`,
+        publicMessage: publicFailureLine("This project's checkout is missing on the server."),
+      };
+    }
+    const { commands: configured } = await loadConfig(root);
+    listing = await listCommands(liveSourceRoots(root), { commandFolder: configured.folder });
+  } catch (error) {
+    const err = toError(error);
+    getLog().error({ err, codebaseId: conversation.codebase_id }, 'cmd.commands_list_failed');
+    return { success: false, ...failureReply(err, "Failed to read this project's commands") };
+  }
 
-  if (!Object.keys(commands).length) {
+  const { commands, unreadable } = listing;
+  const found = commands.length
+    ? `Commands:\n\n${commands.map(({ name, path }) => `${name} - ${path}\n`).join('')}`
+    : '';
+  if (unreadable) {
+    const err = toError(unreadable.cause);
+    getLog().error(
+      { err, codebaseId: conversation.codebase_id, folder: unreadable.folder },
+      'cmd.commands_folder_unreadable'
+    );
+    const failure = failureReply(err, `Cannot read the command folder ${unreadable.folder}`);
+    const before = found && `${found}\n`;
     return {
-      success: true,
-      message: 'No commands registered.\n\nAdd .md files to .archon/commands/ in your project.',
+      success: false,
+      message: `${before}${failure.message}`,
+      publicMessage: `${before}${failure.publicMessage}`,
     };
   }
-
-  let msg = 'Registered Commands:\n\n';
-  for (const [name, def] of Object.entries(commands)) {
-    msg += `${name} - ${def.path}\n`;
-  }
-  return { success: true, message: msg };
+  return {
+    success: true,
+    message:
+      found || 'No command files found.\n\nAdd .md files to .archon/commands/ in your project.',
+  };
 }

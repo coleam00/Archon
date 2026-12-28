@@ -122,9 +122,6 @@ test('file host records persist across hosts and released worktrees fence pendin
   await expect(
     host.records.conversations.getConversationById('conversation')
   ).rejects.toBeInstanceOf(FileStoreUnsupportedError);
-  await host.records.codebases.updateCodebaseCommands(codebase.id, {
-    test: { path: 'test.md', description: 'Test' },
-  });
   await commit(root, [], async () => ({
     result: undefined,
     changes: {

@@ -60,7 +60,6 @@ const mockLogger = {
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
-  getCommandFolderSearchPaths: mock(() => ['.archon/commands', '.claude/commands']),
   getProjectSourcePath: mock(
     (owner: string, repo: string) => `/tmp/test-workspaces/${owner}/${repo}/source`
   ),
@@ -122,8 +121,6 @@ mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
   createManagedCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
-  getCodebaseCommands: mock(async () => ({})),
-  updateCodebaseCommands: mock(async () => {}),
 }));
 
 // Mock the users module so adapter.handleWebhook's user-id resolution can be

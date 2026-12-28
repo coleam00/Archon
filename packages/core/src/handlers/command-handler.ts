@@ -16,7 +16,7 @@ import {
 } from '../orchestrator/project-commands';
 import type { ReplyText } from '../utils/public-message';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
-import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
+import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
 import { REMOVED_CHAT_COMMANDS, findRemoved, removedCommandReply } from './commands/removed';
@@ -119,10 +119,10 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'commands',
-    summary: 'List the commands registered for this project',
+    summary: "List this project's command files and the shared ones in ~/.archon/commands",
     group: 'projects',
     phase: 'conversation',
-    handler: ({ conversation }) => listRegisteredCommands(conversation),
+    handler: ({ conversation }) => listProjectCommands(conversation),
   },
   {
     name: 'init',

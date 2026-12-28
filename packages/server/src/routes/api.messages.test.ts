@@ -186,10 +186,6 @@ mock.module('@archon/core/db/messages', () => ({
   listMessages: mockListMessages,
 }));
 
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
-}));
-
 import { registerApiRoutes } from './api';
 import { ConversationLockManager as RealLockManager } from '@archon/core/utils/conversation-lock';
 

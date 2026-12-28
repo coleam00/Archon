@@ -6,12 +6,12 @@ import { findRegisteredCheckout } from '../services/codebase-checkout-resolver';
 import type { Codebase } from '../types';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
-  existingRegistration,
   existingRepository,
   inspectProjectBaseBranch,
   ProjectRegistrationError,
   registerFolder,
   registerRepository,
+  registrationResult,
   rejectExistingChoice,
   type CloneOptions,
   type RegisterResult,
@@ -110,7 +110,7 @@ export async function registerLocalProject(
     // An exact row answers as it is; a checkout found through Git keeps its remote check.
     if (decision.exact) {
       rejectExistingChoice(codebase, options);
-      return { status: 'registered', result: existingRegistration(codebase) };
+      return { status: 'registered', result: registrationResult(codebase, true) };
     }
     return { status: 'registered', result: await existingRepository(codebase, options) };
   }

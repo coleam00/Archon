@@ -202,43 +202,6 @@ export async function getCodebase(id: string): Promise<Codebase | null> {
   return row ? validateCodebase(row) : null;
 }
 
-export async function updateCodebaseCommands(
-  id: string,
-  commands: Record<string, { path: string; description: string }>
-): Promise<void> {
-  const dialect = getDialect();
-  await pool.query(
-    `UPDATE remote_agent_codebases SET commands = $1, updated_at = ${dialect.now()} WHERE id = $2`,
-    [JSON.stringify(commands), id]
-  );
-}
-
-export async function getCodebaseCommands(
-  id: string
-): Promise<Record<string, { path: string; description: string }>> {
-  const result = await pool.query<{
-    commands: Record<string, { path: string; description: string }> | string;
-  }>('SELECT commands FROM remote_agent_codebases WHERE id = $1', [id]);
-  const raw = result.rows[0]?.commands;
-  // SQLite returns TEXT columns as strings; PostgreSQL JSONB returns objects
-  let parsed: Record<string, { path: string; description: string }>;
-  if (typeof raw === 'string') {
-    try {
-      parsed = JSON.parse(raw);
-    } catch (err) {
-      getLog().error({ codebaseId: id, raw, err }, 'db.codebase_commands_json_parse_failed');
-      throw new Error(
-        `Corrupt commands JSON for codebase ${id}: unable to parse stored data. ` +
-          `Run UPDATE remote_agent_codebases SET commands = '{}' WHERE id = '${id}' to reset.`
-      );
-    }
-  } else {
-    parsed = raw ?? {};
-  }
-  // Spread to ensure mutable copy - Bun's SQLite driver returns frozen objects
-  return { ...parsed };
-}
-
 export async function findCodebaseByRepoUrl(repoUrl: string): Promise<Codebase | null> {
   const remoteAliases = await installRemoteAliases(repoUrl);
   const owner = await findRemoteOwner(await listCodebaseClaims(), repoUrl, remoteAliases);

@@ -823,13 +823,11 @@
       "findCodebaseByPathPrefix",
       "findCodebaseByRepoUrl",
       "getCodebase",
-      "getCodebaseCommands",
       "listCodebaseClaims",
       "listCodebaseRegistrations",
       "moveCodebase",
       "renameCodebase",
       "updateCodebase",
-      "updateCodebaseCommands",
       "withRegistrationLock"
     ],
     "packages/core/src/db/connection.ts": [

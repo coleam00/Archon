@@ -58,22 +58,10 @@ export function toApiConversation(row: Conversation): ApiConversation {
 }
 
 export function toApiCodebase(row: Codebase): ApiCodebase {
-  const { storage_key: _storageKey, ...project } = row;
-  let commands = row.commands;
-  if (typeof commands === 'string') {
-    try {
-      commands = JSON.parse(commands) as Record<string, { path: string; description: string }>;
-    } catch (parseErr) {
-      getLog().error({ err: parseErr as Error, codebaseId: row.id }, 'corrupted_commands_json');
-      // Fallback: empty map keeps the API response valid and prevents the endpoint
-      // from crashing. The corruption is already logged above for operator attention.
-      commands = {};
-    }
-  }
+  const { storage_key: _storageKey, commands: _commands, ...project } = row;
   return {
     ...project,
     repository_url: row.repository_url && maskRemoteCredentials(row.repository_url),
-    commands,
     created_at: toISOString(row.created_at),
     updated_at: toISOString(row.updated_at),
   };
