@@ -124,8 +124,8 @@ async function launchServer(
   const ignoreInterrupt = (): void => undefined;
   let forwardTerminate: (() => void) | undefined;
   try {
-    // Ctrl+C reaches the foreground process group. Forwarding it would interrupt
-    // the server twice and cut its graceful shutdown short.
+    // Ctrl+C reaches the foreground process group, so the server gets it without us.
+    // Ignore it here so the CLI stays until the server has shut down.
     process.on('SIGINT', ignoreInterrupt);
     const child = spawn(
       [...command, ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, ...launch })],
