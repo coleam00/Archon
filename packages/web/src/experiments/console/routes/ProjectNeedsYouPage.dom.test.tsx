@@ -7,7 +7,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
-import type { components } from '@/lib/api.generated';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { displayItemKey } from '../lib/item-key';
 import type {
@@ -17,7 +16,7 @@ import type {
   RunFailedEntry,
   StoppedEntry,
 } from '../primitives/run';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -1127,22 +1126,7 @@ test("a refused restart's card offers that restart again, shows its refusal, and
  * Abandons the only card, confirmed, against a server that answers with `left` and then lists
  * nothing; returns the page once that list is read.
  */
-async function abandonOnlyCard(
-  left: Partial<components['schemas']['RunAbandonResult']['runs'][number]>
-): Promise<HTMLElement> {
-  const answer: components['schemas']['RunAbandonResult'] = {
-    runs: [
-      {
-        runId: 'run-1',
-        workflowName: 'stage-build',
-        cancelled: true,
-        owner: { outcome: 'stopped', pid: 42 },
-        releasedWorktrees: [],
-        cleanupWarnings: [],
-        ...left,
-      },
-    ],
-  };
+async function abandonOnlyCard(left: Parameters<typeof abandonAnswer>[0]): Promise<HTMLElement> {
   const originalFetch = globalThis.fetch;
   const originalConfirm = globalThis.confirm;
   const posted: unknown[] = [];
@@ -1152,7 +1136,7 @@ async function abandonOnlyCard(
       const path = String(input);
       if (path === '/api/run/abandon') {
         posted.push(JSON.parse(String(init?.body)));
-        return Response.json(answer);
+        return Response.json(abandonAnswer(left));
       }
       if (path === '/api/workflows/runs/run-1') return Response.json(detailFixture);
       return Response.json(path.startsWith('/api/runs/attention') ? nothingListed : {});

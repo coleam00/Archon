@@ -27,7 +27,8 @@ function normalizeCounts(c: Partial<RunCounts>): RunCounts {
 
 export async function listRuns(
   opts: ListRunsOptions = {}
-): Promise<{ runs: Run[]; counts: RunCounts; total: number }> {
+): Promise<{ askedAt: number; runs: Run[]; counts: RunCounts; total: number }> {
+  const askedAt = performance.now();
   const res = await requestJson('/api/dashboard/runs', 'get', {
     query: {
       codebaseId: opts.codebaseId,
@@ -37,6 +38,7 @@ export async function listRuns(
     },
   });
   return {
+    askedAt,
     runs: res.runs.map(toRun),
     counts: normalizeCounts(res.counts),
     total: res.total,

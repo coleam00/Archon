@@ -145,6 +145,7 @@ function renderFeed(runs: Run[], expanded: boolean, view: RunsView = 'cards'): s
         view={view}
         expanded={expanded}
         notice={null}
+        keep={() => undefined}
       />
     </MemoryRouter>
   );

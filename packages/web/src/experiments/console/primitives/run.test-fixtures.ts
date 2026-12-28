@@ -96,3 +96,22 @@ export const detailFixture: Detail = {
     },
   ],
 };
+
+type AbandonResult = components['schemas']['RunAbandonResult'];
+
+/** The server's answer to an abandon of `run-1` that left `left` behind. */
+export function abandonAnswer(left: Partial<AbandonResult['runs'][0]>): AbandonResult {
+  return {
+    runs: [
+      {
+        runId: 'run-1',
+        workflowName: 'stage-build',
+        cancelled: true,
+        owner: { outcome: 'stopped', pid: 42 },
+        releasedWorktrees: [],
+        cleanupWarnings: [],
+        ...left,
+      },
+    ],
+  };
+}

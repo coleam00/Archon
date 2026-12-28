@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { installDom } from '../factory/test-dom.test-helpers';
 import { shortRunId } from '../lib/format';
 import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -459,4 +459,40 @@ test('abandon asks nothing about a run whose page was left before the server ans
       expect(asked).toEqual([]);
     }
   );
+});
+
+test("what an abandon left behind stays on an owner-gone run's page once it reads cancelled, until dismissed", async () => {
+  const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
+  const root = await page({}, [stuck({})]);
+  const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
+  let status: RawRun['status'] = 'running';
+  globalThis.confirm = () => true;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL): Promise<Response> => {
+      const path = String(input);
+      if (path === '/api/run/abandon') {
+        status = 'cancelled';
+        return Response.json(abandonAnswer({ cascadeFailures: 2, cleanupWarnings: [warning] }));
+      }
+      if (path === '/api/workflows/runs/run-1')
+        return Response.json({ ...detailFixture, run: { ...detailFixture.run, status } });
+      if (path.startsWith('/api/runs/attention'))
+        return Response.json({ runs: [], items: [], answerRefusals: {}, lines: {} });
+      return new Promise(() => undefined);
+    },
+    { preconnect: original.fetch.preconnect }
+  );
+  try {
+    await click(root, 'Abandon');
+    await settle();
+    expect(root.querySelector('header')?.textContent).toContain('Cancelled');
+    expect(actions(root)).toEqual([]);
+    expect(root.textContent).toContain('2 sub-run(s) could not be stopped');
+    expect(root.textContent).toContain(warning);
+    await click(root, 'Dismiss');
+    expect(root.textContent).not.toContain(warning);
+  } finally {
+    globalThis.fetch = original.fetch;
+    globalThis.confirm = original.confirm;
+  }
 });

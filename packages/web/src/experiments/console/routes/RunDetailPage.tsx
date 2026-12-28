@@ -5,8 +5,7 @@ import { useKeymap, type Binding } from '../lib/keymap';
 import { useRunDetailSelection } from '../lib/use-run-detail-selection';
 import { RunDetailHeader } from '../components/RunDetailHeader';
 import { RunStream } from '../components/RunStream';
-import { RunActionBar } from '../components/RunActionBar';
-import { StuckRunActions } from '../components/StuckRunActions';
+import { RunPageActions } from '../components/RunPageActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
 import { SubRunsBlock } from '../components/SubRunsBlock';
@@ -641,14 +640,7 @@ export function RunDetailPage(): ReactElement {
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
-        {stuck === undefined ? (
-          // Keyed, as below: what one run's action answered must not show on the next run opened.
-          <RunActionBar key={run.id} run={run} />
-        ) : (
-          <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
-            <StuckRunActions key={stuck.runId} stuck={stuck} />
-          </div>
-        )}
+        <RunPageActions key={run.id} run={run} stuck={stuck} />
       </section>
     </StreamContextProvider>
   );
