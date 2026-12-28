@@ -151,8 +151,8 @@ mock.module('child_process', () => ({
   ),
 }));
 
-// Note: fs/promises is NOT mocked here. The functions that use readdir/access
-// (ensureRepoReady, autoDetectAndLoadCommands) are stubbed with spies below.
+// Note: fs/promises is NOT mocked here. ensureRepoReady, which reads the checkout,
+// is stubbed with a spy below.
 // Using mock.module('fs/promises') would leak globally and break
 // other tests (e.g., version.test.ts) since Bun's mock.module persists across files.
 
