@@ -468,6 +468,17 @@ describe('setup default assistant on a rerun', () => {
     expect(defaultQuestion).toBeUndefined();
   });
 
+  it('offers the config.yaml default when the env file names another one', async () => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+    writeFileSync(join(home, '.env'), 'DEFAULT_AI_ASSISTANT=claude\n');
+
+    const { code, defaultQuestion } = await rerun(['claude']);
+
+    expect(code).toBe(0);
+    expect(defaultQuestion?.initialValue).toBe('codex');
+    expectDefault('codex');
+  });
+
   it('keeps a default saved only in the env file, also under --force', async () => {
     writeFileSync(join(home, '.env'), 'DEFAULT_AI_ASSISTANT=codex\n');
 

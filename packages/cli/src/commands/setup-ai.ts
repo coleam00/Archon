@@ -20,8 +20,9 @@ import {
   BUNDLED_VERSION,
   getPluginsPath,
 } from '@archon/paths';
+import { loadUserEnv } from '@archon/paths/env-loader';
 import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/config-file';
-import type { GlobalConfig } from '@archon/core/config';
+import { installDefaultAssistant, type GlobalConfig } from '@archon/core/config';
 import { setInstallDefault } from './ai';
 import { defaultChatModelOptions } from './setup-model-options';
 import { loadMergedConfig, type CheckResult } from './doctor-check';
@@ -35,7 +36,6 @@ import {
   type SetupConfig,
   type SetupOptions,
 } from './setup-shared';
-import { readEnvFile } from './setup-env';
 import {
   collectClaudeAuth,
   collectClaudeBinaryPath,
@@ -406,15 +406,15 @@ async function reportProviderDiagnostics(
 }
 
 /**
- * The default assistant saved for the install before this run, in the order the config loader
- * applies: config.yaml, then `DEFAULT_AI_ASSISTANT`, where `~/.archon/.env` overrides the
- * shell. `process.env` and the merged config are not used because both can carry the project's
+ * The default assistant saved for the install before this run, by the config and env loaders'
+ * own rules. `process.env` and the merged config are not used because both can carry the project's
  * own default, and the merged config also falls back to the only registered provider.
  */
 async function savedInstallDefault(inheritedEnv: NodeJS.ProcessEnv): Promise<string | undefined> {
-  const { defaultAssistant } = await loadInstallConfigOrStop();
-  const env = { ...inheritedEnv, ...readEnvFile(getArchonEnvPath()) };
-  return defaultAssistant?.trim() || env.DEFAULT_AI_ASSISTANT?.trim() || undefined;
+  const installConfig = await loadInstallConfigOrStop();
+  const installEnv = { ...inheritedEnv };
+  loadUserEnv(getArchonEnvPath(), installEnv);
+  return installDefaultAssistant(installConfig, installEnv);
 }
 
 /**
