@@ -1165,6 +1165,150 @@ describe('server resource-start host', () => {
     expect((await bindingOf('second')).disposition?.status).toBe('admitted');
   });
 
+  test('a checkout_handoff launch failure observes a merged pull request using the run credential and leaves attention', async () => {
+    const { deliver, engine } = await fixture(false, { kind: 'worktree' });
+    expect((await deliver('merged-outside', 'queue', { itemKey: 'issue-8469' })).status).toBe(200);
+    const requestId = await admitWithoutStarting();
+    const run = await getWorkflowRun(requestId);
+    if (!run || !run.item_id || !run.codebase_id)
+      throw new Error('Expected admitted run on item and project');
+    const base = createSqlWorkflowHost();
+    const host = {
+      ...base,
+      deps: {
+        ...base.deps,
+        isPerUserGitHubEnabled: () => true,
+        getUserGithubToken: async () => 'run-user-token',
+      },
+      engine,
+    };
+    await getDatabase().query(
+      'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
+      ['https://forge.test/o/r', run.codebase_id]
+    );
+    const priorRun = await host.deps.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: run.codebase_id,
+      item_key: 'issue-8469',
+    });
+    const nowMs = Date.now();
+    const priorStartedAt = new Date(nowMs - 180_000).toISOString();
+    const priorCompletedAt = new Date(nowMs - 120_000).toISOString();
+    const mergedAt = new Date(nowMs - 60_000).toISOString();
+    const createdAt = new Date(nowMs - 150_000).toISOString();
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'completed', started_at = $1, completed_at = $2 WHERE id = $3",
+      [priorStartedAt, priorCompletedAt, priorRun.id]
+    );
+    await getDatabase().query(
+      'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2',
+      [new Date(nowMs).toISOString(), requestId]
+    );
+    await host.deps.store.updateWorkflowRun(requestId, {
+      metadata: {
+        ...run.metadata,
+        checkout_handoff: {
+          runId: priorRun.id,
+          branch: 'feat/merged-outside',
+          commit: 'a'.repeat(40),
+          lane: 'continue',
+        },
+      },
+    });
+    const fakeCli = join(root, 'fake-archon-forge.ts');
+    const prUrl = 'https://forge.test/o/r/pull/42';
+    const mergeCommit = 'c'.repeat(40);
+    await writeFile(
+      fakeCli,
+      `
+import { readFileSync } from 'node:fs';
+if (process.env.GH_TOKEN !== 'run-user-token') process.exit(1);
+const args = process.argv.slice(2);
+const sub = args[1];
+const dataFile = args[args.indexOf('--data-file') + 1];
+const req = JSON.parse(readFileSync(dataFile, 'utf8'));
+const repo = { host: 'forge.test', path: 'o/r' };
+if (sub === 'resolve') {
+  console.log(JSON.stringify({
+    operationId: 'op-resolve',
+    ok: true,
+    result: { op: 'resolve', value: { kind: 'resolved', forge: 'test', repo, plugin: { name: 'test', version: '1' } } },
+  }));
+} else if (sub === 'pr.view' && req.selector?.kind === 'head' && req.selector.head === 'feat/merged-outside' && req.selector.state === 'any') {
+  console.log(JSON.stringify({
+    operationId: 'op-view',
+    ok: true,
+    result: {
+      op: 'pr.view',
+      value: {
+        pr: {
+          schemaVersion: 1,
+          repo,
+          number: 42,
+          url: ${JSON.stringify(prUrl)},
+          head: 'feat/merged-outside',
+          base: 'main',
+          is_draft: false,
+          state: 'merged',
+          head_repo: repo,
+          head_revision: null,
+          base_revision: null,
+          maintainer_can_modify: null,
+        },
+        title: 'Merged outside Archon',
+        body: '',
+        timestamps: { created_at: ${JSON.stringify(createdAt)}, merged_at: ${JSON.stringify(mergedAt)}, closed_at: ${JSON.stringify(mergedAt)} },
+        merge_commit: ${JSON.stringify(mergeCommit)},
+      },
+    },
+  }));
+} else {
+  process.exit(1);
+}
+`
+    );
+    const previousCliCommand = process.env.ARCHON_CLI_COMMAND;
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, fakeCli]);
+    try {
+      await expect(
+        startAdmittedResourceStart({
+          requestId,
+          hostId: HOST_ID,
+          host,
+          createDelivery: async (admittedRun, conversationId) => ({
+            platform: new HeadlessPlatform(),
+            conversationId,
+            run: admittedRun,
+          }),
+        })
+      ).rejects.toThrow();
+    } finally {
+      if (previousCliCommand === undefined) delete process.env.ARCHON_CLI_COMMAND;
+      else process.env.ARCHON_CLI_COMMAND = previousCliCommand;
+    }
+    expect(engine.submitted).toHaveLength(0);
+    expect(await getWorkflowRun(requestId)).toMatchObject({
+      status: 'failed',
+      metadata: { stop_reason: { reason: 'launch_failed' } },
+    });
+    expect(await host.deps.store.getItemMerge(run.item_id)).toMatchObject({
+      change: prUrl,
+      commit: mergeCommit,
+      at: mergedAt,
+      via: 'engine',
+    });
+    expect(await host.deps.store.getItemLanding(run.item_id)).toMatchObject({
+      branch: 'main',
+    });
+    const attention = await listAttentionQueue(
+      attentionQueueSource(host.deps.store, host.records.isolation)
+    );
+    expect(attention.map(entry => ('ref' in entry ? entry.ref : entry))).not.toContain(
+      runFailedRef(requestId)
+    );
+  });
+
   // What git returned reaches the run record `workflow get` reads, for an exit and a timeout.
   test.each([
     ['a non-zero exit', ['exited with code 128', 'does not appear to be a git repository']],

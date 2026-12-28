@@ -67,6 +67,19 @@ export function readCheckoutHandoff(run: {
   return parsed.data;
 }
 
+/**
+ * The hand-off a run was started on, or undefined when absent or unreadable. Use on read-only
+ * paths such as attention where an invalid record must not fail the whole read.
+ */
+export function tryReadCheckoutHandoff(run: {
+  metadata: Readonly<Record<string, unknown>> | null | undefined;
+}): CheckoutHandoffRunMetadata | undefined {
+  const value = run.metadata?.[CHECKOUT_HANDOFF_METADATA_KEY];
+  if (value === undefined) return undefined;
+  const parsed = checkoutHandoffRunMetadataSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
 /** The pull request a `checkout: pr-head` binding starts on; see the intent's `checkoutPr`. */
 export const checkoutPrSchema = prRefSchema;
 

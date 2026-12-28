@@ -487,6 +487,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       getItem: async () => null,
       getItemPriority: async () => null,
       getProjectIdentity: async () => null,
+      getWorkflowRunForAttention: async () => null,
       getHoldingItemEnd: async () => null,
       listItemLinks: async () => [],
       getItemMerge: async () => null,
@@ -520,5 +521,199 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     expect(text).not.toContain('workflow resume');
     // Another failure with the same record still offers its resume.
     expect(await itemOf(failedRun('unhandled_error', kept))).toMatchObject({ resumable: true });
+  });
+});
+
+describe('a launch failure on a merged item', () => {
+  const baseMs = Date.now();
+  const handoffOf = (runId: string) => ({
+    runId,
+    branch: 'feat/x',
+    commit: 'a'.repeat(40),
+    lane: 'continue',
+  });
+  const makeRun = (id: string, overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
+    origin: null,
+    id,
+    workflow_name: 'merge-watch',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status: 'failed',
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: {
+      error:
+        "Cannot adopt run 'build-1': neither its worktree nor its branch 'feat/x' still exists.",
+      stop_reason: { reason: 'launch_failed' },
+    },
+    active_phase_started_at: null,
+    started_at: new Date(baseMs + 60_000),
+    completed_at: new Date(baseMs + 120_000),
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: 'item-1',
+    ...overrides,
+  });
+  const launchFailedRun = (
+    id: string,
+    metadata: Record<string, unknown> = {},
+    startedAt: Date = new Date(baseMs + 60_000)
+  ): WorkflowRun =>
+    makeRun(id, {
+      metadata: {
+        error:
+          "Cannot adopt run 'build-1': neither its worktree nor its branch 'feat/x' still exists.",
+        stop_reason: { reason: 'launch_failed' },
+        ...metadata,
+      },
+      started_at: startedAt,
+      completed_at: new Date(startedAt.getTime() + 10_000),
+    });
+  const mergeAt = new Date(baseMs);
+  const merge = {
+    change: 'https://github.com/acme/web/pull/7',
+    commit: 'b'.repeat(40),
+    at: mergeAt.toISOString(),
+    recordedAt: new Date(baseMs + 5_000).toISOString(),
+    via: 'engine' as const,
+    fromRun: null,
+  };
+  const sourceRuns: Record<string, WorkflowRun> = {
+    'build-pre-merge': makeRun('build-pre-merge', {
+      workflow_name: 'build',
+      status: 'completed',
+      metadata: {},
+      started_at: new Date(baseMs - 120_000),
+      completed_at: new Date(baseMs - 60_000),
+    }),
+    'build-post-merge': makeRun('build-post-merge', {
+      workflow_name: 'build',
+      status: 'completed',
+      metadata: {},
+      started_at: new Date(baseMs + 10_000),
+      completed_at: new Date(baseMs + 30_000),
+    }),
+    'build-at-merge': makeRun('build-at-merge', {
+      workflow_name: 'build',
+      status: 'completed',
+      metadata: {},
+      started_at: new Date(baseMs - 30_000),
+      completed_at: new Date(baseMs),
+    }),
+    'build-no-end': makeRun('build-no-end', {
+      workflow_name: 'build',
+      status: 'running',
+      metadata: {},
+      started_at: new Date(baseMs - 120_000),
+      completed_at: null,
+    }),
+    'build-other-item': makeRun('build-other-item', {
+      workflow_name: 'build',
+      status: 'completed',
+      item_id: 'item-other',
+      metadata: {},
+      started_at: new Date(baseMs - 120_000),
+      completed_at: new Date(baseMs - 60_000),
+    }),
+  };
+  const listWith = (
+    runs: WorkflowRun[],
+    getItemMerge: () => Promise<
+      typeof merge | { type: 'degraded'; reason: 'merge_unreadable'; itemId: string } | null
+    >,
+    runsById: Record<string, WorkflowRun> = sourceRuns
+  ) =>
+    runFailedItems({
+      listRunFailures: async () => runs,
+      listEventsForRuns: async () => new Map(),
+      getItem: async () => ({ id: 'item-1', projectKey: 'acme/web', key: 'pr-7' }),
+      getItemPriority: async () => null,
+      getProjectIdentity: async () => null,
+      getWorkflowRunForAttention: async id => runsById[id] ?? null,
+      getHoldingItemEnd: async () => null,
+      listItemLinks: async () => [],
+      getItemMerge,
+      listItemStarts: async () => [],
+      openRestarts: async () => new Map(),
+    });
+
+  test('hides a restart started after the merge when its hand-off source run ended before the merge, while keeping post-merge hand-offs and unreadable sources listed', async () => {
+    const restartAfterMerge = launchFailedRun(
+      'run-restart-after-merge',
+      { checkout_handoff: handoffOf('build-pre-merge') },
+      new Date(baseMs + 60_000)
+    );
+    const postMergeNoHandoff = launchFailedRun('run-post-merge', {}, new Date(baseMs + 60_000));
+    const postMergeHandoff = launchFailedRun(
+      'run-handoff-post-merge',
+      { checkout_handoff: handoffOf('build-post-merge') },
+      new Date(baseMs + 60_000)
+    );
+    const atMergeHandoff = launchFailedRun(
+      'run-handoff-at-merge',
+      { checkout_handoff: handoffOf('build-at-merge') },
+      new Date(baseMs + 60_000)
+    );
+    const missingSource = launchFailedRun(
+      'run-handoff-missing-source',
+      { checkout_handoff: handoffOf('missing-run') },
+      new Date(baseMs + 60_000)
+    );
+    const unendedSource = launchFailedRun(
+      'run-handoff-no-end',
+      { checkout_handoff: handoffOf('build-no-end') },
+      new Date(baseMs + 60_000)
+    );
+    const otherItemSource = launchFailedRun(
+      'run-handoff-other-item',
+      { checkout_handoff: handoffOf('build-other-item') },
+      new Date(baseMs + 60_000)
+    );
+    const items = await listWith(
+      [
+        restartAfterMerge,
+        postMergeNoHandoff,
+        postMergeHandoff,
+        atMergeHandoff,
+        missingSource,
+        unendedSource,
+        otherItemSource,
+      ],
+      async () => merge
+    );
+    expect(items.map(item => ('ref' in item ? item.ref : item))).toEqual([
+      'run-failed:run-post-merge',
+      'run-failed:run-handoff-post-merge',
+      'run-failed:run-handoff-at-merge',
+      'run-failed:run-handoff-missing-source',
+      'run-failed:run-handoff-no-end',
+      'run-failed:run-handoff-other-item',
+    ]);
+  });
+
+  test('keeps a checkout_handoff launch failure listed when the item is unmerged or its merge row is unreadable', async () => {
+    const withHandoff = launchFailedRun('run-handoff', {
+      checkout_handoff: handoffOf('build-pre-merge'),
+    });
+    expect(
+      (await listWith([withHandoff], async () => null)).map(i => ('ref' in i ? i.ref : i))
+    ).toEqual(['run-failed:run-handoff']);
+    expect(
+      (
+        await listWith([withHandoff], async () => ({
+          type: 'degraded',
+          reason: 'merge_unreadable',
+          itemId: 'item-1',
+        }))
+      ).map(i => ('ref' in i ? i.ref : i))
+    ).toEqual(['run-failed:run-handoff']);
   });
 });
