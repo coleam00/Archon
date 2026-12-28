@@ -10,7 +10,11 @@
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import * as archonPaths from '@archon/paths';
-import { PLUGIN_MANIFEST_FILE, workflowPackManifestSchema } from '@archon/plugin-manifest';
+import {
+  describeIssues,
+  PLUGIN_MANIFEST_FILE,
+  workflowPackManifestSchema,
+} from '@archon/plugin-manifest';
 import { bindingWorkflowNames, declaringPack, packWorkflowName } from './pack-graph';
 import { loadPackDeclaration, PackSettingsError } from './pack-settings';
 import { kindedPackBinding, type PackBinding, runEndedOutcomes } from './schemas/pack-bindings';
@@ -72,8 +76,9 @@ async function readPackManifest(
   }
   if (typeof raw !== 'object' || raw === null || !('kind' in raw) || raw.kind !== 'workflow-pack')
     return undefined;
-  const { name, entrypoints } = workflowPackManifestSchema.parse(raw);
-  return { name, entrypoints: Object.keys(entrypoints) };
+  const parsed = workflowPackManifestSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
+  return { name: parsed.data.name, entrypoints: Object.keys(parsed.data.entrypoints) };
 }
 
 /**
@@ -93,7 +98,9 @@ export interface PackBindingRefusal {
   hint: string;
 }
 
-/** How to fix a binding to a workflow the pack does not provide, or a manifest that cannot be read. */
+const UNREADABLE_HINT = "Fix it first: until it reads, the pack's bindings cannot be checked.";
+
+/** How to fix a binding to a workflow the pack does not provide. */
 const UNPROVIDED_BINDING_HINT = `A pack copy dispatches only the entrypoints its ${PLUGIN_MANIFEST_FILE} lists: bind one of them, or list this workflow there.`;
 
 const SELF_START_HINT =
@@ -118,7 +125,7 @@ export async function packBindingRefusals(
     return await readBindingRefusals(dir, key, stages);
   } catch (error) {
     const message = (error as Error).message;
-    return { key: key ?? dir, refusals: [{ message, hint: UNPROVIDED_BINDING_HINT }] };
+    return { key: key ?? dir, refusals: [{ message, hint: UNREADABLE_HINT }] };
   }
 }
 

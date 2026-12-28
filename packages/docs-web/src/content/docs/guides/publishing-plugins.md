@@ -5,6 +5,74 @@ description: Publish Archon workflow packs, forge plugins, provider plugins, and
 
 GitHub is the registry. Publish in your own public repository, then add the `archon-plugin` repository topic to appear in the [plugin index](/plugins/). No Archon pull request, Archon account, or publication service is required. Listing is optional: `archon plugin add owner/repo[/path][@tag]` works independently of the index.
 
+## Publish your first workflow pack
+
+A pack with one workflow needs two files. Each workflow has a folder of its own:
+
+```text
+hello-pack/
+├── archon-plugin.json
+└── hello/
+    └── hello.yaml
+```
+
+`archon-plugin.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "workflow-pack",
+  "name": "hello-pack",
+  "description": "Says hello",
+  "entrypoints": { "hello": "hello/hello.yaml" }
+}
+```
+
+`hello/hello.yaml`:
+
+```yaml
+name: hello
+description: Says hello
+nodes:
+  - id: greet
+    bash: echo hello
+```
+
+In `hello-pack/`, make it a Git repository, check it and run it:
+
+```bash
+git init
+git add .
+git commit -m "Say hello"
+archon validate workflows --workflow-source .
+archon project add --path .
+archon workflow try --workflow hello --project hello-pack --source .
+```
+
+Pass `--workflow-source .`: without it, `validate` also checks Archon's own workflows and
+your project's.
+
+Then publish it with the [GitHub CLI](https://cli.github.com/), and install it as anyone else would:
+
+```bash
+gh repo create hello-pack --public --source . --push
+gh repo edit --add-topic archon-plugin
+archon plugin add <you>/hello-pack
+```
+
+It appears on [archon.diy/plugins](/plugins/) at the next daily refresh. Add a `README.md`
+that says what it needs and how to use it: the page links to it.
+
+### Before you share it
+
+- **Leave the newest Archon open.** `"archon": ">=0.20.0"` keeps working after an Archon
+  release. A range with an upper limit, such as `>=0.20.0 <0.21.0`, refuses every new
+  install from the day 0.21.0 is out, until you publish a wider one.
+- **Give an executable plugin a repository of its own.** Without a tag, `archon plugin add`
+  takes the latest release of the whole repository. When that release belongs to another
+  package, it holds no executable for your plugin and the install fails.
+- **Install it from GitHub yourself**, on each platform you say it supports.
+
 ## Workflow packs
 
 Place `archon-plugin.json` in your plugin root, either the repository root or a subdirectory. A repository can contain several plugins. Each manifest-bearing directory gets its own listing and install ID, such as `acme/tools/packs/review-kit`.
@@ -28,7 +96,7 @@ Use lowercase words joined by hyphens for `name` and entrypoint names. Each entr
 
 `skill` is optional. It names a folder in the pack, holding a `SKILL.md` and any reference files, that teaches an operator's agent how to use the pack. Installing the pack refuses it when that folder has no `SKILL.md`, and tells the operator the pack ships a skill; `archon skill add --pack <id>` then copies the folder into a project as `.claude/skills/<name>/` and `.agents/skills/<name>/`. The names `archon-cli`, `archon` and `manage-run` are refused. A release from 0.15.0 that predates `skill` installs the pack and ignores the field; a release before 0.15.0 refuses the pack. See [`skill add --pack`](/reference/cli/#skill-add---pack-id-path).
 
-From Archon 0.15.0, Archon ignores a manifest key it does not know, so a manifest that uses a field from a newer Archon still installs on 0.15.0 or later. Releases before 0.15.0 refuse a manifest with any key they do not know, so a pack that must install on them can use only the fields they read. `archon validate workflows` run in the plugin root lists unknown keys as warnings, which catches a misspelled key. An unknown `schemaVersion` is refused. Do not add version, credentials, install scripts, dependencies, or permission grants: none of them is read. `compatibility.archon` is optional; when supplied, installation checks it. Put prerequisites and usage instructions in a `README.md` alongside the manifest. The index links to the README on GitHub; it does not execute plugin code or embed author-supplied HTML.
+From Archon 0.15.0, Archon ignores a manifest key it does not know, so a manifest that uses a field from a newer Archon still installs on 0.15.0 or later. Releases before 0.15.0 refuse a manifest with any key they do not know, so a pack that must install on them can use only the fields they read. `archon validate workflows --workflow-source <plugin root>` lists unknown keys as warnings, which catches a misspelled key. An unknown `schemaVersion` is refused. Do not add version, credentials, install scripts, dependencies, or permission grants: none of them is read. `compatibility.archon` is optional; when supplied, installation checks it. Put prerequisites and usage instructions in a `README.md` alongside the manifest. The index links to the README on GitHub; it does not execute plugin code or embed author-supplied HTML.
 
 ### The pack's document
 
@@ -38,7 +106,7 @@ A pack may ship one markdown document that explains it to an operator, and name 
 "document": "docs/how-it-works.md"
 ```
 
-The path is relative to the plugin root, stays inside the pack and ends in `.md`. Installation refuses a pack whose manifest names a file it does not hold, and `archon validate workflows` run in the plugin root reports a document that is missing or does not read. A manifest that names no document falls back to `how-it-works.md` at the plugin root when the pack has one. The document's frontmatter may group the pack's stages for display, in order:
+The path is relative to the plugin root, stays inside the pack and ends in `.md`. Installation refuses a pack whose manifest names a file it does not hold, and `archon validate workflows --workflow-source <plugin root>` reports a document that is missing or does not read. A manifest that names no document falls back to `how-it-works.md` at the plugin root when the pack has one. The document's frontmatter may group the pack's stages for display, in order:
 
 ```yaml
 ---

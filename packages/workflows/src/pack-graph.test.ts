@@ -898,6 +898,25 @@ describe("a pack's bindings checked statically", () => {
     });
   });
 
+  test('an invalid manifest is one refusal that names each bad field in a line', async () => {
+    const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-manifest-')));
+    await writeFile(
+      join(dir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'Hello Pack',
+        description: 'd',
+        entrypoints: { hello: 'hello.yaml' },
+      })
+    );
+    const found = await packBindingRefusals(dir, []);
+    expect(found?.refusals).toHaveLength(1);
+    const [{ message, hint }] = found?.refusals ?? [];
+    expect(message).toMatch(/^Invalid .*archon-plugin\.json: name: .*; entrypoints\.hello: .*$/);
+    expect(hint).not.toContain('bind one of them');
+  });
+
   test('refuse a same-item restart of the workflow whose end fires it, once per outcome, but not a linked one', async () => {
     const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-self-start-')));
     await mkdir(join(dir, '.pack'));
