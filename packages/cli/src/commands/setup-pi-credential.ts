@@ -17,7 +17,7 @@ import {
   readConfigFileAtSync,
 } from '@archon/core/config/config-file';
 import { getArchonConfigPath } from '@archon/paths';
-import { otherScopeEnvPath, readEnvFile } from './setup-env';
+import { envLayers, readEnvFile } from './setup-env';
 import { cancelSetup, exitSetup, type SetupConfig } from './setup-shared';
 
 export interface PiCredentialTarget {
@@ -72,21 +72,15 @@ interface KeyPlace {
  * setup only ever writes the primary name, so it reports rather than rewrites that one.
  */
 function keyPlaces(target: PiCredentialTarget, inheritedEnv: NodeJS.ProcessEnv): KeyPlace[] {
-  const saved = readEnvFile(target.targetEnvPath);
-  const otherEnvPath = otherScopeEnvPath(target.scope, target.repoPath);
-  const otherPlaces: KeyPlace[] = [];
-  if (otherEnvPath !== undefined) {
-    const otherEnv = readEnvFile(otherEnvPath);
-    otherPlaces.push({ place: otherEnvPath, keyOf: name => otherEnv[name] });
-  }
   const homeConfigPath = getArchonConfigPath();
   const homeConfig = readConfigFile(homeConfigPath, 'global');
   const repoConfigPath = join(target.repoPath, '.archon', 'config.yaml');
   const repoConfig = readConfigFile(repoConfigPath, 'repo');
   return [
-    { place: 'your shell environment', keyOf: name => inheritedEnv[name] },
-    { place: target.targetEnvPath, keyOf: name => saved[name] },
-    ...otherPlaces,
+    ...envLayers({ ...target, inheritedEnv }).map(({ place, env }) => ({
+      place,
+      keyOf: (name: string) => env[name],
+    })),
     {
       place: `assistants.pi.env in ${homeConfigPath}`,
       keyOf: name => configEnvValue(homeConfig, ['assistants', 'pi', 'env'], name),

@@ -40,6 +40,7 @@ import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
 import { cliWriters } from '../utils/cli-writers';
 import { getArchonConfigPath } from '@archon/paths';
+import { anthropicApiKeySource } from '@archon/providers/claude/credential-env';
 import { archonEnvFiles, repoScopeRefusal } from '@archon/paths/env-loader';
 import { parse as parseDotenv } from 'dotenv';
 import { copyArchonSkill } from './skill';
@@ -56,6 +57,8 @@ import { reconcilePiCredential } from './setup-pi-credential';
 import { settleSavedAnswers } from './setup-saved-answers';
 import {
   checkExistingConfig,
+  effectiveEnv,
+  envLayers,
   type ExistingConfig,
   formatExistingConfigSummary,
   generateEnvContent,
@@ -198,6 +201,8 @@ async function runSetup(options: SetupOptions): Promise<void> {
     await collectPlatformCredentials(config, platforms, target);
   }
   const writeResult = await writeConfiguration(config, target, agreedKeys, s);
+  // Before the later steps, which can still end setup with the key already saved.
+  warnOverriddenClaudeKey(config.ai, target);
 
   await writeInstallDefaults(config.ai);
   await writePiModelPreference(config.ai);
@@ -367,18 +372,15 @@ async function writeConfiguration(
   s: ReturnType<typeof spinner>
 ): Promise<ReturnType<typeof writeScopedEnv>> {
   const { scope, force, repoPath, targetEnvPath } = target;
-  const githubAuth = await reconcileGitHubAuth(config, target);
-  const decision = await settleSavedAnswers(config, target, [
-    ...agreedKeys,
-    ...githubAuth.replaceKeys,
-  ]);
+  const githubKeys = await reconcileGitHubAuth(config, target);
+  const decision = await settleSavedAnswers(config, target, [...agreedKeys, ...githubKeys]);
 
   s.start('Writing configuration...');
 
   let writeResult: ReturnType<typeof writeScopedEnv>;
   try {
     const envContent = generateEnvContent(config);
-    assertEffectiveGitHubAuth(config, envContent, target, githubAuth.otherGitHubEnv, decision);
+    assertEffectiveGitHubAuth(config, envContent, target, decision);
     writeResult = writeScopedEnv(envContent, { scope, repoPath, force, decision });
   } catch (error) {
     s.stop('Failed to write configuration');
@@ -423,6 +425,36 @@ function reportEnvWrite(writeResult: ReturnType<typeof writeScopedEnv>): void {
   if (writeResult.backupPath) {
     log.info(`Backup written to ${writeResult.backupPath}`);
   }
+}
+
+/**
+ * Say so when the Claude API key just saved is not the one Claude will use, because
+ * `ANTHROPIC_API_KEY` outranks it. It only reports: Pi reads that key too, so removing it is
+ * the operator's call. Reads the written file, which holds what every earlier question settled.
+ */
+function warnOverriddenClaudeKey(ai: SetupConfig['ai'], target: SetupTarget): void {
+  const typedKey = ai.claudeAuthType === 'apiKey' ? ai.claudeApiKey?.trim() : undefined;
+  if (!typedKey) return;
+  const written = readEnvFile(target.targetEnvPath);
+  // The operator chose to keep the saved Claude credential instead.
+  if (written.CLAUDE_API_KEY?.trim() !== typedKey) return;
+
+  const layers = envLayers(target, written);
+  const env = effectiveEnv(layers);
+  // Archon passes both on, and which of the two Claude Code uses is not established here.
+  if (env.CLAUDE_CODE_OAUTH_TOKEN) return;
+  if (anthropicApiKeySource(env) !== 'ANTHROPIC_API_KEY') return;
+  if (env.ANTHROPIC_API_KEY?.trim() === typedKey) return;
+
+  // Every place, not only the winning one: removing that one exposes the next.
+  const places = layers.filter(layer => layer.env.ANTHROPIC_API_KEY).map(({ place }) => place);
+  log.warning(
+    'Claude will use ANTHROPIC_API_KEY, not the Claude API key you entered. Your key is saved as ' +
+      'CLAUDE_API_KEY, which Archon passes to Claude only when ANTHROPIC_API_KEY is not set.\n' +
+      `ANTHROPIC_API_KEY is set in:\n${places.map(place => `  - ${place}`).join('\n')}\n` +
+      'To use the key you entered, remove ANTHROPIC_API_KEY from every place listed, or set it to ' +
+      'the same key. Pi also reads ANTHROPIC_API_KEY for its Anthropic models.'
+  );
 }
 
 function configuredProviderNames(ai: SetupConfig['ai']): string[] {

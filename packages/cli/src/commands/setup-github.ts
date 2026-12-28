@@ -39,6 +39,8 @@ import {
   type SetupTarget,
 } from './setup-shared';
 import {
+  effectiveEnv,
+  envLayers,
   hasCompleteAppCredential,
   isDifferentGitHubApp,
   mergeScopedEnv,
@@ -49,7 +51,10 @@ import {
 import { readInstallConfig } from './setup-ai';
 
 /** What the GitHub questions read to say what an unanswered one keeps. */
-type GitHubQuestionContext = Pick<SetupTarget, 'scope' | 'repoPath' | 'saved' | 'inheritedEnv'>;
+type GitHubQuestionContext = Pick<
+  SetupTarget,
+  'scope' | 'repoPath' | 'targetEnvPath' | 'saved' | 'inheritedEnv'
+>;
 
 /**
  * Generate a cryptographically secure webhook secret
@@ -280,14 +285,9 @@ async function offerGhAuthLogin(): Promise<void> {
 }
 
 /** The @mention the install answers to if this question changes nothing. */
-function currentMention({ scope, repoPath, saved, inheritedEnv }: GitHubQuestionContext): string {
-  const otherEnvPath = otherScopeEnvPath(scope, repoPath);
+function currentMention(context: GitHubQuestionContext): string {
   return resolveGitHubMention(
-    effectiveEnv(scope, {
-      inheritedEnv,
-      selected: saved,
-      other: otherEnvPath === undefined ? {} : readEnvFile(otherEnvPath),
-    }),
+    effectiveEnv(envLayers(context, context.saved)),
     readInstallConfig(getArchonConfigPath())?.botName || DEFAULT_BOT_NAME
   );
 }
@@ -313,31 +313,6 @@ async function collectBotMention(context: GitHubQuestionContext): Promise<string
 
   if (isCancel(mention)) cancelSetup();
   return mention.trim();
-}
-
-/** What `reconcileGitHubAuth` settled and found, for the write step. */
-interface GitHubAuthReconciliation {
-  /** Saved keys the operator agreed to drop for the chosen GitHub authentication. */
-  replaceKeys: readonly string[];
-  otherGitHubEnv: Record<string, string>;
-}
-
-/**
- * The env the loader builds from the environment and both Archon env files, where `selected`
- * holds the values of the file `scope` writes. The project file outranks the home file.
- */
-function effectiveEnv(
-  scope: SetupTarget['scope'],
-  layers: {
-    inheritedEnv: NodeJS.ProcessEnv;
-    selected: Readonly<Record<string, string>>;
-    other: Readonly<Record<string, string>>;
-  }
-): NodeJS.ProcessEnv {
-  const { inheritedEnv, selected, other } = layers;
-  return scope === 'project'
-    ? { ...inheritedEnv, ...other, ...selected }
-    : { ...inheritedEnv, ...selected, ...other };
 }
 
 function assertOtherScopeGitHubAuth(
@@ -392,12 +367,13 @@ async function confirmGitHubAuthReplacement(
 /**
  * Check the collected GitHub choice against the GitHub auth already saved in
  * the target env file and the other scope's env file. Exits setup on a
- * conflict it cannot resolve, and asks before replacing the saved auth mode.
+ * conflict it cannot resolve, and asks before replacing the saved auth mode. Returns the saved
+ * keys the operator agreed to drop for the chosen GitHub authentication.
  */
 export async function reconcileGitHubAuth(
   config: SetupConfig,
   { scope, force, repoPath, targetEnvPath }: SetupTarget
-): Promise<GitHubAuthReconciliation> {
+): Promise<readonly string[]> {
   const otherEnvPath = otherScopeEnvPath(scope, repoPath);
   const otherGitHubEnv = otherEnvPath === undefined ? {} : readEnvFile(otherEnvPath);
   // Read here even under --force, which still asks before it drops the other auth mode.
@@ -416,7 +392,7 @@ export async function reconcileGitHubAuth(
       replaceKeys = await confirmGitHubAuthReplacement(config.github, savedEnv);
     }
   }
-  return { replaceKeys, otherGitHubEnv };
+  return replaceKeys;
 }
 
 /**
@@ -427,16 +403,16 @@ export async function reconcileGitHubAuth(
 export function assertEffectiveGitHubAuth(
   config: SetupConfig,
   envContent: string,
-  { scope, force, targetEnvPath, inheritedEnv, saved }: SetupTarget,
-  otherGitHubEnv: Record<string, string>,
+  target: SetupTarget,
   decision: SavedValuesDecision
 ): void {
+  const { force, targetEnvPath, saved } = target;
   const selected = parseDotenv(
     !force && existsSync(targetEnvPath)
       ? mergeScopedEnv(envContent, readFileSync(targetEnvPath, 'utf8'), decision).content
       : envContent
   );
-  const effective = effectiveEnv(scope, { inheritedEnv, selected, other: otherGitHubEnv });
+  const effective = effectiveEnv(envLayers(target, selected));
   const mode = selectGitHubAuthMode(effective);
   if (config.github?.mode === 'pat' && mode.kind !== 'pat') {
     throw new Error(
@@ -449,8 +425,8 @@ export function assertEffectiveGitHubAuth(
     config.github?.mode === 'app' ||
     (!config.github &&
       mode.kind !== 'pat' &&
-      [inheritedEnv, otherGitHubEnv, saved].some(layer =>
-        GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(layer[key]))
+      envLayers(target, saved).some(({ env }) =>
+        GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(env[key]))
       ))
   ) {
     assertEffectiveGitHubAppAuth(mode, effective);
