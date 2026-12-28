@@ -3676,7 +3676,8 @@ and stop or abandon it only if you intend to stop its whole scope. Repeated chil
 abandonment may continue retaining the checkout even after its enclosing execution stops.
 
 Only a checkout this run created is removed. Adopted, reused, inherited, and legacy
-checkouts without that creation proof stay in place, with a reason. A checkout another
+checkouts without that creation proof stay in place, with a reason. The project's own
+checkout, where a `--no-worktree` run works, also stays, without a warning. A checkout another
 resumable or live run uses, one locked with `git worktree lock`, one whose owner runs on
 another host or as another user, or one under a descendant that could not be accounted
 for is also kept.
