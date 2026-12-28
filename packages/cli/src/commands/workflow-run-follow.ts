@@ -37,6 +37,8 @@ import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
+import { ownerLostCommands } from './workflow-attention-text';
+import { followOwner } from './workflow-follow-owner';
 import { formatWaitOutcome } from './workflow-inspect';
 import { followRunTranscript } from './workflow-query';
 import { printRefusedStart } from './workflow-run-output';
@@ -253,7 +255,22 @@ function printStoppedFollowing(run: WorkflowRun): void {
   console.error(`Stopped following; run ${run.id} ${left}`);
 }
 
-/** Follow run `runId`'s transcript until it ends or waits for an operator, or `signal` stops it. */
+/**
+ * What a follow says when nothing executes `run` any more, which it leaves as it is. A run asked
+ * to stop can only be ended: resume refuses it.
+ */
+function ownerLostEnd(run: WorkflowRun): string {
+  const next =
+    runStopRequest(run) === undefined
+      ? ownerLostCommands(run.id)
+      : `End it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`;
+  return `Run ${run.id} is ${run.status} but its owner is gone. ${next}`;
+}
+
+/**
+ * Follow run `runId`'s transcript until it ends, waits for an operator or loses the process that
+ * executes it, or `signal` stops it.
+ */
 async function followRun(
   host: Follow,
   runId: string,
@@ -271,19 +288,31 @@ async function followRun(
     decoder: new TextDecoder(),
     output: transcriptOutput('text'),
   };
-  const run = await followRunTranscript(
-    host,
-    runId,
-    transcriptPath,
-    state,
-    settlesFollow(host, cwd),
-    signal
-  );
+  const settles = settlesFollow(host, cwd);
+  const owner = followOwner(host);
+  let ownerLost = false;
+  let run: WorkflowRun;
+  try {
+    run = await followRunTranscript(
+      host,
+      runId,
+      transcriptPath,
+      state,
+      async read => (await settles(read)) || (ownerLost = owner.lost(read)),
+      signal
+    );
+  } finally {
+    owner.close();
+  }
   await drainTranscript(transcriptPath, state);
   await finishTranscriptDecode(state);
   if (signal.aborted) {
     printStoppedFollowing(run);
     return INTERRUPTED_EXIT;
+  }
+  if (ownerLost) {
+    console.error(ownerLostEnd(run));
+    return 1;
   }
   const { line, code } = endOf(run);
   if (line !== undefined) console.error(line);
@@ -294,7 +323,8 @@ async function followRun(
 
 /**
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
- * its own `cancel:` node ended it, 1 when it failed or was cancelled otherwise, 0 when it waits
+ * its own `cancel:` node ended it, 1 when it failed, was cancelled otherwise or lost the process
+ * that executes it, 0 when it waits
  * for an operator, which the last line says, and 130 when Ctrl-C stopped the follow, which leaves
  * the start or its run as it is. `onAdmitted` hears the run id once the start is admitted, before
  * its transcript.

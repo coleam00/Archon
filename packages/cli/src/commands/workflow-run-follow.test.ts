@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
@@ -128,6 +128,58 @@ test('a launch that failed for another reason keeps its error to `workflow get`'
     code: 1,
     printed: INSPECT,
   });
+});
+
+/** A running run whose recorded executor is process `pid` on `host`. */
+function runningRun(host: string, pid: number, extra: WorkflowRun['metadata'] = {}): WorkflowRun {
+  const uid = process.getuid?.();
+  return makeContinuationRun({
+    output_root: join(home, 'workspaces', 'acme', 'web'),
+    status: 'running',
+    metadata: {
+      execution_owner: { host, pid, ...(uid === undefined ? {} : { uid }) },
+      execution_claim: 'claim-1',
+      ...extra,
+    },
+  });
+}
+
+// No process has this id, so its owner is provably gone.
+const GONE_PID = 2147483646;
+
+/** Follow `run`, whose row never changes, on a store that answers only reads. */
+const followUnchanged = (run: WorkflowRun) =>
+  followOn(run, { getWorkflowRun: async () => run, findChildRuns: async () => [] });
+
+test('a run whose process is gone ends the follow, with the commands that move it on', async () => {
+  expect(await followUnchanged(runningRun(hostname(), GONE_PID))).toEqual({
+    code: 1,
+    lines: [
+      'Run run-1 is running but its owner is gone. Show more with archon workflow get run-1, continue it with archon workflow resume --run run-1, or abandon it with archon workflow abandon --run run-1.',
+    ],
+  });
+});
+
+test('a run asked to stop whose process is gone can only be ended', async () => {
+  const stop_requested = { at: new Date().toISOString(), by: null };
+  const { code, lines } = await followUnchanged(
+    runningRun(hostname(), GONE_PID, { stop_requested })
+  );
+  expect(code).toBe(1);
+  expect(lines).toEqual([
+    'Run run-1 is running but its owner is gone. End it with: archon workflow abandon --run run-1',
+  ]);
+});
+
+test('a run whose owner cannot be ruled out is followed to its end', async () => {
+  const run = runningRun('other-host.invalid', GONE_PID);
+  const endsAt = Date.now() + 2_000;
+  const { code, lines } = await followOn(run, {
+    getWorkflowRun: async () => (Date.now() < endsAt ? run : { ...run, status: 'completed' }),
+    findChildRuns: async () => [],
+  });
+  expect(lines).toEqual([]);
+  expect(code).toBe(0);
 });
 
 const DEADLINE_LINE =

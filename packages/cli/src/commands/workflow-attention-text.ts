@@ -316,6 +316,11 @@ function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): s
   }
 }
 
+/** What moves a run on whose owner is gone, as one sentence. */
+export function ownerLostCommands(runId: string): string {
+  return `Show more with ${command(`get ${runId}`)}, continue it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
+}
+
 /** The text for one stream line; none for a bookmark. */
 export function attentionStreamText(
   line: Exclude<AttentionStreamLine, { type: 'error' }>,
@@ -341,8 +346,7 @@ export function attentionStreamText(
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const held = line.item == null ? '' : ` It still holds item ${line.item}.`;
       return [
-        `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} ` +
-          `Show more with ${command(`get ${line.runId}`)}, continue it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', line.runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', line.runId)}.`,
+        `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} ${ownerLostCommands(line.runId)}`,
       ];
     }
     case 'ready':
