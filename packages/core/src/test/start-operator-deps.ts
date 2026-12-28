@@ -64,6 +64,7 @@ function inspectionOf(
       error: null,
       forgeRefusal: null,
       intent,
+      requestId: null,
       requestStatus: null,
       disposition,
       withdrawn: false,

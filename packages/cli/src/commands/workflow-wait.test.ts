@@ -471,7 +471,8 @@ describe('workflowWaitCommand', () => {
         action: 'wait',
         runId: id,
         error: 'not_found',
-        message: expect.stringContaining('withdrawn'),
+        message: 'The start was withdrawn before it ran.',
+        start: { status: 'withdrawn', receiptId: null },
       });
       expect(mockWaitForRunAttention).not.toHaveBeenCalled();
     });

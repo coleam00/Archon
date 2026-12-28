@@ -13,8 +13,9 @@ import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
 import { removeCredential, saveCredential, setDefault } from '@archon/core/db/named-credentials';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { runAttentionLines } from '@archon/workflows/attention-text';
+import { bindingRefusalText, runAttentionLines } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { WorkflowCredentialPreflightError } from '@archon/workflows/run-preflight';
@@ -54,11 +55,24 @@ const INSPECT = 'Workflow run run-1 failed. Inspect it: archon workflow get run-
 type ListEvents = IWorkflowStore['listEventsForRuns'];
 type ListDue = IWorkflowStore['listDueWorkflowContinuations'];
 
+/** Where the followed start's binding stands, as its receipt reads. */
+const receiptWith = (binding: Record<string, unknown>) => ({
+  id: 'receipt-1',
+  reason: null,
+  damagedBindings: [],
+  bindings: [{ bindingId: OPERATOR_START_BINDING_ID, status: 'complete', ...binding }],
+});
+const admittedAs = (runId: string) =>
+  receiptWith({ disposition: { status: 'admitted', requestId: runId, runId } });
+const queuedAs = (requestId: string) =>
+  receiptWith({ disposition: { status: 'queued', requestId } });
+const NOT_PREPARED = receiptWith({ status: 'pending' });
+
 /** Follow `run` on `store`: the exit code and the lines it printed. */
 async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
   const host = {
     deps: {
-      store: { ...store, getResourceStartRequest: async () => ({ status: 'admitted' }) },
+      store: { ...store, getStartReceipt: async () => admittedAs(run.id) },
     },
     records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
@@ -255,31 +269,31 @@ test('says a paused run asked to stop is stopping when Ctrl-C stops the follow',
 });
 
 type Standing = Pick<RunStarted, 'status' | 'runId'>;
-type Disposition = { status: 'queued'; requestId: string } | null;
+const QUEUED: Standing = { status: 'queued', runId: 'request-1' };
 
 /**
- * Follow a start no host admits, until Ctrl-C right after the first read of `stopAfter`. The
- * store has only the two reads, so a follow that wrote anything would throw.
+ * Follow a start whose receipt reads as `receipts` in turn, one a poll, the last from then on;
+ * `onLast` runs as the last is first read. The store has no write, so a follow that wrote
+ * anything would throw.
  */
-async function interruptWaitingStart(
+async function followReceipts(
   standing: Standing,
-  disposition: Disposition,
-  stopAfter: 'getStartReceipt' | 'getResourceStartRequest'
+  receipts: readonly unknown[],
+  onLast: () => void = () => undefined,
+  store: Partial<IWorkflowStore> = {}
 ) {
-  const read = (name: typeof stopAfter, value: unknown) => async () => {
-    if (name === stopAfter) process.emit('SIGINT');
-    return value;
-  };
+  const reads = [...receipts];
   const host = {
     deps: {
       store: {
-        getStartReceipt: read('getStartReceipt', {
-          damagedBindings: [],
-          bindings: [{ status: 'pending', disposition }],
-        }),
-        getResourceStartRequest: read('getResourceStartRequest', { status: 'queued' }),
+        ...store,
+        getStartReceipt: async () => {
+          if (reads.length === 1) onLast();
+          return reads.length > 1 ? reads.shift() : reads[0];
+        },
       },
     },
+    records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
     receiptId: 'receipt-1',
@@ -290,13 +304,13 @@ async function interruptWaitingStart(
   const code = await onPollClock(() => followStartedRun(host, start, home));
   return { code, lines: stderr.mock.calls.map((call: unknown[]) => String(call[0])) };
 }
+const interrupt = (): void => void process.emit('SIGINT');
 
 test.each<[string, Standing]>([
-  ['queued from the start', { status: 'queued', runId: 'request-1' }],
+  ['queued from the start', QUEUED],
   ['queued while it was followed', { status: 'pending', runId: null }],
 ])('says a start %s is still queued when Ctrl-C stops the follow', async (_when, standing) => {
-  const queued = { status: 'queued', requestId: 'request-1' } as const;
-  expect(await interruptWaitingStart(standing, queued, 'getResourceStartRequest')).toEqual({
+  expect(await followReceipts(standing, [queuedAs('request-1')], interrupt)).toEqual({
     code: 130,
     lines: [
       'Stopped following; start request-1 is still queued. Withdraw it with: archon trigger withdraw --request request-1',
@@ -304,35 +318,84 @@ test.each<[string, Standing]>([
   });
 });
 
+const KEEPS_WAITING =
+  'Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect receipt-1, or withdraw it with: archon trigger withdraw --request receipt-1';
+const SENT_BACK =
+  'Start request-1 was sent back from the queue to be prepared again; still following it.';
+
 test('says a start no drain prepared keeps waiting when Ctrl-C stops the follow', async () => {
   const pending = { status: 'pending', runId: null } as const;
-  expect(await interruptWaitingStart(pending, null, 'getStartReceipt')).toEqual({
+  expect(await followReceipts(pending, [NOT_PREPARED], interrupt)).toEqual({
     code: 130,
+    lines: [KEEPS_WAITING],
+  });
+});
+
+test('follows a start sent back to preparation to the run it becomes, and exits with its result', async () => {
+  const run = makeContinuationRun({
+    id: 'request-2',
+    status: 'failed',
+    output_root: join(home, 'workspaces', 'acme', 'web'),
+  });
+  const receipts = [
+    queuedAs('request-1'),
+    NOT_PREPARED,
+    NOT_PREPARED,
+    queuedAs('request-2'),
+    queuedAs('request-2'),
+    admittedAs('request-2'),
+  ];
+  const getWorkflowRun = async (id: string) => (id === run.id ? run : null);
+  expect(await followReceipts(QUEUED, receipts, undefined, { getWorkflowRun })).toEqual({
+    code: 1,
     lines: [
-      'Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect receipt-1, or withdraw it with: archon trigger withdraw --request receipt-1',
+      SENT_BACK,
+      'Start request-1 is queued again as request-2.',
+      'Workflow run request-2 failed. Inspect it: archon workflow get request-2',
     ],
   });
 });
 
-test('a follow of a start withdrawn before it was prepared ends and says so', async () => {
-  const receipt = {
-    damagedBindings: [],
-    bindings: [{ status: 'complete', disposition: null, withdrawn: true }],
-  };
-  const host = {
-    deps: { store: { getStartReceipt: async () => receipt } },
-  } as unknown as WorkflowHost;
-  const start: RunStarted = {
-    receiptId: 'receipt-1',
-    workflowName: 'slotted',
-    status: 'pending',
-    runId: null,
-    start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
-  };
-  expect(await followStartedRun(host, start, home)).toBe(1);
-  expect(stderr.mock.calls.map((call: unknown[]) => String(call[0]))).toEqual([
-    'Error: The start receipt-1 was withdrawn before it ran.',
+test('names the new id when a start was sent back and queued again between two polls', async () => {
+  const { lines } = await followReceipts(
+    QUEUED,
+    [queuedAs('request-1'), queuedAs('request-2')],
+    interrupt
+  );
+  expect(lines).toEqual([
+    'Start request-1 is queued again as request-2.',
+    expect.stringContaining('start request-2 is still queued'),
   ]);
+});
+
+test('names the receipt when Ctrl-C stops the follow of a start that was sent back', async () => {
+  expect(await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED], interrupt)).toEqual({
+    code: 130,
+    lines: [SENT_BACK, KEEPS_WAITING],
+  });
+});
+
+test.each<[string, Record<string, unknown>, string]>([
+  ['withdrawn', { withdrawn: true }, 'The start was withdrawn before it ran.'],
+  [
+    'skipped',
+    { disposition: { status: 'skipped', requestId: 'request-1' } },
+    'The start was skipped, so it will not run.',
+  ],
+  [
+    'refused after it was sent back',
+    {
+      status: 'rejected',
+      error: 'launch_preparation_failed',
+      refusal: { reason: 'checkout_refused', problem: 'run 1234 holds the checkout' },
+    },
+    `The start was refused: ${bindingRefusalText({ reason: 'checkout_refused', problem: 'run 1234 holds the checkout' })}`,
+  ],
+])('ends with exit 1 when the start is %s, and says how', async (_how, binding, text) => {
+  expect(
+    await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED, receiptWith(binding)])
+  ).toEqual({ code: 1, lines: [SENT_BACK, `Error: ${text}`] });
+  expect(await followReceipts(QUEUED, [receiptWith(binding)])).toMatchObject({ code: 1 });
 });
 
 const POLL_MS = 500;

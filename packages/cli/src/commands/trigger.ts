@@ -16,6 +16,7 @@ import {
 } from '@archon/core/workflows/run-settled-delivery';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
+import { startOfRequest } from '@archon/core/workflows/start-state';
 import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
@@ -413,6 +414,9 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
         : null;
   await writeJsonLine({
     ...value,
+    // Where the start stands now, which the request's own `status` does not say once a drain
+    // sent it back to preparation.
+    ...(await startOfRequest(host.deps.store.getStartReceipt, value)),
     requestedBy: await requestedBy(host, value.launch.run.metadata),
     usageLimit: await heldForUsageLimit(host, value),
     run: runId

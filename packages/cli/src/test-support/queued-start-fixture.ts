@@ -38,6 +38,34 @@ export const QUEUED_START = {
   runHolds: [],
 } satisfies QueuedStart;
 
+/** The receipt binding that made `QUEUED_START`, once a drain sent the start back to preparation. */
+export const RETURNED_START = {
+  receiptId: '22222222-2222-4222-8222-222222222222',
+  bindingId: 'operator-start',
+};
+
+/**
+ * `queueStart`, for a start a drain sent back to preparation: its request reads `withdrawn`, and
+ * its receipt's binding is `binding`, still to be prepared unless that says otherwise.
+ */
+export function returnStart(host: WorkflowHost, binding: Record<string, unknown> = {}) {
+  const { launch } = QUEUED_START.request;
+  const { receiptId, bindingId } = RETURNED_START;
+  const metadata = { resource_start: { receiptId, bindingId } };
+  const queued = queueStart(host, {
+    status: 'withdrawn',
+    launch: { ...launch, run: { ...launch.run, metadata } },
+  });
+  const getStartReceipt = mock(async () => ({
+    id: receiptId,
+    reason: null,
+    damagedBindings: [],
+    bindings: [{ bindingId, status: 'pending', requestId: null, ...binding }],
+  }));
+  Object.assign(host.deps.store, { getStartReceipt });
+  return { ...queued, getStartReceipt };
+}
+
 /** Give `host` a store that holds no run for the start and answers its request, as `request` changes it. */
 export function queueStart(host: WorkflowHost, request: Partial<QueuedStart['request']> = {}) {
   const { store } = host.deps;
