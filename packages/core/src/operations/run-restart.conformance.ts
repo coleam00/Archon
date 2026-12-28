@@ -332,6 +332,9 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect(await call('triggerWithdraw', { request })).toMatchObject({ ok: true });
       expect(await queuedOn(failed.workflow)).toEqual([]);
       await host.store.cancelWorkflowRun(holder);
+      // The withdrawn start was the only one to use its captured source. End with a run that
+      // links it, or the cleanup cases on this shared install list it as an orphan.
+      await admitted(await call('runRestart', { run: failed.runId }));
     });
 
     test('abandoning a failed run whose restart is running names that run and leaves it running', async () => {
