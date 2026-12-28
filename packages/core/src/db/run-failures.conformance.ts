@@ -362,7 +362,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       await store.updateWorkflowRun(unreadableSource, {
         metadata: {
           checkout_handoff: {
-            runId: 'missing-source-run',
+            runId: crypto.randomUUID(),
             branch: 'feat/merged-outside',
             commit: 'a'.repeat(40),
             lane: 'continue',
