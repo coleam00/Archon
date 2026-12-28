@@ -1,5 +1,4 @@
 import { expect, setDefaultTimeout } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,6 +6,7 @@ import { itemReadSchema, type ItemRun } from '@archon/workflows/item-read';
 import type { CommandOutput } from './command';
 import { type CliRoute, route, runRoute } from './cli-route';
 import { settle } from './in-process-executor';
+import { readArchonDb, writeArchonDb } from './archon-db';
 
 // Every spec that imports this fixture runs its CLI commands in process, several runs per
 // test. That takes a few seconds on macOS and four to six times longer on Windows, past the
@@ -262,29 +262,22 @@ export async function makeFixture(
     ]);
     return { exitCode, stdout, stderr };
   };
-  const rows = () => {
-    const database = new Database(join(root, 'home', 'archon.db'), { readonly: true });
-    try {
-      return database
+  const rows = () =>
+    readArchonDb(join(root, 'home'), database =>
+      database
         .query<{ id: string; status: string; metadata: string }, []>(
           'SELECT id, status, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
         )
-        .all();
-    } finally {
-      database.close();
-    }
-  };
+        .all()
+    );
   const corruptTerminalEvent = (runId: string, data: string): void => {
-    const database = new Database(join(root, 'home', 'archon.db'));
-    try {
+    writeArchonDb(join(root, 'home'), database =>
       database
         .query(
           "UPDATE remote_agent_workflow_events SET data = ? WHERE workflow_run_id = ? AND event_type = 'workflow_completed'"
         )
-        .run(data, runId);
-    } finally {
-      database.close();
-    }
+        .run(data, runId)
+    );
   };
   return {
     projectRoot,

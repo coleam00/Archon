@@ -16,9 +16,7 @@ import {
 import { FileStoreUnsupportedError } from './errors';
 import { createFileWorkflowStore } from './store';
 import * as commitModule from './commit';
-import { skipFsyncInThisFile } from './test-utils';
 
-skipFsyncInThisFile();
 const roots = trackTempRoots();
 const intent = (): ResourceStartIntent => ({
   resource: 'resource',
@@ -290,6 +288,53 @@ test('the pull request a binding starts on is kept when its intent is rebuilt', 
     bindingRevision: '2',
     checkoutPr,
   });
+});
+
+test('a binding an older binary marked failed is still listed as pending and claimable', async () => {
+  const { root, store } = await fixture();
+  const receiptId = randomUUID();
+  await store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'source',
+      deliveryId: null,
+      contentDigest: 'digest',
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'matched',
+    bindings: [
+      {
+        bindingId: 'binding',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: 'resource',
+        overlap: 'queue',
+        launch: { cwd: '/test', workflowName: 'test', inputs: {}, isolation: { kind: 'in-place' } },
+      },
+    ],
+  });
+  const path = join(
+    root,
+    `resource/receipts/${createHash('sha256').update(receiptId).digest('hex')}.json`
+  );
+  const stored = JSON.parse(await readFile(path, 'utf8')) as {
+    bindings: Record<string, unknown>[];
+  };
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...stored,
+      bindings: stored.bindings.map(binding => ({ ...binding, status: 'failed' })),
+    })
+  );
+  expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([
+    { receiptId, status: 'failed' },
+  ]);
+  const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+  expect(await store.claimStartBindingPreparation(identity)).toBe(true);
 });
 
 test("a fire's overrides sit beside the stored intent, not inside it", async () => {

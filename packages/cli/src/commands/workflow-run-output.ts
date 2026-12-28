@@ -330,7 +330,7 @@ async function presentDurableWait(
   if (wait === undefined) return;
   console.log(
     `\nWorkflow paused — waiting for '${wait.stepName}' until ${wait.cursor.resumeAt}; ` +
-      'this process resumes the run at its deadline.'
+      'this process resumes the run when it comes due.'
   );
   const signal = eventWaitLine(pausedRun);
   if (signal !== undefined) console.log(signal);

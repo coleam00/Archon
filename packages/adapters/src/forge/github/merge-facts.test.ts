@@ -188,7 +188,8 @@ describe('checks.commit', () => {
 });
 
 describe('checks.commit at a named branch', () => {
-  const head = { name: 'release', target: { oid: 'releasesha' } };
+  const head = { ref: 'refs/heads/release', object: { sha: 'releasesha' } };
+  const notFound = () => Response.json({ message: 'Not Found' }, { status: 404 });
   const requires = (...contexts: string[]) => [
     {
       type: 'required_status_checks',
@@ -201,25 +202,14 @@ describe('checks.commit at a named branch', () => {
     status,
     conclusion,
   });
-  /** The branch `release` at `releasesha`, its check runs, and its rulesets (no classic protection). */
   /**
-   * The branch `release` at `releasesha` beside a default branch `main` at `mainsha`. Only a
-   * lookup of `refs/heads/release` finds it, and only reads of `releasesha` have checks, so
-   * reading the wrong branch's head fails the test.
+   * The branch `release` at `releasesha` beside a default branch, with its check runs and
+   * rulesets (no classic protection). Only a lookup of `refs/heads/release` finds it, and only
+   * reads of `releasesha` have checks, so reading the wrong branch's head fails the test.
    */
   const branchGitHub = (runs: unknown[], rules: unknown, ref: unknown = head) =>
-    fakeGitHub(({ url, query, variables }) => {
-      if (url === GRAPHQL) {
-        if (query?.includes('defaultBranchRef'))
-          return {
-            data: {
-              repository: { defaultBranchRef: { name: 'main', target: { oid: 'mainsha' } } },
-            },
-          };
-        if (query?.includes('ref(qualifiedName') && variables?.ref === 'refs/heads/release')
-          return { data: { repository: { ref } } };
-        throw new Error(`Unexpected query: ${String(query)}`);
-      }
+    fakeGitHub(({ url }) => {
+      if (url === `${API}/git/ref/heads/release`) return ref;
       if (url.startsWith(`${API}/rules/branches/release?`)) return rules;
       if (url === `${API}/branches/release`) return {};
       if (!url.includes('/commits/releasesha/') && !url.includes('head_sha=releasesha'))
@@ -249,7 +239,6 @@ describe('checks.commit at a named branch', () => {
       runsPending: false,
     });
     expect(settledChecks(value)).toBe('green');
-    expect(github.calls[0]?.variables).toMatchObject({ ref: 'refs/heads/release' });
     expect(github.calls.some(call => call.url.includes('/commits/releasesha/check-runs'))).toBe(
       true
     );
@@ -292,7 +281,7 @@ describe('checks.commit at a named branch', () => {
     expect(
       await run(
         { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'branch', name: 'release' } },
-        branchGitHub([], [], null)
+        branchGitHub([], [], notFound())
       )
     ).toMatchObject({
       ok: false,
@@ -300,10 +289,32 @@ describe('checks.commit at a named branch', () => {
     });
   });
 
+  test('a branch name with a slash is read as one branch', async () => {
+    const github = fakeGitHub(({ url }) => {
+      if (url === `${API}/git/ref/heads/release%2F1.x`)
+        return { ref: 'refs/heads/release/1.x', object: { sha: 'releasesha' } };
+      if (url.startsWith(`${API}/rules/branches/release%2F1.x?`)) return [];
+      if (url === `${API}/branches/release%2F1.x`) return {};
+      return checkReads(url);
+    });
+    expect(
+      await run(
+        {
+          operationId: 'k',
+          op: 'checks.commit',
+          repo,
+          at: { kind: 'branch', name: 'release/1.x' },
+        },
+        github
+      )
+    ).toMatchObject({
+      ok: true,
+      result: { value: { branch: 'release/1.x', revision: 'releasesha' } },
+    });
+  });
+
   test('a repository the token cannot read is not found, not a green read', async () => {
-    const github = fakeGitHub(() => ({
-      errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }],
-    }));
+    const github = fakeGitHub(notFound);
     expect(
       await run(
         { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'branch', name: 'release' } },

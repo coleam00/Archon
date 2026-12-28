@@ -15,8 +15,10 @@ import {
 import type { getConversationById } from '@archon/core/db/conversations';
 import type { resolveRunWorkflow } from '@archon/core/workflows/resolve-run-workflow';
 import {
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
+  capturedSourceFailureMessage,
 } from '@archon/workflows/run-source';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
@@ -113,7 +115,9 @@ mock.module('@archon/paths', () => ({
   getArchonWorkspacesPath: () => '/tmp/workspaces',
 }));
 mock.module('@archon/workflows/run-source', () => ({
+  WorkflowSourceGoneError,
   WorkflowSourceUnavailableError,
+  capturedSourceFailureMessage,
   resolveContinuationWorkflow: mock(async () => undefined),
 }));
 mock.module('@archon/workflows/executor', () => ({
@@ -123,6 +127,8 @@ mock.module('@archon/workflows/run-resume', () => ({
   hydrateResumableRun: mockHydrateResumableRun,
 }));
 
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 
@@ -228,6 +234,7 @@ function testPlatform(platformType = 'web') {
 const savedPublicUrl = process.env.ARCHON_PUBLIC_URL;
 beforeEach(() => {
   process.env.ARCHON_PUBLIC_URL = 'https://archon.example.test';
+  setPlatformPolicies(defaultPlatformPolicies);
 });
 afterEach(() => {
   if (savedPublicUrl === undefined) delete process.env.ARCHON_PUBLIC_URL;

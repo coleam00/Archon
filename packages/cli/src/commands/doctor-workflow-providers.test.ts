@@ -689,7 +689,7 @@ test('a Pi node with no model adds no check that run preflight would not make', 
       userId: user.id,
     });
     const runModels = prepared.requirements.map(requirement => requirement.model);
-    expect(await assertRunCredentials(deps, prepared, { cwd: project })).toEqual([]);
+    expect((await assertRunCredentials(deps, prepared, { cwd: project })).credentials).toEqual([]);
 
     // The run pins the native default and accepts the stored key the install spends for Google.
     expect(runModels).toEqual(['google/native-default']);

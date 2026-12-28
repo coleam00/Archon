@@ -1,11 +1,12 @@
 /**
- * The server's reach into the forge seam: where it finds forge plugins and config, and the one
- * read the console needs, whether a change merged. Plugins are found as the CLI finds them,
- * through `hostForgeDiscovery`.
+ * A host's reach into the forge seam: where it finds forge plugins and config, the reads the
+ * console needs (whether a change merged, what an issue is), and what an ordered URL names, for
+ * the server and the CLI. Plugins are found through `hostForgeDiscovery`.
  */
 import { readForgeBlock } from '@archon/core/config/config-file';
+import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { randomUUID } from 'node:crypto';
-import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
+import { discoverPlugins, unansweredRemote, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge } from '@archon/forge/dispatch';
 import { discoveryOnce, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
@@ -16,6 +17,7 @@ import {
 } from '@archon/forge/operations';
 import { normalizeHost } from '@archon/forge/plugin-config';
 import type { PrRef } from '@archon/forge';
+import type { ResolvedSubject } from '@archon/workflows/schemas/order-entry';
 
 /**
  * The pull request a forge audit row recorded for `url`: the latest successful operation
@@ -110,7 +112,7 @@ async function resolve(
   if (response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return {
       reason: web
-        ? 'no forge plugin resolves this change'
+        ? 'no forge plugin reads this URL as an issue or pull request'
         : "no forge plugin resolves the project's remote",
     };
   return { resolved: response.result.value };
@@ -235,8 +237,9 @@ function asker(options: ForgeHostOptions): Ask {
  * lookup stalled a cold server's first read for seconds (#137). Concurrent callers share the
  * one in flight. A discovery that failed, or left a plugin unavailable, is not kept once it settles,
  * so the next lookup discovers again rather than answering `unknown` until a restart. A plugin
- * added or changed after that needs a server restart to be seen: the read is display-only,
- * and runs and the CLI discover for themselves.
+ * added, updated or removed after that is seen by a running server only once it restarts, in
+ * what the console shows and in which project a remote belongs to alike. Runs and the CLI
+ * discover for themselves.
  */
 export function forgePluginsOnce(
   env: NodeJS.ProcessEnv,
@@ -246,6 +249,20 @@ export function forgePluginsOnce(
     () => hostForgeDiscovery(env, { readConfig: readForgeBlock }).then(discover),
     found => found.unavailable.length === 0
   );
+}
+
+/**
+ * The remote aliases the plugins declare, as core compares remotes by them
+ * (`setRemoteAliasSource`). Throws when the plugins cannot be discovered, and, as dispatch
+ * does, when none that answered serves `remote` and one did not answer.
+ */
+export function pluginRemoteAliases(plugins: Discovery): RemoteAliasSource {
+  return async remote => {
+    const discovery = await plugins();
+    const unanswered = remote === null ? undefined : unansweredRemote(discovery, remote);
+    if (unanswered) throw new Error(unanswered.message);
+    return Object.fromEntries(discovery.remoteAliases);
+  };
 }
 
 /**
@@ -274,6 +291,26 @@ export async function changeMergeState(
       : { url: pr.url, merged: false, mergedAt: null, number: pr.number };
   } catch (error) {
     return unknown((error as Error).message);
+  }
+}
+
+/**
+ * The issue or pull request `url` names, as a forge plugin reads its web URL, without a
+ * credential and without asking the forge whether it exists. Never throws: a failure, a failed
+ * plugin search included, is its reason.
+ */
+export async function resolveSubjectUrl(
+  url: string,
+  options: ForgeHostOptions
+): Promise<ResolvedSubject | { reason: string }> {
+  try {
+    const found = await resolve(asker(options), url, true);
+    if ('reason' in found) return found;
+    const { repo, subject } = found.resolved;
+    if (subject === undefined) return { reason: 'the forge did not say what this URL names' };
+    return { repo, subject: { ...subject, url } };
+  } catch (error) {
+    return { reason: (error as Error).message };
   }
 }
 

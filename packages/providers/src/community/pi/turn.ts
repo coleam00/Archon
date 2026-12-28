@@ -13,6 +13,7 @@ import { ClassifiedProviderError } from '../../shared/failure';
 import { resumedOutcome, withResumedOutcome } from '../../shared/resumed';
 import { authorizePiTurn, openTurnModelRuntime, piAuthEnv, resolvePiModel } from './auth';
 import { parsePiConfig, resolvePiExtensionSettings, type PiProviderDefaults } from './config';
+import type { PiToolSettings } from './options-translator';
 import { beginPiExtensionTurn } from './extension-error-broker';
 import type { PiModelRef } from './model-ref';
 import type { RequestModelRuntime } from './request-auth';
@@ -222,8 +223,15 @@ async function* streamSession(
   const { cwd, resumeSessionId, requestOptions, parsed } = turn;
   const nodeConfig = requestOptions?.nodeConfig;
   const settingsManager = modules.sessionSetup.seedPiSettings(modules.pi, cwd);
-  const defaultToolNames = settingsManager.getDefaultTools();
-  const options = yield* translateNodeOptions(modules, cwd, requestOptions, defaultToolNames);
+  // A tool Archon builds is not Pi's own, so it reads Pi's settings as Pi would. The install's
+  // shell deadline rides along (`assistants.pi.shellTimeoutMs`).
+  const toolSettings: PiToolSettings = {
+    settings: settingsManager,
+    ...(turn.piConfig.shellTimeoutMs === undefined
+      ? {}
+      : { timeoutMs: turn.piConfig.shellTimeoutMs }),
+  };
+  const options = yield* translateNodeOptions(modules, cwd, requestOptions, toolSettings);
 
   const { sessionManager, resumeFailed } = await modules.sessionResolver.resolvePiSession(
     cwd,
@@ -289,12 +297,13 @@ async function* streamSession(
   const structuredTool = outputFormat
     ? modules.structuredOutputTool.createStructuredOutputTool(outputFormat.schema)
     : undefined;
-  const customTools = piCustomTools(
+  const { tools: customTools, suppressBuiltinTools } = piCustomTools(
     modules,
     cwd,
     requestOptions,
     options.filteredTools,
-    defaultToolNames,
+    options.builtinsSuppressed,
+    toolSettings,
     structuredTool?.definition
   );
 
@@ -317,6 +326,7 @@ async function* streamSession(
       resources,
       thinkingLevel: options.thinkingLevel,
       customTools,
+      suppressBuiltinTools,
       resumed,
       extensions,
       extensionTurn,
@@ -363,6 +373,7 @@ async function* streamSession(
 interface PiNodeOptions {
   thinkingLevel: ReturnType<PiTurnModules['optionsTranslator']['resolvePiThinkingLevel']>['level'];
   filteredTools: ReturnType<PiTurnModules['optionsTranslator']['resolvePiTools']>['tools'];
+  builtinsSuppressed: boolean;
   systemPrompt: string | undefined;
   skillPaths: string[];
   missingSkillCount: number;
@@ -378,7 +389,7 @@ async function* translateNodeOptions(
   { optionsTranslator }: PiTurnModules,
   cwd: string,
   requestOptions: SendQueryOptions | undefined,
-  defaultToolNames: readonly string[] | undefined
+  toolSettings: PiToolSettings
 ): AsyncGenerator<MessageChunk, PiNodeOptions> {
   const nodeConfig = requestOptions?.nodeConfig;
 
@@ -395,12 +406,11 @@ async function* translateNodeOptions(
   // requestOptions.env (codebase-scoped env vars from .archon/config.yaml)
   // is injected into bash subprocesses via a BashSpawnHook, mirroring
   // Claude's options.env and Codex's constructor env.
-  const { tools: filteredTools, unknownTools } = optionsTranslator.resolvePiTools(
-    cwd,
-    nodeConfig,
-    requestOptions?.env,
-    defaultToolNames
-  );
+  const {
+    tools: filteredTools,
+    unknownTools,
+    builtinsSuppressed,
+  } = optionsTranslator.resolvePiTools(cwd, nodeConfig, requestOptions?.env, toolSettings);
   if (unknownTools.length > 0) {
     yield {
       type: 'warning',
@@ -435,6 +445,7 @@ async function* translateNodeOptions(
   return {
     thinkingLevel,
     filteredTools,
+    builtinsSuppressed,
     systemPrompt,
     skillPaths,
     missingSkillCount: missingSkills.length,
@@ -443,35 +454,53 @@ async function* translateNodeOptions(
 
 /**
  * In-process tools (native tools such as attention, and the structured_output
- * tool) via Pi customTools. Because setting customTools forces
- * noTools:'builtin' (dropping Pi's defaults), an unrestricted node re-supplies
- * the same default tools a session without customTools would start with.
+ * tool) via Pi customTools, with whether Pi's own built-ins must be suppressed.
+ *
+ * A list Archon built to restrict the node or to hook the shell replaces Pi's set, so Pi is told
+ * not to activate its own, and an unrestricted node that only adds a tool re-supplies the defaults
+ * a session without customTools would start with. A shell overlay is registered over Pi's
+ * definitions by name instead: Pi keeps building everything else — its `read` with
+ * `images.autoResize`, and any tool an extension adds — and a shell activated later still gets
+ * the deadline.
  */
 function piCustomTools(
   { optionsTranslator, nativeTools }: PiTurnModules,
   cwd: string,
   requestOptions: SendQueryOptions | undefined,
   filteredTools: PiNodeOptions['filteredTools'],
-  defaultToolNames: readonly string[] | undefined,
+  builtinsSuppressed: boolean,
+  toolSettings: PiToolSettings,
   structuredOutputTool: ToolDefinition | undefined
-) {
+): { tools: ToolDefinition[] | undefined; suppressBuiltinTools: boolean } {
   const declaredTools =
     requestOptions?.nativeTools && requestOptions.nativeTools.length > 0
       ? nativeTools.buildPiNativeToolDefinitions(requestOptions.nativeTools)
       : [];
   const addedTools = [...declaredTools, ...(structuredOutputTool ? [structuredOutputTool] : [])];
-  const baseTools =
+  // Where Pi keeps its own set, only the shell overlay is Archon's; Pi still activates its defaults.
+  const piKeepsItsSet = filteredTools !== undefined && !builtinsSuppressed;
+  const declaredNames = new Set(declaredTools.map(tool => tool.name));
+  // A shell registered inactive only stands in for Pi's own on a later activation. A tool the node
+  // declares under that name replaces Pi's anyway, so the inactive shell steps aside rather than
+  // clash; a built-in the node starts with still clashes below.
+  const baseTools = (
     filteredTools ??
     (addedTools.length > 0
-      ? optionsTranslator.buildDefaultPiTools(cwd, requestOptions?.env, defaultToolNames)
-      : undefined);
-  // Pi resolves a call by name alone, so a declared tool that shares a name with a
-  // built-in or the structured-output tool would silently run the wrong one.
-  const takenNames = new Set(
-    [...(baseTools ?? []), ...(structuredOutputTool ? [structuredOutputTool] : [])].map(
-      tool => tool.name
-    )
+      ? optionsTranslator.buildDefaultPiTools(cwd, requestOptions?.env, toolSettings)
+      : undefined)
+  )?.filter(
+    tool =>
+      !('defaultActive' in tool && tool.defaultActive === false && declaredNames.has(tool.name))
   );
+  // Pi resolves a call by name alone, so a declared tool that shares a name with a built-in the
+  // node starts with or the structured-output tool would silently run the wrong one. The built-ins
+  // Pi activates itself count too, so setting the deadline does not change what is refused.
+  const takenNames = new Set([
+    ...[...(baseTools ?? []), ...(structuredOutputTool ? [structuredOutputTool] : [])].map(
+      tool => tool.name
+    ),
+    ...(piKeepsItsSet ? optionsTranslator.piDefaultBuiltinNames(toolSettings.settings) : []),
+  ]);
   const clash = declaredTools.find(tool => takenNames.has(tool.name));
   if (clash) {
     throw new ClassifiedProviderError(
@@ -479,5 +508,10 @@ function piCustomTools(
       `Tool '${clash.name}' has the name of a tool Pi already offers this node. Rename the declared tool.`
     );
   }
-  return baseTools && [...baseTools, ...addedTools];
+  if (baseTools === undefined) return { tools: undefined, suppressBuiltinTools: false };
+  // Nothing came from Pi's set when Archon built the replacement, so Pi must not activate its own.
+  return {
+    tools: [...baseTools, ...addedTools],
+    suppressBuiltinTools: !piKeepsItsSet,
+  };
 }

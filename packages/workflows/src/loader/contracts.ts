@@ -1,5 +1,5 @@
 import { observesItem } from '../schemas/item-role';
-import type { WorkflowDefinition, DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredDagNode, AuthoredNode, WorkflowDefinition, DagNode } from '../schemas';
 import {
   isComposeFanOutNode,
   isIncludeDirective,
@@ -25,7 +25,7 @@ import { isDeepStrictEqual } from 'node:util';
  * on the final flat workflow, where every selected node is executable.
  */
 type ContractWorkflow = Pick<WorkflowDefinition, 'name' | 'returns' | 'result' | 'observes'> & {
-  readonly nodes: readonly (DagNode | IncludeDirective)[];
+  readonly nodes: readonly AuthoredNode[];
 };
 
 /**
@@ -104,7 +104,7 @@ function endingOutcomesError(
 interface DeclaredResultField {
   key: 'outcome' | 'asks' | 'waits' | 'summary';
   field: string;
-  engineSchema?: (node: DagNode) => Record<string, unknown>;
+  engineSchema?: (node: AuthoredDagNode) => Record<string, unknown>;
 }
 
 function declaredResultFields(result: WorkflowDefinition['result']): DeclaredResultField[] {
@@ -140,7 +140,7 @@ function resultFieldError(
   key: DeclaredResultField['key'],
   field: string,
   nodeId: string,
-  node: DagNode,
+  node: AuthoredDagNode,
   engineSchema: DeclaredResultField['engineSchema']
 ): string | null {
   const subject = `Workflow returns.${key}: '${field}'`;
@@ -164,7 +164,7 @@ function resultFieldError(
 function selectedNodeShapeError(
   subject: string,
   nodeId: string,
-  node: DagNode,
+  node: AuthoredDagNode,
   needs: string
 ): string | null {
   if (isLoopGroupNode(node)) {
@@ -180,7 +180,7 @@ function selectedNodeShapeError(
 }
 
 /** The nodes that declare `asks: true`, loop bodies included. */
-function asksNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+function asksNodes(nodes: readonly AuthoredNode[]): AuthoredDagNode[] {
   return nodes.flatMap(node => {
     if (isIncludeDirective(node)) return [];
     const body = isLoopGroupNode(node) ? asksNodes(node.loop_group.nodes) : [];
@@ -195,7 +195,7 @@ function asksNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
  * property is refused when the file is parsed.
  */
 function asksNodeError(
-  node: DagNode,
+  node: AuthoredDagNode,
   returns: string | undefined,
   declared: readonly DeclaredResultField[]
 ): string | null {
@@ -218,7 +218,7 @@ function objectOutputError(
   subject: string,
   nodeId: string,
   field: string,
-  node: DagNode
+  node: AuthoredDagNode
 ): string | null {
   const schema = node.output_format;
   if (schema === undefined || !isOutputFormatEnforced(node)) {
@@ -239,7 +239,7 @@ function validateEngineFieldSchema(
   subject: string,
   nodeId: string,
   field: string,
-  node: DagNode,
+  node: AuthoredDagNode,
   engineSchema: Record<string, unknown>
 ): string | null {
   const shapeError = objectOutputError(subject, nodeId, field, node);
@@ -322,7 +322,7 @@ function validateOutcomeFieldSchema(
  * a new kind fails the type-check until it is classified. `include` is judged after
  * expansion, by the kinds it flattens into.
  */
-const RUN_BUDGET_SUPPORTS_KIND: Record<(DagNode | IncludeDirective)['kind'], boolean> = {
+const RUN_BUDGET_SUPPORTS_KIND: Record<AuthoredNode['kind'], boolean> = {
   agent: true,
   exec: true,
   halt: true,
@@ -343,7 +343,7 @@ const RUN_BUDGET_SUPPORTS_KIND: Record<(DagNode | IncludeDirective)['kind'], boo
  */
 export function validateRunBudgetShape(
   workflow: Pick<WorkflowDefinition, 'budget'> & {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
+    readonly nodes: readonly AuthoredNode[];
   }
 ): string | null {
   if (workflow.budget === undefined) return null;
@@ -362,7 +362,7 @@ export function validateRunBudgetShape(
  * a caller schema never reaches the compile branch. Returns the load error, or
  * `null` for every other node.
  */
-export function workflowNodeOutputFormatError(node: DagNode): string | null {
+export function workflowNodeOutputFormatError(node: AuthoredDagNode): string | null {
   if (!isWorkflowNode(node) || node.output_format === undefined) return null;
   return `Node '${node.id}' declares output_format on a workflow: node; the result contract belongs to the child's returns: node — declare it there`;
 }
@@ -385,9 +385,7 @@ export function workflowNodeOutputFormatError(node: DagNode): string | null {
  * its own schema, while the group's own `output_format` stays inert and is skipped.
  * Returns the first failure message, or `null`.
  */
-export function validateNodeOutputFormats(
-  nodes: readonly (DagNode | IncludeDirective)[]
-): string | null {
+export function validateNodeOutputFormats(nodes: readonly AuthoredNode[]): string | null {
   for (const node of nodes) {
     if (isIncludeDirective(node)) continue;
     // Ownership first (#2453): a `workflow:` node's schema is rejected outright, so the
@@ -404,7 +402,7 @@ export function validateNodeOutputFormats(
   return null;
 }
 
-function nodeOutputFormatCompileError(node: DagNode): string | null {
+function nodeOutputFormatCompileError(node: AuthoredDagNode): string | null {
   const toolError = scriptToolsCompileError(node);
   if (toolError !== null) return toolError;
   // Only a schema the engine will enforce is worth rejecting. Where the field is
@@ -421,7 +419,7 @@ function nodeOutputFormatCompileError(node: DagNode): string | null {
 }
 
 /** A declared tool's input must be an object, and both of its schemas must compile. */
-function scriptToolsCompileError(node: DagNode): string | null {
+function scriptToolsCompileError(node: AuthoredDagNode): string | null {
   if (node.kind !== 'agent') return null;
   for (const [name, tool] of Object.entries(node.tools ?? {})) {
     if (tool.input_schema.type !== 'object')

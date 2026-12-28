@@ -95,7 +95,7 @@ test.each([
   async ({ code, expectedCode }) => {
     setPlatformPolicies([{ id: 'test', workspaceRetention: 'age-based' }]);
     const codebase = makeCodebase();
-    spyOn(codebases, 'listCodebases').mockResolvedValue([codebase]);
+    spyOn(codebases, 'listCodebaseClaims').mockResolvedValue([codebase]);
     spyOn(codebases, 'getCodebase').mockResolvedValue(codebase);
     spyOn(sessions, 'getActiveSession').mockResolvedValue(makeSession());
     spyOn(workflows, 'getActiveWorkflowRun').mockResolvedValue(makeRun());
@@ -146,7 +146,7 @@ test.each(['config', 'default branch'])(
     const codebase = makeCodebase({
       repository_url: 'https://user:secret@gitlab.example/org/repo.git?token=secret#secret',
     });
-    spyOn(codebases, 'listCodebases').mockResolvedValue([codebase]);
+    spyOn(codebases, 'listCodebaseClaims').mockResolvedValue([codebase]);
     spyOn(codebases, 'getCodebase').mockResolvedValue(codebase);
     spyOn(sessions, 'getActiveSession').mockResolvedValue(null);
     spyOn(workflows, 'getActiveWorkflowRun').mockResolvedValue(null);
@@ -201,7 +201,7 @@ test('status keeps both inspection failure categories without exposing secrets',
   const failure = 'ssh://patch-secret@example.com/repo#fragment-secret';
   setPlatformPolicies([{ id: 'test', workspaceRetention: 'age-based' }]);
   const codebase = makeCodebase();
-  spyOn(codebases, 'listCodebases').mockResolvedValue([codebase]);
+  spyOn(codebases, 'listCodebaseClaims').mockResolvedValue([codebase]);
   spyOn(codebases, 'getCodebase').mockResolvedValue(codebase);
   spyOn(sessions, 'getActiveSession').mockResolvedValue(null);
   spyOn(workflows, 'getActiveWorkflowRun').mockResolvedValue(null);
@@ -244,7 +244,7 @@ test('status omits a bare credential from an unstructured failure and warning', 
   const credential = 'unique-bare-status-credential-5209';
   setPlatformPolicies([{ id: 'test', workspaceRetention: 'age-based' }]);
   const codebase = makeCodebase();
-  spyOn(codebases, 'listCodebases').mockResolvedValue([codebase]);
+  spyOn(codebases, 'listCodebaseClaims').mockResolvedValue([codebase]);
   spyOn(codebases, 'getCodebase').mockResolvedValue(codebase);
   spyOn(sessions, 'getActiveSession').mockResolvedValue(null);
   spyOn(workflows, 'getActiveWorkflowRun').mockResolvedValue(null);
@@ -303,7 +303,7 @@ test('real malformed remote cannot expose a credential in status or its warning'
   ]);
   setPlatformPolicies([{ id: 'test', workspaceRetention: 'age-based' }]);
   const codebase = makeCodebase({ default_cwd: root });
-  spyOn(codebases, 'listCodebases').mockResolvedValue([codebase]);
+  spyOn(codebases, 'listCodebaseClaims').mockResolvedValue([codebase]);
   spyOn(codebases, 'getCodebase').mockResolvedValue(codebase);
   spyOn(sessions, 'getActiveSession').mockResolvedValue(null);
   spyOn(workflows, 'getActiveWorkflowRun').mockResolvedValue(null);
@@ -329,7 +329,7 @@ test('status names a repository with no remote as the reason classification is u
   await git.execFileAsync('git', ['init', root]);
   setPlatformPolicies([{ id: 'test', workspaceRetention: 'age-based' }]);
   const codebase = makeCodebase({ default_cwd: root });
-  spyOn(codebases, 'listCodebases').mockResolvedValue([codebase]);
+  spyOn(codebases, 'listCodebaseClaims').mockResolvedValue([codebase]);
   spyOn(codebases, 'getCodebase').mockResolvedValue(codebase);
   spyOn(sessions, 'getActiveSession').mockResolvedValue(null);
   spyOn(workflows, 'getActiveWorkflowRun').mockResolvedValue(null);

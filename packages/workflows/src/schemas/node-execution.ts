@@ -18,6 +18,7 @@ import { composeFanOutNodeSchema } from './include-node';
 import { effortLevelSchema } from './effort';
 import { tierNameSchema } from './model-binding';
 import { nodeSkipReasonSchema, skipCauseSchema, suspendReasonSchema } from './node-state';
+import { bodySessionCursorsSchema, namedSessionRecordSchema } from './run-wait';
 import { checkoutObservationSchema } from './checkout-observation';
 
 export const unavailableMeasurementSchema = z.object({
@@ -352,6 +353,17 @@ export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
    * of the transcript and the emitter.
    */
   sessionId: z.string().min(1).optional(),
+  /**
+   * For a completed `context: { resume }` turn: what its session was forked from and the
+   * branches it gave up. It names full session ids, so like `sessionId` only the durable
+   * row stores it.
+   */
+  sessionRecord: namedSessionRecordSchema.optional(),
+  /**
+   * For a completed loop group inside another group's body that can export a session: the
+   * exports it added to that body's owner cursors, possibly none. Durable row only.
+   */
+  sessionExports: bodySessionCursorsSchema.optional(),
 });
 export type NodeExecutionRecord = z.infer<typeof nodeExecutionRecordSchema>;
 

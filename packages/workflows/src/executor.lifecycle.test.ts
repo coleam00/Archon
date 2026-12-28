@@ -642,7 +642,7 @@ describe('finally backstop', () => {
 describe('scratch on exit', () => {
   const trackTempRoot = trackTempRoots();
 
-  // A cooperative cancel commits while nodes still run; what they write after it is
+  // Another writer's terminal write commits while nodes still run; what they write after it is
   // removed once the executor has stopped them.
   it.each([
     ['completed', false, undefined, process.pid],
@@ -836,6 +836,17 @@ describe('terminal failure writes', () => {
     expect(store.createWorkflowEvent).not.toHaveBeenCalledWith(
       expect.objectContaining({ event_type: 'workflow_failed' })
     );
+  });
+
+  it('records the failure it handles when a requested stop cannot be read', async () => {
+    const store = makeStore();
+    mockExecuteDagWorkflow.mockImplementationOnce(async () => {
+      const read = store.getWorkflowRun;
+      store.getWorkflowRun = mock(read).mockRejectedValueOnce(new Error('store unreachable'));
+      throw new Error('dag boom');
+    });
+    expect(await startWorkflow({ store })).toMatchObject({ success: false, error: 'dag boom' });
+    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
   it.each([true, false])(

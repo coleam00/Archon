@@ -53,7 +53,7 @@ export async function releaseGoneCheckouts(
   if (!codebase) throw new Error(`codebase ${codebaseId} is not registered`);
   // No override: a repo-local `worktree.path` would put the base inside the gone
   // repository, and its config cannot be read any more.
-  const base = await canonicalPath(getWorktreeBase(toRepoPath(mainRepoPath), codebase.name).base);
+  const base = await canonicalPath(getWorktreeBase(toRepoPath(mainRepoPath), codebase).base);
   const releases: GoneCheckoutRelease[] = [];
   for (const env of environments) releases.push(await releaseGoneCheckout(env, base));
   return releases;

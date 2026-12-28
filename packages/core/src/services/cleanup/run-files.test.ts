@@ -103,6 +103,7 @@ test("locates a run without a recorded root through its project, and reports one
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: join(projectRoot, 'source'),
+        storage_key: null,
         kind: 'repo',
       }),
     }
@@ -419,7 +420,7 @@ test('cleanup removes no shared entry while the run links cannot be read', async
   expect(report.removedSourceEntries).toBe(0);
   expect(report.failed).toContainEqual({
     path: getWorkflowSourceStoreDirForRoot(projectRoot),
-    error: expect.stringContaining('not swept'),
+    error: expect.stringContaining(`not swept: Cannot read the run links in ${runsDir}`),
   });
   expect(existsSync(entry)).toBe(true);
 

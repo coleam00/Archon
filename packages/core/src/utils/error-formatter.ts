@@ -7,11 +7,12 @@
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import { TierResolutionError } from '@archon/workflows/model-validation';
+import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import { WorkflowAdoptionError } from '../operations/workflow-adoption';
 import type { ProviderFailure } from '@archon/provider-contract';
-import { MissingProjectDirectoryError } from '@archon/isolation';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
+import { formatPublicFailure, publicFailureLine, type PublicSurface } from './public-message';
 
 const SHOWN_EVIDENCE_MAX_CHARS = 600;
 const CREDENTIAL_MARKERS = ['password', 'token', 'secret', 'key='];
@@ -35,30 +36,35 @@ function shownEvidence(evidence: string): string | undefined {
 /**
  * The chat message for a turn whose provider reported a typed failure. The advice
  * follows the class the provider chose from its SDK's structured signals; the evidence
- * is shown when it is safe to, never read to pick the advice.
+ * is shown when it is safe to, never read to pick the advice. It is the vendor's own words,
+ * which nobody marked public, so public threads get the advice alone.
  */
-export function formatProviderFailure(failure: ProviderFailure): string {
+export function formatProviderFailure(failure: ProviderFailure, surface: PublicSurface): string {
+  if (surface.capabilities?.publicThreads) return publicFailureLine(providerAdvice(failure, ''));
   const shown = shownEvidence(failure.evidence);
-  const detail = shown !== undefined ? `: ${shown}` : '';
+  return `⚠️ ${providerAdvice(failure, shown !== undefined ? `: ${shown}` : '')}`;
+}
+
+function providerAdvice(failure: ProviderFailure, detail: string): string {
   switch (failure.class) {
     case 'auth':
-      return `⚠️ The AI provider rejected its credentials${detail}. Reconnect it in Settings → Agents, or log in again with the provider's own CLI.`;
+      return `The AI provider rejected its credentials${detail}. Reconnect it in Settings → Agents, or log in again with the provider's own CLI.`;
     case 'quota_exhausted':
-      return `⚠️ AI usage limit reached${failure.resetAt !== undefined ? ` (resets ${failure.resetAt})` : ''}. Please wait and try again.`;
+      return `AI usage limit reached${failure.resetAt !== undefined ? ` (resets ${failure.resetAt})` : ''}. Please wait and try again.`;
     case 'budget_exceeded':
-      return '⚠️ The turn stopped at its spend limit.';
+      return 'The turn stopped at its spend limit.';
     case 'misconfigured':
-      return `⚠️ The AI provider is not set up correctly${detail}. Fix its configuration, then try again; retrying unchanged will fail the same way.`;
+      return `The AI provider is not set up correctly${detail}. Fix its configuration, then try again; retrying unchanged will fail the same way.`;
     case 'rate_limited':
-      return '⚠️ The AI provider is rate limiting requests. Wait a moment and try again.';
+      return 'The AI provider is rate limiting requests. Wait a moment and try again.';
     case 'overloaded':
-      return `⚠️ The AI provider is at capacity${detail}. Wait and try again.`;
+      return `The AI provider is at capacity${detail}. Wait and try again.`;
     case 'transient':
-      return `⚠️ The AI provider failed temporarily${detail}. Try again.`;
+      return `The AI provider failed temporarily${detail}. Try again.`;
     case 'schema_unmet':
-      return `⚠️ The AI could not produce output matching the required format${detail}. Try again.`;
+      return `The AI could not produce output matching the required format${detail}. Try again.`;
     case 'unknown':
-      return `⚠️ AI error${detail}. Try /reset if issue persists.`;
+      return `AI error${detail}. Try /reset if issue persists.`;
     default: {
       const exhaustive: never = failure.class;
       return exhaustive;
@@ -70,22 +76,16 @@ export function formatProviderFailure(failure: ProviderFailure): string {
  * Classify an error and return a user-friendly message
  *
  * @param error - The error to classify
- * @param surface - The surface the message is shown on; spells any command it suggests
- * @returns Safe diagnostic, with guidance only for typed errors
+ * @param surface - The surface the message is shown on: spells any command it suggests, and
+ *   says whether its threads are public
+ * @returns Safe diagnostic, with guidance only for typed errors. On public threads, only what
+ *   the error's raiser marked public
  */
-export function classifyAndFormatError(error: Error, surface: WorkflowCommandSurface = {}): string {
+export function classifyAndFormatError(
+  error: Error,
+  surface: WorkflowCommandSurface & PublicSurface = {}
+): string {
   const message = error.message || '';
-
-  if (error instanceof MissingProjectDirectoryError) {
-    return `⚠️ ${message}`;
-  }
-
-  // Adoption refusals are authored user guidance (fail-loud contract in
-  // workflow-adoption.ts): deliver them verbatim instead of erasing them into
-  // the generic fallback below.
-  if (error instanceof WorkflowAdoptionError) {
-    return `⚠️ ${message}`;
-  }
 
   // A failed terminal write leaves a non-terminal run holding its working path.
   // Resetting the conversation cannot recover it.
@@ -100,6 +100,23 @@ export function classifyAndFormatError(error: Error, surface: WorkflowCommandSur
   // names the CLI command, the console panel, and the docs URL): deliver it
   // verbatim.
   if (error instanceof TierResolutionError) {
+    return `⚠️ ${message}`;
+  }
+
+  // The two texts above are authored in full and name no path. Any other error may, so from
+  // here on a public thread gets only what the raiser marked public. `UserAiPrefsError` says
+  // so in its class doc: `@archon/workflows` cannot extend core's `PublicMessageError`.
+  if (surface.capabilities?.publicThreads) {
+    return formatPublicFailure(
+      error,
+      error instanceof UserAiPrefsError ? message : 'Archon could not handle this message.'
+    );
+  }
+
+  // Adoption refusals are authored user guidance (fail-loud contract in
+  // workflow-adoption.ts): deliver them verbatim instead of erasing them into
+  // the generic fallback below.
+  if (error instanceof WorkflowAdoptionError) {
     return `⚠️ ${message}`;
   }
 

@@ -17,7 +17,7 @@ import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
 
-import { GitHubSetupFixture } from './setup-github-fixture';
+import { BOT_MENTION_QUESTION, GitHubSetupFixture } from './setup-github-fixture';
 
 describe('generateWebhookSecret', () => {
   it('should generate a 64-character hex string', () => {
@@ -214,6 +214,7 @@ describe('GitHub setup wizard', () => {
     });
     writeFileSync(fixture.target, original);
     fixture.switchAnswer = false;
+    fixture.keepSaved = ['GitHub App credentials', 'GitHub token'];
     expect(await fixture.run()).toBe(0);
     expect(fixture.output).not.toContain(
       'Setup cancelled. Existing configuration was not changed.'
@@ -292,7 +293,7 @@ describe('GitHub setup wizard', () => {
     );
     expect(await fixture.run()).toBe(0);
     const env = fixture.read();
-    expect(env.GITHUB_APP_ID).toBe('999');
+    expect(env.GITHUB_APP_ID).toBe('123');
     expect(env.CUSTOM_KEY).toBe('keep');
   });
 
@@ -411,14 +412,58 @@ describe('GitHub setup wizard', () => {
     }
   );
 
-  it('App reruns retain an existing allowlist unless forced', async () => {
-    fixture.allowedUsers = 'new-user';
-    writeFileSync(fixture.target, 'GITHUB_ALLOWED_USERS=existing-user\n');
-    expect(await fixture.run()).toBe(0);
-    expect(fixture.read().GITHUB_ALLOWED_USERS).toBe('existing-user');
-    expect(await fixture.run(true)).toBe(0);
-    expect(fixture.read().GITHUB_ALLOWED_USERS).toBe('new-user');
+  it.each(['app', 'pat'] as const)(
+    '%s setup writes a custom mention, and no mention or bot name when it is declined',
+    async mode => {
+      fixture.authMode = mode;
+      fixture.botMention = 'acme-helper';
+      expect(await fixture.run()).toBe(0);
+      expect(fixture.read().GITHUB_BOT_MENTION).toBe('acme-helper');
+      fixture.botMention = undefined;
+      expect(await fixture.run(true)).toBe(0);
+      expect(fixture.read().GITHUB_BOT_MENTION).toBeUndefined();
+      expect(fixture.read().BOT_DISPLAY_NAME).toBeUndefined();
+    }
+  );
+
+  it('asks for no mention when GitHub is not selected', async () => {
+    fixture.botMention = 'acme-helper';
+    const platforms = spyOn(prompts, 'multiselect').mockResolvedValue(['slack']);
+    try {
+      expect(await fixture.run()).toBe(0);
+      expect(prompts.confirm).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining(BOT_MENTION_QUESTION) })
+      );
+      expect(fixture.read().SLACK_BOT_TOKEN).toBe('xoxb-new-slack');
+      expect(fixture.read().GITHUB_BOT_MENTION).toBeUndefined();
+    } finally {
+      platforms.mockRestore();
+    }
   });
+
+  it('keeps a BOT_DISPLAY_NAME saved by an earlier setup when the mention is declined', async () => {
+    writeFileSync(fixture.target, 'BOT_DISPLAY_NAME=Acme\n');
+    expect(await fixture.run()).toBe(0);
+    expect(fixture.read().BOT_DISPLAY_NAME).toBe('Acme');
+    expect(fixture.read().GITHUB_BOT_MENTION).toBeUndefined();
+  });
+
+  it.each([true, false])(
+    'App reruns replace an existing allowlist and mention unless the operator keeps them (kept=%j)',
+    async kept => {
+      fixture.allowedUsers = 'new-user';
+      fixture.botMention = 'new-bot';
+      fixture.keepSaved = kept ? ['GitHub allowed users', 'GitHub @mention'] : [];
+      writeFileSync(
+        fixture.target,
+        'GITHUB_ALLOWED_USERS=existing-user\nGITHUB_BOT_MENTION=existing-bot\n'
+      );
+      expect(await fixture.run()).toBe(0);
+      expect(fixture.replaceOptions).toHaveLength(2);
+      expect(fixture.read().GITHUB_ALLOWED_USERS).toBe(kept ? 'existing-user' : 'new-user');
+      expect(fixture.read().GITHUB_BOT_MENTION).toBe(kept ? 'existing-bot' : 'new-bot');
+    }
+  );
 
   it('cancelling the App allowlist prompt leaves the env file untouched', async () => {
     fixture.allowedUsers = fixture.cancelled;
@@ -443,16 +488,16 @@ describe('GitHub setup wizard', () => {
     ["'", 'merge'],
     ['`', 'merge'],
   ] as const)(
-    'preserves a %s mixed-quote App secret and display name on %s writes',
+    'preserves a %s mixed-quote App secret and mention on %s writes',
     async (quote, path) => {
       fixture.webhookSecret =
         quote + ['"', "'", '`'].filter(q => q !== quote).join('middle') + 'tail';
-      fixture.botDisplayName = 'Bot' + quote;
+      fixture.botMention = 'Bot' + quote;
       if (path !== 'fresh') writeFileSync(fixture.target, 'CUSTOM_KEY=keep\n');
       expect(await fixture.run(path === 'force')).toBe(0);
       const env = fixture.read();
       expect(env.WEBHOOK_SECRET).toBe(fixture.webhookSecret);
-      expect(env.BOT_DISPLAY_NAME).toBe(fixture.botDisplayName);
+      expect(env.GITHUB_BOT_MENTION).toBe(fixture.botMention);
       expect(selectGitHubAuthMode(env).kind).toBe('app');
       expect(env.GITHUB_TOKEN).toBeUndefined();
       expect(env.GH_TOKEN).toBeUndefined();
@@ -464,7 +509,7 @@ describe('GitHub setup wizard', () => {
 
   it('rejects an unrepresentable complete env document before writing or reporting success', async () => {
     fixture.webhookSecret = '\"single\'back`tick';
-    fixture.botDisplayName = '\'name`end"';
+    fixture.botMention = '\'name`end"';
     expect(await fixture.run()).toBe(1);
     expect(existsSync(fixture.target)).toBe(false);
     const messages = fixture.output.join('\n');
@@ -541,46 +586,83 @@ describe('GitHub setup wizard', () => {
     }
   );
 
-  it.each([false, true])(
-    'same-mode App rerun preserves credentials unless force=%s',
-    async force => {
+  it.each(['replace', 'keep', 'force'] as const)(
+    'same-mode App rerun with the saved credentials: %s',
+    async choice => {
       writeFileSync(
         fixture.target,
-        `GITHUB_APP_ID=999\nGITHUB_APP_PRIVATE_KEY_PATH=${fixture.keyPath}\nWEBHOOK_SECRET=old-webhook\nCUSTOM_KEY=keep\n`
+        `GITHUB_APP_ID=999\nGITHUB_APP_PRIVATE_KEY_PATH=${fixture.keyPath}\nGITHUB_APP_INSTALLATION_ID=456\nWEBHOOK_SECRET=old-webhook\nCUSTOM_KEY=keep\n`
       );
       fixture.switchAnswer = false;
+      fixture.keepSaved = choice === 'keep' ? ['GitHub App credentials'] : [];
       expect(checkExistingConfig(fixture.target)?.platforms.github).toBe(true);
-      expect(await fixture.run(force)).toBe(0);
-      expect(fixture.read().GITHUB_APP_ID).toBe(force ? '123' : '999');
-      expect(fixture.read().WEBHOOK_SECRET).toBe(force ? fixture.webhookSecret : 'old-webhook');
-      if (force) expect(fixture.read().CUSTOM_KEY).toBeUndefined();
-      else expect(fixture.read().CUSTOM_KEY).toBe('keep');
+      expect(await fixture.run(choice === 'force')).toBe(0);
+      const env = fixture.read();
+      const kept = choice === 'keep';
+      expect(env.GITHUB_APP_ID).toBe(kept ? '999' : '123');
+      expect(env.WEBHOOK_SECRET).toBe(kept ? 'old-webhook' : fixture.webhookSecret);
+      // The slug and installation belong to one App, so neither App gets the other's.
+      const owned = ['GITHUB_APP_SLUG', 'GITHUB_APP_INSTALLATION_ID'].filter(key => env[key]);
+      expect(owned).toEqual([kept ? 'GITHUB_APP_INSTALLATION_ID' : 'GITHUB_APP_SLUG']);
+      if (choice === 'force') {
+        expect(env.CUSTOM_KEY).toBeUndefined();
+        expect(fixture.replaceOptions).toBeUndefined();
+      } else {
+        expect(env.CUSTOM_KEY).toBe('keep');
+        expect(fixture.replaceOptions).toEqual([
+          expect.objectContaining({
+            label: 'GitHub App credentials',
+            hint: 'replaces GITHUB_APP_ID, WEBHOOK_SECRET; removes GITHUB_APP_INSTALLATION_ID',
+          }),
+        ]);
+      }
     }
   );
 
-  it.each(['path', 'inline'] as const)(
-    'same-mode reruns preserve the effective %s key across both proposed sources unless forced',
-    async existingSource => {
+  const keySources = ['path', 'inline'] as const;
+  it.each(
+    keySources.flatMap(savedSource =>
+      keySources.flatMap(typedSource =>
+        ['999', '123'].flatMap(appId =>
+          [true, false].map(kept => ({ savedSource, typedSource, appId, kept }))
+        )
+      )
+    )
+  )(
+    'a same-mode rerun leaves one effective App key ($savedSource saved, $typedSource typed, App $appId, kept=$kept)',
+    async ({ savedSource, typedSource, appId, kept }) => {
       const oldKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
         .privateKey.export({ type: 'pkcs8', format: 'pem' })
         .toString();
       const oldPath = join(fixture.root, 'old.pem');
       writeFileSync(oldPath, oldKey);
-      const original = serializeEnv({
-        GITHUB_APP_ID: '999',
-        [existingSource === 'path' ? 'GITHUB_APP_PRIVATE_KEY_PATH' : 'GITHUB_APP_PRIVATE_KEY']:
-          existingSource === 'path' ? oldPath : oldKey,
+      writeFileSync(
+        fixture.target,
+        serializeEnv({
+          GITHUB_APP_ID: '999',
+          ...(savedSource === 'path'
+            ? { GITHUB_APP_PRIVATE_KEY_PATH: oldPath }
+            : { GITHUB_APP_PRIVATE_KEY: oldKey }),
+        })
+      );
+      fixture.appId = appId;
+      fixture.keySource = typedSource;
+      fixture.keepSaved = kept ? ['GitHub App credentials'] : [];
+      expect(await fixture.run()).toBe(0);
+      const env = fixture.read();
+      expect(loadGitHubAppConfig(env)).toMatchObject({
+        appId: kept ? '999' : appId,
+        privateKey: kept ? oldKey : fixture.privateKey,
       });
-      for (const proposedSource of ['path', 'inline'] as const) {
-        fixture.keySource = proposedSource;
-        for (const force of [false, true]) {
-          writeFileSync(fixture.target, original);
-          expect(await fixture.run(force)).toBe(0);
-          expect(loadGitHubAppConfig(fixture.read())?.privateKey).toBe(
-            force ? fixture.privateKey : oldKey
-          );
-        }
-      }
+      const activeSource = kept ? savedSource : typedSource;
+      expect(
+        ['GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_PRIVATE_KEY_PATH'].filter(key => env[key])
+      ).toEqual([
+        activeSource === 'path' ? 'GITHUB_APP_PRIVATE_KEY_PATH' : 'GITHUB_APP_PRIVATE_KEY',
+      ]);
+      const shown = fixture.output.join('\n');
+      for (const secret of [oldKey, fixture.privateKey, fixture.webhookSecret])
+        expect(shown).not.toContain(secret.trim());
     }
   );
 

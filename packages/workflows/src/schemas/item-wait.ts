@@ -13,7 +13,7 @@
  * `output_format`.
  */
 import { z } from 'zod';
-import type { DagNode } from './dag-node';
+import type { AuthoredDagNode } from './dag-node';
 import { isExecNode } from './node-guards';
 
 /** What the waits property is for, read by the model as the property's description. */
@@ -187,7 +187,7 @@ const ITEM_WAITS_JSON_SCHEMAS = {
  * required, because a provider in OpenAI strict mode refuses an optional one. A bash or
  * script node is checked against what the parser reads, where `subject` may be omitted.
  */
-export function itemWaitsJsonSchema(node: DagNode): Record<string, unknown> {
+export function itemWaitsJsonSchema(node: AuthoredDagNode): Record<string, unknown> {
   return structuredClone(ITEM_WAITS_JSON_SCHEMAS[isExecNode(node) ? 'input' : 'output']) as Record<
     string,
     unknown

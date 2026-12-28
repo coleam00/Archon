@@ -38,6 +38,7 @@ import {
   installNoWakerItems,
   unreadTriggerFiles,
 } from '../operations/attention-queue';
+import { eventSourceReports } from '../workflows/events-read';
 import { installTriggerHost, type RecordedHostsStore } from '../workflows/trigger-host';
 
 /** How often the holder probes: the re-read every waiter made before, so no faster. */
@@ -58,8 +59,8 @@ export type ObservedStore = Parameters<typeof hostOwnerObserver>[0] &
 
 /**
  * A digest of what this host observes now: the runs whose owner is proven gone, the install's
- * `no_waker` item and the unread trigger files, by the probes the attention list runs. Only
- * the digest is stored.
+ * `no_waker` item, the unread trigger files and what its event files need, by the probes the
+ * attention list runs. Only the digest is stored.
  */
 export async function observeHostAttention(store: ObservedStore): Promise<string> {
   const owners = hostOwnerObserver(store);
@@ -77,6 +78,9 @@ export async function observeHostAttention(store: ObservedStore): Promise<string
     // so a fixed host fact keeps a change of holder from reading as a change.
     noWaker: await installNoWakerItems(store, 'wakes_none'),
     unread: await unreadTriggerFiles(),
+    // Read without this process's environment, which another holder of the lease may not share.
+    // A watcher records what its own environment names, and that is read here.
+    events: await eventSourceReports({}),
   };
   return createHash('sha256').update(JSON.stringify(observation)).digest('hex');
 }

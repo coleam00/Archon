@@ -1007,8 +1007,8 @@ Round one starts fresh. Each later round continues `build`'s session in place, w
 `fresh_context` says, and whether `build` runs alone or beside other nodes; nodes side by
 side that each declare `same` each keep their own session. A pause inside the loop keeps
 the cursor. When the run has an item, every round's session is also recorded under it,
-so the next run's `build` on that item forks the last round's session in its first round,
-and a failure resume continues the newest round. See
+so the next run's `build` on that item forks the last round's session in its first round.
+A [failure resume](#resume) continues the session of the last round that stays done. See
 [Continuing a node's own session](/reference/workflow-language/#continuing-a-nodes-own-session)
 for the full order and what happens on a provider or model change.
 
@@ -1084,8 +1084,13 @@ Suspension and failure have different recovery rules:
   resume fails. Iterations already used count
   against `max_iterations`, so a group that failed by running out of iterations fails
   again without running one. With `fresh_context: false`, the re-entered iteration starts
-  a new session. A `context: same` node continues the newest round's session it recorded
-  under the run's item; a run without an item starts it fresh.
+  a new session. Named owners and `context: same` nodes instead continue their last
+  completed turn from the iterations that stay done, read from the same history. A named
+  owner forks that turn, so its branch does not hold a turn from the iteration that re-runs.
+  A `context: same` node continues its session in place, so its conversation still holds any
+  turn it took in that iteration, and the re-run prompt comes after it. If the history of a
+  named owner, or of a nested group that exports a session, does not record that session's
+  lineage, the resume fails; a run an older Archon version started has none.
 
 ### What is NOT supported on loop_group nodes (v1)
 

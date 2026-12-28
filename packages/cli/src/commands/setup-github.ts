@@ -16,26 +16,40 @@ import {
   text,
 } from '@clack/prompts';
 import { existsSync, readFileSync } from 'fs';
-import { parse as parseDotenv, type DotenvParseOutput } from 'dotenv';
+import { parse as parseDotenv } from 'dotenv';
 import { resolve } from 'path';
 import { randomBytes, createPrivateKey } from 'crypto';
 import { spawnSync } from 'child_process';
 import { execFileAsync } from '@archon/git';
-import { expandTilde } from '@archon/paths';
+import { expandTilde, getArchonConfigPath } from '@archon/paths';
+import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
 import {
   GITHUB_APP_CREDENTIAL_KEYS,
   GITHUB_PAT_KEYS,
   selectGitHubAuthMode,
 } from '@archon/core/utils/github-auth-mode';
+import { DEFAULT_BOT_NAME, resolveGitHubMention } from '@archon/core/utils/github-mention';
 import {
   cancelSetup,
+  emptyAllowlistMeans,
   exitSetup,
   type GitHubConfig,
   type SetupConfig,
-  type SetupOptions,
+  type SetupTarget,
 } from './setup-shared';
-import { hasCompleteAppCredential, mergeScopedEnv, otherScopeEnvPath } from './setup-env';
+import {
+  hasCompleteAppCredential,
+  isDifferentGitHubApp,
+  mergeScopedEnv,
+  otherScopeEnvPath,
+  readEnvFile,
+  type SavedValuesDecision,
+} from './setup-env';
+import { readInstallConfig } from './setup-ai';
+
+/** What the GitHub questions read to say what an unanswered one keeps. */
+type GitHubQuestionContext = Pick<SetupTarget, 'scope' | 'repoPath' | 'saved' | 'inheritedEnv'>;
 
 /**
  * Generate a cryptographically secure webhook secret
@@ -49,12 +63,12 @@ export function generateWebhookSecret(): string {
  * install's identity, and the env loader refuses a repository's `.archon/.env` that sets
  * any App key.
  */
-export async function collectGitHubConfig(scope: 'home' | 'project'): Promise<GitHubConfig> {
-  if (scope === 'project') {
+export async function collectGitHubConfig(context: GitHubQuestionContext): Promise<GitHubConfig> {
+  if (context.scope === 'project') {
     log.info(
       'GitHub App settings belong to the install. Run `archon setup` without `--scope project` for App mode.'
     );
-    return collectGitHubPatConfig();
+    return collectGitHubPatConfig(context);
   }
   const mode = await select({
     message: 'GitHub authentication mode?',
@@ -65,10 +79,10 @@ export async function collectGitHubConfig(scope: 'home' | 'project'): Promise<Gi
     ],
   });
   if (isCancel(mode)) cancelSetup();
-  return mode === 'app' ? collectGitHubAppConfig() : collectGitHubPatConfig();
+  return mode === 'app' ? collectGitHubAppConfig(context) : collectGitHubPatConfig(context);
 }
 
-async function collectGitHubAppConfig(): Promise<GitHubConfig> {
+async function collectGitHubAppConfig(context: GitHubQuestionContext): Promise<GitHubConfig> {
   note(
     'Follow the GitHub App guide for registration, permissions, webhook events, and installation:\n' +
       'https://archon.diy/adapters/github-app-setup/',
@@ -115,7 +129,11 @@ async function collectGitHubAppConfig(): Promise<GitHubConfig> {
       value?.trim() ? undefined : 'Enter the secret configured on your GitHub App',
   });
   if (isCancel(webhookSecret)) cancelSetup();
-  const slug = await text({ message: 'GitHub App slug (optional):' });
+  const slug = await text({
+    message: keepsSavedSlug(context.saved, appId.trim())
+      ? 'GitHub App slug (optional, leave empty to keep the saved one):'
+      : 'GitHub App slug (optional):',
+  });
   if (isCancel(slug)) cancelSetup();
   return {
     mode: 'app',
@@ -126,21 +144,31 @@ async function collectGitHubAppConfig(): Promise<GitHubConfig> {
         : { source: 'inline', value: key.replace(/\\r\\n|\\n/g, '\n') },
     webhookSecret,
     slug: slug.trim() || undefined,
-    allowedUsers: await collectGitHubAllowedUsers(),
+    allowedUsers: await collectGitHubAllowedUsers(context.saved),
+    botMention: await collectBotMention(context),
   };
 }
 
-async function collectGitHubAllowedUsers(): Promise<string> {
+/** Whether an empty slug answer leaves a saved slug in place for this App. */
+function keepsSavedSlug(saved: SetupTarget['saved'], appId: string): boolean {
+  return (
+    Boolean(saved.GITHUB_APP_SLUG?.trim()) &&
+    !isDifferentGitHubApp(saved, appId) &&
+    !replacesGitHubAuth('app', saved)
+  );
+}
+
+async function collectGitHubAllowedUsers(saved: SetupTarget['saved']): Promise<string> {
   const allowedUsers = await text({
-    message: 'Enter allowed GitHub usernames (comma-separated, or leave empty for all):',
+    message: `Enter allowed GitHub usernames (comma-separated, ${emptyAllowlistMeans(saved.GITHUB_ALLOWED_USERS)}):`,
     placeholder: 'username1,username2',
   });
 
   if (isCancel(allowedUsers)) cancelSetup();
-  return allowedUsers;
+  return allowedUsers.trim();
 }
 
-async function collectGitHubPatConfig(): Promise<GitHubConfig> {
+async function collectGitHubPatConfig(context: GitHubQuestionContext): Promise<GitHubConfig> {
   note(
     'GitHub Personal Access Token Setup\n\n' +
       '1. Go to github.com/settings/tokens\n' +
@@ -170,20 +198,27 @@ async function collectGitHubPatConfig(): Promise<GitHubConfig> {
   if (isCancel(token)) cancelSetup();
 
   await ensureGhCliAuth();
-  const allowedUsers = await collectGitHubAllowedUsers();
-  const botMention = await collectBotMention();
-
-  // Auto-generate webhook secret
-  const webhookSecret = generateWebhookSecret();
-  log.success('Generated webhook secret (will be saved as WEBHOOK_SECRET in the env file)');
+  const allowedUsers = await collectGitHubAllowedUsers(context.saved);
+  const botMention = await collectBotMention(context);
 
   return {
     mode: 'pat',
     token,
-    webhookSecret,
-    allowedUsers: allowedUsers || '',
+    webhookSecret: patWebhookSecret(context.saved),
+    allowedUsers,
     botMention,
   };
+}
+
+/** The saved webhook secret, which the repository webhooks already use, or a new one. */
+function patWebhookSecret(saved: SetupTarget['saved']): string {
+  const savedSecret = saved.WEBHOOK_SECRET;
+  if (savedSecret?.trim()) {
+    log.info('Keeping the saved webhook secret (WEBHOOK_SECRET in the env file)');
+    return savedSecret;
+  }
+  log.success('Generated webhook secret (will be saved as WEBHOOK_SECRET in the env file)');
+  return generateWebhookSecret();
 }
 
 /**
@@ -244,9 +279,23 @@ async function offerGhAuthLogin(): Promise<void> {
   }
 }
 
-async function collectBotMention(): Promise<string | undefined> {
+/** The @mention the install answers to if this question changes nothing. */
+function currentMention({ scope, repoPath, saved, inheritedEnv }: GitHubQuestionContext): string {
+  const otherEnvPath = otherScopeEnvPath(scope, repoPath);
+  return resolveGitHubMention(
+    effectiveEnv(scope, {
+      inheritedEnv,
+      selected: saved,
+      other: otherEnvPath === undefined ? {} : readEnvFile(otherEnvPath),
+    }),
+    readInstallConfig(getArchonConfigPath())?.botName || DEFAULT_BOT_NAME
+  );
+}
+
+async function collectBotMention(context: GitHubQuestionContext): Promise<string | undefined> {
   const customMention = await confirm({
-    message: 'Do you want to set a custom @mention name? (Default: archon)',
+    message: `The GitHub bot answers to @${currentMention(context)}. Set a different @mention name?`,
+    initialValue: false,
   });
 
   if (isCancel(customMention)) cancelSetup();
@@ -256,27 +305,45 @@ async function collectBotMention(): Promise<string | undefined> {
     message: 'Enter the @mention name (without @):',
     placeholder: 'archon',
     validate: value => {
-      if (!value) return 'Mention name is required';
+      if (!value?.trim()) return 'Mention name is required';
       if (value.includes('@')) return 'Do not include @ symbol';
       return undefined;
     },
   });
 
   if (isCancel(mention)) cancelSetup();
-  return mention;
+  return mention.trim();
 }
 
-/** What `reconcileGitHubAuth` found in the env files, read again by the write step. */
-export interface GitHubAuthReconciliation {
-  replaceGitHubAuth: boolean;
-  otherGitHubEnv: DotenvParseOutput;
-  saved: DotenvParseOutput;
+/** What `reconcileGitHubAuth` settled and found, for the write step. */
+interface GitHubAuthReconciliation {
+  /** Saved keys the operator agreed to drop for the chosen GitHub authentication. */
+  replaceKeys: readonly string[];
+  otherGitHubEnv: Record<string, string>;
+}
+
+/**
+ * The env the loader builds from the environment and both Archon env files, where `selected`
+ * holds the values of the file `scope` writes. The project file outranks the home file.
+ */
+function effectiveEnv(
+  scope: SetupTarget['scope'],
+  layers: {
+    inheritedEnv: NodeJS.ProcessEnv;
+    selected: Readonly<Record<string, string>>;
+    other: Readonly<Record<string, string>>;
+  }
+): NodeJS.ProcessEnv {
+  const { inheritedEnv, selected, other } = layers;
+  return scope === 'project'
+    ? { ...inheritedEnv, ...other, ...selected }
+    : { ...inheritedEnv, ...selected, ...other };
 }
 
 function assertOtherScopeGitHubAuth(
   githubMode: ReturnType<typeof selectGitHubAuthMode>['kind'],
   otherEnvPath: string | undefined,
-  otherGitHubEnv: DotenvParseOutput
+  otherGitHubEnv: Record<string, string>
 ): void {
   if (otherEnvPath !== undefined && existsSync(otherEnvPath)) {
     const conflictingKeys = githubMode === 'app' ? GITHUB_PAT_KEYS : GITHUB_APP_CREDENTIAL_KEYS;
@@ -289,27 +356,37 @@ function assertOtherScopeGitHubAuth(
   }
 }
 
-async function confirmGitHubAuthReplacement(
-  github: GitHubConfig,
-  saved: DotenvParseOutput
-): Promise<boolean> {
-  const oppositeKeys = github.mode === 'app' ? GITHUB_PAT_KEYS : GITHUB_APP_CREDENTIAL_KEYS;
+/** Whether `mode` can only be written by dropping the saved GitHub authentication. */
+function replacesGitHubAuth(mode: GitHubConfig['mode'], saved: SetupTarget['saved']): boolean {
+  const oppositeKeys = mode === 'app' ? GITHUB_PAT_KEYS : GITHUB_APP_CREDENTIAL_KEYS;
   const replacePartialApp =
-    github.mode === 'app' &&
+    mode === 'app' &&
     !hasCompleteAppCredential(saved) &&
     GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(saved[key]));
-  if (oppositeKeys.some(key => Boolean(saved[key])) || replacePartialApp) {
-    const approved = await confirm({
-      message: `Replace existing GitHub authentication with ${github.mode === 'app' ? 'GitHub App' : 'personal access token'} mode? A backup will be saved.`,
-      initialValue: false,
-    });
-    if (isCancel(approved) || !approved) {
-      cancel('Setup cancelled. Existing configuration was not changed.');
-      exitSetup(0);
-    }
-    return true;
+  return oppositeKeys.some(key => Boolean(saved[key])) || replacePartialApp;
+}
+
+/** The saved keys to drop for the collected GitHub authentication, once the operator agrees. */
+async function confirmGitHubAuthReplacement(
+  github: GitHubConfig,
+  saved: Record<string, string>
+): Promise<readonly string[]> {
+  if (!replacesGitHubAuth(github.mode, saved)) return [];
+  const approved = await confirm({
+    message: `Replace existing GitHub authentication with ${github.mode === 'app' ? 'GitHub App' : 'personal access token'} mode? A backup will be saved.`,
+    initialValue: false,
+  });
+  if (isCancel(approved) || !approved) {
+    cancel('Setup cancelled. Existing configuration was not changed.');
+    exitSetup(0);
   }
-  return false;
+  // An App's webhook secret is the one typed from the App's settings, so it must win. In
+  // token mode a saved one stays for the repository webhooks that use it.
+  return [
+    ...GITHUB_PAT_KEYS,
+    ...GITHUB_APP_KEYS,
+    ...(github.mode === 'app' ? ['WEBHOOK_SECRET'] : []),
+  ];
 }
 
 /**
@@ -319,69 +396,47 @@ async function confirmGitHubAuthReplacement(
  */
 export async function reconcileGitHubAuth(
   config: SetupConfig,
-  {
-    scope,
-    force,
-    repoPath,
-    targetEnvPath,
-  }: { scope: 'home' | 'project'; force: boolean; repoPath: string; targetEnvPath: string }
+  { scope, force, repoPath, targetEnvPath }: SetupTarget
 ): Promise<GitHubAuthReconciliation> {
-  let replaceGitHubAuth = false;
   const otherEnvPath = otherScopeEnvPath(scope, repoPath);
-  const otherGitHubEnv =
-    otherEnvPath !== undefined && existsSync(otherEnvPath)
-      ? parseDotenv(readFileSync(otherEnvPath, 'utf8'))
-      : {};
-  const saved = existsSync(targetEnvPath) ? parseDotenv(readFileSync(targetEnvPath, 'utf8')) : {};
-  if (!force && !config.github && selectGitHubAuthMode(saved).kind === 'conflict') {
+  const otherGitHubEnv = otherEnvPath === undefined ? {} : readEnvFile(otherEnvPath);
+  // Read here even under --force, which still asks before it drops the other auth mode.
+  const savedEnv = readEnvFile(targetEnvPath);
+  let replaceKeys: readonly string[] = [];
+  if (!force && !config.github && selectGitHubAuthMode(savedEnv).kind === 'conflict') {
     cancel(
       `Conflicting GitHub authentication in ${targetEnvPath}. Select GitHub to resolve the conflict. No env files were changed.`
     );
     exitSetup(1);
   }
   if (config.platforms.github) {
-    const githubMode = config.github?.mode ?? selectGitHubAuthMode(saved).kind;
+    const githubMode = config.github?.mode ?? selectGitHubAuthMode(savedEnv).kind;
     assertOtherScopeGitHubAuth(githubMode, otherEnvPath, otherGitHubEnv);
     if (config.github) {
-      replaceGitHubAuth = await confirmGitHubAuthReplacement(config.github, saved);
+      replaceKeys = await confirmGitHubAuthReplacement(config.github, savedEnv);
     }
   }
-  return { replaceGitHubAuth, otherGitHubEnv, saved };
+  return { replaceKeys, otherGitHubEnv };
 }
 
 /**
- * Throw when the env that results from writing `envContent`, layered with the
+ * Throw when the env that results from writing `envContent` with `decision`, layered with the
  * inherited environment and the other scope's env file, would not activate
  * the GitHub auth mode setup configured.
  */
 export function assertEffectiveGitHubAuth(
   config: SetupConfig,
   envContent: string,
-  {
-    scope,
-    force,
-    targetEnvPath,
-    replaceGitHubAuth,
-    inheritedEnv,
-    otherGitHubEnv,
-    saved,
-  }: GitHubAuthReconciliation & {
-    scope: 'home' | 'project';
-    force: boolean;
-    targetEnvPath: string;
-    inheritedEnv: NonNullable<SetupOptions['inheritedEnv']>;
-  }
+  { scope, force, targetEnvPath, inheritedEnv, saved }: SetupTarget,
+  otherGitHubEnv: Record<string, string>,
+  decision: SavedValuesDecision
 ): void {
   const selected = parseDotenv(
     !force && existsSync(targetEnvPath)
-      ? mergeScopedEnv(envContent, readFileSync(targetEnvPath, 'utf8'), replaceGitHubAuth).content
+      ? mergeScopedEnv(envContent, readFileSync(targetEnvPath, 'utf8'), decision).content
       : envContent
   );
-  const effective = {
-    ...inheritedEnv,
-    ...(scope === 'project' ? otherGitHubEnv : selected),
-    ...(scope === 'project' ? selected : otherGitHubEnv),
-  };
+  const effective = effectiveEnv(scope, { inheritedEnv, selected, other: otherGitHubEnv });
   const mode = selectGitHubAuthMode(effective);
   if (config.github?.mode === 'pat' && mode.kind !== 'pat') {
     throw new Error(
@@ -394,7 +449,7 @@ export function assertEffectiveGitHubAuth(
     config.github?.mode === 'app' ||
     (!config.github &&
       mode.kind !== 'pat' &&
-      [inheritedEnv, otherGitHubEnv, force ? {} : saved].some(layer =>
+      [inheritedEnv, otherGitHubEnv, saved].some(layer =>
         GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(layer[key]))
       ))
   ) {

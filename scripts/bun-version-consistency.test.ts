@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
 /**
  * Every declaration of the Bun runtime version in the repository must agree.
@@ -62,4 +62,41 @@ describe('Bun version consistency', () => {
       }
     }
   );
+
+  test('the installed Bun type packages agree with package.json engines.bun', () => {
+    // The lockfile's resolved state, not the declared ranges: a range that allows
+    // the wrong version installs it and fails here (#6830 was exactly that drift —
+    // CI ran Bun 1.4.5 while the locked types said 1.3.10, with no failing check).
+    // Resolve each manifest the way Bun and TypeScript do, never by a guessed
+    // node_modules path: under Bun's isolated linker the bun-types @types/bun loads
+    // sits beside it in node_modules/.bun, not under the wrapper or the root.
+    const resolveManifest = (pkgName: string, from: string): string => {
+      try {
+        return Bun.resolveSync(`${pkgName}/package.json`, from);
+      } catch (error) {
+        throw new Error(
+          `${pkgName} does not resolve from ${from}; run bun install first (${(error as Error).message})`
+        );
+      }
+    };
+    const readVersion = (manifest: string): string =>
+      (JSON.parse(readFileSync(manifest, 'utf8')) as { version?: string }).version ?? '';
+
+    const typesBunManifest = resolveManifest('@types/bun', root);
+    const bunTypes = readVersion(resolveManifest('bun-types', root));
+    const typesBun = readVersion(typesBunManifest);
+    const bunTypesForTypesBun = readVersion(
+      resolveManifest('bun-types', dirname(typesBunManifest))
+    );
+
+    const mismatches = [
+      ['bun-types', bunTypes],
+      ["@types/bun's bun-types", bunTypesForTypesBun],
+      ['@types/bun', typesBun],
+    ]
+      .filter(([, version]) => version !== expected)
+      .map(([name, version]) => `${name} resolves to ${version} (expected ${expected})`);
+
+    expect(mismatches).toEqual([]);
+  });
 });

@@ -219,6 +219,11 @@ export const sessionCursorSchema = z.object({
   resolves: z.array(z.string().min(1)).optional(),
 });
 export type SessionCursor = z.infer<typeof sessionCursorSchema>;
+/** What a named-resume turn records about its session beyond the session itself. */
+export const namedSessionRecordSchema = sessionCursorSchema
+  .pick({ lineage: true, resolves: true })
+  .required({ lineage: true });
+export type NamedSessionRecord = z.infer<typeof namedSessionRecordSchema>;
 export const bodySessionCursorsSchema = z.record(z.string().min(1), sessionCursorSchema);
 
 export const bodySessionCursorAncestrySchema = z.record(

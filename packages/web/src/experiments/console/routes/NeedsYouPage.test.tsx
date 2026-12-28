@@ -99,6 +99,7 @@ const web: RunsAttention = {
   itemIds: new Set<string>(),
   refs: new Set<string>(),
   degraded: [],
+  askedAt: 0,
 };
 
 const CARDS =

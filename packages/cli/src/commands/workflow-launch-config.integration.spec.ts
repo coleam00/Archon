@@ -1,6 +1,5 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +12,7 @@ import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { readArchonDb } from '../test-support/archon-db';
 
 const cleanupPaths: string[] = [];
 
@@ -123,20 +123,17 @@ interface RunRow {
 }
 
 function latestRun(archonHome: string): RunRow {
-  // No concurrent writer: every CLI call here has finished. rowid, not
-  // started_at: SQLite timestamps have one-second resolution and two runs can share one.
-  const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
-  try {
-    const row = database
+  // rowid, not started_at: SQLite timestamps have one-second resolution and two runs can
+  // share one.
+  const row = readArchonDb(archonHome, database =>
+    database
       .query<RunRow, []>(
         "SELECT id, status, working_path, json_extract(metadata, '$.ai_configuration.assistant') AS assistant FROM remote_agent_workflow_runs ORDER BY rowid DESC LIMIT 1"
       )
-      .get();
-    if (row === null) throw new Error('no run row was recorded');
-    return row;
-  } finally {
-    database.close();
-  }
+      .get()
+  );
+  if (row === null) throw new Error('no run row was recorded');
+  return row;
 }
 
 /**
@@ -144,20 +141,17 @@ function latestRun(archonHome: string): RunRow {
  * workflow execution starts none, whether it is refused before or after its run row exists.
  */
 function nodesStartedAfter(archonHome: string, runId: string): number {
-  const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
-  try {
-    const row = database
+  const row = readArchonDb(archonHome, database =>
+    database
       .query<{ started: number }, [string]>(
         `SELECT count(*) AS started FROM remote_agent_workflow_events e
          JOIN remote_agent_workflow_runs r ON r.id = e.workflow_run_id
          WHERE e.event_type = 'node_started'
            AND r.rowid > (SELECT rowid FROM remote_agent_workflow_runs WHERE id = ?)`
       )
-      .get(runId);
-    return row?.started ?? 0;
-  } finally {
-    database.close();
-  }
+      .get(runId)
+  );
+  return row?.started ?? 0;
 }
 
 /**

@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const store = operationTextStore({
+  getProjectByKey: async () => ({ id: 'cb-1', name: 'acme/renamed' }),
+});
 const end = {
   kind: 'ended' as const,
   id: 'end-1',
@@ -33,7 +36,7 @@ test('an end names the refused starts that leave attention, and never repeats it
   );
   expect(text).toBe(
     [
-      'Item issue-1 of project acme/widgets ended.',
+      'Item issue-1 of project acme/renamed ended.',
       '1 refused start on it leaves attention while it stays ended:',
       '  refused:receipt-1:build: build, refused at 2026-12-06T09:00:00.000Z',
     ].join('\n')

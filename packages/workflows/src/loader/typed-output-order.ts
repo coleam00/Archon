@@ -17,15 +17,15 @@
  */
 import { transitiveDepsLookup } from '../depends-on';
 import {
+  type AuthoredDagNode,
+  type AuthoredNode,
   isExecNode,
   isIncludeDirective,
   isLoopGroupNode,
   isTypedOutputsDirective,
-  type DagNode,
-  type IncludeDirective,
 } from '../schemas';
 
-type Nodes = readonly (DagNode | IncludeDirective)[];
+type Nodes = readonly AuthoredNode[];
 
 /** One step from the workflow's top level down to a node: the scope, and the member taken. */
 interface Step {
@@ -34,7 +34,7 @@ interface Step {
 }
 
 interface Placed {
-  readonly node: DagNode;
+  readonly node: AuthoredDagNode;
   readonly path: readonly Step[];
 }
 
@@ -69,7 +69,7 @@ function producerOrderProblem(
 }
 
 /** The types a node binds with `{ outputs }`, by binding name. */
-function typedOutputReads(node: DagNode): [name: string, outputType: string][] {
+function typedOutputReads(node: AuthoredDagNode): [name: string, outputType: string][] {
   if (!isExecNode(node)) return [];
   return Object.entries(node.with ?? {}).flatMap(([name, value]) =>
     isTypedOutputsDirective(value) ? [[name, value.outputs] as [string, string]] : []

@@ -4,8 +4,6 @@ import { join } from 'node:path';
 import { CHAT_COMMANDS } from '../command-handler';
 import { formatSpellings, helpEntries } from './help';
 
-// Directory-qualified on purpose: should-run-test-suite.test.ts finds the Markdown a test
-// reads by this path, and requires it to run the suite when it changes.
 const PAGE = 'packages/docs-web/src/content/docs/reference/commands.md';
 
 test('the commands reference lists exactly the chat commands /help lists, spelled the same', () => {

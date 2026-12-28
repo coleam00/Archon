@@ -1,45 +1,35 @@
 import { rename, rm } from 'node:fs/promises';
-
-const HANDLE_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
-const ATTEMPTS = 100;
-const DELAY_MS = 100;
+import { type HandleRetryClock, retryWindowsHandles } from '@archon/paths/windows-handles';
 
 /**
- * Windows refuses to rename or delete a file while another process holds a handle
- * that denies delete sharing, and reports it as EBUSY, EPERM or EACCES. A plugin
- * binary that was just written, or just run by the install probe, is held that way
- * for a moment after the probe has exited, typically by an antivirus scan. Both
- * callers touch only files this install created in its own plugins directory, so
- * those codes mean "held by someone else" on every platform; retrying them
- * unconditionally also keeps this path testable off Windows.
+ * A plugin executable that was just written, or just run by the install probe, can be
+ * held by an antivirus scan for longer than the shared default deadline allows.
  */
-async function whenUnlocked(
-  operation: string,
-  path: string,
-  attempt: () => Promise<void>
+const deadlineMs = 10_000;
+
+/** Windows may report a held file as "permission denied", which sends the reader to fix rights. */
+const onExhausted = (error: Error): Error =>
+  new Error(
+    `${error.message}. The file stayed unavailable for ${deadlineMs / 1000} s; another process probably holds it. Close whatever uses it and retry.`,
+    { cause: error }
+  );
+
+export async function renameUnlocked(
+  source: string,
+  target: string,
+  clock?: HandleRetryClock
 ): Promise<void> {
-  for (let attempts = 1; ; attempts++) {
-    try {
-      await attempt();
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (!code || !HANDLE_CODES.has(code)) throw error;
-      if (attempts === ATTEMPTS) {
-        throw new Error(
-          `Could not ${operation} ${path}: still ${code} after ${ATTEMPTS} attempts over ${(ATTEMPTS * DELAY_MS) / 1000} s. Another process holds the file open; close it and retry.`,
-          { cause: error }
-        );
-      }
-      await Bun.sleep(DELAY_MS);
-    }
-  }
+  await retryWindowsHandles('rename', source, () => rename(source, target), {
+    deadlineMs,
+    onExhausted,
+    clock,
+  });
 }
 
-export function renameUnlocked(source: string, target: string): Promise<void> {
-  return whenUnlocked('rename', source, () => rename(source, target));
-}
-
-export function removeUnlocked(path: string): Promise<void> {
-  return whenUnlocked('remove', path, () => rm(path, { force: true }));
+export async function removeUnlocked(path: string, clock?: HandleRetryClock): Promise<void> {
+  await retryWindowsHandles('remove', path, () => rm(path, { force: true }), {
+    deadlineMs,
+    onExhausted,
+    clock,
+  });
 }

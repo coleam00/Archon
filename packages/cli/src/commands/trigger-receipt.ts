@@ -3,9 +3,13 @@
  * waiting on another process's preparation, and printing the receipt.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-host';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
-import type { HeldStart, StartBindingInspection } from '@archon/workflows/resource-start-store';
+import type {
+  HeldStart,
+  StartBindingInspection,
+  StartReceiptInspection,
+} from '@archon/workflows/resource-start-store';
 import { refusedBindingRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { retryLine } from '@archon/workflows/trigger-commands';
 import { recoverPreparationCommand } from '@archon/workflows/trigger-commands';
@@ -48,6 +52,7 @@ export type PreparationWait = { intervalMs: number; timeoutMs: number };
  * Another process's drain can claim the binding this fire just accepted, so the fire's own
  * drain leaves it alone. Wait for that preparation to end, so the fire reports its outcome
  * and fails as it would had it prepared the binding itself. A replay reports what is stored.
+ * A binding that does not read is never prepared, so the fire fails naming it.
  */
 export async function awaitOthersPreparation(
   host: WorkflowHost,
@@ -58,6 +63,7 @@ export async function awaitOthersPreparation(
   const deadline = Date.now() + wait.timeoutMs;
   for (;;) {
     const retained = await host.deps.store.getStartReceipt(receiptId);
+    assertBindingsRead(receiptId, retained);
     const bindings = retained?.bindings ?? [];
     const preparing = bindings.filter(binding => binding.status === 'preparing');
     if (preparing.length === 0) {
@@ -80,6 +86,14 @@ export async function awaitOthersPreparation(
     }
     await Bun.sleep(wait.intervalMs);
   }
+}
+
+function assertBindingsRead(receiptId: string, retained: StartReceiptInspection | null): void {
+  const damaged = retained?.damagedBindings ?? [];
+  if (damaged.length === 0) return;
+  throw new Error(
+    `Receipt ${receiptId} is retained, but binding(s) ${damaged.map(entry => entry.bindingId).join(', ')} do not read: ${damaged.map(entry => entry.error).join('; ')}. Inspect that receipt before recovery.`
+  );
 }
 
 /** The retry offer of each binding of the receipt that a retry accepts (`refusedBindingRetryable`). */
@@ -137,7 +151,8 @@ export async function drainReceipt(
 ): Promise<void> {
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
-    if (!retained || retained.bindings.length === 0)
+    // A receipt whose bindings do not read has no host to drain; `awaitOthersPreparation` fails it.
+    if (!retained || (retained.bindings.length === 0 && retained.damagedBindings.length === 0))
       throw new Error('The retained receipt has no binding host.');
     const hostIds = retained.bindings.map(binding => {
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');

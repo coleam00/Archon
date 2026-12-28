@@ -1,5 +1,4 @@
 import { App, LogLevel, type SlashCommand } from '@slack/bolt';
-import { ErrorCode } from '@slack/web-api';
 import {
   ChatStartError,
   type ChatContext,
@@ -8,7 +7,7 @@ import {
   splitMessage,
 } from '@archon/chat-contract';
 import { formatCostFooter } from './blocks';
-import { logFailure } from './log';
+import { logFailure, platformErrorOf } from './log';
 import { descriptor } from './descriptor';
 
 const MAX_MARKDOWN_BLOCK_LENGTH = 12000;
@@ -20,17 +19,8 @@ const MAX_MARKDOWN_BLOCK_LENGTH = 12000;
 const BLOCK_REJECTIONS: ReadonlySet<string> = new Set(['invalid_blocks', 'invalid_blocks_format']);
 
 function isBlockRejection(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    'code' in err &&
-    err.code === ErrorCode.PlatformError &&
-    'data' in err &&
-    typeof err.data === 'object' &&
-    err.data !== null &&
-    'error' in err.data &&
-    typeof err.data.error === 'string' &&
-    BLOCK_REJECTIONS.has(err.data.error)
-  );
+  const answered = platformErrorOf(err);
+  return answered !== undefined && BLOCK_REJECTIONS.has(answered);
 }
 
 export interface SlackMessageRef {

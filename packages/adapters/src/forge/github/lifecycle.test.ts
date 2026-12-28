@@ -604,7 +604,6 @@ test('merge refuses a pull request merged earlier and reports the facts of that 
 test.each([
   [{ status: 409 }, 'refused'],
   [{ lost: true }, 'outcome_unknown'],
-  [{ mismatch: true }, 'verification_failed'],
   [{ commitMismatch: true }, 'verification_failed'],
   [{ readFailed: true }, 'verification_failed'],
   [{ mergedFalse: true }, 'refused'],
@@ -620,6 +619,75 @@ test.each([
   });
   expect(JSON.stringify(response)).not.toContain('token must never escape');
   expect(github.writes).toHaveLength(1);
+});
+
+/** Merges against a GitHub whose waits are recorded, not slept. */
+async function pacedMerge(options: Parameters<typeof mergeGitHub>[0]) {
+  const github = mergeGitHub(options);
+  const waits: number[] = [];
+  const response = await handleGithubOperation(mergeRequest, {
+    token: 'token',
+    fetch: github.fetch,
+    sleep: async ms => void waits.push(ms),
+  });
+  expect(github.writes).toHaveLength(1);
+  return { response, waits };
+}
+
+/** Before the merge shows, GitHub reports a test merge's commit on the open pull request. */
+const stillOpen = {
+  state: 'open',
+  merged: false,
+  merged_at: null,
+  closed_at: null,
+  merge_commit_sha: 'test-merge',
+} as const;
+
+test.each([
+  ['still open', stillOpen],
+  ['merged without its commit', { merge_commit_sha: null }],
+] as const)(
+  'a merge whose first read-back shows it %s is applied once the read catches up',
+  async (_shows, readBack) => {
+    const { response, waits } = await pacedMerge({ readBacks: [readBack] });
+    expect(response).toMatchObject({
+      ok: true,
+      result: { value: { outcome: 'applied', landed: { commit: 'landed' }, merged_at: MERGED_AT } },
+    });
+    expect(waits).toHaveLength(1);
+  }
+);
+
+test('a merge that never shows is unverified after a bounded wait and reports no landed commit', async () => {
+  const { response, waits } = await pacedMerge({ readBacks: Array(100).fill(stillOpen) });
+  expect(response).toMatchObject({
+    ok: false,
+    mutation: {
+      outcome: 'verification_failed',
+      observed: { state: 'open' },
+      merge: { landed: { commit: null } },
+    },
+  });
+  const waited = waits.reduce((sum, ms) => sum + ms, 0);
+  expect(waited).toBeGreaterThan(0);
+  expect(waited).toBeLessThanOrEqual(15_000);
+});
+
+test('a merge that reads back as another commit is unverified at once and names both', async () => {
+  const { response, waits } = await pacedMerge({ readBacks: [{ merge_commit_sha: 'elsewhere' }] });
+  expect(response).toMatchObject({ ok: false, mutation: { outcome: 'verification_failed' } });
+  const message = response.ok ? '' : response.error.message;
+  expect(message).toContain('landed');
+  expect(message).toContain('elsewhere');
+  expect(waits).toEqual([]);
+});
+
+test('a merge that reads back at another head is unverified at once', async () => {
+  const { response, waits } = await pacedMerge({
+    readBacks: [{ head: { ...pull().head, sha: 'other' } }],
+  });
+  expect(response).toMatchObject({ ok: false, mutation: { outcome: 'verification_failed' } });
+  expect(waits).toEqual([]);
 });
 
 test('a merge refused by a rate limit is refused, with when the limit ends', async () => {

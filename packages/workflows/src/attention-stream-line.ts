@@ -121,8 +121,9 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
      */
     cause: z.object({ node: z.string(), errorClass: nodeFailureKindSchema.nullable() }).nullable(),
     /**
-     * A fixed launch-failure indication, or why a run completed with a failed outcome.
-     * A failed run's error text never rides the stream: `cause` names where it failed.
+     * What a launch failure says (`launchFailureReason`: a preflight refusal's message, else a
+     * fixed reason), or why a run completed with a failed outcome. No other failed run's error
+     * text rides the stream: `cause` names where it failed.
      */
     reason: z.array(z.string()).min(1).optional(),
   }),

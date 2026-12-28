@@ -37,9 +37,6 @@ import { TerminalStatusWriteError } from './terminal-status-write';
 import { WorkflowStatusReadError } from './workflow-status-read';
 import { keepAwake } from './utils/keep-awake';
 import { createFileWorkflowStore, commit } from './file-store';
-import { skipFsyncInThisFile } from './file-store/test-utils';
-
-skipFsyncInThisFile();
 
 /** How a run claims its row and its checkout: the refusal, row stamps and the checkout baseline. */
 
@@ -194,17 +191,24 @@ describe('concurrent-run guard', () => {
     expect(result.error).toContain('already active');
     expect(cancelSpy).toHaveBeenCalledWith(
       'self-run-789',
-      { cancel_reason: 'precondition_failed', held_by_run_id: 'other-run-456' },
+      {
+        cancel_reason: 'precondition_failed',
+        reason: result.error,
+        held_by_run_id: 'other-run-456',
+      },
       { pendingOnly: true }
     );
     // Blocked before the execution window, so keep-awake must never have fired.
     expect(keepAwake.activeCount()).toBe(0);
   });
 
-  it('propagates a rolled-back self-cancellation after it told the user', async () => {
+  // Until the cancel commits the row can still be claimed, so the user is told the refusal was
+  // not recorded, never that the run did not start.
+  it('propagates a rolled-back self-cancellation, saying the refusal was not recorded', async () => {
     const cause = new Error('self cancellation rolled back');
-    const platform = makePlatform();
+    const platform = makeCliPlatform();
     const store = heldStore(makeRun({ id: 'other-run' }), {
+      createWorkflowRun: mock(async () => makeRun({ id: 'self-run' })),
       cancelWorkflowRun: mock(async () => {
         throw cause;
       }),
@@ -216,11 +220,33 @@ describe('concurrent-run guard', () => {
     if (!(error instanceof TerminalStatusWriteError))
       throw new Error('Expected terminal write rejection');
     expect(error.cause).toBe(cause);
-    expect(sentMessages(platform)[0]).toContain('This worktree is in use');
+    const messages = sentMessages(platform);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toStartWith(
+      '❌ **Workflow refusal not recorded**: cancelling run self-run failed (self cancellation rolled back), so it may still be pending'
+    );
+    // The refusal keeps its own punctuation, and the operator is given the commands to act.
+    expect(messages[0]).toContain('\nRefused because: Workflow already active on this path');
+    expect(messages[0]).not.toContain('..');
+    expect(messages[0]).toContain('• Inspect it: `archon workflow get self-run`');
+    expect(messages[0]).toContain('• Discard it: `archon workflow abandon --run self-run`');
+    expect(messages[0]).not.toContain('This worktree is in use');
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('still cancels after notification fails', async () => {
+  it('says nothing when the row left pending before its cancel', async () => {
+    const platform = makePlatform();
+    const store = heldStore(makeRun({ id: 'other-run' }), {
+      cancelWorkflowRun: mock(async () => ({ cancelled: false })),
+    });
+    const result = await startWorkflow({ store, platform, options: { noWait: true } });
+    if (result.success) throw new Error('Expected checkout refusal');
+    expect(result.error).toBe('Workflow run is no longer pending');
+    expect(sentMessages(platform)).toEqual([]);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it('cancels before it tells the user, and a failed notification does not undo the cancel', async () => {
     const order: string[] = [];
     const store = heldStore(makeRun({ id: 'other-run' }), {
       cancelWorkflowRun: mock(async () => {
@@ -257,7 +283,7 @@ describe('concurrent-run guard', () => {
     for (const message of messages) {
       expect(JSON.stringify(deliveryLogs)).not.toContain(message.slice(0, 100));
     }
-    expect(order).toEqual(['notify', 'notify', 'notify', 'cancel']);
+    expect(order).toEqual(['cancel', 'notify', 'notify', 'notify']);
     expect(store.cancelWorkflowRun).toHaveBeenCalledTimes(1);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
@@ -524,13 +550,13 @@ describe('checkout-in-use message', () => {
     expect(message).not.toContain('workflow cancel');
   });
 
-  it('offers inspect and abandon but no answer or cancel for a pause nothing describes', async () => {
+  it('offers inspect, abandon and cancel but no answer for a pause nothing describes', async () => {
     const message = await blockedBy(blocker({ status: 'paused' }), makeCliPlatform());
     expect(message).toContain('archon workflow get abc12345');
     expect(message).not.toContain('answer --ref');
-    // A paused run has no live work for cancel to stop; abandon discards it.
+    // Its row cannot say whether a node beside the gate still runs: abandon is refused if so.
     expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
-    expect(message).not.toContain('workflow cancel');
+    expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
   });
 });
 
@@ -758,24 +784,99 @@ describe('a refused pending start on a real store', () => {
       });
       expect(result.success).toBe(false);
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-      return (await store.getWorkflowRun(run.id))?.status;
+      return await store.getWorkflowRun(run.id);
     } finally {
       await removeTempTree(root);
     }
   }
 
-  it('cancels its own pending row', async () => {
-    expect(await refused(async () => {})).toBe('cancelled');
+  it('cancels its own pending row, recording why as its error', async () => {
+    expect(await refused(async () => {})).toMatchObject({
+      status: 'cancelled',
+      metadata: { error: expect.stringContaining("declares returns.asks 'asks'") },
+    });
   });
 
   // Before the claim this dispatcher does not own the row; cancelling it would stop a
   // run another dispatcher claimed meanwhile and is running.
   it('leaves a row another dispatcher claimed running', async () => {
     expect(
-      await refused(async (store, runId) => {
-        await store.claimPendingWorkflowRun(runId);
-      })
+      (
+        await refused(async (store, runId) => {
+          await store.claimPendingWorkflowRun(runId);
+        })
+      )?.status
     ).toBe('running');
+  });
+});
+
+describe('a start that throws after its claim', () => {
+  /** Starts a run on a real file store and returns its row as the store holds it after. */
+  async function startOnFileStore(
+    preCreate: boolean,
+    deps: (store: IWorkflowStore) => ReturnType<typeof makeDeps> = makeDeps
+  ): Promise<{
+    result: Promise<unknown>;
+    run: () => Promise<WorkflowRun | null>;
+    store: IWorkflowStore;
+  }> {
+    const root = await mkdtemp(join(tmpdir(), 'start-throws-'));
+    roots.push(root);
+    const store = await createFileWorkflowStore({ root });
+    const preCreatedRun = preCreate
+      ? await store.createWorkflowRun({
+          workflow_name: 'test-workflow',
+          user_message: '',
+          working_path: '/tmp',
+        })
+      : undefined;
+    const result = startWorkflow({
+      deps: deps(store),
+      options: preCreatedRun ? { preCreatedRun } : {},
+    });
+    await result.catch(() => undefined);
+    const run = async () =>
+      store.getWorkflowRun(preCreatedRun?.id ?? (await store.listWorkflowRuns()).runs[0]!.id);
+    return { result, run, store };
+  }
+  const roots: string[] = [];
+  afterEach(async () => {
+    for (const root of roots.splice(0)) await removeTempTree(root);
+  });
+
+  const throwAfterClaim = () =>
+    spyOn(checkout, 'sampleCheckout').mockRejectedValue(new Error('checkout unreadable'));
+
+  for (const preCreate of [true, false]) {
+    it(`fails ${preCreate ? 'a pre-created' : 'a self-created'} run with the error`, async () => {
+      const spy = throwAfterClaim();
+      try {
+        const { result, run } = await startOnFileStore(preCreate);
+        await expect(result).rejects.toThrow('checkout unreadable');
+        expect(await run()).toMatchObject({
+          status: 'failed',
+          metadata: { error: 'checkout unreadable' },
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  }
+
+  // Before its claim this process does not own the row: whoever handed it over still does.
+  it('leaves a run that threw before its claim pending', async () => {
+    const { result, run, store } = await startOnFileStore(true, files => ({
+      ...makeDeps(files),
+      loadConfig: mock(async () => {
+        throw new Error('config unreadable');
+      }),
+    }));
+    await expect(result).rejects.toThrow('config unreadable');
+    const row = await run();
+    expect(row?.status).toBe('pending');
+    expect((await store.listWorkflowEvents(row!.id)).map(e => e.event_type)).not.toContain(
+      'workflow_failed'
+    );
   });
 });
 
@@ -808,7 +909,7 @@ describe('asks without an item', () => {
     expect(sentMessages(platform)[0]).toContain('--item <key>');
     expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
       'run-123',
-      { cancel_reason: 'precondition_failed' },
+      { cancel_reason: 'precondition_failed', reason: result.error },
       { pendingOnly: true }
     );
     expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
@@ -843,7 +944,7 @@ describe('result_of inputs without an item', () => {
     expect(result.error).toContain("reads input 'prior' from result_of 'build'");
     expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
       'run-123',
-      { cancel_reason: 'precondition_failed' },
+      { cancel_reason: 'precondition_failed', reason: result.error },
       { pendingOnly: true }
     );
     expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
@@ -979,14 +1080,15 @@ describe('a start waiting for a full resource', () => {
   async function waitWith(
     store: Partial<IWorkflowStore>,
     onPoll: (poll: number) => void | Promise<void>,
-    platform = makePlatform()
+    platform = makePlatform(),
+    runFields: Partial<WorkflowRun> = {}
   ) {
     const sleeps: number[] = [];
     const sleep = spyOn(Bun, 'sleep').mockImplementation(async (ms: number | Date) => {
       sleeps.push(Number(ms));
       await onPoll(sleeps.length);
     });
-    const run = makeRun({ codebase_id: 'codebase-1' });
+    const run = makeRun({ codebase_id: 'codebase-1', ...runFields });
     const full = makeStore({ createWorkflowRun: mock(async () => run), ...store });
     try {
       const result = await startWorkflow({
@@ -1016,7 +1118,6 @@ describe('a start waiting for a full resource', () => {
     expect(pendingRunSlotFull).toHaveBeenCalledTimes(2);
     expect(pendingRunSlotFull).toHaveBeenCalledWith({
       resource: 'pool',
-      capacity: 1,
       runId: run.id,
     });
     // Waiting never ends the run: nothing writes a terminal status while it waits.
@@ -1052,7 +1153,6 @@ describe('a start waiting for a full resource', () => {
       'bad capacity',
       'Resource admissions'
     );
-    const run = makeRun({ codebase_id: 'codebase-1' });
     const { result, store } = await waitWith(
       {
         admitPendingRun: mock(async () => ({
@@ -1063,7 +1163,7 @@ describe('a start waiting for a full resource', () => {
         pendingRunSlotFull: mock(async () => {
           throw invalid;
         }),
-        getWorkflowRun: mock(async () => ({ ...run, status: 'pending' as const })),
+        getWorkflowRunStatus: mock(async () => 'pending' as const),
         cancelWorkflowRun: mock(async () => ({ cancelled: true })),
       },
       () => undefined
@@ -1077,6 +1177,83 @@ describe('a start waiting for a full resource', () => {
       expect.objectContaining({ cancel_reason: 'precondition_failed' }),
       { pendingOnly: true }
     );
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('leaves the start unresolved, naming both failures, when admission and the status read fail', async () => {
+    const platform = makePlatform();
+    const { result, run, store } = await waitWith(
+      {
+        admitPendingRun: mock(async () => {
+          throw new Error('admission connection lost');
+        }),
+        getWorkflowRunStatus: mock(async () => {
+          throw new Error('status read connection lost');
+        }),
+      },
+      () => undefined,
+      platform
+    );
+    expect(result).toMatchObject({ success: false, workflowRunId: run.id });
+    const error = result?.success === false ? result.error : '';
+    for (const part of ['admission connection lost', 'status read connection lost', 'pool', run.id])
+      expect(error).toContain(part);
+    expect(sentMessages(platform)).toContainEqual(expect.stringContaining(run.id));
+    // Admission may have committed: nothing is written.
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('ends quietly when admission fails after the run was cancelled', async () => {
+    const { result, store } = await waitWith(
+      {
+        admitPendingRun: mock(async () => {
+          throw new Error('admission connection lost');
+        }),
+        getWorkflowRunStatus: mock(async () => 'cancelled' as const),
+      },
+      () => undefined
+    );
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining('Run stopped while waiting'),
+    });
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  const subRun = { parent_run_id: 'parent-run' };
+  it.each([
+    [
+      'the ancestry read',
+      { getRunAncestry: mock(async () => Promise.reject(new Error('ancestry read failed'))) },
+      'ancestry read failed',
+    ],
+    [
+      "an ancestor's request read",
+      {
+        getRunAncestry: mock(async () => [makeRun({ id: 'parent-run' })]),
+        getResourceStartRequest: mock(async () => Promise.reject(new Error('request read failed'))),
+      },
+      'request read failed',
+    ],
+  ])('refuses a sub-run start when %s fails', async (_, reads, reason) => {
+    const admitPendingRun = mock(async () => null);
+    const { result, run, store } = await waitWith(
+      { ...reads, admitPendingRun, cancelWorkflowRun: mock(async () => ({ cancelled: true })) },
+      () => undefined,
+      makePlatform(),
+      subRun
+    );
+    expect(admitPendingRun).not.toHaveBeenCalled();
+    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
+      run.id,
+      expect.objectContaining({ cancel_reason: 'precondition_failed' }),
+      { pendingOnly: true }
+    );
+    const error = result?.success === false ? result.error : '';
+    expect(error).toContain(run.id);
+    expect(error).toContain(reason);
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 });
@@ -1187,6 +1364,34 @@ describe('a start on a held checkout', () => {
       expect.stringContaining('second-holder'),
     ]);
     expect(store.updateWorkflowRunMetadataIfPending).toHaveBeenCalledTimes(2);
+  });
+
+  // The read is a shortcut past the locked claim, so a failed one hands the decision to the claim.
+  it('a failed status read sends the start to the claim, which decides it', async () => {
+    let failNextRead = false;
+    const { store, claimPendingWorkflowRun, sleeps } = await startHeld({
+      holders: [{ id: 'holder-run' }],
+      status: id => {
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error('status read failed');
+        }
+        return id === 'holder-run' ? 'running' : 'pending';
+      },
+      onPoll: () => {
+        failNextRead = true;
+      },
+    });
+    expect(sleeps).toHaveLength(1);
+    expect(claimPendingWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(
+      (mockLogFn.mock.calls as unknown[][]).some(
+        call => call[1] === 'workflow.checkout_hold_read_failed'
+      )
+    ).toBe(true);
   });
 
   it('a waiting start that is cancelled ends without running', async () => {

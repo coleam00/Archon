@@ -233,7 +233,12 @@ test('list and doctor distinguish old protocols and retain healthy peer versions
     clearRegistry();
     try {
       registerProvider(processProviderRegistration(peer.descriptor, ['unused']));
-      await listPlugins({ configPath: join(pluginsDir, 'config.yaml'), pluginsDir });
+      await listPlugins({
+        configPath: join(pluginsDir, 'config.yaml'),
+        pluginsDir,
+        archonVersion: '0.0.0',
+        projectDir: pluginsDir,
+      });
       const check = await checkInstalledProviders(providerRegistry);
       expect(check.status).toBe('fail');
       expect(check.message).toContain('peer (1.2.3)');
@@ -289,7 +294,12 @@ test.each([
       expect(check.status).toBe('fail');
       expect(check.message).toContain(`Invalid plugin receipt location ${file}`);
       expect(check.message).not.toContain(`archon plugin update ${id}`);
-      await listPlugins({ configPath: join(pluginsDir, 'config.yaml'), pluginsDir });
+      await listPlugins({
+        configPath: join(pluginsDir, 'config.yaml'),
+        pluginsDir,
+        archonVersion: '0.0.0',
+        projectDir: pluginsDir,
+      });
       await workflowListCommand(root, { json: true });
       const list = JSON.parse(String(stdout.mock.calls[0]?.[0]));
       expect(list.errors[0].error).toContain(`Invalid plugin receipt location ${file}`);

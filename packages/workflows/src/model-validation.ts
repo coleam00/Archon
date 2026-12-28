@@ -21,6 +21,7 @@ import {
 } from '@archon/provider-contract';
 
 import tierDefaults from './defaults/tier-defaults.json';
+import { effortNotOfferedMessage, type EffortNotOfferedIssue } from './effort-binding';
 import { EFFORT_LEVELS } from './schemas/dag-node';
 import type { EffortLevel } from './schemas/dag-node';
 import {
@@ -124,7 +125,8 @@ export type RunModelPresetValidationIssue =
       effort: string;
       valid: readonly string[];
       field: 'effort';
-    };
+    }
+  | EffortNotOfferedIssue;
 
 function runModelPresetValidationMessage(issue: RunModelPresetValidationIssue): string {
   switch (issue.kind) {
@@ -139,6 +141,8 @@ function runModelPresetValidationMessage(issue: RunModelPresetValidationIssue): 
         `has invalid ${issue.provider} effort '${issue.effort}'. ` +
         `Valid: ${issue.valid.join(', ')}`
       );
+    case 'effort-not-offered':
+      return effortNotOfferedMessage(issue);
   }
 }
 

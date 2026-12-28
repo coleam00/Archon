@@ -3,7 +3,8 @@
  * read lists it, and as the read of many items lists the held starts that name an item.
  */
 import { z } from 'zod';
-import type { HeldStart } from '../resource-start-store';
+import type { HeldStart, PreparingStart } from '../resource-start-store';
+import type { WorkflowItem } from './workflow-run';
 
 /** A held `trigger` start on one item, as the item read lists it. */
 export type HeldItemStart = Pick<
@@ -36,6 +37,13 @@ export const itemHeldStartSchema = z.object({
   receivedAt: z.string(),
 });
 export type ItemHeldStart = z.infer<typeof itemHeldStartSchema>;
+
+/**
+ * A start on the item withdrawn before it ran (`archon trigger withdraw`): before it was
+ * prepared, or from its queue. `workflow` is null when its stored launch does not read.
+ */
+export const itemWithdrawnStartSchema = itemHeldStartSchema.omit({ hostId: true });
+export type WithdrawnItemStart = z.infer<typeof itemWithdrawnStartSchema>;
 
 /**
  * A held start naming the item's key whose checkout matches more than one registered project,
@@ -87,3 +95,36 @@ export const itemPreparingStartSchema = z.object({
   claimedAt: z.string(),
 });
 export type ItemPreparingStart = z.infer<typeof itemPreparingStartSchema>;
+
+/** The held starts placed on `item`, as its read lists them. */
+export function heldStartsOn(
+  held: readonly ItemNamingHeldStart[],
+  item: Pick<WorkflowItem, 'projectKey' | 'key'>
+): ItemHeldStart[] {
+  return held
+    .filter(start => start.projectKey === item.projectKey && start.itemKey === item.key)
+    .map(({ receiptId, bindingId, hostId, workflow, receivedAt }) => ({
+      receiptId,
+      bindingId,
+      hostId,
+      workflow,
+      receivedAt,
+    }));
+}
+
+/** The starts on `item` a process is preparing, as its read lists them. */
+export function preparingStartsOn(
+  preparing: readonly PreparingStart[],
+  item: Pick<WorkflowItem, 'id'>
+): ItemPreparingStart[] {
+  return preparing
+    .filter(start => start.item?.id === item.id)
+    .map(({ receiptId, bindingId, hostId, workflow, ownerId, claimedAt }) => ({
+      receiptId,
+      bindingId,
+      hostId,
+      workflow,
+      ownerId,
+      claimedAt,
+    }));
+}

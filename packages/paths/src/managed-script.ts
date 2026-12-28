@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { isMissingPathError } from './missing-path';
+import { replaceFile } from './replace-file';
 
 /**
  * Atomically replace an Archon-managed executable script when its contents are
@@ -13,16 +13,8 @@ import { isMissingPathError } from './missing-path';
  */
 export function installManagedScript(scriptPath: string, contents: string): boolean {
   if (isCurrent(scriptPath, contents)) return false;
-  const dir = dirname(scriptPath);
-  mkdirSync(dir, { recursive: true });
-  const tempPath = resolve(dir, `${basename(scriptPath)}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(tempPath, contents, { flag: 'wx' });
-    chmodSync(tempPath, 0o755);
-    renameSync(tempPath, scriptPath);
-  } finally {
-    rmSync(tempPath, { force: true });
-  }
+  mkdirSync(dirname(scriptPath), { recursive: true });
+  replaceFile(scriptPath, contents, { permissions: 'executable' });
   return true;
 }
 

@@ -20,7 +20,6 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { readOpenWorkRuns } from '../operations/open-work';
-import { getLog as workflowRunLog } from './workflow-run-shared';
 import {
   ask,
   completeWithAsks,
@@ -32,7 +31,10 @@ import {
 } from './item-asks.conformance';
 import { starts } from './start-limits.conformance';
 
-const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
+const projectKey = projectKeyForCodebase(
+  { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+  ''
+);
 const end = { projectKey, key: 'pr-7', reason: 'Done by hand in another repository.' };
 
 /** An operator's end of `pr-7`, written through the store as the `itemEnd` operation writes it. */
@@ -160,9 +162,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       const harness = await makeHarness();
       const logs: string[] = [];
       const previousLevel = rootLogger.level;
-      const previousSqlLevel = workflowRunLog().level;
       rootLogger.level = 'error';
-      workflowRunLog().level = 'error';
       try {
         const parent = await startOnItem(harness);
         const child = await createOnItem(harness, parent);
@@ -214,7 +214,6 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       } finally {
         setLogSink(undefined);
         rootLogger.level = previousLevel;
-        workflowRunLog().level = previousSqlLevel;
         await harness.close();
       }
     }

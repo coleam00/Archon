@@ -155,10 +155,12 @@ type ErrorWithCleanupFailure = Error & { cleanupFailure?: string };
 
 /**
  * Record that the cleanup this error triggered did not finish, so the operator
- * learns what was left behind without losing the cause that started it.
+ * learns what was left behind without losing the cause that started it. Each cleanup
+ * step that leaves something adds its own detail.
  */
 export function recordCleanupFailure(err: Error, detail: string): void {
-  (err as ErrorWithCleanupFailure).cleanupFailure = detail;
+  const failed = err as ErrorWithCleanupFailure;
+  failed.cleanupFailure = failed.cleanupFailure ? `${failed.cleanupFailure} ${detail}` : detail;
 }
 
 /** The kind this error itself names, before its errno code or cause is consulted. */

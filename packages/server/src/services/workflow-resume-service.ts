@@ -17,8 +17,8 @@ import { notContinuableHere, resumeStateRefusal } from '@archon/core/operations/
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { checkedResumeCursor } from '@archon/workflows/store';
 import type { WebAdapter } from '../adapters/web';
+import { deliverSettled } from '@archon/core/workflows/run-settled-delivery';
 import {
-  deliverSettled,
   followInParent,
   runDelivery,
   runDeliveryTarget,

@@ -22,6 +22,7 @@ import {
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
 import { checkFolderProject } from './doctor-folder-project';
+import { checkMovedRepositories } from './doctor-moved-repositories';
 import { checkConnectedProviders } from './doctor-connected-providers';
 import {
   checkBundledDefaults,
@@ -33,6 +34,7 @@ import { checkArchonSkill } from './doctor-skill';
 import { checkGitHubApp, checkSlack } from './doctor-platforms';
 import { checkPublicUrl } from './doctor-public-url';
 import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
+import { checkModelEfforts } from './doctor-model-efforts';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
 
@@ -46,6 +48,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
     Promise.resolve(workflows.scriptRuntimes),
+    checkModelEfforts(workflows.ai),
     checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
     // When doctor cannot tell everything that is selected, every provider is diagnosed;
     // diagnosisFor says with which models.
@@ -60,6 +63,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkAssistantLogin(env, workflows.selection),
     checkDatabase(),
     checkFolderProject(),
+    checkMovedRepositories(),
     checkConnectedProviders(),
     checkInstallKind(),
     checkWorkspaceWritable(),

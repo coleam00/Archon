@@ -968,6 +968,10 @@ describe('the triggers directory, each file read on its own', () => {
       expect.stringContaining('b-not-json.json'),
       expect.stringContaining('c-invalid.json'),
     ]);
+    // Only the file naming no source and host may be any start's file.
+    expect(files.unnamed.map(error => error.message)).toEqual([
+      expect.stringContaining('b-not-json.json'),
+    ]);
     expect([...files.byStart.keys()].map(key => JSON.parse(key) as unknown)).toEqual([
       ['build-after-plan', 'factory-host'],
       ['c', 'factory-host'],

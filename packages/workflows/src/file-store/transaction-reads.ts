@@ -1,13 +1,12 @@
 import {
   answeredPauseContinuation,
   isAttentionQueueRow,
-  isContainerRun,
+  continuableSourceRelease,
   isResumableRunStatus,
   isScheduledWorkflowResume,
   LIVE_WORKFLOW_STATUSES,
   pendingScheduledResume,
   pendingWorkflowWaitDeadline,
-  readSourceRelease,
   workflowRunStatusSchema,
   workflowWaitDue,
   type WorkflowRun,
@@ -123,9 +122,7 @@ export function createTransactionReads(
             if (readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone') return false;
             const wait = pendingWorkflowWaitDeadline(run);
             if (wait) return workflowWaitDue(wait, now.getTime());
-            if (answeredPauseContinuation(run)) return true;
-            if (run.status === 'paused' && readSourceRelease(run.metadata) && !isContainerRun(run))
-              return true;
+            if (answeredPauseContinuation(run) || continuableSourceRelease(run)) return true;
             const scheduled = pendingScheduledResume(run);
             return scheduled !== undefined && Date.parse(scheduled.resumeAt) <= now.getTime();
           })

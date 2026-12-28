@@ -42,6 +42,13 @@ export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
 export const GIT_CREDENTIAL_PORT_ENV = 'ARCHON_GIT_CREDENTIAL_PORT';
 
 /**
+ * The environment key the git credential helper and the `gh` shim read: the `<holder>.<secret>`
+ * credential they present to the source on {@link GIT_CREDENTIAL_PORT_ENV}, formatted by
+ * `formatGitCredential` in `@archon/workflows/run-git-credential-binding`.
+ */
+export const GIT_CREDENTIAL_ENV_KEY = 'ARCHON_GIT_CREDENTIAL';
+
+/**
  * The env keys that name the install's GitHub App identity. One install serves one
  * operator, so the CLI, the server and every run it executes read them only from the
  * install env (the process environment or `ARCHON_HOME/.env`); a repository's

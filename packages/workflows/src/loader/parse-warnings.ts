@@ -1,4 +1,4 @@
-import type { DagNode, IncludeDirective, LoopGroupNode } from '../schemas';
+import type { AuthoredNode, DagNode, LoopGroupNode } from '../schemas';
 import {
   isIncludeDirective,
   isLoopGroupNode,
@@ -188,7 +188,7 @@ export function collectUnknownNodeKeys(
  * together is the intent rather than a mistake.
  */
 export function collectConditionalJoinWarnings(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   warnings: string[]
 ): void {
   const conditional = new Set(nodes.filter(node => node.when !== undefined).map(node => node.id));
@@ -227,17 +227,13 @@ export function collectConditionalJoinWarnings(
  * directly-authored sink keeps its id and its verdict through expansion, so it
  * still warns exactly once.
  */
-export function collectLoopGroupSinkWarnings(
-  nodes: readonly (DagNode | IncludeDirective)[],
-  warnings: string[]
-): void {
+export function collectLoopGroupSinkWarnings(nodes: readonly DagNode[], warnings: string[]): void {
   for (const node of nodes) {
-    if (isIncludeDirective(node) || !isLoopGroupNode(node)) continue;
+    if (!isLoopGroupNode(node)) continue;
 
     // An `include:` is already gone from the body here — expansion replaced it with the
     // block's namespaced nodes, which is what makes a composed terminal sink visible to
-    // these checks at all. The body type still admits one, so it stays a participant in
-    // the sink count and is never itself classified as a pause.
+    // these checks at all.
     const soleSink = loopGroupSoleTerminalSink(node.loop_group.nodes);
     collectTerminalPauseCompletionWarning(node, soleSink, warnings);
     collectLoopGroupSinkWarnings(node.loop_group.nodes, warnings);
@@ -246,7 +242,7 @@ export function collectLoopGroupSinkWarnings(
 
 function collectTerminalPauseCompletionWarning(
   node: LoopGroupNode,
-  soleSink: DagNode | IncludeDirective | undefined,
+  soleSink: DagNode | undefined,
   warnings: string[]
 ): void {
   // An attention wait that is the body's sole terminal sink (any other
@@ -260,7 +256,6 @@ function collectTerminalPauseCompletionWarning(
   // group (#4043).
   if (
     soleSink !== undefined &&
-    !isIncludeDirective(soleSink) &&
     isWaitNode(soleSink) &&
     soleSink.wait.attention !== undefined &&
     soleSink.when === undefined

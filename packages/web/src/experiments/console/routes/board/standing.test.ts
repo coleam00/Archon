@@ -190,3 +190,25 @@ test('a queued item reads as preparing only while nothing else of it waits to st
     'stopped'
   );
 });
+
+test('a stopped item names the refused start its stop shows, and the run that held its checkout', () => {
+  const read = {
+    standing: { runId: 'r1', state: 'stopped', pack: null },
+    runs: [{ id: 'r1', workflow: 'build', pack: null, outcome: 'ready' }],
+    questions: [
+      {
+        kind: 'stopped',
+        stoppedIn: { runId: 'r1', workflow: 'build', outcome: 'ready' },
+        refusedStarts: [
+          {
+            workflow: 'review',
+            reason: 'checkout_refused',
+            reasonText: 'the checkout could not be handed on',
+            checkoutHeld: { runId: 'r0000000-held', itemKey: 'pr-1' },
+          },
+        ],
+      },
+    ],
+  } as unknown as ItemRead;
+  expect(startHolder(read)?.holderRunId).toBe('r0000000-held');
+});

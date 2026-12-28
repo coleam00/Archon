@@ -70,6 +70,7 @@ const REPO_CODEBASE = {
   id: 'cb-1',
   name: 'owner/repo',
   default_cwd: '/repo',
+  storage_key: null,
   kind: 'repo' as const,
 };
 
@@ -218,7 +219,7 @@ describe('createCodebaseChildResolver', () => {
   test('a repo codebase gets a resolver bound to it and to the surface attribution', async () => {
     const resolver = createCodebaseChildResolver(
       sqlIsolation.createIsolationStore(),
-      { id: 'cb-7', name: 'acme/api', default_cwd: '/repos/api', kind: 'repo' },
+      { id: 'cb-7', name: 'acme/api', default_cwd: '/repos/api', storage_key: null, kind: 'repo' },
       { baseBranch: 'develop', createdByPlatform: 'slack', createdByUserId: 'user-42' },
       setupDeps
     );
@@ -233,7 +234,7 @@ describe('createCodebaseChildResolver', () => {
     expect(mockProviderCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         codebaseId: 'cb-7',
-        codebaseName: 'acme/api',
+        project: expect.objectContaining({ name: 'acme/api', storage_key: null }),
         canonicalRepoPath: '/repos/api',
         baseBranch: 'develop',
       }),
@@ -251,7 +252,7 @@ describe('createCodebaseChildResolver', () => {
   test('a folder codebase gets no resolver', () => {
     const resolver = createCodebaseChildResolver(
       sqlIsolation.createIsolationStore(),
-      { id: 'cb-8', name: 'ops', default_cwd: '/ops', kind: 'folder' },
+      { id: 'cb-8', name: 'ops', default_cwd: '/ops', storage_key: null, kind: 'folder' },
       { baseBranch: undefined, createdByPlatform: 'cli', createdByUserId: 'user-42' },
       setupDeps
     );

@@ -25,7 +25,6 @@ import type {
   FanOutConfig,
   WorkflowRun,
 } from '../../../schemas';
-import type { FanOutCancelReason } from '../../../store';
 import {
   TerminalStatusWriteError,
   requireTerminalStatusWrite,
@@ -46,6 +45,7 @@ import {
 import {
   classifyExistingChildren,
   fanOutItemInput,
+  fanOutLiveOrphanMessage,
   findAmbiguousChild,
   findFanOutChildRuns,
   hashFanOutItem,
@@ -291,20 +291,23 @@ export async function executeFanOutWorkflowNode(
     return failResult(msg, 'unknown');
   };
 
-  // Cancel a child the fan-out path OWNS, stamping WHY (C2/I4) so the cancel is
-  // attributable AND — unlike a user's out-of-band cancel — recoverable on resume.
-  let childCancellationFailure: TerminalStatusWriteError | undefined;
-  const cancelChild = async (childId: string, reason: FanOutCancelReason): Promise<void> => {
-    if (!childId) return;
-    try {
-      await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, reason), {
-        workflowRunId: childId,
-        site: 'dag.fan_out_cancel',
-      });
-    } catch (error) {
-      if (error instanceof TerminalStatusWriteError) childCancellationFailure = error;
-      throw error;
-    }
+  // End a child whose item is gone and whose executor has exited, stamping WHY (C2/I4) so the
+  // cancel is attributable AND, unlike a user's out-of-band cancel, recoverable on resume.
+  const endOrphan = async (childId: string): Promise<void> => {
+    await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, 'fan_out_orphan'), {
+      workflowRunId: childId,
+      site: 'dag.fan_out_cancel',
+    });
+  };
+
+  // A child a process may still execute is not this node's to end: fail, naming it.
+  const failOnChild = async (child: WorkflowRun, message: string): Promise<NodeExecutionResult> => {
+    await notify(
+      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${message} ` +
+        `Cancel: \`${spellRunCommand(platform, 'cancel', child.id)}\` ` +
+        `Abandon: \`${spellRunCommand(platform, 'abandon', child.id)}\``
+    );
+    return failResult(message, 'unknown', undefined, undefined, { blockedOnChildRunId: child.id });
   };
 
   // 1. Resolve the item list and the static `with:` inputs.
@@ -321,15 +324,15 @@ export async function executeFanOutWorkflowNode(
   }
 
   // 3. Re-entry: index this node's existing children by child_index.
-  let existingByIndex: Map<number, WorkflowRun>;
+  let indexed: Awaited<ReturnType<typeof indexExistingChildren>>;
   try {
-    existingByIndex = await indexExistingChildren(
+    indexed = await indexExistingChildren(
       deps.store,
       parentRun.id,
       node,
       stepName,
       items,
-      childId => cancelChild(childId, 'fan_out_orphan')
+      endOrphan
     );
   } catch (err) {
     // Notify like every other early-failure branch — this one was the odd one out, so a
@@ -337,6 +340,9 @@ export async function executeFanOutWorkflowNode(
     // end-of-run digest.
     return failChildLookup(err);
   }
+  const { existingByIndex, liveOrphan } = indexed;
+  if (liveOrphan !== undefined)
+    return failOnChild(liveOrphan, fanOutLiveOrphanMessage(node, liveOrphan));
 
   // 4. Classify the existing children (#4044 D3). The node's own latest lifecycle record
   //    tells a CONTINUATION — this node paused on its children, and one of them finished —
@@ -356,15 +362,7 @@ export async function executeFanOutWorkflowNode(
   const ambiguous = continuing
     ? undefined
     : findAmbiguousChild(existingByIndex, parentRun.id, node);
-  if (ambiguous !== undefined) {
-    await notify(
-      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${ambiguous.message} ` +
-        `Abandon: \`${spellRunCommand(platform, 'abandon', ambiguous.child.id)}\``
-    );
-    return failResult(ambiguous.message, 'unknown', undefined, undefined, {
-      blockedOnChildRunId: ambiguous.child.id,
-    });
-  }
+  if (ambiguous !== undefined) return failOnChild(ambiguous.child, ambiguous.message);
   const state = classifyExistingChildren(existingByIndex, continuing);
 
   if (ctx.priorCompletedNodes !== undefined && existingByIndex.size === 0) {
@@ -386,6 +384,7 @@ export async function executeFanOutWorkflowNode(
   //    `max_parallel` bounds concurrency, not total spend — a wide fan-out whose first
   //    child fails still runs every remaining child. The workflow `budget:` does not cover
   //    fan-out yet; a budgeted workflow rejects it at load (#2815).
+  let childCancellationFailure: TerminalStatusWriteError | undefined;
   const spawn = async (i: number): Promise<ChildWorkflowOutcome> => {
     // A rolled-back cancellation has not released the child's checkout.
     // Let claimed siblings settle, but do not start another child against that lock.

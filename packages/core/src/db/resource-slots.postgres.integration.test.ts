@@ -18,6 +18,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { Pool as PgPool } from 'pg';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { nameTransaction } from './adapters/transaction-notes';
 import { StartHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
 
 // `retryConflicts` reruns a deadlocked transaction and only warns, so a warning is the one
@@ -249,10 +250,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       liveItemRuns: await captured(() => slots.liveItemRuns(record)),
       liveItemRunsOnItem: await captured(() => slots.liveItemRuns(record, item)),
       countedTrees: await captured(() => slots.countedTrees(record)),
-      occupancy: await captured(
-        () => slots.resourceStartOccupancy(record, 'res', 1),
-        sql => sql.includes('foreign_membership')
-      ),
+      admissionLiveRuns: { sql: slots.liveAdmissionRunsSql(), params: [] },
       wake: {
         sql: waits.dueWorkflowContinuationsSql(),
         params: ['2026-01-01T00:00:00.000Z', 25, 0],
@@ -488,12 +486,17 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('a hold set while a capped claim moves from the shared lock to the exclusive one refuses it', async () => {
     const [id] = await pendingRuns(1);
-    await writeRunLimit(1000);
+    // The claim reads no limit, then waits for the shared lock while a limit is written: once
+    // granted it finds the limit and gives the shared lock up for the exclusive one.
+    const blocker = await holdAdmission('exclusive');
     // Stop the claim right after it gave up the shared lock, before it asks for the exclusive one.
     const { reached: released, resume } = stopAt('ROLLBACK TO SAVEPOINT');
     try {
       const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);
+      expect(await admissionWaiter({ done: false })).toBe('waiting');
+      await writeRunLimit(1000);
+      await blocker();
       await released;
       await hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       resume();
@@ -501,6 +504,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     } finally {
       gate = undefined;
       resume();
+      await blocker();
       await hold.withdrawHold({ scope: 'install' });
       await writeRunLimit(undefined);
     }
@@ -542,6 +546,68 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       await release();
       await writeRunLimit(undefined);
     }
+  });
+
+  test('a transaction its own process stalls while it holds the admission lock is a warning naming both', async () => {
+    warnings.length = 0;
+    await db.withTransaction(async query => {
+      nameTransaction(query, 'test.stall');
+      await slots.lockAdmission(query);
+      // A busy event loop: nothing runs, and the open transaction waits for this process.
+      const until = performance.now() + 1100;
+      while (performance.now() < until);
+      await query('SELECT 1');
+    });
+    const stalled = warnings.filter(([, event]) => event === 'db.postgres_transaction_stalled');
+    expect(stalled).toHaveLength(1);
+    const fields = stalled[0]?.[0] as Record<string, unknown>;
+    // BEGIN, the lock, SELECT 1 and COMMIT. No SQL text or parameters.
+    expect(Object.keys(fields).sort()).toEqual([
+      'advisoryLocks',
+      'eventLoopDelayMs',
+      'longestGapMs',
+      'name',
+      'statements',
+      'totalMs',
+    ]);
+    expect(fields).toMatchObject({
+      name: 'test.stall',
+      advisoryLocks: [`${slots.ADMISSION_LOCK_KEY}:exclusive`],
+      statements: 4,
+    });
+    expect(fields.longestGapMs as number).toBeGreaterThanOrEqual(1100);
+  });
+
+  test('a transaction whose result waits on a blocked event loop is a warning naming the lock', async () => {
+    warnings.length = 0;
+    await db.withTransaction(async query => {
+      nameTransaction(query, 'test.starved');
+      await slots.lockAdmission(query);
+      // The loop blocks while the statement is in flight: its result waits on the socket, the
+      // server shows the transaction idle, and no time falls between two statements.
+      setTimeout(() => {
+        const until = performance.now() + 1100;
+        while (performance.now() < until);
+      }, 5);
+      await query('SELECT pg_sleep(0.02)');
+    });
+    const stalled = warnings.filter(([, event]) => event === 'db.postgres_transaction_stalled');
+    expect(stalled).toHaveLength(1);
+    const fields = stalled[0]?.[0] as Record<string, unknown>;
+    expect(fields).toMatchObject({
+      name: 'test.starved',
+      advisoryLocks: [`${slots.ADMISSION_LOCK_KEY}:exclusive`],
+    });
+    expect(fields.eventLoopDelayMs as number).toBeGreaterThanOrEqual(1000);
+    expect(fields.longestGapMs as number).toBeLessThan(1000);
+  });
+
+  test('a transaction that only waits on the server for a second is not a warning', async () => {
+    warnings.length = 0;
+    await db.withTransaction(async query => {
+      await query('SELECT pg_sleep(1.1)');
+    });
+    expect(warnings).toEqual([]);
   });
 
   test('a held claim reports the hold even when the run limit config is broken', async () => {

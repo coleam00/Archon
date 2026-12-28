@@ -79,6 +79,7 @@ export async function captureCli(
   const routeLoader = await import('../routes/route-loader');
   const { registerHostProviders } = await import('@archon/core/providers/register-host-providers');
   const { clearRegistry } = await import('@archon/providers');
+  const { clearRemoteAliasSource } = await import('@archon/core/services/remote-aliases');
   let registered = false;
   const register = spyOn(routeLoader, 'registerProviders').mockImplementation(async () => {
     if (registered) return;
@@ -107,6 +108,7 @@ export async function captureCli(
   } finally {
     register.mockRestore();
     clearRegistry();
+    clearRemoteAliasSource();
   }
 }
 

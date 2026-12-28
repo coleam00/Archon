@@ -13,6 +13,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'test-repo',
     repository_url: null,
     default_cwd: '/repos/test-repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -25,7 +26,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
 
 /** Positional form for tests that identify a project by name: the name drives id and cwd. */
 export function makeNamedCodebase(name: string, id = `id-${name}`): Codebase {
-  return makeCodebase({ id, name, default_cwd: `/repos/${name}` });
+  return makeCodebase({ id, name, default_cwd: `/repos/${name}`, storage_key: null });
 }
 
 /** The only `WorkflowRun` literal in this file. Every variant is an override of it. */

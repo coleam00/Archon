@@ -5,14 +5,13 @@
  * package knows no Archon home, so the host wiring passes the hosts the install drains.
  */
 import { undrainedStartRef } from './attention-item-refs';
-import { queueItemOf, type UndrainedStartQueueItem } from './attention-queue';
-import { projectRef } from './project-ref';
+import { itemProject, queueItemOf, type UndrainedStartQueueItem } from './attention-queue';
 import type { IWorkflowStore } from './store';
 
 /** The store reads an undrained queued request's queue item needs. */
 export type UndrainedStartItemStore = Pick<
   IWorkflowStore,
-  'listQueuedStartsOffHosts' | 'getItem' | 'getItemPriority'
+  'listQueuedStartsOffHosts' | 'getItem' | 'getItemPriority' | 'getProjectByKey'
 >;
 
 /**
@@ -29,7 +28,7 @@ export async function undrainedStartItems(
     items.push({
       kind: 'undrained_start',
       ref: undrainedStartRef(start.requestId),
-      project: item === null ? null : projectRef(item.projectKey, null),
+      project: await itemProject(store, item),
       ...(item === null ? {} : { item }),
       priority,
       revision: 1,

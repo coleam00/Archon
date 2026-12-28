@@ -20,7 +20,7 @@ import { GitHubSetupFixture } from './setup-github-fixture';
 describe('GitHub setup wizard', () => {
   const fixture = new GitHubSetupFixture();
   it.each(['app', 'pat'] as const)(
-    'Add completes %s authentication missing its webhook',
+    'Add completes %s authentication missing its webhook, asking before it replaces the rest',
     async selectedMode => {
       fixture.setupMode = 'add';
       fixture.authMode = selectedMode;
@@ -37,10 +37,13 @@ describe('GitHub setup wizard', () => {
       expect(selectGitHubAuthMode(fixture.read()).kind).toBe(selectedMode);
       if (selectedMode === 'app')
         expect(loadGitHubAppConfig(fixture.read())).toMatchObject({
-          appId: '999',
+          appId: '123',
           privateKey: fixture.privateKey,
         });
-      else expect(fixture.read().GITHUB_TOKEN).toBe('old-token');
+      else expect(fixture.read().GITHUB_TOKEN).toBe(fixture.pat);
+      expect(fixture.replaceOptions?.map(option => option.label)).toEqual([
+        selectedMode === 'app' ? 'GitHub App credentials' : 'GitHub token',
+      ]);
     }
   );
 
@@ -101,7 +104,7 @@ describe('GitHub setup wizard', () => {
   it('force clears selected-file dual mode without selecting GitHub', async () => {
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
     try {
-      for (const mode of ['fresh', 'add', 'update'] as const) {
+      for (const mode of ['add', 'update'] as const) {
         fixture.setupMode = mode;
         for (const source of ['path', 'inline'] as const) {
           const original = serializeEnv({
@@ -287,7 +290,6 @@ describe('GitHub setup wizard', () => {
                 webhookSecret: value,
                 allowedUsers: '',
               },
-        botDisplayName: 'Archon',
       });
       expect(parseDotenv(content).WEBHOOK_SECRET).toBe(value);
     }
@@ -315,25 +317,38 @@ describe('GitHub setup wizard', () => {
     expect(fixture.read().GITHUB_TOKEN).toBeUndefined();
   });
 
-  it('same-mode PAT reruns keep non-empty credentials and webhook settings', async () => {
-    fixture.authMode = 'pat';
-    fixture.switchAnswer = false;
-    writeFileSync(
-      fixture.target,
-      'GITHUB_TOKEN=existing-token\nGH_TOKEN=existing-token\nWEBHOOK_SECRET=existing-secret\n'
-    );
-    expect(await fixture.run()).toBe(0);
-    expect(fixture.read()).toMatchObject({
-      GITHUB_TOKEN: 'existing-token',
-      GH_TOKEN: 'existing-token',
-      WEBHOOK_SECRET: 'existing-secret',
-    });
-  });
+  it.each([false, true])(
+    'same-mode PAT reruns replace the token unless the operator keeps it (kept=%j), and keep the webhook secret',
+    async kept => {
+      fixture.authMode = 'pat';
+      fixture.switchAnswer = false;
+      fixture.allowedUsers = 'new-user';
+      fixture.keepSaved = kept ? ['GitHub token'] : [];
+      writeFileSync(
+        fixture.target,
+        'GITHUB_TOKEN=existing-token\nWEBHOOK_SECRET=existing-secret\nGITHUB_ALLOWED_USERS=existing-user\n'
+      );
+      expect(await fixture.run()).toBe(0);
+      const env = fixture.read();
+      expect(env.GITHUB_TOKEN).toBe(kept ? 'existing-token' : fixture.pat);
+      // GH_TOKEN outranks GITHUB_TOKEN, so the new one must not appear beside a kept token.
+      if (kept) expect(env.GH_TOKEN).toBeUndefined();
+      else expect(env.GH_TOKEN).toBe(fixture.pat);
+      expect(env.WEBHOOK_SECRET).toBe('existing-secret');
+      expect(env.GITHUB_ALLOWED_USERS).toBe('new-user');
+      const shown = fixture.output.join('\n');
+      expect(shown).not.toContain('Generated webhook secret');
+      for (const secret of ['existing-token', 'existing-secret', fixture.pat])
+        expect(shown).not.toContain(secret);
+    }
+  );
 
   it('an inline App key survives a same-mode merge and remains usable', async () => {
     fixture.keySource = 'inline';
     expect(await fixture.run()).toBe(0);
     expect(await fixture.run()).toBe(0);
+    // Identical answers leave nothing to decide.
+    expect(fixture.replaceOptions).toBeUndefined();
     expect(loadGitHubAppConfig(fixture.read())).toMatchObject({ privateKey: fixture.privateKey });
   });
 

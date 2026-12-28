@@ -124,7 +124,7 @@ describe('run live owner', () => {
     }
   });
 
-  // Cancel decides "cooperative" from this: a run whose endpoint this process holds is
+  // Cancel decides "stopping" from this: a run whose endpoint this process holds is
   // executing here. A stale entry after close would let cancel release a run another
   // process has since claimed.
   test('reports this process as the owner only while its endpoint is open', async () => {

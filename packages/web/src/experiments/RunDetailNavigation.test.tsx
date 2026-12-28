@@ -142,6 +142,70 @@ function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void 
   ] satisfies WorkflowGraphNode[]);
 }
 
+const retryReads = {
+  run: {
+    key: K.run('run-1'),
+    path: '/api/workflows/runs/run-1',
+    success: { ...detailFixture, run: { ...detailFixture.run, codebase_id: 'project-1' } },
+  },
+  project: {
+    key: K.project('project-1'),
+    path: '/api/codebases/project-1',
+    success: { id: 'project-1', name: 'Project', default_cwd: '/project', kind: 'folder' },
+  },
+  graph: {
+    key: 'workflow-graph:review:/project',
+    path: '/api/workflows?cwd=%2Fproject',
+    success: {
+      workflows: [{ workflow: { name: 'review', nodes: [{ id: 'outcome', kind: 'prompt' }] } }],
+    },
+  },
+};
+
+for (const [name, { key, path, success }] of Object.entries(retryReads)) {
+  test.each(['cold', 'cached'] as const)(
+    `Retry recovers a %s ${name} read in place`,
+    async state => {
+      seedGraph();
+      if (state === 'cold') invalidate(key);
+      const otherFetch = globalThis.fetch;
+      let attempts = 0;
+      const pending = Promise.withResolvers<Response>();
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input) !== path) return otherFetch(input, init);
+          ++attempts;
+          return attempts === 1
+            ? Response.json({ error: `${name} unavailable` }, { status: 503 })
+            : pending.promise;
+        },
+        { preconnect: originalFetch.preconnect }
+      );
+
+      await open(`${base}?view=graph&node=`);
+      if (state === 'cached') await act(async () => invalidate(key));
+
+      const graphNode = (): Element | null => container.querySelector('button[title^="outcome ·"]');
+      const alert = container.querySelector<HTMLElement>('[role="alert"]');
+      expect(alert?.textContent).toContain(`${name} unavailable`);
+      if (state === 'cached' || name !== 'run')
+        expect(container.querySelector('header')).not.toBeNull();
+      if (state === 'cached') expect(graphNode()).not.toBeNull();
+      const retry = alert?.querySelector('button');
+      expect(retry?.textContent).toBe('Retry');
+      await act(async () => retry?.click());
+      expect(attempts).toBe(2);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        `${name} unavailable`
+      );
+      await act(async () => pending.resolve(Response.json(success)));
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(graphNode()).not.toBeNull();
+      activeTab('Graph');
+    }
+  );
+}
+
 /** Holds the run's first load until the returned function answers it. */
 function delayRunLoad(): () => Promise<void> {
   invalidate(K.run('run-1'));

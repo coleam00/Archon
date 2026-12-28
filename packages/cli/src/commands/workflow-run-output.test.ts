@@ -36,7 +36,7 @@ import {
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { NodeStateRecord } from '@archon/workflows/schemas/node-execution';
-import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import { makeTestWorkflowWithSource, NO_RUN_HOLDS } from '@archon/workflows/test-utils';
 import { usageEvents } from '../test-support/usage-fixtures';
 import { executeResumedRun } from './workflow-run-owned';
 import type { WorkflowRunOptions } from './workflow-shared';
@@ -384,7 +384,7 @@ describe('executeResumedRun — progress rendering', () => {
       try {
         const host = createTestWorkflowHost();
         host.deps.releaseRunResources = createRunResourceRelease(
-          { getWorkflowRun: async () => row },
+          { ...NO_RUN_HOLDS, getWorkflowRun: async () => row },
           container ? (id, env) => realReleaseRunVerificationImages(id, env, runner) : undefined
         );
         const error = await runOwned(host, '/test/path', 'plan', 'hello', {}).catch(
@@ -462,7 +462,7 @@ describe('executeResumedRun — progress rendering', () => {
         throw new Error('wrong daemon');
       });
       host.deps.releaseRunResources = createRunResourceRelease(
-        { getWorkflowRun: async () => row },
+        { ...NO_RUN_HOLDS, getWorkflowRun: async () => row },
         defaultRelease
       );
       const failure = new Error('backend cleanup failed');
@@ -759,7 +759,7 @@ describe('executeResumedRun — progress rendering', () => {
     });
     expect(continuation).toEqual({
       run,
-      wait: { stepName: 'delay', cursor, signaled: false },
+      wait: { stepName: 'delay', cursor, context: wait },
     });
     expect(host.deps.store.getWorkflowRun).toHaveBeenCalledTimes(1);
     expect(consoleSpy.mock.calls.flat().join('\n')).toContain("waiting for 'delay' until");
@@ -1279,6 +1279,7 @@ describe('executeResumedRun — progress rendering', () => {
     const output_root = await recordedBuildRoot(OWNED_RUN);
     const release = createRunResourceRelease(
       {
+        ...NO_RUN_HOLDS,
         getWorkflowRun: async id => {
           const run = await host.deps.store.getWorkflowRun(id);
           return run && { ...run, output_root };

@@ -148,8 +148,6 @@ interface WorkspaceFixture {
   localSha?: string;
   remoteSha?: string;
   remoteRef?: string;
-  shortBefore?: string;
-  shortAfter?: string;
   shortFailure?: Error;
   currentBranch?: string;
   localAncestor?: boolean;
@@ -162,26 +160,26 @@ function workspaceCommands({
   localSha = 'abc12345abcdef',
   remoteSha = localSha,
   remoteRef = 'origin/main',
-  shortBefore = 'abc12345',
-  shortAfter = shortBefore,
   shortFailure,
   currentBranch = 'main',
   localAncestor = true,
   remoteAncestor = false,
   ancestryFailure,
 }: WorkspaceFixture = {}): typeof git.execFileAsync {
-  let shortReads = 0;
+  // A fast-forward moves HEAD to the remote branch.
+  let head = localSha;
   const readShortSha = (): string => {
     if (shortFailure) throw shortFailure;
-    return shortReads++ === 0 ? shortBefore : shortAfter;
+    return head.slice(0, 8);
   };
+  const revParse = (args: string[]): string => (args.includes(remoteRef) ? remoteSha : head);
   return async (_cmd, args) => {
     if (args.includes('status')) return output(status);
     // Real git ends every line with a newline; the sync must trim it before comparing SHAs.
     if (args.includes('--short=8')) return output(`${readShortSha()}\n`);
     if (args.includes('symbolic-ref')) return output(`refs/heads/${currentBranch}\n`);
-    if (args.includes('rev-parse'))
-      return output(`${args.includes(remoteRef) ? remoteSha : localSha}\n`);
+    if (args.includes('rev-parse')) return output(`${revParse(args)}\n`);
+    if (args.includes('merge')) head = remoteSha;
     if (args.includes('merge-base')) {
       expect([localSha, remoteSha]).toContain(args[4]);
       expect(args[5]).toBe(args[4] === localSha ? remoteSha : localSha);
@@ -262,8 +260,12 @@ describe('git utilities', () => {
     });
 
     test('logs short SHA read failures without failing sync', async () => {
+      // A dirty checkout's HEAD is read on its own; with no commit yet, it cannot be.
       execSpy.mockImplementation(
-        workspaceCommands({ shortFailure: new Error('fatal: bad revision HEAD') })
+        workspaceCommands({
+          status: 'A  staged.ts\n',
+          shortFailure: new Error('fatal: bad revision HEAD'),
+        })
       );
 
       const result = await git.syncWorkspace(repo('/workspace/repo'), branch('main'));
@@ -368,9 +370,6 @@ describe('git utilities', () => {
           expect(args).toContain('--untracked-files=no');
           return output();
         }
-        if (args.includes('rev-parse') && args.includes('--short=8')) {
-          return output('abc12345\n');
-        }
         if (args.includes('rev-parse') && args.includes('HEAD')) {
           return output('abc12345abcdef\n');
         }
@@ -390,7 +389,6 @@ describe('git utilities', () => {
         workspaceCommands({
           remoteSha: 'def67890abcdef',
           currentBranch: 'main',
-          shortAfter: 'def67890',
         })
       );
 
@@ -418,7 +416,6 @@ describe('git utilities', () => {
         workspaceCommands({
           localSha: 'def67890abcdef',
           remoteSha: 'abc12345abcdef',
-          shortBefore: 'def67890',
           localAncestor: false,
           remoteAncestor: true,
         })
@@ -433,7 +430,6 @@ describe('git utilities', () => {
         workspaceCommands({
           localSha: 'HEAD-sha',
           remoteSha: 'origin/main-sha',
-          shortBefore: 'HEAD-sha',
           localAncestor: false,
           remoteAncestor: false,
         })
@@ -512,7 +508,7 @@ describe('git utilities', () => {
       expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream');
     });
 
-    // Any positive exit status takes the same retry path; each retry waits 250 ms more.
+    // Exit 1 and 128 take the same retry path; each retry waits 250 ms more.
     test.each([128])(
       'bounds fetch retries for exit %s and preserves the final failure',
       async code => {

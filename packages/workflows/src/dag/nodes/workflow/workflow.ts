@@ -56,7 +56,7 @@ const LIVE_CHILD_STATUSES: readonly WorkflowRunStatus[] = workflowRunStatusSchem
  *  - no child yet        → start one in-process, interpret the outcome.
  *  - child completed     → thread its summary/cost and persist node_completed here.
  *  - child failed        → resume-through-parent ONCE, then re-interpret.
- *  - child cancelled     → fail the node.
+ *  - child cancelled     → fail the node, naming the reason a refused child recorded.
  *  - child paused/running → pause the PARENT on a `children` wait WITHOUT writing
  *    node_completed, so the node re-runs when the parent auto-resumes after the
  *    child terminates.
@@ -267,7 +267,10 @@ export async function executeWorkflowNode(
         );
       case 'cancelled':
         return failResult(
-          `Sub-run '${node.workflow}' was cancelled`,
+          // A refused child records why on its row (`cancellationMetadata`).
+          outcome.error === undefined
+            ? `Sub-run '${node.workflow}' was cancelled`
+            : `Sub-run '${node.workflow}' was cancelled: ${outcome.error}`,
           'cancelled',
           outcome.costUsd,
           outcome.tokens,

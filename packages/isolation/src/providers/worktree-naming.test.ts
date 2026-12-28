@@ -9,7 +9,11 @@ import { WorktreeProvider } from './worktree';
 import { generatedTaskBranch, isGeneratedTaskBranch } from './worktree/branches';
 
 const provider = new WorktreeProvider();
-const base = { codebaseId: 'cb-123', canonicalRepoPath: git.toRepoPath('/workspace/repo') };
+const base = {
+  codebaseId: 'cb-123',
+  project: { name: 'repo', storage_key: null },
+  canonicalRepoPath: git.toRepoPath('/workspace/repo'),
+};
 const issue = (canonicalRepoPath: string): IsolationRequest => ({
   ...base,
   canonicalRepoPath: git.toRepoPath(canonicalRepoPath),
@@ -140,7 +144,7 @@ describe('getWorktreePath', () => {
 describe('worktree.path repo-local override', () => {
   const baseRequest: IsolationRequest = {
     codebaseId: 'cb-local-1',
-    codebaseName: 'owner/myapp',
+    project: { name: 'owner/myapp', storage_key: null },
     canonicalRepoPath: git.toRepoPath('/Users/dev/Projects/myapp'),
     workflowType: 'task',
     identifier: 'add-feature',
@@ -167,7 +171,7 @@ describe('worktree.path repo-local override', () => {
   test('override wins even when repo lives under ~/.archon/workspaces/', () => {
     const managed: IsolationRequest = {
       codebaseId: 'cb-local-2',
-      codebaseName: 'owner/repo',
+      project: { name: 'owner/repo', storage_key: null },
       canonicalRepoPath: git.toRepoPath(join(TEST_ARCHON_HOME, 'workspaces', 'owner', 'repo')),
       workflowType: 'task',
       identifier: 'my-task',

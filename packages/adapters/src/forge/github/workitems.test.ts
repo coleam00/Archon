@@ -783,7 +783,8 @@ test('opened issues are read newest first down to the cutoff, without pull reque
     expect(url.searchParams.get('state')).toBe('open');
     expect(url.searchParams.get('sort')).toBe('created');
     expect(url.searchParams.get('direction')).toBe('desc');
-    expect(url.searchParams.get('since')).toBe(since);
+    // The cutoff moves on every observe pass; in the URL it would make every read a new one.
+    expect(url.searchParams.has('since')).toBe(false);
   }
 });
 

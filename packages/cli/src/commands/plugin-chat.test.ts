@@ -6,10 +6,11 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  processHasExited,
   removeTempTree,
-  trackTempRoots,
-  testTimeout,
   skipCompiledBinaryTests,
+  testTimeout,
+  trackTempRoots,
 } from '@archon/paths/test-utils';
 import { providerCapabilitiesSchema } from '@archon/provider-contract';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin';
@@ -247,7 +248,7 @@ integration(
     expect(isChatReceipt(receipts[0])).toBe(true);
     const initialized = await Bun.file(marker).json();
     expect(initialized).toMatchObject({ method: 'initialize', params: {} });
-    expect(() => process.kill(initialized.pid, 0)).toThrow();
+    expect(processHasExited(initialized.pid)).toBe(true);
     expect((await command(env, 'list')).output).toContain('owner/repo  chat  v1');
     expect((await command(env, 'copy', 'owner/repo')).output).toContain('only workflow packs copy');
     await writeFile(config, JSON.stringify({ descriptor: { ...descriptor, version: '2' } }));

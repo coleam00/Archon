@@ -56,7 +56,21 @@ nodes:
 ```
 
 The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
-`bun --no-env-file run <path>`.
+`bun --no-env-file run <path>` (a compiled Archon runs it on its own Bun, with no `bun` on PATH).
+
+On a compiled Archon, a bun step differs from one run by `bun` in these ways:
+
+- `process.execPath` is the Archon executable, so `child_process.fork()` and
+  `spawn(process.execPath, …)` start Archon, not Bun. Spawn `bun` by name if the
+  script needs a Bun child process; that needs `bun` on PATH.
+- The project's `bunfig.toml` is not loaded.
+- `process.env.NODE_ENV` reads `"development"` when the variable is unset or empty, because
+  Bun's compile writes that default into the direct read; a value that is set reads as set.
+  `Bun.env.NODE_ENV` and child processes see the real environment, so read
+  `Bun.env.NODE_ENV` when the script must tell unset from development.
+- An inline script cannot use `module` or `exports`. `require` works, and a named
+  CommonJS script is unaffected.
+- Packages are not auto-installed; see [Dependencies](#dependencies-uv-only).
 
 ## How It Works
 
@@ -75,6 +89,7 @@ The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
    below), it's treated as inline code. Otherwise it's treated as a named-script
    reference.
 3. **Dispatch.**
+   - A compiled Archon runs both `bun` forms on its own Bun instead of spawning `bun`.
    - `runtime: bun` + inline → `bun --no-env-file --preload=<file> -` (code on stdin)
    - `runtime: bun` + named  → `bun --no-env-file run --preload=<file> <path>`
    - `runtime: uv` + inline  → `uv run --no-project --isolated --project <run dir> [--with dep ...] python -c '<code>'`
@@ -257,7 +272,7 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 
 | Export | What it does |
 | --- | --- |
-| `input(name)` | A `with:` binding or workflow input by its declared name, as text. Empty when nothing bound it |
+| `input(name)` | A `with:` binding or workflow input by its declared name, as text, whole even when it is too large for the environment. Empty when nothing bound it |
 | `runId()`, `artifactsDir()`, `packDir()` | The run's id, its artifact directory, and the directory of the pack the workflow belongs to. Each throws when the engine did not set it, as `packDir()` does outside a pack |
 | `emit(value)` | Writes the node's result: one JSON document on stdout |
 | `refuse(reason)` | Fails the node: the reason on stderr and exit code 1. Return after calling it |
@@ -277,6 +292,8 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 | `recordTitle(title)` | Sets what the run's own item is called (`archon item title-set`); setting it again replaces it |
 
 Write `input('<name>')` with a string literal. Archon checks at load that every input a script reads is provided, and it reads `input('pr-number')` in the node's own script the way it reads `process.env.INPUTS_PR_NUMBER`. A computed name, or a read inside an imported module, is not checked.
+
+`input()` reads the file the engine lists for the value in `ARCHON_ENV_FILES`, so it gets every value whole at every size. The `INPUTS_*` environment variable carries the value only while it fits: a value over 128 KiB is too large for a process environment on Linux and is left out, and `process.env.INPUTS_<NAME>` written in the script then fails the node before it starts. See [`ARCHON_ENV_FILES`](/reference/workflow-language/#binding-values-into-command-and-script-nodes).
 
 Do not call `process.exit()`. Bun exits without draining stdout, so a large result written to a pipe arrives cut short and reads as a complete one. `refuse` sets the exit code instead; let the script end.
 
@@ -394,9 +411,12 @@ a per-run ephemeral environment:
 ```
 
 - **Version pinning** — any PEP 508 specifier works (`pkg==1.2.3`, `pkg>=2,<3`).
-- **Bun ignores `deps`** — Bun auto-installs imported packages on first run, so
-  the validator emits a warning if you set `deps` with `runtime: bun`. Remove
-  the field, or switch to `uv` if you need explicit dependency management.
+- **Bun ignores `deps`** — on a source or container run, Bun auto-installs
+  imported packages on first run, so the validator emits a warning if you set
+  `deps` with `runtime: bun`. Remove the field, or switch to `uv` if you need
+  explicit dependency management. A compiled Archon runs bun steps on its own
+  Bun, which cannot auto-install: a package a script imports must be installed
+  in the project's `node_modules`.
 - **No persistent environment** — each run is isolated; there is no `requirements.txt`
   or lockfile to maintain.
 - **The target repository's uv project does not apply** — a uv node runs outside
@@ -508,7 +528,9 @@ const data = JSON.parse(String.raw`$fetch-issue.output`);  // DON'T
 
 For **named scripts**, read workflow variables from the environment
 (`process.env.USER_MESSAGE`, `os.environ['USER_MESSAGE']`) and `with:` bindings
-from `INPUTS_<UPPER_SNAKE>` environment variables. Named scripts receive no stdin
+from `INPUTS_<UPPER_SNAKE>` environment variables. For a value that can grow past 128 KiB,
+read the file `ARCHON_ENV_FILES` lists under its key instead, which works at every size: in
+Python, `open(json.loads(os.environ['ARCHON_ENV_FILES'])['INPUTS_PLAN']).read()`. Named scripts receive no stdin
 payload. For **inline scripts**, substituted variables are
 literally embedded into the code string at execution time.
 
@@ -547,8 +569,10 @@ contents. A script gets its environment from Archon, not from a file beside it.
   Missing files fail validation, naming the directories that were searched.
 - **Runtime available on PATH** — `bun` or `uv` must be found on the PATH a run on
   this host gets: the project's `env:` over Archon's own environment, with a
-  relative entry resolved against the run's directory. Missing
-  runtimes emit a warning with the official install command:
+  relative entry resolved against the run's directory. A compiled Archon (the release
+  binary) runs `bun` scripts on its own Bun and needs no `bun` on the PATH; a container
+  run uses the image's `bun`. Missing runtimes emit a warning with the official install
+  command:
   - `curl -fsSL https://bun.sh/install | bash`
   - `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **`deps` with `runtime: bun`** — warns that `deps` is a no-op under Bun.

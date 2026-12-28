@@ -1,11 +1,10 @@
-import { isIncludeDirective } from './schemas/node-guards';
-import type { DagNode, LoopGroupNodeConfig } from './schemas/dag-node';
-import type { IncludeDirective } from './schemas/include-node';
+import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
+import type { AuthoredNode, DagNode } from './schemas/dag-node';
 import type { GraphPlan, ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import { withEngineResultSchemas } from './completed-asks';
 
-function requireResolvedNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
-  const resolved: DagNode[] = [];
+/** The one check that include expansion happened, at every loop-body depth. */
+function assertResolvedNodes(nodes: readonly AuthoredNode[]): asserts nodes is readonly DagNode[] {
   for (const node of nodes) {
     if (isIncludeDirective(node)) {
       throw new Error(
@@ -13,12 +12,11 @@ function requireResolvedNodes(nodes: readonly (DagNode | IncludeDirective)[]): D
           'Include nodes must be resolved by expandWorkflowIncludes() during discovery.'
       );
     }
-    resolved.push(node);
+    if (isLoopGroupNode(node)) assertResolvedNodes(node.loop_group.nodes);
   }
-  return resolved;
 }
 
-export function indexDependencies(nodes: readonly (DagNode | IncludeDirective)[]) {
+export function indexDependencies(nodes: readonly AuthoredNode[]) {
   const inDegree = new Map<string, number>();
   const dependents = new Map<string, string[]>();
 
@@ -33,7 +31,8 @@ export function indexDependencies(nodes: readonly (DagNode | IncludeDirective)[]
   return { inDegree, dependents };
 }
 
-function planResolvedNodes(nodes: readonly DagNode[]): GraphPlan {
+/** Plan an include-free node set: its dependency layers and its sinks. */
+export function planGraph(nodes: readonly DagNode[]): GraphPlan {
   const { inDegree, dependents } = indexDependencies(nodes);
 
   const layers: DagNode[][] = [];
@@ -64,11 +63,6 @@ function planResolvedNodes(nodes: readonly DagNode[]): GraphPlan {
   return { nodes, layers, sinks };
 }
 
-/** Plan an already-authored node set, rejecting any include directive that survived expansion. */
-export function planGraph(nodes: readonly (DagNode | IncludeDirective)[]): GraphPlan {
-  return planResolvedNodes(requireResolvedNodes(nodes));
-}
-
 /**
  * Construct the include-free workflow shape accepted by execution boundaries. A workflow
  * that declares `returns.asks` or `returns.waits` gets the engine's schema on its returns
@@ -76,7 +70,10 @@ export function planGraph(nodes: readonly (DagNode | IncludeDirective)[]): Graph
  */
 export function resolveWorkflow(authored: WorkflowDefinition): ResolvedWorkflow {
   const definition = withEngineResultSchemas(authored);
-  const plan = planResolvedNodes(requireResolvedNodes(definition.nodes));
+  const { nodes } = definition;
+  assertResolvedNodes(nodes);
+  // Copied, so a later push to the authored array cannot change the plan.
+  const plan = planGraph([...nodes]);
   const resolved = { ...definition, nodes: plan.nodes, plan };
   Object.defineProperties(resolved, {
     nodes: { enumerable: true, get: () => plan.nodes },
@@ -92,9 +89,4 @@ export function resolveWorkflow(authored: WorkflowDefinition): ResolvedWorkflow 
  */
 export function loopBodyStepNamePrefix(groupStepName: string): string {
   return `${groupStepName}.`;
-}
-
-/** Narrow an expanded loop-group body at its shared execution boundary. */
-export function resolvedBodyNodes(group: LoopGroupNodeConfig): readonly DagNode[] {
-  return requireResolvedNodes(group.nodes);
 }

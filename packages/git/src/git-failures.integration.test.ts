@@ -279,6 +279,8 @@ describe('git utilities', () => {
     // `git worktree add` creates an admin entry's `commondir` before writing it, and a list
     // that reads the empty file exits 128. Emptying it reproduces that state without a race.
     const commondir = join(root, '.git', 'worktrees', 'wt', 'commondir');
+    const sibling = join(root, 'sibling');
+    await git.execFileAsync('git', ['-C', root, 'worktree', 'add', '-q', '--detach', sibling]);
 
     // Each reader on its own: the writer finishes only after that reader's first read has
     // met the half-written entry, so only that reader's retry can read the whole list.
@@ -313,6 +315,9 @@ describe('git utilities', () => {
       expect(
         await readAcrossCompletedWrite(() => git.readWorktreeRegistration(repo(root), checkout))
       ).toEqual({ lockReason: null });
+      const canonical = await readAcrossCompletedWrite(() => git.getCanonicalRepoPath(sibling));
+      // Git prints forward slashes on Windows.
+      expect(git.toNativeWorktreePath(String(canonical))).toBe(root);
     } finally {
       exec.mockRestore();
     }
@@ -364,7 +369,10 @@ describe('git utilities', () => {
         for (const call of calls) {
           const error = await call().catch((error: unknown) => error);
           expect(error).toBeInstanceOf(Error);
-          expect(error).toHaveProperty('cause', failure);
+          // A command that was repeated reports its attempts around git's own failure.
+          let cause = (error as Error).cause;
+          while (cause instanceof Error && !(cause instanceof git.GitFailure)) cause = cause.cause;
+          expect(cause).toBe(failure);
         }
       } finally {
         exec.mockRestore();

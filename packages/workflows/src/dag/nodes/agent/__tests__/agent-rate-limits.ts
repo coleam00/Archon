@@ -127,6 +127,7 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
                   loop_group: {
                     until_bash: 'false',
                     max_iterations: 3,
+                    fresh_context: false,
                     nodes: [
                       { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } },
                       { id: 'broken', kind: 'exec', runtime: 'sh', script: 'exit 3' },

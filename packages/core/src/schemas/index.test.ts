@@ -144,6 +144,7 @@ describe('core schemas', () => {
       default_branch: 'main',
       ai_assistant_type: 'claude',
       kind: 'repo',
+      storage_key: null,
       commands: { plan: { path: '/cmds/plan.md', description: 'Plan' } },
       created_at: new Date(),
       updated_at: new Date(),

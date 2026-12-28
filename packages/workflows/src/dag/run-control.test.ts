@@ -4,7 +4,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { mkdir } from 'fs/promises';
 import { existsSync, readFileSync } from 'fs';
-import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { recordNodeProcessTrees } from '../subprocess';
 import { executeDagWorkflow } from '../dag-executor';
 import { dagNodeSchema } from '../schemas';
@@ -15,15 +15,6 @@ import {
   createMockDeps,
   makeWorkflowRun,
 } from './test-utils';
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 describe('executeDagWorkflow -- a run stopped while its subprocess runs', () => {
   let testDir: string;
@@ -64,8 +55,8 @@ describe('executeDagWorkflow -- a run stopped while its subprocess runs', () => 
     const job = Number(readFileSync(join(testDir, 'job'), 'utf8'));
     // A killed job may linger briefly before it is reaped.
     const deadline = Date.now() + 2000;
-    while (alive(job) && Date.now() < deadline) await Bun.sleep(25);
-    const jobEnded = !alive(job);
+    while (!processHasExited(job) && Date.now() < deadline) await Bun.sleep(25);
+    const jobEnded = processHasExited(job);
     if (!jobEnded) process.kill(job, 'SIGKILL');
     return { store, jobEnded };
   }

@@ -7,7 +7,7 @@ import {
   storedBindingRefusal,
   storedProblem,
 } from './binding-refusal';
-import { shellWord } from '../shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 test('a refusal still names its holder when a newer binary wrote what it waits for', () => {
   const held = { runId: 'run', requestId: 'request' };

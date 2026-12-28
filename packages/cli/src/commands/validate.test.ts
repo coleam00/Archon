@@ -19,7 +19,7 @@ mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflowsWithConfig,
 }));
 
-const mockLoadConfig = mock((_cwd?: string, _options?: { readOnly?: boolean }) =>
+const mockLoadConfig = mock((_cwd?: string) =>
   Promise.resolve({
     assistant: 'claude' as string | undefined,
     aliases: {},
@@ -949,6 +949,59 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('refuses the same self-start in a pack folder without a manifest, and spares a linked one', async () => {
+    // The pack's stages are every discovered workflow keyed `kit`, from every scope, as
+    // `archon pack bindings` reads them (`packStages`): here `land` comes from the home copy.
+    const stage = (name: string, source: 'project' | 'global') => {
+      const entry = makeTestWorkflowWithSource(
+        { name, nodes: [{ id: 'run', bash: 'true' }] },
+        source
+      );
+      entry.workflow.pack = { key: 'kit', workflow: name, source };
+      return entry;
+    };
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [stage('plan', 'project'), stage('land', 'global')],
+      errors: [],
+    });
+    const packDir = join(validationCwd, '.archon', 'workflows', 'kit');
+    await mkdir(join(packDir, 'land'), { recursive: true });
+    await writeFile(join(packDir, 'land', 'land.yaml'), 'name: land\n');
+    await mkdir(join(packDir, '.pack'), { recursive: true });
+    const declare = (runEnded: string) =>
+      writeFile(
+        join(packDir, '.pack', 'pack.yaml'),
+        `bindings:\n  land-after-land:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
+      );
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    const packResult = async (exitCode: number) => {
+      write.mockClear();
+      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(exitCode);
+      const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: validator.WorkflowValidationResult[];
+      };
+      return results.find(r => r.workflowName === 'kit: .pack/pack.yaml');
+    };
+    try {
+      await declare('{ workflow: land, outcome: moved }');
+      expect((await packResult(1))?.issues).toEqual([
+        expect.objectContaining({
+          level: 'error',
+          field: 'pack_bindings',
+          message:
+            "Binding 'land-after-land' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item",
+          hint: expect.stringContaining('run_ended.linked'),
+        }),
+      ]);
+      await declare(
+        '{ workflow: land, outcome: moved, linked: { kind: depends_on, holder: from } }'
+      );
+      expect(await packResult(0)).toBeUndefined();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   test('rejects bundled @custom model refs via discovered source', async () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
       workflows: [
@@ -1075,13 +1128,13 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
-  test('reads each config once, read-only, and hands discovery the loaded value', async () => {
+  test('reads each config once and hands discovery the loaded value', async () => {
     const source = await mkdtemp(join(tmpdir(), 'archon-cli-validate-source-'));
     const projectConfig = { assistant: 'claude', aliases: {}, tiers: {}, assistants: {} };
     mockLoadConfig.mockResolvedValue({ ...projectConfig, envVars: undefined });
     try {
       await validateWorkflowsCommand(validationCwd);
-      expect(mockLoadConfig.mock.calls).toEqual([[validationCwd, { readOnly: true }]]);
+      expect(mockLoadConfig.mock.calls).toEqual([[validationCwd]]);
       // Discovery gets the loaded value, not another read.
       const discoveryLoad = mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[1];
       expect(await discoveryLoad?.(validationCwd)).toMatchObject(projectConfig);
@@ -1096,10 +1149,7 @@ describe('validateWorkflowsCommand', () => {
         validationCwd,
         source
       );
-      expect(mockLoadConfig.mock.calls).toEqual([
-        [validationCwd, { readOnly: true }],
-        [source, { readOnly: true }],
-      ]);
+      expect(mockLoadConfig.mock.calls).toEqual([[validationCwd], [source]]);
     } finally {
       await removeTempTree(source);
     }
@@ -1346,8 +1396,8 @@ describe('validateCommandsCommand script runtime lookup', () => {
     async name => {
       await writeBunStub(bin);
       expect(await checkScriptIssues(name)).toEqual([]);
-      // The project's merged config, read without creating a missing global config.
-      expect(mockLoadConfig).toHaveBeenCalledWith(cwd, { readOnly: true });
+      // The project's merged config.
+      expect(mockLoadConfig).toHaveBeenCalledWith(cwd);
     }
   );
 

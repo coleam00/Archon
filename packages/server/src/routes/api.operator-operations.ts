@@ -19,7 +19,10 @@ import {
   type TableDeps,
 } from '@archon/core/operations/operation';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
-import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
+import {
+  UserLookupFailedError,
+  userLookupBatchOutcomeSchema,
+} from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -36,6 +39,16 @@ function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
 }
 
 const errorSchemas = new WeakMap<RefusalSet<Refusal>, z.ZodType>();
+
+/** A 503 from a lookup failure: `error` is the message; `outcomes` is present when a batch stopped partway. */
+const lookupFailedErrorSchema = z
+  .object({
+    error: z.string(),
+    outcomes: z
+      .array(userLookupBatchOutcomeSchema.meta({ id: 'UserLookupBatchOutcome' }))
+      .optional(),
+  })
+  .openapi('UserLookupFailure');
 
 /**
  * A refused operation's body: `error` is the refusal's message, `refusal` what to branch on.
@@ -109,7 +122,12 @@ function registerOperation<Op extends AnyOperation>(
       // Only an operation that checks the caller's permission needs to look them up.
       ...(operation.permission === 'anyone'
         ? {}
-        : { 503: jsonError('The caller could not be looked up') }),
+        : {
+            503: {
+              content: { 'application/json': { schema: lookupFailedErrorSchema } },
+              description: 'The caller could not be looked up',
+            },
+          }),
     },
   });
   const refuse = (c: Context, refusal: Refusal): Response =>
@@ -139,7 +157,19 @@ function registerOperation<Op extends AnyOperation>(
       return refuse(c, outcome.refusal);
     } catch (error) {
       // Not knowing who asks is the request's failure, never a refusal of the operation.
-      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
+      if (error instanceof UserLookupFailedError) {
+        getLog().error(
+          { err: error.cause, operation: operation.name },
+          'api.operator_operation_failed'
+        );
+        return c.json(
+          {
+            error: error.message,
+            ...(error.outcomes === undefined ? {} : { outcomes: error.outcomes }),
+          },
+          503
+        );
+      }
       getLog().error({ err: error, operation: operation.name }, 'api.operator_operation_failed');
       return apiError(c, 500, http.failure);
     }

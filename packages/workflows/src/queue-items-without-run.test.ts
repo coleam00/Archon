@@ -47,7 +47,8 @@ describe('an ask as a queue item', () => {
         getItem: async () => null,
         getItemPriority: async () => null,
         getWorkflowRun: async () => null,
-        getCodebase: async () => null,
+        getProjectIdentity: async () => null,
+        getProjectByKey: async () => null,
       },
       stored
     );
@@ -86,7 +87,7 @@ describe('due continuations no waker resumes', () => {
     files_retired_at: null,
     item_id: null,
   });
-  const store = { getCodebase: async () => null };
+  const store = { getProjectIdentity: async () => null };
   const sourceOf = (
     runs: WorkflowRun[],
     lastPass: string | null | undefined,
@@ -159,6 +160,7 @@ describe('an unreadable queued start', () => {
       listUnreadableQueuedStarts: async () => [start('q-1', 'h1'), start('q-2', 'h2')],
       getItem: async () => null,
       getItemPriority: async () => null,
+      getProjectByKey: async () => null,
     };
     const cause =
       "Queued request 'q-1' is invalid; withdraw it: archon trigger withdraw --request q-1";
@@ -231,7 +233,7 @@ describe('trigger files that do not read', () => {
       {
         getItem: async () => null,
         getItemPriority: async () => null,
-        getCodebase: async () => null,
+        getProjectIdentity: async () => null,
       },
       run
     );
@@ -286,11 +288,12 @@ describe('a managed container an ended run left behind', () => {
   ]);
   const store: ContainerLeakedItemStore = {
     getWorkflowRun: async id => runs.get(id) ?? null,
-    getCodebase: async () => ({
+    getProjectIdentity: async () => ({
       id: 'cb-1',
       name: 'widgets',
       repository_url: null,
       default_cwd: join(getArchonWorkspacesPath(), 'widgets'),
+      storage_key: null,
       kind: 'folder',
     }),
   };
@@ -369,7 +372,7 @@ describe("a refused restart on its run's stop", () => {
   const store = {
     getItem: async () => ({ id: 'item-1', projectKey: 'p', key: 'ITEM-1', title: null }),
     getItemPriority: async () => null,
-    getCodebase: async () => null,
+    getProjectIdentity: async () => null,
   };
   const stoppedRun = (status: 'cancelled' | 'failed'): WorkflowRun => ({
     origin: null,
@@ -477,21 +480,23 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     item_id: null,
     ...record,
   });
-  const failedOf = async (run: WorkflowRun) => {
+  const itemOf = async (run: WorkflowRun) => {
     const [item] = await runFailedItems({
       listRunFailures: async () => [run],
       listEventsForRuns: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
-      getCodebase: async () => null,
+      getProjectIdentity: async () => null,
       getHoldingItemEnd: async () => null,
       listItemLinks: async () => [],
       getItemMerge: async () => null,
       listItemStarts: async () => [],
+      openRestarts: async () => new Map(),
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
-    return item.failed;
+    return item;
   };
+  const failedOf = async (run: WorkflowRun) => (await itemOf(run)).failed;
   const kept = { working_path: '/w/run-9', files_retired_at: null };
 
   test('is marked when its record accepts a resume', async () => {
@@ -505,5 +510,15 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     const retired = { ...kept, files_retired_at: new Date('2026-12-15T00:00:00.000Z') };
     expect(await failedOf(failedRun('checkout_off_branch', retired))).toEqual({ error: 'boom' });
     expect(await failedOf(failedRun('unhandled_error', kept))).toEqual({ error: 'boom' });
+  });
+
+  test('offers only its restart when its workflow source could not be used', async () => {
+    const item = await itemOf(failedRun('source_unavailable', kept));
+    expect(item).toMatchObject({ resumable: false, restart: 'record' });
+    const text = attentionItemWithoutRunLines(item).join('\n');
+    expect(text).toContain('archon workflow restart --run run-9');
+    expect(text).not.toContain('workflow resume');
+    // Another failure with the same record still offers its resume.
+    expect(await itemOf(failedRun('unhandled_error', kept))).toMatchObject({ resumable: true });
   });
 });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
 
 interface SignupUser {
   email?: string;
@@ -37,16 +38,21 @@ interface FakeAuth {
 
 interface FakeLogger {
   info: () => void;
-  error: () => void;
+  error: (fields: object, event: string) => void;
 }
 
 let capturedOptions: AuthOptions | undefined;
 let poolOptions: { connectionString: string; max: number } | undefined;
+let pool: FakePool | undefined;
 const endPool = mock(async (): Promise<void> => undefined);
+const logError = mock((_fields: object, _event: string): void => undefined);
 
-class FakePool {
+/** An EventEmitter, as pg's Pool is: emitting `error` with no listener throws. */
+class FakePool extends EventEmitter {
   constructor(options: { connectionString: string; max: number }) {
+    super();
     poolOptions = options;
+    pool = this;
   }
 
   end = endPool;
@@ -93,7 +99,7 @@ mock.module('@archon/core/db/oauth-grants', () => ({
 mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
   createLogger: (): FakeLogger => ({
     info: mock((): undefined => undefined),
-    error: mock((): undefined => undefined),
+    error: logError,
   }),
 }));
 
@@ -120,7 +126,9 @@ function signupHook(): AuthOptions['databaseHooks']['user']['create']['before'] 
 beforeEach((): void => {
   capturedOptions = undefined;
   poolOptions = undefined;
+  pool = undefined;
   endPool.mockClear();
+  logError.mockClear();
   resetAuthForTest();
 });
 
@@ -159,6 +167,34 @@ describe('getAuth', (): void => {
       account: { modelName: 'remote_agent_auth_account' },
       verification: { modelName: 'remote_agent_auth_verification' },
     });
+  });
+
+  test('an idle connection PostgreSQL drops is logged once, not thrown', (): void => {
+    getAuth(enabledEnv());
+    const client = new EventEmitter();
+    const err = Object.assign(new Error('terminating connection'), { code: '57P01' });
+
+    pool?.emit('connect', client);
+    // pg-pool's own listener on an idle client passes the client's error on to the pool.
+    client.on('error', error => pool?.emit('error', error, client));
+
+    expect(() => client.emit('error', err)).not.toThrow();
+    expect(logError.mock.calls).toEqual([[{ err }, 'web_auth.postgres_pool_connection_failed']]);
+  });
+
+  test('a connection PostgreSQL drops while a request holds it is logged once, not thrown', (): void => {
+    getAuth(enabledEnv());
+    const client = new EventEmitter();
+    const err = Object.assign(new Error('terminating connection'), { code: '57P01' });
+
+    pool?.emit('connect', client);
+
+    expect(() => {
+      client.emit('error', err);
+      // pg emits a second error when the socket then closes.
+      client.emit('error', new Error('Connection terminated unexpectedly'));
+    }).not.toThrow();
+    expect(logError.mock.calls).toEqual([[{ err }, 'web_auth.postgres_pool_connection_failed']]);
   });
 });
 

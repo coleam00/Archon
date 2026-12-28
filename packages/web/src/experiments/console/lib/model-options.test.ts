@@ -57,29 +57,17 @@ describe('normalizeEffortForAgent', () => {
 });
 
 describe('effortOptionsForModel', () => {
+  // The server fills `effortLevels` with the contract's rule; the client only looks it up.
   const catalog: ProviderModelCatalog = {
     state: 'models',
-    models: [
-      model('narrow', { reasoningLevels: ['minimal', 'persistent'] }),
-      model('native', { reasoningLevels: ['off', 'high'] }),
-      model('none', { reasoningLevels: [] }),
-      model('unreported'),
-    ],
+    models: [model('narrow', { effortLevels: ['minimal', 'persistent'] }), model('unreported')],
   };
 
-  test('narrows the ladder to the levels the model reports, matching the trimmed id', () => {
+  test("reads the listed model's levels, matching the trimmed id", () => {
     expect(effortOptionsForModel(LADDER, catalog, ' narrow ')).toEqual(['minimal', 'persistent']);
   });
 
-  test('never offers a reported level off the ladder', () => {
-    expect(effortOptionsForModel(LADDER, catalog, 'native')).toEqual(['high']);
-  });
-
-  test('a model reporting no levels is offered none', () => {
-    expect(effortOptionsForModel(LADDER, catalog, 'none')).toEqual([]);
-  });
-
-  test('keeps the ladder when the model reports nothing, is not listed, or nothing is listed', () => {
+  test('keeps the ladder when the model carries no levels, is not listed, or nothing is listed', () => {
     expect(effortOptionsForModel(LADDER, catalog, 'unreported')).toEqual(LADDER);
     expect(effortOptionsForModel(LADDER, catalog, 'typed-by-hand')).toEqual(LADDER);
     expect(effortOptionsForModel(LADDER, undefined, 'narrow')).toEqual(LADDER);

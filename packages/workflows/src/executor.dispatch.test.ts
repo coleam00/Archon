@@ -461,6 +461,7 @@ describe('base branch resolution ($BASE_BRANCH)', () => {
         name: 'Ops Root',
         repository_url: null,
         default_cwd: '/tmp/ops',
+        storage_key: null,
         kind: 'folder' as const,
       })),
     });

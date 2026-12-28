@@ -419,8 +419,10 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       const live = await running(store, { origin });
       const child = await running(store, { parent_run_id: paused.id });
       await pauseAtAttention(store, child.id);
+      const listed = await store.listResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
       const results = await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
       expect(results.map(run => run.id).sort()).toEqual([paused.id, failed.id].sort());
+      expect(listed.map(run => run.id).sort()).toEqual(results.map(run => run.id).sort());
       for (const id of [paused.id, failed.id]) {
         expect(await store.getWorkflowRunStatus(id)).toBe('cancelled');
         expect((await types(store, id)).filter(type => type === 'workflow_cancelled')).toHaveLength(

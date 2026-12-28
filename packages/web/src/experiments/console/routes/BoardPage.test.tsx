@@ -37,6 +37,7 @@ const project = (id: string, itemPacks: string[]): Project => ({
 function item(key: string, stage: string | null, state: ItemRead['standing']['state']): ItemRead {
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
+    project: null,
     standing: { runId: `run-${key}`, state, pack: stage === null ? null : 'flow' },
     runs: [
       {
@@ -63,6 +64,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     ],
     queued: [],
     skipped: [],
+    withdrawn: [],
     holds: [],
     held: [],
     preparing: [],

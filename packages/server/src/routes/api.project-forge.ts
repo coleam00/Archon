@@ -1,6 +1,7 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { ProjectCodebase, ProjectForgeReader } from '../services/project-forge';
+import type { ProjectCodebase } from '@archon/adapters/project-forge-access';
+import type { ProjectForgeReader } from '../services/project-forge';
 import {
   apiError,
   getLog,

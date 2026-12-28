@@ -195,7 +195,9 @@ export class Api {
 
 If your forge reports a rate limit with another status, such as a 403 with a `retry-after` header, map that to `rate_limited` too.
 
-The API address comes from `ref.repo.host`, because the request names the server. The plugin process gets a short list of system variables and `ARCHON_FORGE_TOKEN`, and no other part of Archon's environment. If the plugin needs a setting, the operator passes it in `args` under `forge.plugins`.
+The API address comes from `ref.repo.host`, because the request names the server. The plugin process gets a short list of system variables, `ARCHON_FORGE_TOKEN` and, for some reads, `ARCHON_FORGE_CACHE_DIR`, and no other part of Archon's environment. (A plugin whose metadata says `forge: "github"` also gets `GITHUB_URL`.) If the plugin needs a setting, the operator passes it in `args` under `forge.plugins`.
+
+`ARCHON_FORGE_CACHE_DIR` names a directory of your plugin's own, which may not exist yet. The host sets it on the reads that poll for changes. A read that gets it may keep its answers there and reuse one, but only when the forge confirms in that same read that the answer is still current, such as with a `304` to an ETag. Never reuse an answer by its age or for another credential, and never write the token there. Remove entries you no longer use. A plugin that ignores the variable is correct; it only spends more of the forge's quota.
 
 ## Implement the operations
 
@@ -425,7 +427,7 @@ A 5xx answer to a write is `outcome_unknown`, not `refused`: the forge may have 
 
 ## Serve the process
 
-Archon runs `<plugin> op <operation>` with one JSON request on stdin. Write one JSON response to stdout. Exit 0 for a success and 1 for a structured failure. Send diagnostics to stderr, without credentials.
+Archon runs `<plugin> op <operation>` with one JSON request on stdin. Write one JSON response to stdout. Exit 0 for a success and 1 for a structured failure. Send diagnostics to stderr, without credentials: the host prints up to 1,000 characters of them on its own stderr, also when the operation succeeded, so write nothing there when all is well. An installed wake job discards its stderr, so return anything a caller must act on as a structured failure.
 
 ```ts title="src/main.ts"
 #!/usr/bin/env bun

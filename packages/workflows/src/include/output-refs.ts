@@ -1,11 +1,5 @@
 import type { DagNode } from '../schemas';
-import {
-  isAgentNode,
-  isIncludeDirective,
-  isLoopGroupNode,
-  isLoopNode,
-  isNodeContextResume,
-} from '../schemas';
+import { isAgentNode, isLoopGroupNode, isLoopNode, isNodeContextResume } from '../schemas';
 import {
   OUTPUT_REF_SOURCE,
   LOOP_PREV_OUTPUT_REF_SOURCE,
@@ -67,7 +61,7 @@ export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutput
   }
   if (isLoopGroupNode(node)) {
     for (const body of node.loop_group.nodes) {
-      if (!isIncludeDirective(body)) attachIncludeOutputAliases(body, aliases);
+      attachIncludeOutputAliases(body, aliases);
     }
   }
 }
@@ -129,11 +123,8 @@ export function rewriteNodeOutputRefs(
       if (boundary.when !== undefined) boundary.when = whenExpr(boundary.when);
     }
     if (isLoopGroupNode(target)) {
-      // A body may still be an unexpanded include directive at this stage; those carry
-      // no composed metadata of their own, so only real nodes are rewritten (the same
-      // guard markComposedNode applies when it stamps the boundary in the first place).
       for (const body of target.loop_group.nodes) {
-        if (!isIncludeDirective(body)) rewriteStructuralRefs(body);
+        rewriteStructuralRefs(body);
       }
     }
   };

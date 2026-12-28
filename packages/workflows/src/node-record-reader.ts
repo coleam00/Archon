@@ -43,6 +43,9 @@ export interface ReadNodeRecordEvent {
   metadata?: NodeExecutionMetadata;
 }
 
+/** A record of a node's own execution, whose invocation lineage is readable. */
+export type ReadExecutionEvent = ReadNodeRecordEvent & { metadata: NodeExecutionMetadata };
+
 export function isExecNodeRecord(record: ReadNodeRecordEvent): boolean {
   return record.metadata
     ? record.metadata.node.kind === 'exec'

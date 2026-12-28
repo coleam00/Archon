@@ -10,11 +10,17 @@ import {
   describeHoldScope,
   holdScopeFlags,
   type HeldStart,
+  type Hold,
   type HoldAllow,
 } from '@archon/workflows/schemas/hold';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
-import { drainFailureAdvice } from '../utils/install-hosts';
+import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
+
+/** The command that withdraws this set of a hold, and not one set again since. */
+export function withdrawHoldCommand(hold: Hold): string {
+  return `archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
+}
 
 function allowLine(allow: HoldAllow): string {
   const reason = allow.reason === null ? '' : `: ${allow.reason}`;
@@ -22,13 +28,14 @@ function allowLine(allow: HoldAllow): string {
 }
 
 /**
- * What a withdrawal or allow left and started: the hosts the drain after it drained, each drain
- * that failed with what to run, the hosts it did not cover, and each start still held.
+ * What a withdrawal or allow left and started: the hosts the drain after it drained, each start it
+ * refused and each drain that failed with what to run, the hosts it did not cover, and each start still held.
  */
 function openedLines(
   result: {
     stillHeld: readonly HeldStart[];
     drainedHosts: readonly string[];
+    refusedStarts: readonly QueuedStartDrain['refusedStarts'][number][];
     failures: readonly QueuedStartDrain['failures'][number][];
     undrainedHosts: readonly string[];
   },
@@ -38,7 +45,7 @@ function openedLines(
     ...(result.drainedHosts.length === 0
       ? []
       : [`Drained host(s) ${result.drainedHosts.join(', ')}.`]),
-    ...result.failures.map(failure => drainFailureAdvice(failure, done)),
+    ...queuedStartDrainLines(result, done),
     ...(result.undrainedHosts.length === 0
       ? []
       : [
@@ -64,7 +71,7 @@ export const HOLD_OPERATION_TEXT: {
       const scope = describeHoldScope(hold.target);
       return alreadySet
         ? `New runs on ${scope} were already held: ${describeHold(hold)}.`
-        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw only this hold with: archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
+        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw only this hold with: ${withdrawHoldCommand(hold)}`;
     },
   },
   holdAllow: {

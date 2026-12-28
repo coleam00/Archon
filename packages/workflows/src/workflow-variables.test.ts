@@ -102,6 +102,7 @@ describe('user-controlled runtime variable delivery', () => {
         ARCHON_RUN_REPOSITORY: '',
         ARCHON_NODE_EXECUTION: '',
         ARCHON_AGENT_SHELL: '',
+        ARCHON_ENV_FILES: '{}',
         ARCHON_RUN_ENV_KEYS: JSON.stringify([...EXEC_NODE_ENVIRONMENT_NAMES]),
       });
     });

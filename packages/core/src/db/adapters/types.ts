@@ -12,8 +12,9 @@ export interface QueryResult<T> {
 
 export interface TransactionOptions {
   /**
-   * The block only reads. SQLite then opens a deferred transaction that reads one snapshot
-   * without taking the writer lock, and refuses any write in it. PostgreSQL ignores it.
+   * The block only reads: it sees one snapshot, waits on no writer or advisory-lock holder, and
+   * any write in it fails. SQLite opens a deferred transaction with `query_only`; PostgreSQL
+   * opens `REPEATABLE READ READ ONLY`.
    */
   readOnly?: boolean;
 }
@@ -104,6 +105,19 @@ export interface DbNotificationListener {
 }
 
 /**
+ * Optional capability for databases that do not recreate a lost engine table when they open.
+ * Only the Postgres adapter implements it; a SQLite open recreates a missing table itself.
+ * The operator operation `databaseRecreateTables` feature-detects it.
+ */
+export interface LostTableRepair {
+  /**
+   * Create every engine table the store lacks, empty, and return their names. With none
+   * missing it changes nothing and returns an empty list.
+   */
+  recreateMissingTables(): Promise<string[]>;
+}
+
+/**
  * SQL dialect helpers for building queries
  */
 export interface SqlDialect {
@@ -134,9 +148,11 @@ export interface SqlDialect {
   readonly rowOrderTieBreaker: string;
 
   /**
-   * SQL expression for a top-level JSON merge (existing || new). A null value in the
-   * patch removes that key on every dialect, so `{ key: null }` is how a caller clears it.
-   * @param column - Column name
+   * SQL expression for a top-level JSON merge (existing || new). Stored values that are
+   * not a JSON object (SQL NULL, JSON null, arrays, scalars, or malformed text on SQLite)
+   * merge as `{}` on every dialect. A null value in the patch removes that key on every
+   * dialect, so `{ key: null }` is how a caller clears it.
+   * @param column - Column name or SQL JSON expression
    * @param paramIndex - Parameter placeholder index
    */
   jsonMerge(column: string, paramIndex: number): string;

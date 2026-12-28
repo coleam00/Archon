@@ -15,12 +15,12 @@
 import type {
   DagNode,
   LoopGroupNode,
+  NamedSessionRecord,
   NodeContext,
   SessionCursor,
   SessionLineageEntry,
 } from '../schemas';
 import { isLoopGroupNode, isNodeContextResume, isNodeContextSame } from '../schemas';
-import { resolvedBodyNodes } from '../graph-plan';
 
 /**
  * The resumers of a source a point in the graph has seen. Each tip is a chain of session
@@ -129,10 +129,10 @@ export function sourcesResumedWithin(group: LoopGroupNode): ReadonlySet<string> 
   const walk = (nodes: readonly DagNode[]): void => {
     for (const node of nodes) {
       if (isNodeContextResume(node.context)) sources.add(node.context.resume);
-      if (isLoopGroupNode(node)) walk(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) walk(node.loop_group.nodes);
     }
   };
-  walk(resolvedBodyNodes(group.loop_group));
+  walk(group.loop_group.nodes);
   return sources;
 }
 
@@ -142,10 +142,10 @@ export function exportableSources(group: LoopGroupNode): readonly string[] {
   const walk = (nodes: readonly DagNode[]): void => {
     for (const node of nodes) {
       inside.add(node.id);
-      if (isLoopGroupNode(node)) walk(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) walk(node.loop_group.nodes);
     }
   };
-  walk(resolvedBodyNodes(group.loop_group));
+  walk(group.loop_group.nodes);
   return [...sourcesResumedWithin(group)].filter(sourceId => !inside.has(sourceId));
 }
 
@@ -236,7 +236,7 @@ export function groupExports(
   exports: readonly { key: string; sourceId: string; cursor: SessionCursor }[];
   dropped: readonly string[];
 } {
-  const bodyNodes = resolvedBodyNodes(group.loop_group);
+  const bodyNodes = group.loop_group.nodes;
   const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
   const exports: { key: string; sourceId: string; cursor: SessionCursor }[] = [];
   const dropped: string[] = [];
@@ -292,12 +292,6 @@ export function resolveResumeLineage(
   entry: ResumeLineage | undefined
 ): ResumeFork {
   return forkOf(lineageAt(nodes, nodeId, sourceId, leftSession, entry), sourceId);
-}
-
-/** What a named session records on its cursor. */
-export interface NamedSessionRecord {
-  lineage: SessionLineageEntry[];
-  resolves?: string[];
 }
 
 /** The sessions of every branch reaching a node that it does not continue, whole. */

@@ -16,7 +16,7 @@ import {
 import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
 
 /**
- * Why a resume left the run unchanged, as the engine decides it. An operator reads it through
+ * Why a resume did not continue the run, as the engine decides it. An operator reads it through
  * the `runResume` operation, whose one exhaustive projection (`resumeStateRefusal`) gives it
  * its refusal code and whether it is final; the engine's own paths (wake, chat, dispatch) read
  * it here. `message` is the reason as an operator reads it.
@@ -44,6 +44,10 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  *   says it was removed. `restartCommand` as for `checkout_released`.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
  *   only a resume by hand continues the run.
+ * `source_unavailable`: the run's stored workflow source (its store entry or its link to it) is
+ *   gone. The one refusal after which the run is not unchanged: the resume failed a paused or
+ *   running run with stop reason `source_unavailable`, or dropped a failed run's scheduled
+ *   resume (`failOnGoneSource`). `restartCommand` as for `not_resumable`.
  */
 export type ResumeRefusal =
   | {
@@ -70,15 +74,23 @@ export type ResumeRefusal =
   | { kind: 'run_files_retired'; message: string }
   | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string }
   | { kind: 'checkout_missing'; path: string; message: string; restartCommand: string }
-  | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string };
+  | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
+  | { kind: 'source_unavailable'; message: string; restartCommand?: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
   ResumeRefusal,
-  { kind: 'not_resumable' | 'awaiting_answer' | 'live_owner' | 'owner_unreachable' }
+  {
+    kind:
+      | 'not_resumable'
+      | 'awaiting_answer'
+      | 'live_owner'
+      | 'owner_unreachable'
+      | 'source_unavailable';
+  }
 >;
 
-/** `resumeWorkflow` refused; the run is unchanged. */
+/** `resumeWorkflow` refused; the run is unchanged, except as `source_unavailable` says. */
 export class ResumeRefusedError extends Error {
   constructor(readonly refusal: PrecheckRefusal) {
     super(refusal.message);

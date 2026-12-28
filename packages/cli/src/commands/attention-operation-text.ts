@@ -158,7 +158,8 @@ async function describeStarts(
   const bindings = starts.flatMap(start =>
     start.bindings.map(binding => ({ receiptId: start.receiptId, ...binding }))
   );
-  const prepared = bindings.filter(binding => binding.status === 'complete');
+  const withdrawn = bindings.filter(binding => binding.withdrawn);
+  const prepared = bindings.filter(binding => binding.status === 'complete' && !binding.withdrawn);
   const waiting = bindings.filter(
     binding => binding.status === 'pending' || binding.status === 'preparing'
   );
@@ -207,6 +208,10 @@ async function describeStarts(
           ` It prepared ${String(prepared.length)} bound stage start(s) on the item; archon workflow runs --item ${itemKey} shows them.`,
         ]
       : []),
+    ...withdrawn.map(
+      ({ receiptId }) =>
+        `\nA bound stage start was withdrawn before it ran. Receipt ${receiptId} records it.`
+    ),
     ...waiting.map(({ receiptId, hostId }) =>
       hostId === null
         ? `\nA bound stage waits, but its binding names no host; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`

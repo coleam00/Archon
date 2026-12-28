@@ -19,6 +19,7 @@ import {
   runProject,
   type AttentionQueueItem,
   type AttentionQueueSource,
+  type CodebaseCache,
   type RunAttentionQueueItem,
   heldRunOf,
   itemOccurrence,
@@ -79,7 +80,9 @@ const UNFINISHED_PAGE_LIMIT = 100;
 
 /**
  * Watches one execution claim until its owner is lost (`observedStatus`), the claim
- * changes, or it stops needing an owner (null). Rejects or resolves early when `signal` aborts.
+ * changes, or the run stops needing its own process (null), including when a sub-run is now
+ * the one to name. A loss means every process that could continue the run is proven gone.
+ * Rejects or resolves early when `signal` aborts.
  */
 export type RunOwnerLossWatch = (
   runId: string,
@@ -103,7 +106,7 @@ export type AttentionWatchStore = Pick<
   | 'listAttentionQueueRows'
   | 'getWorkflowRun'
   | 'getWorkflowRunForAttention'
-  | 'getCodebase'
+  | 'getProjectIdentity'
   | 'getItem'
   | 'getItemPriority'
   | 'getItemAsk'
@@ -260,15 +263,6 @@ export async function watchAttentionQueue(
     lost.has(run.id) && lost.get(run.id) === executionClaim(run.metadata);
   const isWatched = (run: WorkflowRun, claim = executionClaim(run.metadata)): boolean =>
     waiters.get(run.id)?.claim === claim || lost.get(run.id) === claim;
-  /**
-   * `loss`, or null when it is not the paused parent's to report: a sub-run resumed since the
-   * parent was armed is the run to name, and has its own watch.
-   */
-  const ownLoss = async (loss: OwnerLoss, runId: string): Promise<OwnerLoss> => {
-    if (loss?.observedStatus !== 'paused') return loss;
-    const current = await store.getWorkflowRun(runId);
-    return current !== null && (await needsOwnProcess(store, current)) ? loss : null;
-  };
   const arm = (run: WorkflowRun, project: ProjectRef | null): void => {
     const watchOwner = host.ownerLoss;
     if (watchOwner === undefined || closed) return;
@@ -284,7 +278,7 @@ export async function watchAttentionQueue(
       let result: OwnerLoss;
       for (;;) {
         try {
-          result = await ownLoss(await watchOwner(runId, signal, claim), runId);
+          result = await watchOwner(runId, signal, claim);
           break;
         } catch (error) {
           if (signal.aborted) return;
@@ -383,11 +377,11 @@ export async function watchAttentionQueue(
   // 3. The tail. Caches live for one page: a run is read once per page, after the page
   // was read, so the row reflects at least every event in it.
   let views = new Map<string, Promise<RunView | null>>();
-  let codebases = new Map<string, ReturnType<IWorkflowStore['getCodebase']>>();
+  let codebases: CodebaseCache = new Map();
   let answers = new Map<string, AnswerOrigin>();
   const projectRun = async (
     runId: string,
-    cache = new Map<string, ReturnType<IWorkflowStore['getCodebase']>>()
+    cache: CodebaseCache = new Map()
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
@@ -551,21 +545,23 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Close the stalls of runs whose own owner this stream reported gone. A dead owner commits no
-   * event that would reconcile its run, so this runs each time the tail reaches the head. A run
-   * that cannot be read keeps its stalls until a later pass, and an event still to be delivered
-   * owns any other change to the run.
+   * Close the items of runs whose own owner this stream reported gone: a stall or a stop, and
+   * the question a run asked before it was cancelled, since the cancel commits no event. A dead
+   * owner commits none either, so this runs each time the tail reaches the head. A run that
+   * cannot be read keeps its items until a later pass, and an event still to be delivered owns
+   * any other change to the run.
    */
-  const closeLostStalls = async (): Promise<void> => {
+  const closeLostRunItems = async (): Promise<void> => {
     for (const item of [...open.values()]) {
-      if (item.kind !== 'stalled' || !lost.has(item.run.id)) continue;
+      if (!isHeldByRun(item) || !lost.has(item.run.id)) continue;
       try {
         const run = await store.getWorkflowRun(item.run.id);
-        if (run?.status === 'running' && isOwnerLost(run)) await resolve(item, position(), run);
+        if (run !== null && isOwnerLost(run) && (await needsOwnProcess(store, run)))
+          await resolve(item, position(), run);
       } catch (error) {
         getLog().warn(
           { err: error as Error, runId: item.run.id },
-          'workflow.attention_watch_stalled_run_read_failed'
+          'workflow.attention_watch_lost_run_read_failed'
         );
       }
     }
@@ -757,7 +753,7 @@ export async function watchAttentionQueue(
             );
             await refreshPriorities();
           }
-          await closeLostStalls();
+          await closeLostRunItems();
         } finally {
           await armUnfinished(true);
         }

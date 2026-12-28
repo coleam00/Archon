@@ -19,6 +19,7 @@
 import { resolve } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync, resolveGitHubHost } from '@archon/git';
+import { listRemoteUrls, replaceRemoteUrl } from '@archon/git/remote-urls';
 import {
   archonCredentialHelperPath,
   credentialHelperCommand,
@@ -112,74 +113,18 @@ async function install(repoPath: string): Promise<CredentialHelperInstallResult>
 /**
  * Git uses credentials embedded in a remote URL without asking any helper, so
  * a clone made with an older PAT would keep pushing with it. Returns the
- * rewritten config keys; URL-write failures expose only the key and Git exit code.
+ * rewritten config keys; a failed write exposes no credential.
  */
 async function removeGitHubUrlCredentials(repoPath: string, github: string): Promise<string[]> {
   const cleanedKeys: string[] = [];
   for (const [key, urls] of await listRemoteUrls(repoPath)) {
     const changed = urls.filter(url => withoutGitHubCredentials(url, github) !== url);
     if (changed.length === 0) continue;
-    for (const url of new Set(changed)) await stripUrlCredentials(repoPath, key, url, github);
+    for (const url of new Set(changed))
+      await replaceRemoteUrl(repoPath, key, url, withoutGitHubCredentials(url, github));
     cleanedKeys.push(key);
   }
   return cleanedKeys;
-}
-
-/** Every local `remote.*.url` and `remote.*.pushurl` value, grouped by config key. */
-async function listRemoteUrls(repoPath: string): Promise<Map<string, string[]>> {
-  let listed: string;
-  try {
-    ({ stdout: listed } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'config', '--local', '-z', '--get-regexp', '^remote\\..*\\.(url|pushurl)$'],
-      { timeout: 5000 }
-    ));
-  } catch (err) {
-    // Exit 1 means no remote URL is configured.
-    if ((err as { code?: unknown }).code === 1) return new Map();
-    throw err;
-  }
-  const urlsByKey = new Map<string, string[]>();
-  for (const entry of listed.split('\0')) {
-    const newline = entry.indexOf('\n');
-    if (newline === -1) continue;
-    const key = entry.slice(0, newline);
-    urlsByKey.set(key, [...(urlsByKey.get(key) ?? []), entry.slice(newline + 1)]);
-  }
-  return urlsByKey;
-}
-
-async function stripUrlCredentials(
-  repoPath: string,
-  key: string,
-  url: string,
-  github: string
-): Promise<void> {
-  try {
-    await execFileAsync(
-      'git',
-      [
-        '-C',
-        repoPath,
-        'config',
-        '--local',
-        '--fixed-value',
-        '--replace-all',
-        key,
-        withoutGitHubCredentials(url, github),
-        url,
-      ],
-      { timeout: 5000 }
-    );
-  } catch (error) {
-    // execFile errors contain argv, including the credential-bearing match value.
-    // Keep only the structured exit code; never retain the original as a cause.
-    const code = error instanceof Error && 'code' in error ? error.code : undefined;
-    throw new Error(
-      `Failed to remove credentials from ${key}` +
-        (typeof code === 'number' ? ` (git exit ${code})` : '')
-    );
-  }
 }
 
 /** `url` without its credentials when it is on the GitHub web root `github` (scheme, host, port). */

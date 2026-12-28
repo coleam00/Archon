@@ -157,7 +157,7 @@ function CardActions({
 }): ReactElement | null {
   // A run whose owner is gone, or that nothing can read or continue, waits for no answer: its
   // page offers what moves it, and for a sub-run that is not the page the card opens. Nor does a
-  // stalled run, which is still running.
+  // stalled run or one being stopped, which are still running.
   const stuckRuns = read.questions.flatMap(question =>
     question.kind === 'unreadable' || question.kind === 'owner_lost'
       ? [{ id: question.run.id, label: stuckLabel(question) }]
@@ -167,6 +167,7 @@ function CardActions({
     question.kind !== 'owner_lost' &&
     question.kind !== 'unreadable' &&
     question.kind !== 'stalled' &&
+    question.kind !== 'stopping' &&
     'run' in question &&
     question.run !== undefined
       ? [question.run]

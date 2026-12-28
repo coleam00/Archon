@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { InvalidProviderRunConfigError, type ProviderConfigScope } from '@archon/provider-contract';
-import { parsePiConfig, resolvePiExtensionSettings } from './config';
+import { PI_SHELL_TIMEOUT_MAX_MS, parsePiConfig, resolvePiExtensionSettings } from './config';
 import { getRegistration } from '../../registry';
 import { registerPiProvider } from './registration';
 
@@ -14,6 +14,7 @@ describe('parsePiConfig', () => {
       extensionFlags: { plan: true, profile: 'Default' },
       env: { PLANNOTATOR_REMOTE: '1' },
       maxConcurrent: 1,
+      shellTimeoutMs: 1_800_000,
       nodes: {
         implement: { interactive: false, extensionFlags: { plan: false } },
         plan: { enableExtensions: true },
@@ -32,6 +33,9 @@ describe('parsePiConfig', () => {
     ['nodes', null],
     ['maxConcurrent', 0],
     ['maxConcurrent', 1.5],
+    ['shellTimeoutMs', 0],
+    ['shellTimeoutMs', 1.5],
+    ['shellTimeoutMs', '30m'],
   ])('drops a malformed %s %p', (key, value) => {
     expect(parsePiConfig({ [key]: value })).toEqual({});
   });
@@ -81,6 +85,18 @@ describe('Pi registration config parsing', () => {
       );
     }
   );
+
+  // Above Pi's bound every command fails before it spawns, so a deadline the SDK cannot honour
+  // is refused where it is written, not at the first node that runs a shell command. It is read
+  // per turn, so unlike env and the concurrency cap a run layer may set it.
+  test('a run may set the shell deadline up to the largest Pi accepts, and no higher', () => {
+    expect(parseRegisteredPiConfig({ shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS }, 'run')).toEqual({
+      shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS,
+    });
+    expect(() =>
+      parseRegisteredPiConfig({ shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS + 1 }, 'run')
+    ).toThrow(expect.objectContaining({ fieldPath: 'shellTimeoutMs' }));
+  });
 
   test.each([
     ['env', { TOKEN: 1 }, 'env.TOKEN'],

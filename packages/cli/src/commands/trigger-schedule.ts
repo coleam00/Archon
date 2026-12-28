@@ -4,11 +4,10 @@
  * the same home names the same job. `pack bindings --apply` installs and removes timers
  * through `installTimer` and `unscheduleJob` here too.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
-import type { CliReaders } from '../utils/command-host';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   checkNativeSchedule,
@@ -39,12 +38,6 @@ export interface TimerRequest {
 
 export interface ScheduleRequest extends TimerRequest {
   operation: ScheduleOperation;
-}
-
-/** A start runs as its binding's user, so a binding naming an unknown one never starts. */
-export async function assertKnownRunAsUser(host: CliReaders, config: TriggerConfig): Promise<void> {
-  if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
-    throw new Error('Trigger binding names an unknown run-as user.');
 }
 
 /** The binding's timer in this install: its id is keyed on the home's identity. */

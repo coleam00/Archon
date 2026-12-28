@@ -20,6 +20,7 @@ import {
   updateConversation,
   findConversationByPlatformId,
 } from './conversations';
+import { NoDefaultProviderError } from '@archon/provider-contract';
 import type { Conversation } from '../types';
 import { ConversationNotFoundError } from '../types';
 
@@ -164,8 +165,8 @@ describe('conversations', () => {
       loadConfigSpy.mockResolvedValueOnce(mergedConfig(undefined));
       mockQuery.mockResolvedValueOnce(createQueryResult([]));
 
-      await expect(getOrCreateConversation('web', 'web-new-chat')).rejects.toThrow(
-        /No (default provider|providers installed)/
+      await expect(getOrCreateConversation('web', 'web-new-chat')).rejects.toBeInstanceOf(
+        NoDefaultProviderError
       );
       expect(mockQuery).toHaveBeenCalledTimes(1);
     });

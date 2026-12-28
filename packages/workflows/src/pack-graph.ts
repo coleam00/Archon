@@ -17,7 +17,6 @@ import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
 import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
-import { resolvedBodyNodes } from './graph-plan';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -350,13 +349,24 @@ export async function packCopies(
   return { loaded, otherCopies };
 }
 
+/**
+ * A pack's stages: its discovered workflows from every scope, as both `archon pack bindings`
+ * and `archon validate workflows` resolve its binding names against them.
+ */
+export function packStages(
+  workflows: readonly WorkflowWithSource[],
+  packKey: string
+): WorkflowWithSource[] {
+  return workflows.filter(entry => entry.workflow.pack?.key === packKey);
+}
+
 /** The pack's dispatchable workflows; none found throws `PackNotFoundError`. */
 export function packWorkflows(
   discovered: WorkflowLoadResult,
   packKey: string,
   from: string
 ): readonly WorkflowWithSource[] {
-  const workflows = discovered.workflows.filter(entry => entry.workflow.pack?.key === packKey);
+  const workflows = packStages(discovered.workflows, packKey);
   if (workflows.length === 0) {
     // The same pack under another key: a project pack folder is keyed by its name, the
     // installed copy by `<owner>.<name>`, and an author often types the other one.
@@ -656,7 +666,7 @@ function stageRoles(nodes: Stage['nodes']): PackGraph['stages'][number]['roles']
       if (Array.isArray(model) && fallback !== undefined)
         for (const role of model.slice(0, -1))
           roles.set(`${role}\0${fallback}`, { role, fallback });
-      if (isLoopGroupNode(node)) visit(resolvedBodyNodes(node.loop_group));
+      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
     }
   };
   visit(nodes);

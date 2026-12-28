@@ -72,6 +72,8 @@ export const forgeSubjectsResponseSchema = z
         url: z.string().nullable(),
         /** The forge is still being asked; read again shortly. Never cached. */
         pending: z.boolean(),
+        /** Why the forge could not read the issue. Absent otherwise. */
+        reason: z.string().optional(),
       })
     ),
     /**
@@ -105,7 +107,7 @@ const getForgeSubjectsRoute = createRoute({
   tags: ['Workflows'],
   summary: "What the project's forge says of some issues and delivered changes",
   description:
-    "Each issue's title, state and URL, and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.",
+    "Each issue's title, state and URL (null, with a `reason`, for an issue the forge could not read), and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.",
   request: { query: forgeSubjectsQuerySchema },
   responses: {
     200: {
@@ -437,7 +439,14 @@ function issueCache(
   );
   const shown = (answer: WorkItemAnswer): IssueAnswer =>
     'unknown' in answer
-      ? { number: answer.number, title: null, state: null, url: null, pending: false }
+      ? {
+          number: answer.number,
+          title: null,
+          state: null,
+          url: null,
+          pending: false,
+          reason: answer.unknown,
+        }
       : { ...answer, pending: false };
   return async (number, remote) => {
     // The remote is as registration stored it, which can carry HTTPS credentials in its

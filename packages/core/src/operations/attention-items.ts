@@ -42,8 +42,8 @@ import { z } from 'zod';
 import { itemAct, itemActor } from './item-act';
 import {
   answererOf,
+  requireStartActor,
   RunActionForbiddenError,
-  UserLookupFailedError,
   type RunActor,
 } from './run-authorization';
 import {
@@ -63,6 +63,7 @@ export interface AttentionItemDeps {
       Pick<
         IWorkflowStore,
         | 'getItemAsk'
+        | 'getProjectByKey'
         | 'answerItemAsk'
         | 'withdrawItemAsk'
         | 'withdrawItemWaits'
@@ -247,12 +248,12 @@ async function runPermission(
   runId: string,
   actor: RunActor
 ): Promise<AnswerPermission> {
-  // Not knowing who asks is a failure to report, never a refusal.
-  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
+  // Resolve failure takes precedence even if the run has disappeared.
+  const known = requireStartActor(actor);
   const run = await deps.queue.store.getWorkflowRun(runId);
   if (run === null) return { kind: 'run_deleted' };
   try {
-    await deps.operations.assertRunActionAllowed(run, actor, 'answer');
+    await deps.operations.assertRunActionAllowed(run, known, 'answer');
     return { kind: 'allowed', run };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)
@@ -303,9 +304,26 @@ export async function answerAttentionItem(
     if (error instanceof ClaimHeldError) return { kind: 'claim_held', claim: error.claim };
     // The run left the pause between the read above and the answer: say where it is now.
     if (!(error instanceof StalePauseAnswerError)) throw error;
-    const again = await readAttentionQueueItemByRef(deps.queue, ref);
-    return again.kind === 'moved' ? again : { kind: 'none' };
+    return whereItIsNow(deps, ref);
   }
+}
+
+/**
+ * Where the item `ref` names is after a write on it lost its race: at another pause, stopping
+ * because its run was cancelled, or no longer open.
+ */
+async function whereItIsNow(
+  deps: AttentionItemDeps,
+  ref: string
+): Promise<
+  | { kind: 'moved'; item: AttentionQueueItem }
+  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
+  | { kind: 'none' }
+> {
+  const again = await readAttentionQueueItemByRef(deps.queue, ref);
+  if (again.kind === 'found' && takesNoAnswer(again.item))
+    return { kind: 'takes_no_answer', item: again.item };
+  return again.kind === 'moved' ? again : { kind: 'none' };
 }
 
 /** Answer the pause `item` stands for, held by run `holder`. */
@@ -590,8 +608,7 @@ export async function labelAttentionItem(
   });
   if (!result.labeled) {
     // The run left the pause between the read above and the write: say where it is now.
-    const again = await readAttentionQueueItemByRef(deps.queue, ref);
-    return again.kind === 'moved' ? again : { kind: 'none' };
+    return whereItIsNow(deps, ref);
   }
   return {
     kind: 'labeled',

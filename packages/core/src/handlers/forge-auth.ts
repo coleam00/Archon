@@ -1,14 +1,19 @@
 /**
- * Clone credentials for a forge URL, resolved from environment tokens.
+ * Clone credentials for a forge URL: a GitHub App installation token, or an environment token.
  */
 import {
   GITHUB_COM_HOST,
   githubTokenCredentials,
   readGitHubHost,
+  resolveGitHubHost,
   type CloneCredentials,
 } from '@archon/git';
-import { createLogger } from '@archon/paths';
+import { createLogger, parseOwnerRepo } from '@archon/paths';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import { resolveGitHubTokenFromEnv } from '../github-auth/config';
+import { installCredentialHelper } from '../github-auth/credential-helper-install';
+import type { IGitHubAppAuthProvider } from '../github-auth/types';
+import { ProjectRegistrationError } from '../services/registration-remote';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -146,4 +151,55 @@ function logWithheldToken(parsed: URL, token: string | undefined, expected: stri
     { host: parsed.host.toLowerCase(), scheme: parsed.protocol, expectedScheme: expected },
     'clone.forge_token_withheld_insecure_scheme'
   );
+}
+
+export interface AppCloneAuth {
+  githubAppAuth?: Pick<IGitHubAppAuthProvider, 'getInstallationToken'>;
+}
+
+/** The repository an App installation token is minted for, or null when `url` takes none. */
+export function appRepository(
+  url: string,
+  options: AppCloneAuth
+): { owner: string; repo: string } | null {
+  if (!options.githubAppAuth) return null;
+  const parsed = parseGitRemote(url);
+  const github = new URL(resolveGitHubHost().webUrl);
+  if (parsed.kind !== 'git' || parsed.remote.endpoint !== github.host) return null;
+  const { form, repository } = parsed.remote;
+  if (form === 'http' && github.protocol === 'https:')
+    throw new ProjectRegistrationError('GitHub App URLs require HTTPS.');
+  if (`${form}:` !== github.protocol) return null;
+  const identity = parseOwnerRepo(repository);
+  if (!identity)
+    throw new ProjectRegistrationError('GitHub App URLs must identify an owner/repository.');
+  return identity;
+}
+
+/**
+ * The credentials a clone of `url` gets: an App installation token when `url` is on the
+ * configured GitHub host over its scheme, otherwise the env token `resolveForgeAuth` binds to
+ * the URL's host. `/clone` and GitHub webhook readiness both decide through here.
+ */
+export async function repositoryCredentials(
+  url: string,
+  options: AppCloneAuth
+): Promise<CloneCredentials | undefined> {
+  const repository = appRepository(url, options);
+  return repository && options.githubAppAuth
+    ? githubTokenCredentials(
+        await options.githubAppAuth.getInstallationToken(repository.owner, repository.repo)
+      )
+    : resolveForgeAuth(url);
+}
+
+/** Install the refreshable credential helper an App-mode checkout needs once its clone token expires. */
+export async function setupAppRepository(path: string): Promise<void> {
+  const result = await installCredentialHelper(path);
+  if (result.kind === 'failed') {
+    throw new Error(
+      `GitHub App repository setup requires the credential helper: ${result.error.message}`,
+      { cause: result.error }
+    );
+  }
 }

@@ -63,6 +63,7 @@ export const K = {
   health: 'health' as const,
   providers: 'providers' as const,
   observing: 'observing' as const,
+  events: (projectId: string): string => `events:${projectId}`,
   updateCheck: 'update-check' as const,
   githubConnection: 'github-connection' as const,
   providerConnections: 'provider-connections' as const,

@@ -176,7 +176,10 @@ empty directory of its own. The apply:
 The change summary and the apply are one walk script run in two modes; the summary
 mode performs every check apply does and only skips the writes, so it lists exactly
 what apply will do, every skip and its reason included. A run whose overlay holds
-only skipped entries still raises the write-back gate.
+only skipped entries still raises the write-back gate. Approval is bound to a digest
+of the upper contents and the touched live paths. Before writing anything, apply
+rechecks that digest; a changed overlay or live path refuses with no writes and opens
+a fresh write-back review.
 
 > **Note on native mode:** these guards protect the **write-back apply path**. They
 > do **not** re-close the `native`-mode remount escape — an agent with CAP_SYS_ADMIN

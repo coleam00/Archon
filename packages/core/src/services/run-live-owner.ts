@@ -43,6 +43,14 @@ const TERMINATE_REQUEST = 'terminate\n';
  */
 const OWNER_CLOSE_WAIT_MS = 10_000;
 const STARTUP_RECHECK_MS = 50;
+/**
+ * How often, and how far apart, a stop request asks again after its connection was dropped.
+ * A run's row can read `paused` or finished a few milliseconds before its owner has closed,
+ * and a closing owner drops connections. This bounds only how long we keep asking: when it
+ * runs out the answer is still `unproven`, never absence.
+ */
+const DROPPED_STOP_RETRIES = 10;
+const DROPPED_STOP_RETRY_MS = 50;
 const MAX_MESSAGE_BYTES = 256;
 
 export interface RunLiveOwnerOptions {
@@ -107,6 +115,16 @@ export class RunLiveOwnerStopUnavailableError extends Error {
   }
 }
 
+/** The endpoint dropped or refused the connection without proving absence: worth asking again. */
+class OwnerDroppedStopRequestError extends RunLiveOwnerStopUnavailableError {
+  constructor(runId: string, detail: string) {
+    super(runId, detail, 'unproven');
+  }
+}
+
+/** Connect errors a closing owner causes; it stops listening before it removes its socket. */
+const DROPPED_CONNECT_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE']);
+
 /**
  * Another live process already owns this run's endpoint, or cannot be ruled out because the
  * endpoint exists and did not answer in time. Thrown where ownership is claimed, so a caller that raced another owner can stop instead of dying on a
@@ -128,7 +146,7 @@ const ownedByThisProcess = new Set<string>();
 /**
  * True while this process owns execution of `runId`: it published the run's live-owner
  * endpoint and has not closed it. Lets a server tell a run it executes itself, which it
- * cancels cooperatively, from one another process owns.
+ * asks to stop through a stop request, from one another process owns.
  */
 export function isRunOwnedByThisProcess(runId: string): boolean {
   return ownedByThisProcess.has(runId);
@@ -590,37 +608,57 @@ function parseStopResponse(runId: string, raw: string): StopResponse {
   return { kind: 'detached', pid: parsed.pid, windowsJob: parsed.windowsJob };
 }
 
-/** Ask the exact-run owner for the detached process's termination lease. */
-export function requestRunLiveOwnerStop(runId: string): Promise<RunLiveOwnerStopLease> {
+/**
+ * Ask the exact-run owner for the detached process's termination lease. A dropped connection
+ * is not an answer: an owner that is closing drops it, and so can a live one. So it asks
+ * again, a bounded number of times, and the last answer is the result.
+ */
+export async function requestRunLiveOwnerStop(runId: string): Promise<RunLiveOwnerStopLease> {
+  for (let retriesLeft = DROPPED_STOP_RETRIES; ; retriesLeft--) {
+    try {
+      return await askRunLiveOwnerToStop(runId);
+    } catch (error) {
+      if (!(error instanceof OwnerDroppedStopRequestError) || retriesLeft === 0) throw error;
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, DROPPED_STOP_RETRY_MS));
+  }
+}
+
+/** One stop request; see {@link requestRunLiveOwnerStop}. */
+function askRunLiveOwnerToStop(runId: string): Promise<RunLiveOwnerStopLease> {
   const path = runLiveOwnerPath(runId);
   return new Promise((resolve, reject) => {
     const socket = new Socket();
     let response = '';
     let settled = false;
     let connected = false;
-    const fail = (detail: string, reason: RunLiveOwnerStopRefusal = 'unproven'): void => {
+    const fail = (error: RunLiveOwnerStopUnavailableError): void => {
       if (settled) return;
       settled = true;
       socket.destroy();
-      reject(new RunLiveOwnerStopUnavailableError(runId, detail, reason));
+      reject(error);
     };
     const onEnd = (): void => {
-      fail('owner ended before identifying itself');
+      fail(new OwnerDroppedStopRequestError(runId, 'owner ended before identifying itself'));
     };
     const onClose = (): void => {
-      fail('owner closed before identifying itself');
+      fail(new OwnerDroppedStopRequestError(runId, 'owner closed before identifying itself'));
     };
 
     socket.setEncoding('utf8');
     socket.setTimeout(RUN_LIVE_OWNER_IPC_TIMEOUT_MS, () => {
-      fail('owner did not respond');
+      fail(new RunLiveOwnerStopUnavailableError(runId, 'owner did not respond', 'unproven'));
     });
     socket.once('error', error => {
       const code = (error as NodeJS.ErrnoException).code;
-      fail(
-        code ?? error.message,
-        !connected && provesNoListener(error, endpointHolder(runId)) ? 'unreachable' : 'unproven'
-      );
+      const detail = code ?? error.message;
+      if (!connected && provesNoListener(error, endpointHolder(runId))) {
+        fail(new RunLiveOwnerStopUnavailableError(runId, detail, 'unreachable'));
+      } else if (connected || (code !== undefined && DROPPED_CONNECT_CODES.has(code))) {
+        fail(new OwnerDroppedStopRequestError(runId, detail));
+      } else {
+        fail(new RunLiveOwnerStopUnavailableError(runId, detail, 'unproven'));
+      }
     });
     socket.once('end', onEnd);
     socket.once('close', onClose);
@@ -632,7 +670,13 @@ export function requestRunLiveOwnerStop(runId: string): Promise<RunLiveOwnerStop
       if (settled) return;
       response += chunk;
       if (Buffer.byteLength(response) > MAX_MESSAGE_BYTES) {
-        fail('owner response exceeded its size limit');
+        fail(
+          new RunLiveOwnerStopUnavailableError(
+            runId,
+            'owner response exceeded its size limit',
+            'unproven'
+          )
+        );
         return;
       }
       const newline = response.indexOf('\n');

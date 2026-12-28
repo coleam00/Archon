@@ -136,18 +136,30 @@ export function matchesAttentionLabels(
 const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
   'no_waker',
   'unread_trigger_files',
+  'event_sources',
   'drain_failed',
   'unreadable_start',
 ]);
 
+/** An open item, or a started wait read from events, which has no kind. */
+type AttentionScoped =
+  | AttentionQueueItem
+  | (Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: undefined });
+
+/**
+ * An install kind, or a lost preparation whose binding does not read well enough to name its
+ * project: no project's list would show it, and no drain reports it while it is `preparing`.
+ */
+function isInstallWide(item: AttentionScoped): boolean {
+  if (item.kind === 'preparation_lost')
+    return item.project === null && item.start.unread !== undefined;
+  return item.kind !== undefined && INSTALL_KINDS.has(item.kind);
+}
+
 /** True when an item is in the query's scope and carries its labels. */
-export function inQuery(
-  item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
-  query: AttentionQueueQuery
-): boolean {
+export function inQuery(item: AttentionScoped, query: AttentionQueueQuery): boolean {
   return (
-    ((item.kind !== undefined && INSTALL_KINDS.has(item.kind)) ||
-      isInAttentionScope(item.project, query.scope)) &&
+    (isInstallWide(item) || isInAttentionScope(item.project, query.scope)) &&
     matchesAttentionLabels(item, query.labels)
   );
 }

@@ -31,7 +31,7 @@ import {
   mockGetRecentWorkflowResultMessages,
   mockRequireUserAiPrefs,
   mockGetWorkflowRunDb,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockListDashboardRuns,
   mockProjectKeyOfCodebase,
   mockReadCredential,
@@ -122,9 +122,9 @@ mock.module('@archon/paths', () => ({
 mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
-  listCodebases: mockListCodebases,
+  listCodebaseClaims: mockListCodebaseClaims,
   listCodebaseRegistrations: async () =>
-    (await mockListCodebases()).map(row => ({
+    (await mockListCodebaseClaims()).map(row => ({
       id: row.id,
       name: row.name,
       kind: row.kind,
@@ -351,6 +351,8 @@ mock.module('../workflows/store-adapter', () => ({
 
 mock.module('../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -412,6 +414,7 @@ const {
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
+  baseBranchFix: mock(() => ''),
   IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
@@ -446,6 +449,9 @@ mock.module('../utils/workflow-source-root', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBranch: mock(async () => undefined),
+  mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,
@@ -463,7 +469,11 @@ mock.module('@archon/git', () => ({
 // conversation-cwd guard in handleMessage). Default: everything exists.
 export const mockExistsSync = mock((_path: string) => true);
 
+const realFs = await import('node:fs');
+
 mock.module('fs', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFs,
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key, so getEncryptionKey() finds a key

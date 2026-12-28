@@ -1,5 +1,4 @@
-import type { DagNode } from './dag-node';
-import type { IncludeDirective } from './include-node';
+import type { AuthoredNode, DagNode } from './dag-node';
 import { isIncludeDirective, isLoopGroupNode, isWaitNode } from './node-guards';
 
 /**
@@ -31,11 +30,9 @@ export function loopGroupSoleTerminalSink<T extends { id: string; depends_on?: r
  * The answer stays on the pause's own output, where `until_bash` and
  * `$LOOP_PREV.<pause>.output` read it.
  */
-export function loopGroupOutputNodes<T extends DagNode | IncludeDirective>(
-  body: readonly T[]
-): T[] {
+export function loopGroupOutputNodes<T extends DagNode>(body: readonly T[]): T[] {
   return loopGroupBodySinks(body).flatMap(sink =>
-    !isIncludeDirective(sink) && isWaitNode(sink) && sink.wait.attention !== undefined
+    isWaitNode(sink) && sink.wait.attention !== undefined
       ? body.filter(n => sink.depends_on?.includes(n.id))
       : [sink]
   );
@@ -56,7 +53,7 @@ export function loopGroupOutputNodes<T extends DagNode | IncludeDirective>(
  * such real-but-empty refs lenient while still catching ids that exist nowhere.
  */
 export function collectLoopBodyNodeIds(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   into: Set<string> = new Set<string>()
 ): Set<string> {
   for (const n of nodes) {

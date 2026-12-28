@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 
 const trackTempRoot = trackTempRoots();
@@ -14,18 +14,6 @@ async function waitFor(check: () => boolean): Promise<void> {
   while (!check()) {
     if (Date.now() >= deadline) throw new Error('Timed out waiting for setup fixture');
     await Bun.sleep(25);
-  }
-}
-
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ESRCH') return false;
-    if (code === 'EPERM') return true;
-    throw error;
   }
 }
 
@@ -63,7 +51,7 @@ describe.skipIf(process.platform === 'win32')('setup owner stop', () => {
             return existsSync(join(root, 'ready'));
           });
           const descendantPid = Number(readFileSync(join(root, 'descendant.pid'), 'utf8'));
-          expect(processExists(descendantPid)).toBe(true);
+          expect(processHasExited(descendantPid)).toBe(false);
           if (stop === 'detached stop') {
             const target = await requestDetachedRunStop(runId);
             try {
@@ -75,7 +63,7 @@ describe.skipIf(process.platform === 'win32')('setup owner stop', () => {
             process.kill(stop === 'SIGINT' ? -owner.pid : owner.pid, stop);
           }
           await exited;
-          await waitFor(() => !processExists(descendantPid));
+          await waitFor(() => processHasExited(descendantPid));
           writeFileSync(join(root, 'go'), '');
           expect(existsSync(join(root, 'leaked'))).toBe(false);
         } finally {

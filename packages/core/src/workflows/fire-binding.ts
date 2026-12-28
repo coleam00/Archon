@@ -1,0 +1,290 @@
+/**
+ * Firing a binding: the one way a trigger file's start is recorded because somebody asked for
+ * it, by `archon trigger fire` or by an operation that finds the file itself (`itemOrder`).
+ * It checks the file's binding, settles the item the start is on, and accepts the receipt;
+ * draining the host the receipt names is the caller's.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { isAbsolute } from 'node:path';
+import { readRunItemId } from '@archon/workflows/item-of-run';
+import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
+import {
+  mappedItemKey,
+  requestingRun,
+  RUN_SOURCE_ACTOR,
+  triggerConfigSchema,
+  type ItemMapping,
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
+  type SourceReceiptInput,
+  type TriggerConfig,
+} from '@archon/workflows/schemas/resource-start';
+import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
+import {
+  registeredProjectKeyForPath,
+  resolveCodebaseForPath,
+} from '../services/codebase-checkout-resolver';
+import type { WorkflowHost } from './host-store';
+import { findOrRegisterCodebase } from './resource-start-host';
+import { triggerRevision } from './run-ended';
+import { firedSource } from './trigger-files';
+
+/** A fire that cannot be recorded as asked, with why. Nothing was recorded or started. */
+export class FireRefusedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'FireRefusedError';
+  }
+}
+
+type FireHost = Pick<WorkflowHost, 'deps' | 'records'>;
+
+/** One fire of a parsed trigger file. */
+export interface BindingFire {
+  file: string;
+  config: TriggerConfig;
+  eventInputs: ResourceStartBindingIntent['eventInputs'];
+  /** The item named for the start, over the binding's own mapping. */
+  item?: string;
+  /** Start on no item, whatever the binding maps or the calling run is on. */
+  noItem?: boolean;
+  /** Give the start's item priority when the fire is first accepted. */
+  priority?: boolean;
+  /** A fire with one is accepted once; another with the same inputs replays its receipt. */
+  deliveryId?: string;
+  /**
+   * The config and models the start runs on, read once it is known whether the delivery is
+   * already recorded, which keeps the choices of its first acceptance.
+   */
+  startOverrides?: (recorded: boolean) => Promise<StartOverrides | undefined>;
+  /**
+   * Record the start only while its item has this many receipts, as the caller counted before it
+   * decided (`IStartAcceptanceStore`); `ItemStartsMovedError` when it no longer has.
+   */
+  startsSeen?: number;
+  /** The run and node the fire comes from, known to this store; null for a fire from outside a run. */
+  caller: { runId: string; nodePath: string } | null;
+}
+
+/** A parsed trigger file a fire accepts; throws naming what is wrong. */
+export function fireConfig(json: unknown): TriggerConfig {
+  const value = triggerConfigSchema.safeParse(json);
+  if (!value.success)
+    throw new Error(
+      `Invalid trigger configuration fields: ${value.error.issues.map(issue => issue.path.join('.')).join(', ')}`
+    );
+  if (!isAbsolute(value.data.binding.launch.cwd))
+    throw new Error('Trigger execution cwd must be absolute.');
+  return value.data;
+}
+
+/** A start runs as its binding's user, so a binding naming an unknown one never starts. */
+export async function assertKnownRunAsUser(
+  host: { records: { users: Pick<WorkflowHost['records']['users'], 'getUserById'> } },
+  config: TriggerConfig
+): Promise<void> {
+  if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
+    throw new FireRefusedError('Trigger binding names an unknown run-as user.');
+}
+
+/** The input names a binding maps, for a message that tells the operator what to pass. */
+function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): string {
+  const names = Object.keys(inputs ?? {});
+  return names.length === 0 ? 'it maps none' : names.join(', ');
+}
+
+/**
+ * A fire has no ended or asking run to take the checkout from; starting the stage anyway would
+ * cut it from the base branch, which is the one place such a binding must never run.
+ */
+function assertOwnCheckout(file: string, { on, binding }: TriggerConfig): void {
+  const { workflowName } = binding.launch;
+  if (on?.runEnded?.checkout !== undefined)
+    throw new FireRefusedError(
+      `${file} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
+    );
+  if (on?.asksSettled?.checkout !== undefined)
+    throw new FireRefusedError(
+      `${file} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
+    );
+}
+
+/**
+ * A fire from inside a run stays on that run's item; the root run of a sub-run holds it.
+ * The item crosses the fire as its key and is resolved again in the new start's project,
+ * so it is the caller's item only when that project is the item's. A start in another
+ * project is refused here, where the fire still knows the item was not named: joining the
+ * same key there would be a different item, and starting with none would drop the run
+ * from the item's history.
+ */
+async function inheritedItemKey(
+  host: FireHost,
+  sourceActor: SourceReceiptInput['sourceActor'],
+  cwd: string
+): Promise<string | undefined> {
+  const caller = requestingRun(sourceActor);
+  if (!caller) return undefined;
+  const itemId = await readRunItemId(host.deps.store, caller.runId);
+  const item = itemId === null ? null : await host.deps.store.getItem(itemId);
+  if (!item) return undefined;
+  const project = await registeredProjectKeyForPath(cwd, host.records.codebases);
+  if (project === item.projectKey) return item.key;
+  const named = async (key: string) =>
+    projectLabel(key, await host.deps.store.getProjectByKey(key));
+  const on = `This run is on item '${item.key}' in project '${await named(item.projectKey)}'`;
+  if (project === null)
+    throw new FireRefusedError(
+      `${on}, but the fired start's checkout (${cwd}) is not a registered project, so it cannot be that item's project. The start cannot inherit the item: pass --item <key> to name its item there, or --no-item to start it on no item.`
+    );
+  throw new FireRefusedError(
+    `${on}, but the fired start runs in project '${await named(project)}'. An item belongs to one project, so the start cannot inherit it: pass --item <key> to name its item there, or --no-item to start it on no item.`
+  );
+}
+
+/**
+ * Whether the fire asks its acceptance to give the item priority. The acceptance that records
+ * the delivery writes it, so the item must be known and its checkout's project registered
+ * first, as preparation would register it. A recorded delivery replays and gives nothing.
+ */
+async function firePriority(
+  host: FireHost,
+  asked: boolean,
+  recorded: boolean,
+  itemKey: string | undefined,
+  cwd: string
+): Promise<boolean> {
+  if (!asked || recorded) return false;
+  if (itemKey === undefined)
+    throw new FireRefusedError(
+      '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
+    );
+  await findOrRegisterCodebase(
+    host,
+    cwd,
+    await resolveCodebaseForPath(cwd, host.records.codebases)
+  );
+  return true;
+}
+
+/**
+ * The item a binding's own `item` mapping makes of the fire's inputs. Inputs that name none
+ * refuse the fire, so a start never falls through to no item.
+ */
+export function boundItemKey(
+  { item, binding }: Pick<TriggerConfig, 'binding'> & { item: ItemMapping },
+  inputs: Readonly<Record<string, unknown>>
+): string {
+  const mapped = mappedItemKey(
+    item,
+    Object.hasOwn(inputs, item.field) ? inputs[item.field] : undefined
+  );
+  if (!mapped.ok)
+    throw new FireRefusedError(
+      `Binding '${binding.bindingId}' names its item from the fire's --inputs or --input, but its ${mapped.reason}. Nothing was recorded or started.`
+    );
+  return mapped.key;
+}
+
+/**
+ * The item a fire's start is on: the one it names (`--item`) first, none with `--no-item`, then
+ * the binding's `item` mapping read from the event inputs, then the calling run's item, read
+ * through `inherited` only when nothing before it decides. A binding that maps its item never
+ * inherits one, and a fire whose inputs cannot name the item is refused before anything
+ * is recorded. A recorded delivery keeps its first acceptance's item, so only `--item` and
+ * `--no-item` are read for it.
+ */
+export async function fireItemKey(fire: {
+  config: TriggerConfig;
+  explicit: string | undefined;
+  noItem: boolean;
+  eventInputs: Readonly<Record<string, unknown>> | undefined;
+  recorded: boolean;
+  inherited: () => Promise<string | undefined>;
+}): Promise<string | undefined> {
+  const { config } = fire;
+  if (fire.noItem) return undefined;
+  if (fire.explicit !== undefined || fire.recorded) return fire.explicit;
+  if (config.item === undefined) return fire.inherited();
+  return boundItemKey({ ...config, item: config.item }, fire.eventInputs ?? {});
+}
+
+/**
+ * Record the fire's start as a receipt, or replay the one its delivery already has.
+ * @throws FireRefusedError when it cannot be recorded as asked.
+ */
+export async function fireBinding(
+  host: FireHost,
+  fire: BindingFire
+): Promise<{ receiptId: string; replay: boolean; acceptance: SourceReceiptAcceptance }> {
+  const { file, config, eventInputs, deliveryId, caller, startsSeen } = fire;
+  const { store } = host.deps;
+  assertOwnCheckout(file, config);
+  // The started run and an operator can follow the chain from the run that fired.
+  const sourceActor = caller && {
+    source: RUN_SOURCE_ACTOR,
+    id: caller.runId,
+    display: caller.nodePath,
+  };
+  // A redelivery keeps the binding snapshot of its first acceptance, so today's users
+  // must not turn a recorded delivery into a failure; the store answers replay or
+  // conflict for it. This lookup is the only run-as gate before persistence. It holds
+  // because receipts are never deleted: retention would let a vanished receipt pass
+  // here as an unvalidated first acceptance.
+  const recorded =
+    deliveryId !== undefined &&
+    (await store.hasStartReceiptForDelivery(config.sourceInstanceId, deliveryId));
+  if (!recorded) await assertKnownRunAsUser(host, config);
+  const startOverrides = await fire.startOverrides?.(recorded);
+  const { cwd } = config.binding.launch;
+  const itemKey = await fireItemKey({
+    config,
+    explicit: fire.item,
+    noItem: fire.noItem === true,
+    eventInputs,
+    recorded,
+    inherited: () => inheritedItemKey(host, sourceActor, cwd),
+  });
+  const priority = await firePriority(host, fire.priority === true, recorded, itemKey, cwd);
+  const acceptance: SourceReceiptAcceptance = {
+    receipt: {
+      id: randomUUID(),
+      sourceInstanceId: config.sourceInstanceId,
+      deliveryId: deliveryId ?? null,
+      contentDigest: createHash('sha256')
+        .update(JSON.stringify(deliveryId === undefined ? config : (eventInputs ?? {})))
+        .digest('hex'),
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor,
+      ...(itemKey === undefined ? {} : { itemKey }),
+      ...(priority ? { priority: true as const } : {}),
+      // Stored with the receipt, so a refusal names this file whichever process drains it.
+      // A replay writes nothing and keeps the file of its first acceptance.
+      firedSource: firedSource({ file, ...config }),
+    },
+    outcome: 'matched',
+    bindings: [
+      {
+        ...config.binding,
+        ...(eventInputs !== undefined ? { eventInputs } : {}),
+        ...(startOverrides === undefined ? {} : { startOverrides }),
+        bindingRevision: triggerRevision(config),
+      },
+    ],
+  };
+  try {
+    const accepted =
+      startsSeen === undefined
+        ? await store.acceptStartReceipt(acceptance)
+        : await store.acceptStartReceiptIfUnmoved(acceptance, startsSeen);
+    return { ...accepted, acceptance };
+  } catch (error) {
+    if (error instanceof SourceReceiptDigestConflictError)
+      throw new FireRefusedError(
+        `Delivery ID '${deliveryId}' was already used with different inputs`,
+        { cause: error }
+      );
+    throw error;
+  }
+}

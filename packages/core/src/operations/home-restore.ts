@@ -16,6 +16,7 @@ import { chmod, copyFile, mkdir, readdir, rename, rm, rmdir, stat } from 'node:f
 import { basename, dirname, join, sep } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { HOME_ENTRIES, homeBackupSources } from '@archon/paths/home-backup';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { z } from 'zod';
 import { listLiveRuns } from '../workflows/live-runs';
 import {
@@ -269,10 +270,17 @@ async function stage(backup: string, work: string, staged: string, inHome: Manif
  * Claim the home for the swap (`claimQuietHome`). On a refusal `work` is removed. Otherwise the
  * hold restore set stays in the store the swap replaces, which nothing opens again.
  */
-async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, hasStore: boolean) {
+async function claimStore(
+  deps: HomeBackupDeps,
+  actor: RunActor,
+  via: RecordSurface,
+  work: string,
+  hasStore: boolean
+) {
   const claimed = await claimQuietHome('restore', {
     now: () => deps.install.now(),
     actor,
+    via,
     reason: 'archon home restore',
     hasStore,
   });
@@ -315,7 +323,7 @@ const backupRestore = operationOver<HomeBackupDeps>()(operatorDeclarations.backu
       'store_unreadable',
     ],
   },
-  run: async (deps, input, actor) => {
+  run: async (deps, input, actor, via) => {
     const checked = await preflight(deps, input.backup);
     if (!checked.ok) return checked;
     const { manifest } = checked;
@@ -328,7 +336,7 @@ const backupRestore = operationOver<HomeBackupDeps>()(operatorDeclarations.backu
     const inHome = manifest.files.filter(file => !isExternal(file));
     const stageRefused = await stage(input.backup, work, staged, inHome);
     if (stageRefused) return stageRefused;
-    const claimRefused = await claimStore(deps, actor, work, checked.hasStore);
+    const claimRefused = await claimStore(deps, actor, via, work, checked.hasStore);
     if (claimRefused) return claimRefused;
 
     await swap(home, staged, replaced, [...new Set(inHome.map(file => swapUnit(file.stored)))]);

@@ -17,7 +17,7 @@ export interface ChildBlock {
 
 /**
  * The children a paused run is blocked on, if it is: its `children` wait. It does not
- * describe the pause once an operator paused the run or its source was released
+ * describe the pause once an operator paused the run, asked it to stop, or its source was released
  * (`pauseContextsAreHistory`). A sub-run block an older version recorded as an approval
  * gate is not read; `runAttention` reports such a run.
  */

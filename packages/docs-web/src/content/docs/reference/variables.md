@@ -80,8 +80,8 @@ hidden entries and destination conflicts, then update workflows to use `$STATE_D
 [Workflow language](/reference/workflow-language/#cross-run-state-with-state_dir) for
 the read-modify-write hazard. Use [durable state documents](/reference/workflow-language/#durable-state-documents) for concurrent, audited JSON updates.
 
-**Name collisions.** The project segment is derived from the project's identity, and distinct
-projects can derive the same one — two no-remote local repos both called `api`, or two folder
+**Name collisions.** The project segment is the project's key, chosen when it is registered and
+kept by a rename. Distinct projects can start from the same one — two no-remote local repos both called `api`, or two folder
 projects whose display names slugify identically. Registration keeps them apart: a new project
 whose segment is taken registers under the first free suffixed name, such as `_local/api-2` or
 `my-app-2`. A second clone of an already-registered remote is refused; use worktrees for

@@ -25,7 +25,6 @@ import {
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
-import { resolvedBodyNodes } from './graph-plan';
 import type { DagNode, ResolvedWorkflow } from './schemas';
 import { isExecNode, isLoopGroupNode } from './schemas';
 import type { ScriptRuntime } from './script-runtime';
@@ -144,7 +143,7 @@ function composedBodyNodes(nodes: readonly DagNode[]): DagNode[] {
 function allNodes(nodes: readonly DagNode[]): DagNode[] {
   return nodes.flatMap(node => [
     node,
-    ...(isLoopGroupNode(node) ? allNodes(resolvedBodyNodes(node.loop_group)) : []),
+    ...(isLoopGroupNode(node) ? allNodes(node.loop_group.nodes) : []),
   ]);
 }
 
@@ -158,6 +157,7 @@ function unsetModelScope(): WorkflowModelScope {
     provider: undefined,
     model: undefined,
     preset: undefined,
+    presetRef: undefined,
     tier: undefined,
     effort: undefined,
     providerOrigin: 'unset',

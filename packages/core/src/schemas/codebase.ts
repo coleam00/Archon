@@ -18,10 +18,15 @@ export const codebaseRowSchema = z.object({
    * Project kind discriminator. `'repo'` = a git repository (worktree isolation,
    * branch/PR flows). `'folder'` = Archon applies no git machinery; runs in place
    * by default; the directory may or may not be a git repository.
-   * Folder artifact/log storage lives under `_folder/<slug>/`.
    * Backfilled to `'repo'` by DB DEFAULT for pre-existing rows.
    */
   kind: z.enum(['repo', 'folder']),
+  /**
+   * The project's storage identity, recorded at registration and never changed after
+   * (`resolveProjectStorageKey`). Null on a row an older version wrote that has not
+   * been renamed or moved since; its identity is derived from its name and path.
+   */
+  storage_key: z.string().nullable(),
   commands: z.record(z.string(), z.object({ path: z.string(), description: z.string() })),
   created_at: z.date(),
   updated_at: z.date(),

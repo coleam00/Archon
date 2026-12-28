@@ -27,12 +27,12 @@ describe('classifyFanOutSlot', () => {
   });
 
   it('lets the terminal row decide over the pass outcome', () => {
-    // runChildWorkflow returns `failed` after its setup catch cancelled the row; a resume
-    // reads that row as cancelled. Both must classify the same.
+    // A pass can see a status the row no longer holds; a resume reads only the row, so the
+    // row's status decides. A cancelled slot keeps the reason, as a failed one does.
     expect(
       classifyFanOutSlot(
         0,
-        outcome('failed', 'Sub-run errored'),
+        outcome('failed', 'config unreadable'),
         row('cancelled'),
         'precondition_failed'
       )
@@ -41,6 +41,7 @@ describe('classifyFanOutSlot', () => {
       outcome: 'cancelled_by_engine',
       child_run_id: 'child-cancelled',
       cancel_reason: 'precondition_failed',
+      error: 'config unreadable',
     });
     expect(classifyFanOutSlot(0, outcome('failed', 'x'), row('completed'), undefined)).toEqual({
       index: 0,

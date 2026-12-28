@@ -4,10 +4,11 @@ import { StatusStrip } from './StatusStrip';
 import { OriginBadge } from './OriginBadge';
 import { RunActionBar } from './RunActionBar';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
-import { AttentionEntryList } from './AttentionEntryList';
+import { AttentionEntryList, entryCard } from './AttentionEntryList';
 import { AskRows, type AskName } from './AskRows';
 import { StuckRunActions, StuckRunReason } from './StuckRunActions';
 import type { ItemAsks } from './ItemAsksSection';
+import { CardResults, type ActedCard, type KeepResult } from '../lib/action-results';
 import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
@@ -23,27 +24,61 @@ export interface PendingInputListProps {
   /** What waits, of every kind but the asks, which `itemAsks` holds. */
   waiting: Pick<RunsAttention, 'runs' | 'stuck' | 'entries'>;
   showProject: boolean;
+  /** Holds what a card's actions did, for when the card leaves the list. */
+  keep: KeepResult;
   itemAsks: ItemAsks;
   nameOf?: (ask: ItemAsk) => AskName;
   openSingleAsk?: boolean;
+}
+
+const itemOf = (key: string | null | undefined): { key: string } | undefined =>
+  key == null ? undefined : { key };
+
+/** A stuck run's card, as its actions' results name it. */
+const stuckCard = ({ runId, itemKey, projectName }: StuckRun): ActedCard => ({
+  key: runId,
+  item: itemOf(itemKey),
+  projectName,
+});
+
+/** A waiting run's card, as its actions' results name it. */
+const waitingCard = ({ id, itemKey, projectName }: Run): ActedCard => ({
+  key: id,
+  item: itemOf(itemKey),
+  projectName: projectName ?? null,
+});
+
+/** The key of every card that can hold a run's actions, as the cards report their results under. */
+export function listedCardKeys({
+  runs,
+  stuck,
+  entries,
+}: PendingInputListProps['waiting']): ReadonlySet<string> {
+  const cards = [...entries.map(entryCard), ...stuck.map(stuckCard), ...runs.map(waitingCard)];
+  return new Set(cards.map(card => card.key));
 }
 
 /** What waits on the operator, one card each: both Needs you pages draw it. */
 export function PendingInputList({
   waiting: { runs, stuck, entries },
   showProject,
+  keep,
   itemAsks,
   nameOf,
   openSingleAsk,
 }: PendingInputListProps): ReactElement {
   return (
     <>
-      <AttentionEntryList entries={entries} showProject={showProject} />
+      <AttentionEntryList entries={entries} showProject={showProject} keep={keep} />
       {stuck.map(run => (
-        <StuckRunCard key={run.runId} stuck={run} showProject={showProject} />
+        <CardResults key={run.runId} card={stuckCard(run)} keep={keep}>
+          <StuckRunCard stuck={run} showProject={showProject} />
+        </CardResults>
       ))}
       {runs.map(run => (
-        <PendingInputCard key={run.id} run={run} showProject={showProject} />
+        <CardResults key={run.id} card={waitingCard(run)} keep={keep}>
+          <PendingInputCard run={run} showProject={showProject} />
+        </CardResults>
       ))}
       <AskRows
         itemAsks={itemAsks}

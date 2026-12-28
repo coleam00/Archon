@@ -1,6 +1,6 @@
 {
   "name": "@archon/cli",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "type": "module",
   "main": "./src/cli.ts",
   "bin": {
@@ -67,11 +67,13 @@
       "src/commands/setup-env.test.ts",
       "src/commands/setup-provider-auth.test.ts",
       "src/commands/setup-pi-credential.test.ts",
+      "src/commands/setup-saved-answers.test.ts",
       "src/commands/skill.test.ts",
       "src/commands/doctor.test.ts",
       "src/commands/doctor-assistant-login.test.ts",
       "src/commands/doctor-config.test.ts",
       "src/commands/doctor-connected-providers.test.ts",
+      "src/commands/doctor-model-efforts.test.ts",
       "src/commands/doctor-database.test.ts",
       "src/commands/doctor-folder-project.test.ts",
       "src/commands/doctor-install.test.ts",
@@ -103,6 +105,9 @@
     ],
     [
       "src/commands/workflow-run-output.test.ts"
+    ],
+    [
+      "src/commands/workflow-run-follow.test.ts"
     ],
     [
       "src/commands/workflow-transcript.test.ts"
@@ -235,7 +240,8 @@
     ],
     [
       "src/commands/plugin.test.ts",
-      "src/commands/plugin-pack.test.ts"
+      "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-search.test.ts"
     ],
     [
       "src/commands/pack.test.ts"

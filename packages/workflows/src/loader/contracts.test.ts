@@ -3,7 +3,7 @@ import { describe, it, expect } from 'bun:test';
 import { isAgentNode, isLoopGroupNode, workflowDefinitionSchema, type DagNode } from '../schemas';
 import { withEngineResultSchemas } from '../completed-asks';
 import { parseWorkflow, type ParseResult } from '../loader';
-import { resolveWorkflow, resolvedBodyNodes } from '../graph-plan';
+import { resolveWorkflow } from '../graph-plan';
 import { findPreparedStrictSchemaIssues } from '@archon/provider-contract';
 import { itemAsksJsonSchema, parseItemAsks, storedItemAskSchema } from '../schemas/item-ask';
 import { itemWaitsJsonSchema, parseItemWaits } from '../schemas/item-wait';
@@ -790,7 +790,7 @@ nodes:${nodes}
     const resolved = resolveWorkflow(workflow);
     const group = resolved.nodes.find(node => node.id === 'verdict');
     if (group === undefined || !isLoopGroupNode(group)) throw new Error('Expected the group');
-    const body = resolvedBodyNodes(group.loop_group).find(node => node.id === 'judge');
+    const body = group.loop_group.nodes.find(node => node.id === 'judge');
     expect(body?.output_format?.properties).toHaveProperty(
       'asks',
       itemAsksJsonSchema(workflow.result?.options)

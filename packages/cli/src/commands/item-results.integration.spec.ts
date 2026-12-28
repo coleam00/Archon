@@ -5,7 +5,6 @@
  * Real SQLite, every command in this process through its CLI route.
  */
 import { expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -14,6 +13,7 @@ import { loadWorkflowCommands } from '../routes/workflow';
 import { runResumeOwner } from '../routes/workflow-run';
 import { type CliRoute, route } from '../test-support/cli-route';
 import { detail, itemRuns, makeFixture, run } from '../test-support/item-results-fixture';
+import { readArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
@@ -280,13 +280,15 @@ test("a script reads another run's result and outcome by id, only in its own pro
 
   // A selected chat project holds the read, as it holds `workflow get`: another project's
   // run is refused even when `--project-of` names a run of that same project.
-  const database = new Database(join(fixture.home, 'archon.db'), { readonly: true });
-  const ownProject = database
-    .query<{ codebase_id: string }, [string]>(
-      'SELECT codebase_id FROM remote_agent_workflow_runs WHERE id = ?'
-    )
-    .get(String(given?.id))?.codebase_id;
-  database.close();
+  const ownProject = readArchonDb(
+    fixture.home,
+    database =>
+      database
+        .query<{ codebase_id: string }, [string]>(
+          'SELECT codebase_id FROM remote_agent_workflow_runs WHERE id = ?'
+        )
+        .get(String(given?.id))?.codebase_id
+  );
   const selected = await fixture.spawnCli([
     ...['workflow', 'result', String(otherRun?.id), '--project-of', String(otherRun?.id)],
     ...['--chat-project-id', String(ownProject), '--json'],

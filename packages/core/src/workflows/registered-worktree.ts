@@ -29,6 +29,8 @@ export interface RegisteredWorktree {
   cutFromCommit?: string;
   /** The base the provider cut the branch from, which the run reports as `$BASE_BRANCH`. */
   resolvedBaseBranch?: string;
+  /** What creating it left for the operator; the run placed in it must report these. */
+  creationWarnings: readonly string[];
 }
 
 /**
@@ -72,5 +74,6 @@ export async function createRegisteredWorktree(
     ...(created ? { ownedWorktree: { envId: record.id, creationId: created.creationId } } : {}),
     ...(created?.cutFromCommit !== undefined ? { cutFromCommit: created.cutFromCommit } : {}),
     ...(env.resolvedBaseBranch !== undefined ? { resolvedBaseBranch: env.resolvedBaseBranch } : {}),
+    creationWarnings: env.warnings ?? [],
   };
 }

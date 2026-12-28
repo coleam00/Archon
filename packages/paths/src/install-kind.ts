@@ -15,6 +15,11 @@ import { BUNDLED_IS_BINARY } from './bundled-build';
  */
 export type InstallKind = 'source' | 'homebrew' | 'quick-installer' | 'docker';
 
+/** Whether this kind runs a compiled Archon release, rather than the source tree. */
+export function isReleaseBinary(kind: InstallKind): kind is 'homebrew' | 'quick-installer' {
+  return kind === 'homebrew' || kind === 'quick-installer';
+}
+
 export interface InstallKindInput {
   env: NodeJS.ProcessEnv;
   /** The running executable. Bun resolves it through symlinks, so a Homebrew binary is its Cellar path. */

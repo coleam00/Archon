@@ -1,9 +1,10 @@
 /**
  * Who may work in a checkout. A run holds its checkout from the decision that admits it until
- * it is terminal, at any age. Every store decides a pending run's claim, a failed run's resume
+ * it is terminal, at any age, and after that while a run hold keeps it (its host process trees
+ * were not confirmed gone). Every store decides a pending run's claim, a failed run's resume
  * and a cancelled fan-out child's recovery with these functions, under its admission lock and
- * in the write that moves the run, so nothing checks the checkout afterwards. Nothing about
- * the hold is stored: the rule reads runs and start requests.
+ * in the write that moves the run, so nothing checks the checkout afterwards. The rule reads
+ * runs, start requests and run holds.
  */
 import {
   atCheckout,
@@ -17,17 +18,27 @@ import type { PreparedWorkflowLaunch } from './schemas/prepared-launch';
 import { readSubrunMetadata } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
 
+/** What the checkout rule reads of a run: its item span, and whether a run hold keeps it. */
+export type CheckoutHoldingRun = Parameters<typeof holdsItem>[0] & {
+  /** A run hold names the run (`setRunHold`). */
+  held: boolean;
+};
+
 /**
  * Whether a run holds its checkout: admitted and not terminal, the same span it holds its item
- * for. A pending run nothing admitted holds nothing, so a start that died before its claim
- * blocks no path. A failed run holds nothing for a start, so `--branch` can reuse its
+ * for, or kept by a run hold after it ended, since its commands may still write there. A
+ * pending run nothing admitted holds nothing, so a start that died before its claim blocks no
+ * path. A failed run nobody holds holds nothing for a start, so `--branch` can reuse its
  * worktree; removal is stricter (the checkout lease in @archon/isolation).
  */
-export const holdsCheckout: (run: Parameters<typeof holdsItem>[0]) => boolean = holdsItem;
+export function holdsCheckout(run: CheckoutHoldingRun): boolean {
+  return holdsItem(run) || run.held;
+}
 
-/** A live run that may hold a checkout, with its admitted request's launch when that reads. */
-export interface CheckoutCandidate extends Pick<WorkflowRun, 'id' | 'status' | 'working_path'> {
-  admitted: boolean;
+/** A live or held run that may hold a checkout, with its admitted request's launch when that reads. */
+export interface CheckoutCandidate
+  extends Pick<WorkflowRun, 'id' | 'status' | 'working_path'>,
+    CheckoutHoldingRun {
   launch?: PreparedWorkflowLaunch;
 }
 

@@ -57,6 +57,7 @@ async function restartReceipt(
           id: 'cb-1',
           name: 'demo',
           default_cwd: '/repo',
+          storage_key: null,
           default_branch: null,
           repository_url: null,
           ai_assistant_type: 'claude',

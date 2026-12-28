@@ -17,7 +17,12 @@ beforeEach(() => setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-base
 // ---------------------------------------------------------------------------
 
 const mockLstat = mock((_path: string): Promise<void> => Promise.resolve());
-mock.module('node:fs/promises', () => ({ lstat: mockLstat }));
+const realFsPromises = await import('node:fs/promises');
+
+mock.module('node:fs/promises', () => ({
+  ...realFsPromises,
+  lstat: mockLstat,
+}));
 
 const mockListAllActiveWithCodebase = mock<typeof IsolationDb.listAllActiveWithCodebase>(() =>
   Promise.resolve([])
@@ -592,6 +597,7 @@ describe('completeBranch', () => {
       name: codebase_name,
       kind: 'repo',
       default_cwd: codebase_default_cwd,
+      storage_key: null,
       repository_url: codebase_repository_url,
       default_branch: 'main',
       ai_assistant_type: null,

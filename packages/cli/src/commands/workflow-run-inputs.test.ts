@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { executeResumedRun } from './workflow-run-owned';
+import { recordConversationLaunch, type ForegroundLaunch } from './workflow-run-launch';
+import { getLog } from './workflow-shared';
 
 describe('executeResumedRun — declared inputs (#2554)', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -60,7 +62,6 @@ describe('executeResumedRun — declared inputs (#2554)', () => {
       default_cwd: '/repo/root',
       default_branch: 'develop',
     });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
     (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
       success: true,
       workflowRunId: 'run-prior',
@@ -83,5 +84,53 @@ describe('executeResumedRun — declared inputs (#2554)', () => {
       inputs?: Record<string, string>;
     };
     expect(opts.inputs).toBeUndefined();
+  });
+});
+
+describe('recordConversationLaunch — project bind refusal', () => {
+  it('warns the operator and still records the user message when bindConversationCheckout returns false', async () => {
+    const baseHost = createTestWorkflowHost();
+    const addMessage = mock(async () => ({
+      id: 'msg-1',
+      conversation_id: 'conv-1',
+      role: 'user',
+      content: 'resume',
+      metadata: '{}',
+      user_id: null,
+      created_at: new Date().toISOString(),
+    }));
+    const host = {
+      ...baseHost,
+      records: {
+        ...baseHost.records,
+        conversations: {
+          ...baseHost.records.conversations,
+          bindConversationCheckout: mock(async () => false),
+        },
+        messages: { addMessage },
+      },
+    };
+    const consoleWarn = spyOn(console, 'warn').mockImplementation(() => {});
+    const logWarn = spyOn(getLog(), 'warn').mockImplementation(() => {});
+    // workflow-harness-home shares a single mockLogger across test files in the same worker.
+    logWarn.mockClear();
+    try {
+      await recordConversationLaunch({
+        request: { host, userMessage: 'resume' },
+        conversation: { id: 'conv-1' },
+        codebase: { id: 'cb-old' },
+        workspace: { workingCwd: '/repo/old', isolationEnvId: undefined },
+        admission: { cliUser: { kind: 'unidentified' } },
+      } as unknown as ForegroundLaunch);
+
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(String(consoleWarn.mock.calls[0]?.[0])).toContain('conv-1');
+      expect(String(consoleWarn.mock.calls[0]?.[0])).toContain("not on this run's project");
+      expect(logWarn).toHaveBeenCalledTimes(1);
+      expect(addMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleWarn.mockRestore();
+      logWarn.mockRestore();
+    }
   });
 });

@@ -50,7 +50,7 @@ const CUSTOM_MODEL = '__custom__';
  * `~/.archon/config.yaml` read through the config file schema, for setup hints. A file
  * that does not load is reported and shows no saved value; the hint never blocks setup.
  */
-function readInstallConfig(configPath: string): GlobalConfig | undefined {
+export function readInstallConfig(configPath: string): GlobalConfig | undefined {
   try {
     const read = readConfigFileAtSync(configPath, 'global');
     if (read) logConfigWarnings(configPath, 'global', read.warnings);
@@ -179,7 +179,7 @@ async function collectDefaultChatModel(provider: string): Promise<string | undef
   if (choice === CUSTOM_MODEL) {
     const typed = await text({
       message: `Model id for ${provider}:`,
-      placeholder: provider === 'codex' ? 'gpt-6.1-sol' : 'claude-sonnet-5-5',
+      placeholder: provider === 'codex' ? 'gpt-6.1-sol' : 'claude-sonnet-5-6',
     });
     if (isCancel(typed)) cancelSetup();
     // clack's text() is typed as string but resolves undefined on an empty

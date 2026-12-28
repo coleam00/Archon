@@ -316,37 +316,48 @@ describe('executeDagWorkflow -- node scratch', () => {
 
   it('deregisters only the ending node worktrees, not a running sibling', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
-    // `slow` waits until `fast` has added its worktree and its release has deregistered it
-    // (bounded at about 5 s), then checks its own worktree.
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        cwd: repo,
-        artifactsDir,
-        workflow: {
-          name: 'node-scratch-siblings',
-          nodes: [
-            exec(
-              'fast',
-              'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD && touch "$ARTIFACTS_DIR/fast-added"'
-            ),
-            exec(
-              'slow',
-              [
-                'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
-                'count() { git worktree list --porcelain | grep -c "^worktree "; }',
-                'i=0; until [ -e "$ARTIFACTS_DIR/fast-added" ] || [ $i -ge 100 ]; do sleep 0.05; i=$((i+1)); done',
-                'i=0; until [ "$(count)" -le 2 ] || [ $i -ge 100 ]; do sleep 0.05; i=$((i+1)); done',
-                'n=$(count)',
-                '[ -e "$NODE_SCRATCH_DIR/wt/.git" ] && f=present || f=missing',
-                'echo "$n $f" > "$ARTIFACTS_DIR/slow.txt"',
-              ].join('\n')
-            ),
-          ],
-        },
-        workflowRun: makeWorkflowRun('node-scratch-siblings'),
-      })
-    );
+    // `slow` waits for two states, not for time: `fast` has added its worktree, and
+    // `fast`'s release has ended, which its final removal of fast's scratch directory
+    // marks. Only then does it check the registrations and its own worktree. The test's
+    // own timeout bounds the waits.
+    // Release only warns on a failed deregistration; the spy shows Git's error.
+    const warn = mock((_data: unknown, _message?: string): void => undefined);
+    const sharedWarn = mockLogger.warn;
+    mockLogger.warn = warn;
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(),
+          cwd: repo,
+          artifactsDir,
+          workflow: {
+            name: 'node-scratch-siblings',
+            nodes: [
+              exec(
+                'fast',
+                'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD && printf %s "$NODE_SCRATCH_DIR" > "$ARTIFACTS_DIR/fast-added"'
+              ),
+              exec(
+                'slow',
+                [
+                  'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
+                  'until [ -s "$ARTIFACTS_DIR/fast-added" ]; do sleep 0.05; done',
+                  'fast=$(cat "$ARTIFACTS_DIR/fast-added")',
+                  'until [ ! -e "$fast" ]; do sleep 0.05; done',
+                  'n=$(git worktree list --porcelain | grep -c "^worktree ")',
+                  '[ -e "$NODE_SCRATCH_DIR/wt/.git" ] && f=present || f=missing',
+                  'echo "$n $f" > "$ARTIFACTS_DIR/slow.txt"',
+                ].join('\n')
+              ),
+            ],
+          },
+          workflowRun: makeWorkflowRun('node-scratch-siblings'),
+        })
+      );
+    } finally {
+      mockLogger.warn = sharedWarn;
+    }
+    expect(warn.mock.calls).toEqual([]);
     expect((await readFile(join(artifactsDir, 'slow.txt'), 'utf8')).trim()).toBe('2 present');
     expect(worktreePaths(repo)).toHaveLength(1);
   });

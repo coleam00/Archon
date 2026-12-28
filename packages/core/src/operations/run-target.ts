@@ -168,7 +168,7 @@ export const runTargetRefusalKinds = {
 export interface RunTargetDeps {
   runTargets: {
     store: Pick<IWorkflowStore, 'getWorkflowRun' | 'getItemRuns'>;
-    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
+    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
 }
 

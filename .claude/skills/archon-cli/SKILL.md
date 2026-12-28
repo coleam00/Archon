@@ -92,8 +92,10 @@ Route by intent:
   produces a confident, well-formed answer to the wrong question, at full price.
 - **Launch with `--no-follow`.** Every run executes in its own background process,
   never in your shell. Without `--no-follow` (or `--json`), `workflow run` follows the
-  run's output to its end and exits 0 when it completed or waits for an operator, 1
-  when it failed or was cancelled, and 2 when the start was refused. Ctrl-C stops
+  run's output to its end and exits 0 when it completed, its own `cancel:` node ended
+  it (last line `Ended by the workflow at node '<id>': <reason>`), or it waits for an
+  operator; 1 when it failed or was cancelled any other way; and 2 when the start was
+  refused. Ctrl-C stops
   following and leaves the run running. With `--no-follow`, follow it later with
   `archon workflow logs <run-id> --follow` or `archon workflow wait <run-id>`;
   `resume` returns the same way, once a background process has claimed the run. A

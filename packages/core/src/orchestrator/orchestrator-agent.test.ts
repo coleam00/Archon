@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -30,7 +30,7 @@ import {
   mockGetPausedWorkflowRun,
   mockGetWorkflowRunDb,
   mockHandleCommand,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
   mockMintTurnCredential,
@@ -69,14 +69,14 @@ describe('provider cwd resolution', () => {
   beforeEach(() => {
     mockGetOrCreateConversation.mockReset();
     mockGetCodebase.mockReset();
-    mockListCodebases.mockReset();
+    mockListCodebaseClaims.mockReset();
     mockSendQuery.mockClear();
     mockEnsureArchonWorkspacesPath.mockClear();
     mockLogger.warn.mockClear();
     // existsSync is reset by the top-level beforeEach, which covers every describe.
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
     mockGetCodebaseEnvVars.mockImplementation(() => Promise.resolve({}));
   });
@@ -86,7 +86,7 @@ describe('provider cwd resolution', () => {
     const conversation = makeConversation({ codebase_id: 'codebase-1' });
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', {
@@ -105,7 +105,7 @@ describe('provider cwd resolution', () => {
     });
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', {
@@ -125,7 +125,7 @@ describe('provider cwd resolution', () => {
     });
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
     mockExistsSync.mockImplementation((p: string) => p !== '/worktrees/deleted-branch');
 
     const platform = makePlatform();
@@ -145,7 +145,7 @@ describe('provider cwd resolution', () => {
   test('unscoped chat ignores missing directories; the workspaces root is created on demand', async () => {
     const conversation = makeConversation({ codebase_id: null, cwd: '/worktrees/deleted-branch' });
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([]));
     mockExistsSync.mockImplementation(() => false);
 
     const platform = makePlatform();
@@ -167,7 +167,7 @@ describe('provider cwd resolution', () => {
       const conversation = makeConversation({ codebase_id: 'codebase-1' });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
       mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+      mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       const platform = makePlatform();
@@ -192,7 +192,7 @@ describe('provider cwd resolution', () => {
       const conversation = makeConversation({ codebase_id: 'codebase-1' });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
       mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase, twin]));
+      mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase, twin]));
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       const platform = makePlatform();
@@ -213,7 +213,7 @@ describe('provider cwd resolution', () => {
       const conversation = makeConversation({ codebase_id: 'codebase-1' });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
       mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+      mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       // Core-owned persistence: with adapter-owned persistence the orchestrator
@@ -241,7 +241,7 @@ describe('provider cwd resolution', () => {
       });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
       mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+      mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
       mockExistsSync.mockImplementation((p: string) => p !== '/worktrees/removed');
 
       const platform = makePlatform();
@@ -281,7 +281,7 @@ describe('provider cwd resolution', () => {
       });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
       mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+      mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([codebase]));
       // The project root is gone, but this conversation does not use it.
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
@@ -300,11 +300,61 @@ describe('provider cwd resolution', () => {
     });
   });
 
+  describe('a project whose stored path is not absolute', () => {
+    const broken = {
+      ...makeCodebaseForSync(),
+      id: 'broken-id',
+      name: 'broken',
+      default_cwd: 'code/broken',
+    };
+
+    test.each([null, '/worktrees/healthy'])(
+      'refuses its own turn with the repair and writes no user row (cwd override: %s)',
+      async cwd => {
+        mockAddMessage.mockClear();
+        mockGetOrCreateConversation.mockReturnValueOnce(
+          Promise.resolve(makeConversation({ codebase_id: broken.id, cwd }))
+        );
+        mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([broken]));
+        const platform = {
+          ...makePlatform(),
+          capabilities: { messagePersistence: 'core', publicThreads: true } as const,
+        };
+        await handleMessage(platform, 'conv-1', 'hello', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
+
+        expect(mockSendQuery).not.toHaveBeenCalled();
+        const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
+        expect(sent).toContain('archon project move --project broken');
+        expect(sent).not.toContain('code/broken');
+        expect(sent).toContain('/setproject');
+        expect(mockAddMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    test("does not stop another project's turn", async () => {
+      const codebase = makeCodebaseForSync();
+      mockGetOrCreateConversation.mockReturnValueOnce(
+        Promise.resolve(makeConversation({ codebase_id: codebase.id }))
+      );
+      mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
+      mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([broken, codebase]));
+      await handleMessage(makePlatform(), 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+
+      expect(getSendQueryCwd()).toBe('/repos/test-repo');
+    });
+  });
+
   test('unscoped chat uses ensureArchonWorkspacesPath result', async () => {
     const conversation = makeConversation({ codebase_id: null, cwd: null, isolation_env_id: null });
     mockGetActiveSession.mockResolvedValueOnce(null);
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', {
@@ -320,7 +370,7 @@ describe('provider cwd resolution', () => {
   test('scoped chat falls back to workspaces root and warns when codebase not found (deleted)', async () => {
     const conversation = makeConversation({ codebase_id: 'deleted-id' });
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([]));
+    mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', {
@@ -350,8 +400,8 @@ describe('typed chat tools', () => {
     capsMock = providers.getProviderCapabilities as ReturnType<typeof mock>;
     capsMock.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, nativeTools: true });
     mockSendQuery.mockReset();
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([makeCodebase()]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([makeCodebase()]));
   });
 
   afterEach(() => {
@@ -473,7 +523,7 @@ describe('typed chat tools', () => {
         makeConversation({ ai_assistant_type: 'codex' })
       );
       mockSendQuery.mockImplementationOnce(async function* (...args) {
-        mockListCodebases.mockRejectedValueOnce(new Error('registry unavailable'));
+        mockListCodebaseClaims.mockRejectedValueOnce(new Error('registry unavailable'));
         yield* provider.sendQuery(...args);
       });
       const start = launchStarts();
@@ -603,11 +653,11 @@ describe('typed chat tools', () => {
   });
 
   test('a launch sees a project registered earlier in the same turn', async () => {
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     const results: string[] = [];
     mockSendQuery.mockImplementationOnce(async function* () {
       const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-      mockListCodebases.mockImplementation(() => Promise.resolve([makeCodebase()]));
+      mockListCodebaseClaims.mockImplementation(() => Promise.resolve([makeCodebase()]));
       results.push(
         await options.nativeTools.find(t => t.name === 'invoke_workflow')!.handler(launch)
       );
@@ -761,7 +811,7 @@ describe('paused run routing', () => {
       Promise.resolve(makeConversation({ codebase_id: 'codebase-1', cwd: '/repos/test-repo' }))
     );
     mockGetCodebase.mockImplementation(() => Promise.resolve(codebase));
-    mockListCodebases.mockImplementation(() => Promise.resolve([codebase]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([codebase]));
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(run));
     mockGetWorkflowRunDb.mockImplementation(() => Promise.resolve(run));
     mockFindWorkflowRunsByIdPrefix.mockImplementation(() => Promise.resolve([run]));
@@ -790,8 +840,8 @@ describe('paused run routing', () => {
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockGetCodebase.mockReset();
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockReset();
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockListResumableRunsByParentConversation.mockReset();
     mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
     mockUpdateWorkflowRun.mockClear();
@@ -1010,6 +1060,30 @@ describe("a member's turn credential", () => {
     });
     expect(platform.sendMessage.mock.calls.at(-1)?.[1]).toContain('provider failed mid-turn');
     expect(mockRevokeTurnCredential).toHaveBeenCalledWith('turn-credential-1');
+  });
+
+  test('refuses, saying so in public too, when the provider cannot be given it', async () => {
+    const { getProviderCapabilities } = await import('@archon/providers');
+    const caps = getProviderCapabilities as ReturnType<typeof mock>;
+    caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, envInjection: false });
+    mockLogger.error.mockClear();
+    try {
+      await handleMessage(makePlatform(), 'conv-1', 'cancel that run', {
+        operatorDeps: memberInstall('member'),
+        actor: member,
+      });
+    } finally {
+      caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
+    }
+    expect(mockSendQuery).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.objectContaining({
+          publicMessage: expect.stringContaining('Ask an admin to choose an assistant'),
+        }),
+      }),
+      'orchestrator_message_failed'
+    );
   });
 
   test('is not minted for the operator, nor on an install without distinct users', async () => {

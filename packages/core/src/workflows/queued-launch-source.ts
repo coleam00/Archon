@@ -5,6 +5,7 @@
  * back to prepare again.
  */
 import { rm } from 'node:fs/promises';
+import type { QueuedWithdrawal } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/workflow-run';
 
@@ -36,16 +37,16 @@ export type WithdrawnSource =
 
 /**
  * Take queued request `requestId` off its queue and release the source its launch captured.
- * Null when the request is not an untouched queued one: it was admitted, started or already
- * withdrawn. The request is withdrawn before its source is touched, so a failed release is a
+ * A request that is not queued is left alone and what it is returned; null when no request has
+ * the id. The request is withdrawn before its source is touched, so a failed release is a
  * result, never a throw: the queue behind it has already moved on.
  */
 export async function withdrawQueuedStart(
   store: Pick<IWorkflowStore, 'withdrawQueuedResourceStart'>,
   requestId: string
-): Promise<WithdrawnSource | null> {
+): Promise<WithdrawnSource | Extract<QueuedWithdrawal, { status: unknown }> | null> {
   const withdrawn = await store.withdrawQueuedResourceStart(requestId);
-  if (withdrawn === null) return null;
+  if (withdrawn === null || 'status' in withdrawn) return withdrawn;
   if (withdrawn.launch === null) return { source: 'unreadable_launch' };
   try {
     await releaseQueuedLaunchSource(withdrawn.launch);

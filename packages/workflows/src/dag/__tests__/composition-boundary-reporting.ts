@@ -6,7 +6,6 @@ import { readComposedMeta } from '../../compiled-command';
 import { executeDagWorkflow } from '../../dag-executor';
 import { dryRunWorkflow, formatDryRunTrace } from '../../dry-run';
 import { expandWorkflowIncludes } from '../../include-expander';
-import { resolvedBodyNodes } from '../../graph-plan';
 import { getLog } from '../log';
 import { createBoundaryErrorHistory } from '../skip-node';
 import {
@@ -301,7 +300,7 @@ export function registerBoundaryReportingTests(
       const workflow = expansion.workflows.get('boundary-reporting')!;
       const group = workflow.nodes[0];
       if (group.kind !== 'loop_group') throw new Error('expected loop');
-      for (const node of resolvedBodyNodes(group.loop_group)) {
+      for (const node of group.loop_group.nodes) {
         if (node.id !== 'inc__left' && node.id !== 'inc__right') continue;
         const boundary = readComposedMeta(node)?.boundaries?.[0];
         if (!boundary) throw new Error('expected boundary');

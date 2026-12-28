@@ -805,7 +805,11 @@ describe('waitForRunAttention', () => {
       });
 
       test('the finished child needs an owner once it released the gate', async () => {
-        putRun('parent', { status: 'paused', metadata: blockedOnAll('c1', 'c2') });
+        // The parent's own process could continue it too, so it must be recorded and gone.
+        putRun('parent', {
+          status: 'paused',
+          metadata: { ...localOwner, ...blockedOnAll('c1', 'c2') },
+        });
         putRun('c1', { status: 'completed', completed_at: new Date(), parent_run_id: 'parent' });
         putRun('c2', { status: 'failed', completed_at: new Date(), parent_run_id: 'parent' });
         reachableOwners = new Set();
@@ -1044,6 +1048,127 @@ describe('runOwnerLossWatch', () => {
     expect(await watchOwner('stalled', signal, null)).toEqual({ observedStatus: 'running' });
     expect(await watchOwner('malformed', signal, null)).toEqual({ observedStatus: 'running' });
     expect(rows.get('stalled')?.metadata).toMatchObject({ tool_call_attention: [stalledCall] });
+  });
+});
+
+/** A local owner record for process `pid`. */
+const localAt = (pid: number) => ({
+  execution_owner: { ...localOwner.execution_owner, pid },
+});
+
+/** Whether `promise` is still pending after the event loop has had a moment to settle it. */
+async function isPending(promise: Promise<unknown>): Promise<boolean> {
+  let settled = false;
+  void promise.then(() => {
+    settled = true;
+  });
+  await Bun.sleep(30);
+  return !settled;
+}
+
+// The list and the single read observe a paused parent's owner with `observeRunOwner`, `workflow
+// wait` with `waitForRunAttention`, and the attention watch with `runOwnerLossWatch`. Each case
+// asserts all three on the same rows.
+describe('a paused parent whose sub-runs finished', () => {
+  const lossWatch = (runId: string, claim: string | null = null) => {
+    const controller = new AbortController();
+    const result = runOwnerLossWatch(store)(runId, controller.signal, claim);
+    return { result, abort: () => controller.abort() };
+  };
+
+  test('recorded on another host, with its finished sub-run local and gone, is unknown, not lost', async () => {
+    const parent = putRun('P', {
+      status: 'paused',
+      metadata: { ...foreignOwner, ...children('work', 'C') },
+    });
+    putRun('C', { status: 'completed', completed_at: new Date(), parent_run_id: 'P' });
+    reachableOwners = new Set();
+
+    expect(await observeRunOwner(store, parent)).toBe('unknown');
+    expect(await wait('P', { deadlineMs: 50 })).toMatchObject({ kind: 'deadline' });
+    const watch = lossWatch('P');
+    expect(await isPending(watch.result)).toBe(true);
+    watch.abort();
+    expect(await watch.result).toBeNull();
+  });
+
+  test("nested and unrecorded, is not lost while its grandparent's process answers", async () => {
+    putRun('G', { status: 'paused', metadata: { ...localAt(1111), ...children('fan', 'P') } });
+    const parent = putRun('P', {
+      status: 'paused',
+      parent_run_id: 'G',
+      metadata: children('work', 'C'),
+    });
+    putRun('C', {
+      status: 'completed',
+      completed_at: new Date(),
+      parent_run_id: 'P',
+      metadata: localAt(4242),
+    });
+    reachableOwners = new Set(['G']);
+
+    expect(await observeRunOwner(store, parent)).toBe('reachable');
+    expect(await wait('P', { deadlineMs: 50 })).toMatchObject({ kind: 'deadline' });
+    const watch = lossWatch('P');
+    expect(await isPending(watch.result)).toBe(true);
+    watch.abort();
+    expect(await watch.result).toBeNull();
+
+    // With the grandparent's process gone too, all three report the loss.
+    reachableOwners = new Set();
+    expect(await observeRunOwner(store, parent)).toBe('unreachable');
+    expect(await wait('P', { deadlineMs: 50 })).toMatchObject({ kind: 'owner_lost' });
+    expect(await lossWatch('P').result).toEqual({ observedStatus: 'paused' });
+  });
+
+  test('is not reported while a process that resumed its sub-run continues it, and is once that process is gone', async () => {
+    const parent = putRun('P', {
+      status: 'paused',
+      metadata: { ...localAt(1111), ...children('work', 'C'), execution_claim: 'p-1' },
+    });
+    putRun('C', { status: 'failed', completed_at: new Date(), parent_run_id: 'P' });
+    reachableOwners = new Set();
+    const probe = mockWatchRunLiveOwner.getMockImplementation();
+    if (probe === undefined) throw new Error('the owner probe mock has no implementation');
+    let probesOfC = 0;
+    // The wait's last probe of the failed sub-run's process ends it with owner_lost. Right then
+    // another process resumes the sub-run and finishes it, so that process continues the parent.
+    mockWatchRunLiveOwner.mockImplementation(async (runId, onEvent) => {
+      const result = await probe(runId, onEvent);
+      if (runId === 'C' && ++probesOfC === 2) {
+        putRun('C', {
+          status: 'completed',
+          completed_at: new Date(),
+          parent_run_id: 'P',
+          metadata: { ...localAt(5555), execution_claim: 'c-2' },
+        });
+        reachableOwners = new Set(['C']);
+      }
+      return result;
+    });
+    try {
+      const watch = lossWatch('P', 'p-1');
+      // Two probes in the wait that found the loss, one in its confirmation, one by the next wait.
+      while (probesOfC < 4) expect(await isPending(watch.result)).toBe(true);
+      const continuing = ownerEvents.get('C');
+      expect(await observeRunOwner(store, parent)).toBe('reachable');
+
+      reachableOwners = new Set();
+      continuing?.('disconnected');
+      expect(await watch.result).toEqual({ observedStatus: 'paused' });
+      expect(await observeRunOwner(store, parent)).toBe('unreachable');
+    } finally {
+      mockWatchRunLiveOwner.mockImplementation(probe);
+    }
+  });
+
+  test('is not reported while its sub-run is resumed, since the sub-run is the run to name', async () => {
+    putRun('P', { status: 'paused', metadata: { ...localAt(1111), ...children('work', 'C') } });
+    putRun('C', { status: 'running', parent_run_id: 'P' });
+    reachableOwners = new Set();
+
+    expect(await wait('P', { deadlineMs: 50 })).toMatchObject({ kind: 'owner_lost' });
+    expect(await lossWatch('P').result).toBeNull();
   });
 });
 

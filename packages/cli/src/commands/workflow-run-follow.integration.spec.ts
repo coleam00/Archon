@@ -4,16 +4,16 @@
 /**
  * `archon workflow run` on a laptop with no server: the start goes through `runStart`, the CLI
  * drains it into a detached executor, and the command follows the run to its end and exits with
- * its result. `--no-follow` returns the run's id at once, Ctrl-C stops following without
+ * its result, which for a run its own `cancel:` node ended is success. `--no-follow` returns the run's id at once, Ctrl-C stops following without
  * touching the run, and `--no-queue` refuses a start its slot would queue. `workflow try` starts
  * from a local checkout through the same operation, and `workflow dry-run` writes no run.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { readArchonDb } from '../test-support/archon-db';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const roots: string[] = [];
@@ -44,6 +44,10 @@ function scratch(): Scratch {
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'ok.yaml'), workflow('ok', 'echo follow-$ARGUMENTS'));
   writeFileSync(join(workflows, 'fails.yaml'), workflow('fails', 'exit 3'));
+  writeFileSync(
+    join(workflows, 'halts.yaml'),
+    'name: halts\ndescription: halts\nmutates_checkout: false\nnodes:\n  - id: stop\n    cancel: ended by the test\n'
+  );
   writeFileSync(join(workflows, 'slow.yaml'), workflow('slow', 'sleep 4; echo slow-done'));
   // One slot, so a second start queues behind the first.
   writeFileSync(
@@ -96,17 +100,13 @@ async function registered(s: Scratch): Promise<Scratch> {
 }
 
 function runRows(s: Scratch): { id: string; status: string }[] {
-  const database = new Database(join(s.home, 'archon.db'), { readonly: true });
-  try {
-    database.run('PRAGMA busy_timeout = 5000');
-    return database
+  return readArchonDb(s.home, database =>
+    database
       .query<{ id: string; status: string }, []>(
         'SELECT id, status FROM remote_agent_workflow_runs'
       )
-      .all();
-  } finally {
-    database.close();
-  }
+      .all()
+  );
 }
 
 async function runStatus(s: Scratch, id: string, until: (status: string) => boolean) {
@@ -131,11 +131,15 @@ test('follows a run to its end and exits with its result', async () => {
   const fails = await cli(s, start('fails'));
   expect(fails.stderr).toMatch(/Workflow run \S+ failed/);
   expect(fails.exitCode).toBe(1);
+  // A run its own `cancel:` node ended is not a failure of the command.
+  const halts = await cli(s, start('halts'));
+  expect(halts.stderr).toContain("Ended by the workflow at node 'stop': ended by the test");
+  expect(halts.exitCode).toBe(0);
   expect(
     runRows(s)
       .map(row => row.status)
       .sort()
-  ).toEqual(['completed', 'failed']);
+  ).toEqual(['cancelled', 'completed', 'failed']);
 }, 90_000);
 
 test('--no-follow returns the run id once the start is admitted', async () => {
@@ -172,8 +176,7 @@ test('--no-queue refuses a start its slot would queue, and leaves no queued requ
   const second = await cli(s, start('slotted', '--no-queue', '--json'));
   expect(second.exitCode).toBe(2);
   expect(JSON.parse(second.stdout)).toMatchObject({ ok: false, refusal: { code: 'refused' } });
-  const database = new Database(join(s.home, 'archon.db'), { readonly: true });
-  try {
+  readArchonDb(s.home, database => {
     const queued = database
       .query<{ n: number }, []>(
         "SELECT COUNT(*) AS n FROM remote_agent_resource_start_requests WHERE status = 'queued'"
@@ -191,9 +194,7 @@ test('--no-queue refuses a start its slot would queue, and leaves no queued requ
       ?.root as string | undefined;
     expect(sourceRoot).toBeString();
     expect(existsSync(sourceRoot as string)).toBe(false);
-  } finally {
-    database.close();
-  }
+  });
 }, 90_000);
 
 test('try starts from a local checkout that has the workflow, and refuses one that lacks it', async () => {

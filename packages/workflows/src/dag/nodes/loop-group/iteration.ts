@@ -190,6 +190,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
   const iterCtx: RunLayersContext = {
     providerLimitDeadline: ctx.providerLimitDeadline,
     toolAttention: ctx.toolAttention,
+    ending: ctx.ending,
     containerPause: ctx.containerPause,
     unfinishedInvocations: ctx.unfinishedInvocations,
     deps: ctx.deps,

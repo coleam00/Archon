@@ -167,24 +167,29 @@ for (const credential of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) {
             '--settings',
             JSON.stringify({ apiKeyHelper: '' }),
           ],
-          { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' }
-        );
-        const timeout = setTimeout(() => child.kill(), 15_000);
-        try {
-          const output = await Promise.all([
-            new Response(child.stdout).text(),
-            new Response(child.stderr).text(),
-            child.exited,
-          ]);
-          expect(headers.length, JSON.stringify(output)).toBeGreaterThan(0);
-          for (const header of headers) {
-            expect(header.get('authorization') ?? '').not.toContain('AWS4-HMAC-SHA256');
-            if (credential === 'ANTHROPIC_API_KEY')
-              expect(header.get('x-api-key')).toBe('user-credential');
-            else expect(header.get('authorization')).toBe('Bearer user-credential');
+          {
+            cwd: dir,
+            env,
+            stdout: 'pipe',
+            stderr: 'pipe',
+            // Claude can hang on exit, after its requests are sent, when macOS file events
+            // (fseventsd) are stuck. SIGTERM does not end it then, and the requests already
+            // captured are what this test checks.
+            timeout: 15_000,
+            killSignal: 'SIGKILL',
           }
-        } finally {
-          clearTimeout(timeout);
+        );
+        const output = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        expect(headers.length, JSON.stringify(output)).toBeGreaterThan(0);
+        for (const header of headers) {
+          expect(header.get('authorization') ?? '').not.toContain('AWS4-HMAC-SHA256');
+          if (credential === 'ANTHROPIC_API_KEY')
+            expect(header.get('x-api-key')).toBe('user-credential');
+          else expect(header.get('authorization')).toBe('Bearer user-credential');
         }
       } finally {
         await server.stop(true);

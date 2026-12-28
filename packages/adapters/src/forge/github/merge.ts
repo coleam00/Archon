@@ -2,15 +2,17 @@
 
 import { z } from 'zod';
 import type { ForgeMutationRequest, ForgeResponse } from '@archon/forge/operations';
-import { githubRequest, location, type Fetch } from './api';
+import { githubRequest, location, type Fetch, type Sleep } from './api';
 import { applied, refused, unverified, type Submit } from './mutation-outcome';
-import { prRecord, readPull } from './pull-requests';
+import { mergeCommit, prRecord, readPull } from './pull-requests';
+import { readUntil } from './read-back';
 
 export async function mergePullRequest(
   request: Extract<ForgeMutationRequest, { op: 'pr.merge' }>,
   fetchImpl: Fetch,
   token: string,
-  submit: Submit
+  submit: Submit,
+  sleep: Sleep
 ): Promise<ForgeResponse> {
   if (!request.conditions.head)
     return refused(request, {
@@ -54,20 +56,25 @@ export async function mergePullRequest(
   );
   if (!result.merged)
     return refused(request, { kind: 'conflict', message: 'GitHub declined the merge' });
-  const observed = await readPull(fetchImpl, token, request.ref);
+  // GitHub acknowledges the merge before its read always shows it. Another head or another
+  // merge commit is not lag, so it stops the wait.
+  const observed = await readUntil(
+    () => readPull(fetchImpl, token, request.ref),
+    pull => pull.head.sha !== request.conditions.head || mergeCommit(pull) !== null,
+    sleep
+  );
   const pr = prRecord(request.ref.repo, observed);
-  const commit = observed.merge_commit_sha ?? null;
+  const commit = mergeCommit(observed);
   const mergedAt = observed.merged_at ? { merged_at: observed.merged_at } : {};
   if (
     pr.number !== request.ref.number ||
-    pr.state !== 'merged' ||
     pr.head_revision !== request.conditions.head ||
     !commit ||
     result.sha !== commit
   )
     return unverified(
       request,
-      'Merged pull request read-back did not match',
+      `GitHub acknowledged merging ${request.conditions.head} as ${result.sha ?? 'an unnamed commit'}, but the read-back shows #${String(pr.number)} ${pr.state} at ${pr.head_revision} with merge commit ${commit ?? 'none'}`,
       'the pull request may be merged',
       { pr, landed: { commit, tree: null, parents: null } }
     );
@@ -127,7 +134,7 @@ function earlierMerge(
 ): Parameters<typeof refused>[3] | undefined {
   if (!pull.merged || !pull.merged_at) return undefined;
   return {
-    landed: { commit: pull.merge_commit_sha ?? null, tree: null, parents: null },
+    landed: { commit: mergeCommit(pull), tree: null, parents: null },
     merged_at: pull.merged_at,
   };
 }

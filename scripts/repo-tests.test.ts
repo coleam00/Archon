@@ -8,12 +8,12 @@ import { join, relative } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { archonCliInvocation } from '@archon/paths/cli-command';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import {
   planRequestedRuns,
   planShard,
   rootTestEnv,
+  runsPackTests,
   planStepCommand,
   ROOT_TEST_PLAN,
   type RootTestStep,
@@ -247,11 +247,27 @@ describe('planShard', () => {
 });
 
 describe('rootTestEnv', () => {
-  test("names this checkout's CLI for pack tests, even when a host CLI is inherited", () => {
-    expect(JSON.parse(rootTestEnv({}).ARCHON_CLI_COMMAND ?? '')).toEqual(archonCliInvocation());
+  test('publishes the given CLI for pack tests, even when a host CLI is inherited', () => {
+    const cli = ['/tmp/archon-test-cli-x/archon'];
+    expect(JSON.parse(rootTestEnv(cli, {}).ARCHON_CLI_COMMAND ?? '')).toEqual(cli);
     expect(
-      JSON.parse(rootTestEnv({ ARCHON_CLI_COMMAND: '["archon"]' }).ARCHON_CLI_COMMAND ?? '')
-    ).toEqual(archonCliInvocation());
+      JSON.parse(rootTestEnv(cli, { ARCHON_CLI_COMMAND: '["archon"]' }).ARCHON_CLI_COMMAND ?? '')
+    ).toEqual(cli);
+  });
+});
+
+describe('runsPackTests', () => {
+  test('only the pack step and selectors under .archon/scripts/ get the compiled test CLI', () => {
+    const steps: readonly RootTestStep[] = ROOT_TEST_PLAN;
+    expect(
+      steps
+        .filter(step => step.kind === 'root' && runsPackTests(step.selectors))
+        .map(step => step.shard)
+    ).toEqual(['pack']);
+    expect(runsPackTests(['./.archon/scripts/__tests__/split.test.ts'])).toBe(true);
+    expect(runsPackTests(['./scripts/repo-tests.test.ts', '.archon/scripts/'])).toBe(true);
+    expect(runsPackTests(['./scripts/', './scripts/repo-tests.test.ts'])).toBe(false);
+    expect(runsPackTests([])).toBe(false);
   });
 });
 

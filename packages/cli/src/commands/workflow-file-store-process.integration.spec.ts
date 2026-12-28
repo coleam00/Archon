@@ -61,6 +61,8 @@ interface Fixture {
   home: string;
   entry: string;
   trap: string;
+  /** The pid of every process that ran `entry`: the CLIs started here and their executors. */
+  loaded: string;
   env: NodeJS.ProcessEnv;
 }
 function fixture(
@@ -73,7 +75,8 @@ function fixture(
   const project = join(root, 'project'),
     home = join(root, 'home'),
     entry = join(root, 'entry.ts'),
-    trap = join(root, 'sql-opens');
+    trap = join(root, 'sql-opens'),
+    loaded = join(root, 'loaded');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   mkdirSync(home);
   writeFileSync(getArchonConfigPath(home), config);
@@ -101,6 +104,9 @@ nodes:
     entry,
     `import {mock} from 'bun:test';
 import {appendFileSync} from 'node:fs';
+const {reenterCliThrough}=await import(${src('packages/cli/src/test-support/reenter-cli.ts')});
+await reenterCliThrough(import.meta.path);
+appendFileSync(${JSON.stringify(loaded)}, process.pid + String.fromCharCode(10));
 const childProcess = await import('node:child_process');
 const spawn = childProcess.spawn;
 // Detached owners and bash nodes lead separate process groups; teardown needs both.
@@ -134,7 +140,7 @@ await import(${src('packages/cli/src/cli.ts')});`
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
   };
-  return { scope, root, project, home, entry, trap, env };
+  return { scope, root, project, home, entry, trap, loaded, env };
 }
 async function cli(
   f: ReturnType<typeof fixture>,
@@ -378,6 +384,8 @@ nodes:
     const owner = Number(readFileSync(join(f.project, 'owner'), 'utf8').trim());
     expect(owner).not.toBe(process.pid);
     expect(() => process.kill(owner, 0)).not.toThrow();
+    // It runs the fixture entry, so the SQL trap below covers the executor too.
+    expect(readFileSync(f.loaded, 'utf8').split('\n')).toContain(String(owner));
     expect((await listRuns(f, false)).find(run => run.id === runId)?.status).toBe('running');
   } finally {
     writeFileSync(join(f.project, 'release'), '');

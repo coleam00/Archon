@@ -5,7 +5,7 @@
  * it is about to complete. The schemas and their checks
  * live in `schemas/item-ask.ts` and `schemas/item-wait.ts`.
  */
-import type { DagNode, IncludeDirective, NodeOutput, WorkflowRun } from './schemas';
+import type { AuthoredDagNode, AuthoredNode, NodeOutput, WorkflowRun } from './schemas';
 import { isDeepStrictEqual } from 'node:util';
 import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
@@ -24,13 +24,13 @@ import { outputRefText, resolveNodeOutputField } from './output-ref';
  */
 export function withEngineResultSchemas<
   W extends Pick<WorkflowDefinition, 'returns' | 'result'> & {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
+    readonly nodes: readonly AuthoredNode[];
   },
 >(workflow: W): W {
   const options = workflow.result?.options;
   const withNodeAsks = withAsksNodeSchemas(workflow.nodes, options);
   const returns = workflow.returns;
-  const added: [string, (node: DagNode) => Record<string, unknown>][] = [];
+  const added: [string, (node: AuthoredDagNode) => Record<string, unknown>][] = [];
   if (workflow.result?.asks !== undefined)
     added.push([workflow.result.asks, () => itemAsksJsonSchema(options)]);
   if (workflow.result?.waits !== undefined)
@@ -81,18 +81,18 @@ function objectOutput(schema: Record<string, unknown>): {
  * inlines a child's resolved nodes, which carry the schema of the child's options, and the
  * workflow that runs them owns the options the agent may recommend.
  */
-function withAsksNodeSchemas<N extends DagNode | IncludeDirective>(
+function withAsksNodeSchemas<N extends AuthoredNode>(
   nodes: readonly N[],
   options: readonly DeclaredAskOption[] | undefined
 ): readonly N[] {
   let changed = false;
   const next = nodes.map(node => {
     if (isIncludeDirective(node)) return node;
-    let result: DagNode = node;
+    let result: AuthoredDagNode = node;
     if (isLoopGroupNode(node)) {
       const body = withAsksNodeSchemas(node.loop_group.nodes, options);
       if (body !== node.loop_group.nodes)
-        result = { ...node, loop_group: { ...node.loop_group, nodes: [...body] } };
+        result = { ...node, loop_group: { ...node.loop_group, nodes: body } };
     }
     if (result.asks === true && result.output_format !== undefined) {
       const { properties, required } = objectOutput(result.output_format);

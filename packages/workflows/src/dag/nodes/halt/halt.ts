@@ -1,6 +1,7 @@
 import type { HaltNode, NodeOutput } from '../../../schemas';
 import { serializeNodeOutput, serializeNodeStateRecord } from '../../../node-record-serialization';
 import { finishNodeExecution } from '../../../node-execution';
+import type { NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordDerivedNodeState, recordNodeState } from '../../../node-event-write';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { requireTerminalStatusWrite } from '../../../terminal-status-write';
@@ -8,16 +9,29 @@ import { safeSendMessage } from '../../../platform-messages';
 import { beginExecution, type RunLayersContext } from '../../run-context';
 import { substituteNodeOutputRefs } from '../../references';
 
+/**
+ * A `cancel:` node ends its run. Nodes beside it may still be running, so it decides the end
+ * (`RunEnding`), and its own completion commits with the cancel once they have stopped.
+ */
 export async function executeHaltNode(ctx: RunLayersContext, node: HaltNode): Promise<NodeOutput> {
   const execution = beginExecution(ctx, node);
   await recordNodeState({ store: ctx.deps.store, logDir: ctx.logDir }, execution);
-  // Cancel node dispatch — terminates the workflow run
   const reason = substituteNodeOutputRefs(node.reason, ctx.nodeOutputs, ctx.loopBodyScopes);
   const cancelMsg = `❌ **Workflow cancelled** (node \`${node.id}\`): ${reason}`;
   await safeSendMessage(ctx.platform, ctx.conversationId, cancelMsg, {
     workflowId: ctx.workflowRun.id,
     nodeName: node.id,
   });
+  ctx.ending.decide('cancelled', () => recordHalt(ctx, node, execution, reason));
+  return serializeNodeOutput(execution);
+}
+
+async function recordHalt(
+  ctx: RunLayersContext,
+  node: HaltNode,
+  execution: NodeExecutionRecord,
+  reason: string
+): Promise<void> {
   const completion = finishNodeExecution(execution, { status: 'completed' });
   const { nodeEvent } = await requireTerminalStatusWrite(
     ctx.deps.store.cancelWorkflowRun(
@@ -40,5 +54,4 @@ export async function executeHaltNode(ctx: RunLayersContext, node: HaltNode): Pr
     nodeId: node.id,
     reason,
   });
-  return serializeNodeOutput(execution);
 }

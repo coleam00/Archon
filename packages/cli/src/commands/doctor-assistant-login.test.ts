@@ -4,8 +4,16 @@ import { join } from 'path';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { MergedConfig } from '@archon/core';
-import type { CredentialStatus } from '@archon/provider-contract';
-import { checkAssistantLogin, type AssistantLoginDeps } from './doctor-assistant-login';
+import {
+  NO_DEFAULT_PROVIDER_MESSAGE,
+  NoDefaultProviderError,
+  type CredentialStatus,
+} from '@archon/provider-contract';
+import {
+  checkAssistantLogin,
+  loadAssistantLoginDeps,
+  type AssistantLoginDeps,
+} from './doctor-assistant-login';
 import type { ProviderSelectionResult } from './doctor-workflow-providers';
 
 /** What doctor's selection resolved: `models` for the assistant, and what it could not read. */
@@ -336,6 +344,27 @@ describe('checkAssistantLogin', () => {
         message: expect.stringContaining('config unavailable'),
       },
     ]);
+  });
+
+  it('refuses with the no-default-provider refusal when the install has no default assistant', async () => {
+    const core = await import('@archon/core');
+    const { registerBuiltinProviders } = await import('@archon/providers/in-process');
+    registerBuiltinProviders();
+    const load = spyOn(core, 'loadConfig').mockResolvedValue({ ...config, assistant: undefined });
+    try {
+      await expect(loadAssistantLoginDeps({}, selected('claude'))).rejects.toBeInstanceOf(
+        NoDefaultProviderError
+      );
+      expect(await checkAssistantLogin({}, selected('claude'))).toEqual([
+        {
+          label: 'Assistant login',
+          status: 'warn',
+          message: `could not check assistant login: ${NO_DEFAULT_PROVIDER_MESSAGE}`,
+        },
+      ]);
+    } finally {
+      load.mockRestore();
+    }
   });
 
   describe('with the models selection resolved for the assistant', () => {

@@ -108,7 +108,7 @@ export async function runChatConformance(
   chat.onRunAction(action => {
     actionCalls++;
     return action.sender.platformUserId === 'allowed'
-      ? { status: 'done', result: { kind: 'cooperative', cancelled: true } }
+      ? { status: 'done', result: { kind: 'stopping', cascadeFailures: 0 } }
       : rejected;
   });
   try {

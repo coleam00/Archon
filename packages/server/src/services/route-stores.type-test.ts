@@ -12,8 +12,8 @@ export function routeStoresRefuseWrites({ store, records }: RouteStores): void {
   void store.recordItemChange;
   // @ts-expect-error a reader cannot delete runs
   void store.deleteOldWorkflowRuns;
-  // @ts-expect-error a reader cannot update a conversation
-  void records.conversations.updateConversation;
+  // @ts-expect-error a reader cannot bind a conversation checkout
+  void records.conversations.bindConversationCheckout;
   // @ts-expect-error a reader cannot create a user
   void records.users.findOrCreateUserByPlatformIdentity;
 }

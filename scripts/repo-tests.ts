@@ -1,7 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { archonCliInvocation } from '@archon/paths/cli-command';
+import { removeTempTree, skipCompiledBinaryTests } from '@archon/paths/test-utils';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
+import { CLI_ENTRY, compileArchon } from './compile-archon';
 import {
   discoverPackageTestFiles,
   selectTestSetFiles,
@@ -188,20 +191,92 @@ function routeArgument(argument: string): RoutedArgument | undefined {
 /**
  * The environment of a root-owned run. Pack tests run the host CLI through
  * `ARCHON_CLI_COMMAND`, the same contract a workflow run gives pack scripts, because the
- * pack may not reach into `packages/`. It always names this checkout's CLI: an inherited
- * value, as inside an Archon run, names another checkout's.
+ * pack may not reach into `packages/`. It always names `cli`, this checkout's test CLI: an
+ * inherited value, as inside an Archon run, names another checkout's.
  */
-export function rootTestEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return {
-    ...env,
-    ARCHON_CLI_COMMAND: JSON.stringify(archonCliInvocation()),
-  };
+export function rootTestEnv(
+  cli: readonly string[],
+  env: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  return { ...env, ARCHON_CLI_COMMAND: JSON.stringify(cli) };
 }
 
-async function run(command: string[], cwd: string): Promise<number> {
+let testCliDir: string | undefined;
+let testCliArgv: Promise<string[]> | undefined;
+
+/**
+ * The CLI pack tests run: this checkout's CLI compiled once per root test process, in binary
+ * mode, by the recipe the release uses. A pack test pays a binary start per CLI call instead
+ * of loading the engine's TypeScript, which under load cost seconds a call. The working
+ * tree's untracked pack files are embedded, so a new pack file does not fail the run.
+ *
+ * Where compiling is off (`skipCompiledBinaryTests`: macOS unless
+ * ARCHON_TEST_COMPILED_BINARIES=1, because local compiles there have preceded a stuck
+ * syspolicyd), pack tests run this checkout's source CLI instead.
+ */
+function testCli(): Promise<string[]> {
+  testCliArgv ??= (async () => {
+    if (skipCompiledBinaryTests()) {
+      console.log('Pack tests run the source CLI: compiling the test CLI is off on this host.');
+      return archonCliInvocation();
+    }
+    testCliDir = mkdtempSync(join(tmpdir(), 'archon-test-cli-'));
+    const outfile = join(testCliDir, process.platform === 'win32' ? 'archon.exe' : 'archon');
+    const head = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT });
+    console.log(`Compiling the test CLI into ${testCliDir}`);
+    await compileArchon({
+      entry: CLI_ENTRY,
+      outfile,
+      version: 'dev',
+      commit: head.success ? head.stdout.toString().trim() : 'unknown',
+      webDistSha256: '',
+      serverSha256: '',
+      untracked: 'embed',
+    });
+    return [outfile];
+  })();
+  return testCliArgv;
+}
+
+/** The repository-relative directory of the pack's tests: the `pack` plan step's selector. */
+const PACK_TEST_DIRECTORIES = ROOT_TEST_PLAN.flatMap((step: RootTestStep): string[] =>
+  step.kind === 'root' && step.shard === 'pack'
+    ? step.selectors.map(selector =>
+        normalizePath(relative(REPO_ROOT, resolve(REPO_ROOT, selector)))
+      )
+    : []
+);
+
+/**
+ * Whether a root run's path selectors reach the pack's tests. Only those run the CLI that
+ * `ARCHON_CLI_COMMAND` names, so only those need the compiled test CLI.
+ */
+export function runsPackTests(selectors: readonly string[]): boolean {
+  return selectors.some(selector => {
+    const path = normalizePath(relative(REPO_ROOT, resolve(REPO_ROOT, selector)));
+    return PACK_TEST_DIRECTORIES.some(
+      directory => path === directory || path.startsWith(`${directory}/`)
+    );
+  });
+}
+
+/**
+ * Runs one test command. A run started from the repository root names this checkout's CLI in
+ * `ARCHON_CLI_COMMAND`: the compiled test CLI when its `selectors` reach the pack's tests, the
+ * source CLI otherwise, so a run without pack tests never compiles.
+ */
+async function run(
+  command: string[],
+  cwd: string,
+  selectors: readonly string[] = []
+): Promise<number> {
+  const env =
+    cwd === REPO_ROOT
+      ? rootTestEnv(runsPackTests(selectors) ? await testCli() : archonCliInvocation())
+      : process.env;
   const child = Bun.spawn(command, {
     cwd,
-    env: bunTestEnv(cwd === REPO_ROOT ? rootTestEnv() : process.env),
+    env: bunTestEnv(env),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
   return await child.exited;
@@ -210,7 +285,9 @@ async function run(command: string[], cwd: string): Promise<number> {
 async function runPlan(shard?: TestShard): Promise<number> {
   for (const step of ROOT_TEST_PLAN) {
     if (shard !== undefined && step.shard !== shard) continue;
+    let selectors: readonly string[] = [];
     if (step.kind === 'root') {
+      selectors = step.selectors;
       const skipped = selectTestSetFiles(REPO_ROOT, rootStepFiles(step), 'scheduled').length;
       if (skipped > 0) {
         console.log(
@@ -218,7 +295,7 @@ async function runPlan(shard?: TestShard): Promise<number> {
         );
       }
     }
-    const code = await run(planStepCommand(step), REPO_ROOT);
+    const code = await run(planStepCommand(step), REPO_ROOT, selectors);
     if (code !== 0) return code;
   }
   return 0;
@@ -317,7 +394,8 @@ async function runRequested(requested: string[]): Promise<number> {
     const runOwner = (ownerArgs: string[]) =>
       run(
         owner.cwd === REPO_ROOT ? rootTestCommand(ownerArgs) : ['bun', 'run', 'test', ...ownerArgs],
-        owner.cwd
+        owner.cwd,
+        parseTestArguments(ownerArgs).positionals.map(token => token.value)
       );
     if (destination === undefined) {
       code = await runOwner(args);
@@ -441,7 +519,7 @@ async function runTestSet(set: TestSet): Promise<number> {
   for (const { owner, args } of runs) {
     const command =
       owner.cwd === REPO_ROOT ? rootTestCommand(args) : ['bun', 'run', 'test', ...args];
-    const code = await run(command, owner.cwd);
+    const code = await run(command, owner.cwd, args);
     if (firstFailure === 0) firstFailure = code;
   }
   return firstFailure;
@@ -461,4 +539,17 @@ async function main(requested: string[]): Promise<number> {
   return requested.length > 0 ? await runRequested(requested) : await runPlan();
 }
 
-if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));
+if (import.meta.main) {
+  let code: number;
+  try {
+    code = await main(Bun.argv.slice(2));
+  } catch (error) {
+    // A test CLI that does not compile fails the run before any root test: falling back to the
+    // source CLI would hide a broken release recipe.
+    console.error(error instanceof Error ? error.message : String(error));
+    code = 1;
+  } finally {
+    if (testCliDir !== undefined) await removeTempTree(testCliDir);
+  }
+  process.exit(code);
+}

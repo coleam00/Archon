@@ -1,33 +1,38 @@
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { z } from 'zod';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { checkoutExists } from '../services/cleanup/checkout-presence';
 import { quoteCommandArg } from '../utils/command-args';
+import { PublicMessageError } from './public-message';
 
 /**
  * How an operator is told to move a project to another checkout path: the `projectMove`
  * operation, by its name and input keys, with the CLI spelling beside it. Every refusal and
- * warning that offers a move names it through here.
+ * warning that offers a move names it through here. Without `path` only the CLI spelling shows a
+ * placeholder; the half every surface reads says in words what to give.
  */
-export function moveProjectRemedy(project = '<id|name>', path = '<absolute-path>'): string {
+export function moveProjectRemedy(project = '<id|name>', path?: string): string {
   const { name, cli } = operatorDeclarations.projectMove;
+  const destination =
+    path === undefined
+      ? "path set to its checkout's absolute path"
+      : `path ${quoteCommandArg(path)}`;
   return (
-    `${name} with project ${quoteCommandArg(project)} and path ${quoteCommandArg(path)} ` +
-    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${shellWord(project)} --path ${shellWord(path)}\`)`
+    `${name} with project ${quoteCommandArg(project)} and ${destination} ` +
+    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${shellWord(project)} --path ${shellWord(path ?? '<absolute-path>')}\`)`
   );
 }
 
-export class InvalidCodebaseDefaultCwdError extends Error {
+export class InvalidCodebaseDefaultCwdError extends PublicMessageError {
   constructor(
     public project: string,
     public defaultCwd: string
   ) {
-    super(
-      `Project ${quoteCommandArg(project)} has a stored default_cwd that is not absolute: ${defaultCwd}. ` +
-        `Repair it by moving the project to its checkout: ${moveProjectRemedy(project)}.`
-    );
+    const problem = `Project ${quoteCommandArg(project)} has a stored default_cwd that is not absolute`;
+    const repair = `Repair it by moving the project to its checkout: ${moveProjectRemedy(project)}.`;
+    super(`${problem}: ${defaultCwd}. ${repair}`, { publicMessage: `${problem}. ${repair}` });
     this.name = 'InvalidCodebaseDefaultCwdError';
   }
 }

@@ -82,7 +82,7 @@ const declared = declareOperations({
     readOnly: false,
     cli: {
       command: ['test', 'tally'],
-      modeFlag: { flag: 'every', description: 'Tally every item' },
+      modeFlag: { flag: 'tally-all', description: 'Tally every item' },
       input: { includeHidden: { kind: 'boolean', description: 'Count hidden items too' } },
     },
     http: { method: 'post', summary: 'Tally', failure: 'Failed to tally' },
@@ -114,7 +114,7 @@ export const echoOperations = operationTable({ testEcho });
 
 /**
  * Two operations on one command, as `isolation cleanup` has: `testTally` selected by its
- * number flag `--at-most` (or `--data-file`), `testTallyEvery` by its mode flag `--every`,
+ * number flag `--at-most` (or `--data-file`), `testTallyEvery` by its mode flag `--tally-all`,
  * which carries no input. `testTallyEvery`'s input is all optional, so it runs with no input
  * flag at all.
  */

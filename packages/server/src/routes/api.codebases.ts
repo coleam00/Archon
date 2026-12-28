@@ -9,9 +9,13 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as envVarDb from '@archon/core/db/env-vars';
 import { listItemPacks } from '@archon/core/db/items';
 import * as isolationEnvDb from '@archon/core/db/isolation-environments';
-import { remoteIdentity } from '@archon/core/services/project-registration-identity';
+import {
+  remoteIdentity,
+  type RemoteAliases,
+} from '@archon/core/services/project-registration-identity';
+import { installRemoteAliases } from '@archon/core/services/remote-aliases';
 import { inspectLocalProject } from '@archon/core/handlers/register-local-project';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { storageKeyToRecord } from '@archon/paths/archon-paths';
 import {
   apiError,
   getLog,
@@ -159,6 +163,14 @@ export function registerCodebaseRoutes(
   registerOpenApiRoute(listCodebasesRoute, async c => {
     try {
       const codebases = await codebaseDb.listCodebaseClaims();
+      // Without the aliases no two remotes are known to be equal, so every row is listed.
+      let remoteAliases: RemoteAliases | null;
+      try {
+        remoteAliases = await installRemoteAliases(null);
+      } catch (error) {
+        getLog().warn({ err: error }, 'list_codebases_remote_aliases_unavailable');
+        remoteAliases = null;
+      }
 
       const seen = new Map<string, (typeof codebases)[number]>();
       const deduped: (typeof codebases)[number][] = [];
@@ -166,11 +178,11 @@ export function registerCodebaseRoutes(
         let key: string;
         try {
           assertAbsoluteDefaultCwd(cb.default_cwd, cb.name);
-          if (cb.kind === 'folder' || !cb.repository_url) {
+          if (cb.kind === 'folder' || !cb.repository_url || remoteAliases === null) {
             deduped.push(cb);
             continue;
           }
-          key = await remoteIdentity(cb.repository_url, cb.default_cwd);
+          key = await remoteIdentity(cb.repository_url, remoteAliases, cb.default_cwd);
         } catch (error) {
           getLog().warn(
             { err: error, codebaseId: cb.id, codebaseName: cb.name },
@@ -198,13 +210,13 @@ export function registerCodebaseRoutes(
         itemPacks = null;
       }
       return c.json(
-        deduped.map(cb => ({
-          ...toApiCodebase(cb),
-          item_packs:
-            itemPacks === null
-              ? null
-              : (itemPacks.get(projectKeyForCodebase(cb, cb.default_cwd)) ?? []),
-        }))
+        deduped.map(cb => {
+          const key = storageKeyToRecord(cb);
+          return {
+            ...toApiCodebase(cb),
+            item_packs: itemPacks === null ? null : ((key && itemPacks.get(key)) ?? []),
+          };
+        })
       );
     } catch (error) {
       getLog().error({ err: error }, 'list_codebases_failed');

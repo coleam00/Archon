@@ -50,9 +50,17 @@ export const credentialCheckResponseSchema = z
 /** Query for GET /api/providers/{id}/models: the Settings scope whose connection lists. */
 export const providerModelsQuerySchema = z.object({
   scope: z.enum(modelCatalogScopeSchema.options).openapi('ModelCatalogScope'),
+  /** Ask the provider again instead of answering from the shared listing cache. */
+  fresh: z.enum(['true', 'false']).optional(),
 });
 
-const providerModelResponseSchema = z.object(providerModelSchema.shape).openapi('ProviderModel');
+/**
+ * `effortLevels` is API-only, not part of the contract's plugin wire shape: the server fills
+ * it from the contract's `offeredEffortLevels`, so the web never restates the rule.
+ */
+const providerModelResponseSchema = z
+  .object({ ...providerModelSchema.shape, effortLevels: z.array(z.enum(EFFORT_LADDER)).optional() })
+  .openapi('ProviderModel');
 
 /**
  * Response for GET /api/providers/{id}/models: the provider's answer for the scope.

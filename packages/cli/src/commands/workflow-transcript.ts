@@ -208,6 +208,8 @@ function formatTranscriptRow(row: WorkflowEvent, state: TranscriptRenderState): 
       return '[workflow] Completed';
     case 'workflow_error':
       return `[workflow] Failed: ${row.error ?? ''}`;
+    case 'notice':
+      return `[workflow] Notice: ${row.content ?? ''}`;
     case 'node_start':
       return formatNodeStart(row, step);
     case 'node_complete':

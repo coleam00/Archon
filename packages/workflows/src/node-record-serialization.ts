@@ -9,6 +9,7 @@ import { providerFailureSchema } from '@archon/provider-contract';
 import type { NodeOutput } from './schemas/workflow-run';
 import { fanOutOutcomeSchema } from './schemas/fan-out-outcome';
 import { nodeSkipReasonSchema, skipCauseSchema } from './schemas/node-state';
+import { bodySessionCursorsSchema, namedSessionRecordSchema } from './schemas/run-wait';
 import {
   childUsageSchema,
   executionBindingSchema,
@@ -110,6 +111,10 @@ export const serializedNodeDataSchema = z.object({
   skills_unavailable: z.array(skillUnavailableSchema).optional(),
   /** The full provider session id; only this durable row carries it. */
   session_id: z.string().optional(),
+  /** `NodeExecutionRecord.sessionRecord`; with `session_id`, a named owner's whole cursor. */
+  session_record: namedSessionRecordSchema.optional(),
+  /** `NodeExecutionRecord.sessionExports`, keyed as the enclosing body's owner cursors are. */
+  session_exports: bodySessionCursorsSchema.optional(),
 });
 export type SerializedNodeData = z.infer<typeof serializedNodeDataSchema>;
 
@@ -331,6 +336,8 @@ function serializeExecutionData(record: NodeExecutionRecord): SerializedNodeData
     ...(record.output !== undefined ? outputFields(record.output) : {}),
     ...(record.diagnostics !== undefined ? diagnosticFields(record.diagnostics) : {}),
     ...(record.sessionId !== undefined ? { session_id: record.sessionId } : {}),
+    ...(record.sessionRecord !== undefined ? { session_record: record.sessionRecord } : {}),
+    ...(record.sessionExports !== undefined ? { session_exports: record.sessionExports } : {}),
   };
 }
 

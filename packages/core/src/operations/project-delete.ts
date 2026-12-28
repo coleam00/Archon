@@ -17,7 +17,10 @@ import {
 } from '@archon/git';
 import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { PublicMessageError } from '../utils/public-message';
 import * as codebaseDb from '../db/codebases';
+import type { Codebase } from '../schemas/codebase';
+import { defaultCwdProblem } from '../utils/codebase-path';
 import * as isolationDb from '../db/isolation-environments';
 import {
   readCheckoutHolders,
@@ -42,7 +45,7 @@ type HeldCheckout =
   | { envId: null; holder: CheckoutHolder };
 
 /** The project is kept, and nothing was removed: something holds one or more of its checkouts. */
-export class ProjectCheckoutsHeldError extends Error {
+export class ProjectCheckoutsHeldError extends PublicMessageError {
   constructor(readonly held: readonly HeldCheckout[]) {
     super(
       `Project kept: ${held
@@ -52,7 +55,12 @@ export class ProjectCheckoutsHeldError extends Error {
             : `worktree ${envId}: ${holder.display}`
         )
         .join('; ')}. ` +
-        'Wait for that work to finish or release it, or delete with force to remove the checkouts anyway.'
+        'Wait for that work to finish or release it, or delete with force to remove the checkouts anyway.',
+      {
+        publicMessage:
+          'Project kept, and nothing was removed: something still holds one or more of its checkouts. ' +
+          'Wait for that work to finish or release it, then try again.',
+      }
     );
     this.name = 'ProjectCheckoutsHeldError';
   }
@@ -101,7 +109,8 @@ export class ProjectWorktreeCleanupError extends Error {
     cause: unknown,
     readonly removed: readonly string[] = []
   ) {
-    const reason = cause instanceof Error ? cause.message : String(cause);
+    // The sentence goes on after the reason, which may end with its own period.
+    const reason = (cause instanceof Error ? cause.message : String(cause)).replace(/\.$/, '');
     const done =
       removed.length === 0
         ? 'Nothing was removed'
@@ -131,7 +140,8 @@ export class ProjectWorkspaceRetainedError extends Error {
 /**
  * Why `deleteProject` did not finish. `message` is the reason as an operator reads it. HTTP
  * maps the kind to a status with one exhaustive table, so a new kind fails type-check until
- * it has one; the CLI prints the message and names the kind in JSON; chat shows the message.
+ * it has one; the CLI prints the message and names the kind in JSON; chat shows the message, or on
+ * public threads what the error marks public.
  *
  * The project registration is kept:
  * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts,
@@ -195,8 +205,9 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
  * or while one of its worktrees cannot be removed (`worktreeRemovalBlocker`: locked,
  * initialized submodules, uncommitted work, or absent while Git still registers it;
  * ProjectWorktreeCleanupError). Then removes every worktree, deletes the row, and removes the
- * managed clone. `force` skips the holder reads and nothing else: a worktree that cannot be
- * removed still keeps the project.
+ * managed clone. A project whose stored path is not absolute is kept while it has worktrees
+ * (ProjectWorktreeCleanupError). `force` skips the holder reads and nothing else: a worktree
+ * that cannot be removed still keeps the project.
  *
  * Every worktree's removal claim is taken, and its holders read inside it, before the
  * first worktree is removed, so a holder that appears on any of them after the early read
@@ -206,7 +217,7 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
  * Callers classify what it throws with `projectRemovalRefusalOf`.
  */
 export async function deleteProject(
-  codebase: { id: string; default_cwd: string },
+  codebase: Pick<Codebase, 'id' | 'name' | 'default_cwd'>,
   options: { force?: boolean } = {}
 ): Promise<void> {
   const force = options.force === true;
@@ -216,6 +227,10 @@ export async function deleteProject(
     throw new ActiveContainerEnvironmentsError(containers.map(env => env.id));
   }
   const worktrees = environments.filter(env => env.provider === 'worktree');
+  const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
+  // Git removes a worktree from the project's checkout. A relative path names none, and Git
+  // would run in this process's directory, so `force` does not skip this.
+  if (problem && worktrees[0]) throw new ProjectWorktreeCleanupError(worktrees[0].id, problem);
   const managedClone = managedClonePath(codebase.default_cwd);
   if (!force) {
     // A clone that is gone or loops has no tree to inspect, and its removal deletes nothing.
@@ -223,7 +238,10 @@ export async function deleteProject(
     if (realClone) await refuseOtherCheckoutsInClone(codebase.id, realClone);
     await refuseHeldCheckouts(codebase.id, realClone, worktrees);
   }
-  const outcome = await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
+  const outcome =
+    worktrees.length === 0
+      ? null
+      : await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
   if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError([outcome.held]);
   if (outcome?.kind === 'failed')
     throw new ProjectWorktreeCleanupError(outcome.envId, outcome.error, outcome.removed);

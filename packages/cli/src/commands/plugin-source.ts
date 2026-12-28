@@ -122,7 +122,7 @@ async function fetchManifest(
   rawUrl: string
 ): Promise<PluginManifest> {
   const url = `${rawUrl}/${ref.owner}/${ref.repo}/${commit}/${[...ref.path, PLUGIN_MANIFEST_FILE].join('/')}`;
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
   if (!response.ok) {
     throw new Error(
       `No ${PLUGIN_MANIFEST_FILE} for ${ref.id} at commit ${commit} (${url} returned ${response.status})`
@@ -131,8 +131,9 @@ async function fetchManifest(
   let raw: unknown;
   try {
     raw = await response.json();
-  } catch {
-    throw new Error(`${url} is not valid JSON`);
+  } catch (error) {
+    // Not only bad JSON: the timeout can also fire while the body is being read.
+    throw new Error(`Could not read ${url}: ${(error as Error).message}`, { cause: error });
   }
   const parsed = pluginManifestSchema.safeParse(raw);
   if (!parsed.success) {

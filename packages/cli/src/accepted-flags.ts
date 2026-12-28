@@ -30,6 +30,13 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   chat: [],
   continue: [],
   doctor: [],
+  event: [],
+  'event add': ['source', 'label', 'labellers'],
+  'event move': ['from', 'dry-run'],
+  'event remove': ['source'],
+  'event set': ['source', 'label', 'labellers', 'no-label', 'no-labellers'],
+  'event source': [],
+  'event source set': ['every', 'no-observe', 'config'],
   forge: ['data', 'data-file'],
   help: [],
   home: [],
@@ -54,6 +61,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'workflow-source',
     'only',
     'labellers',
+    'source',
     'force',
     'apply',
     'schedule',
@@ -61,6 +69,8 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   ],
   'pack graph': ['workflow-source'],
   plugin: [],
+  'plugin list': ['updates'],
+  'plugin search': ['kind'],
   project: [],
   provider: [],
   script: ['out', 'check'],
@@ -146,7 +156,8 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow try': ['source'],
   'workflow types': ['out', 'check'],
   'workflow wait': [CHAT, 'item', 'timeout'],
-  // The installed wake job runs `workflow wake --watch --json --sources <file>`.
+  // The installed wake job runs `workflow wake --watch --json`; an earlier version's adds
+  // `--sources <file>`, which reads nothing.
   'workflow wake': ['watch', 'sources'],
   // remove and status take no flag of their own; only install reads --interval.
   'workflow wake schedule': [],

@@ -778,7 +778,16 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       expect(await store.withdrawQueuedResourceStart(queued.launch.run.id)).toEqual({
         launch: queued.launch,
       });
-      expect(await store.withdrawQueuedResourceStart(queued.launch.run.id)).toBeNull();
+      expect(await store.withdrawQueuedResourceStart(queued.launch.run.id)).toEqual({
+        status: 'withdrawn',
+        origin: null,
+      });
+      expect(await store.withdrawQueuedResourceStart(owner.launch.run.id)).toEqual({
+        status: 'admitted',
+        origin: null,
+      });
+      expect(await store.withdrawQueuedResourceStart(crypto.randomUUID())).toBeNull();
+      expect(await store.withdrawQueuedResourceStart('not-a-uuid')).toBeNull();
       expect(await store.listQueuedResourceStartsForHost('host')).toMatchObject([
         { id: last.launch.run.id },
       ]);

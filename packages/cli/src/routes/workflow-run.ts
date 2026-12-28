@@ -56,7 +56,7 @@ export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<nu
       json,
       'Usage: archon workflow dry-run <name> [--message <text>] [--input <name=value>]... [--stubs <path>] [--json]'
     );
-  await route.commands.workflowDryRunCommand(
+  return await route.commands.workflowDryRunCommand(
     effectiveCwd,
     workflowName,
     (values.message as string | undefined) ?? '',
@@ -73,5 +73,4 @@ export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<nu
       configPath: typeof values.config === 'string' ? resolve(cwd, values.config) : undefined,
     }
   );
-  return 0;
 }

@@ -24,6 +24,16 @@ export const attachmentCommands = {
     },
   },
   plugin: {
+    search: {
+      args: '[words]',
+      description: 'Find plugins listed on archon.diy/plugins',
+      scopedFlags: [
+        {
+          spec: '--kind <kind>',
+          description: 'Only plugins of this kind, such as provider',
+        },
+      ],
+    },
     add: {
       args: '<owner/repo[/path][@tag]>',
       description:
@@ -45,6 +55,12 @@ export const attachmentCommands = {
     list: {
       args: '',
       description: 'Show installed plugins with tag and commit',
+      scopedFlags: [
+        {
+          spec: '--updates',
+          description: 'Also ask GitHub what `plugin update` would install for each one',
+        },
+      ],
     },
   },
 } as const;

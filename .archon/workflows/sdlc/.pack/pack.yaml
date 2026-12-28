@@ -79,7 +79,7 @@ forge:
     - workitem.label.remove
 
 # The trigger bindings the pack recommends. Nothing here starts a run: an operator writes
-# them for one repository with `archon pack bindings sdlc` and registers each file.
+# them for one repository with `archon pack bindings sdlc`; `--apply` registers them.
 # The README's setup guide says how. https://archon.diy/guides/sdlc-operations/ says,
 # queue by queue, why each capacity and overlap is what it is.
 #

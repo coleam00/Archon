@@ -47,7 +47,12 @@ export function landingConformance(host: ConformanceHost): void {
         name: `landing-${String(projects)}`,
         default_cwd: checkout,
       });
-      return { name: codebase.name, key: projectRefForCodebase(codebase).key, bare };
+      return {
+        id: codebase.id,
+        name: codebase.name,
+        key: projectRefForCodebase(codebase).key,
+        bare,
+      };
     }
     const landingOf = async (projectKey: string, key: string) => {
       const found = await host.store.getItemRuns(projectKey, key);
@@ -109,6 +114,36 @@ export function landingConformance(host: ConformanceHost): void {
       expect(await landingOf(project.key, 'landing-create')).toMatchObject({
         branch: 'feat/created',
       });
+    });
+
+    test("a project whose stored path is not absolute is refused with its repair, and does not stop another's create", async () => {
+      const [broken, healthy] = [await registered(), await registered()];
+      const { getDatabase } = await import('../db/connection');
+      const { deleteCodebase } = await import('../db/codebases');
+      await getDatabase().query(
+        "UPDATE remote_agent_codebases SET default_cwd = 'code/broken' WHERE id = $1",
+        [broken.id]
+      );
+      try {
+        const create = (project: string) =>
+          call('landingRecord', {
+            project,
+            item: 'landing-beside',
+            branch: 'feat/y',
+            from: 'main',
+          });
+        expect(await create(healthy.name)).toMatchObject({
+          ok: true,
+          result: { create: { status: 'created' } },
+        });
+        const outcome = await create(broken.name);
+        expect(outcome).toEqual(refused('create_failed'));
+        if (outcome.ok) throw new Error('The create was not refused.');
+        expect(outcome.refusal.message).toContain('archon project move');
+        expect(await landingOf(broken.key, 'landing-beside')).toBeNull();
+      } finally {
+        await deleteCodebase(broken.id);
+      }
     });
 
     test('a start point naming no commit is unknown_start_point, and nothing is created or recorded', async () => {

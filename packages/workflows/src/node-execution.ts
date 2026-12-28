@@ -184,6 +184,8 @@ export function finishNodeExecution(
     output?: ExecutionOutput;
     diagnostics?: NodeExecutionRecord['diagnostics'];
     sessionId?: string;
+    sessionRecord?: NodeExecutionRecord['sessionRecord'];
+    sessionExports?: NodeExecutionRecord['sessionExports'];
     resumed?: boolean;
     durationMs?: number;
     /** The attempt ended before any provider call, so it has no spend to measure. */
@@ -219,6 +221,8 @@ export function finishNodeExecution(
     ...(result.output !== undefined ? { output: result.output } : {}),
     ...(result.diagnostics !== undefined ? { diagnostics: result.diagnostics } : {}),
     ...(result.sessionId ? { sessionId: result.sessionId } : {}),
+    ...(result.sessionRecord !== undefined ? { sessionRecord: result.sessionRecord } : {}),
+    ...(result.sessionExports !== undefined ? { sessionExports: result.sessionExports } : {}),
   };
 }
 

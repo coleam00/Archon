@@ -1,3 +1,4 @@
+import type { RunEnding } from './run-ending';
 import type { createProviderLimitDeadlineResolver } from '../executor-shared';
 import { nodeInvocationKey } from '../node-record-reader';
 import type { ContainerPauseBoundary } from './pause';
@@ -25,6 +26,7 @@ import type {
   GraphPlan,
   NodeArtifactLoopFrame,
   NodeOutput,
+  NamedSessionRecord,
   SandboxSettings,
   SessionCursor,
   WebSearchMode,
@@ -34,11 +36,7 @@ import type {
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
 import type { ReplayPlan } from './replay-plan';
 import type { RunBudgetLedger } from '../run-budget';
-import {
-  isExportedSessionKey,
-  type NamedSessionRecord,
-  type ResumeLineage,
-} from './resume-lineage';
+import { isExportedSessionKey, type ResumeLineage } from './resume-lineage';
 import type { ModelAliasPreset, ResolvedAiProfile, TierName } from '../model-validation';
 import type { ExecutionContext, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { LoopBodyScope } from './loop-scope';
@@ -148,6 +146,8 @@ export interface RunDerived {
   providerLimitDeadline: ReturnType<typeof createProviderLimitDeadlineResolver>;
   containerPause?: ContainerPauseBoundary;
   toolAttention: ReturnType<typeof createRunToolCallAttention>;
+  /** Where a node that ends the whole run says so; the walk records it once it has settled. */
+  ending: RunEnding;
   /**
    * The roots nodes READ executable source from — command files and named scripts.
    *

@@ -23,7 +23,7 @@ export function describeItemRunConfigConformance(makeHarness: () => Promise<Harn
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const items = [
@@ -80,7 +80,7 @@ export function describeItemRunConfigConformance(makeHarness: () => Promise<Harn
     try {
       const { store, db } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const [recorded] = await store.recordItemRunConfigs({

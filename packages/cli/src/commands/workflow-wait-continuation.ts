@@ -7,7 +7,12 @@ import {
   workflowWaitStepName,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import { resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from './workflow-shared';
+import {
+  pausedUsageLimitWait,
+  workflowWaitDue,
+  type WorkflowDeadlineWaitContext,
+} from '@archon/workflows/schemas/run-wait';
+import { getLog, resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from './workflow-shared';
 
 /**
  * The durable cursor of a wait that this run's own process must wake. `attention`
@@ -16,10 +21,11 @@ import { resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from './workf
 export interface DurableWaitCursor {
   stepName: string;
   cursor: ReturnType<typeof deadlineWaitCursor>;
-  signaled: boolean;
+  /** The wait as last read: `workflowWaitDue` says whether it is due. */
+  context: WorkflowDeadlineWaitContext;
 }
 
-/** A run this process should resume itself once its wait's deadline arrives. */
+/** A run this process should resume itself once its wait comes due. */
 export interface PendingWaitContinuation {
   run: WorkflowRun;
   wait: DurableWaitCursor;
@@ -37,15 +43,43 @@ export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefi
   return {
     stepName: workflowWaitStepName(wait),
     cursor: deadlineWaitCursor(wait),
-    signaled: wait.kind === 'event' && wait.signaledAt !== undefined,
+    context: wait,
   };
 }
 
-/** How soon a sleeping owner notices that another host moved or released its run. */
-const WAIT_CONTINUATION_POLL_MS = 5_000;
+/**
+ * How soon a waiting process notices that another host moved or released its run, or that a
+ * switch of credential default released the usage limit it waits on.
+ */
+export const WAIT_CONTINUATION_POLL_MS = 5_000;
 
 /**
- * Sleep until this run's wait is due, then let the caller resume it.
+ * Whether the store lists `run` as due although its usage-limit wait is before its reset: a
+ * switch of credential default released the limit. Any other run is answered without a read.
+ */
+export async function usageLimitReleasedEarly(
+  host: WorkflowHost,
+  run: WorkflowRun
+): Promise<boolean> {
+  if (pausedUsageLimitWait(run) === undefined) return false;
+  try {
+    // The whole list: this run could sit past the default page.
+    const due = await host.deps.store.listDueWorkflowContinuations(
+      new Date(),
+      Number.MAX_SAFE_INTEGER
+    );
+    return due.some(({ id }) => id === run.id);
+  } catch (error) {
+    // This process may be the run's only waker, so a failed read must not end its wait for the
+    // reset. The next poll asks again.
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.usage_limit_release_read_failed');
+    return false;
+  }
+}
+
+/**
+ * Sleep until this run's wait is due, then let the caller resume it: its deadline passed, its
+ * event was signaled, or a switch of credential default released its usage limit.
  *
  * The row is re-read every poll rather than trusting the cursor copied at pause
  * time: `archon serve`'s scan, an operator's `resume`/`resignal`/`abandon`, or a
@@ -58,10 +92,9 @@ export async function awaitDurableWaitDeadline(
   runId: string,
   wait: DurableWaitCursor
 ): Promise<'resume' | 'stop'> {
-  if (wait.signaled) return 'resume';
-  for (;;) {
-    const remainingMs = Date.parse(wait.cursor.resumeAt) - Date.now();
-    if (remainingMs <= 0) return 'resume';
+  let context = wait.context;
+  while (!workflowWaitDue(context, Date.now())) {
+    const remainingMs = Date.parse(context.resumeAt) - Date.now();
     await new Promise<void>(resolve =>
       setTimeout(resolve, Math.min(remainingMs, WAIT_CONTINUATION_POLL_MS))
     );
@@ -75,8 +108,11 @@ export async function awaitDurableWaitDeadline(
     ) {
       return 'stop';
     }
-    if (next.signaled) return 'resume';
+    // Only now: the due list names a run, not which of its waits.
+    if (await usageLimitReleasedEarly(host, latest)) return 'resume';
+    context = next.context;
   }
+  return 'resume';
 }
 
 /** The invocation parameters of one continuation attempt, in `executeResumedRun`'s shape. */

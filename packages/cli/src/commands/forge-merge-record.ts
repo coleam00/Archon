@@ -10,7 +10,7 @@
  */
 import { closeDatabase } from '@archon/core/db/connection';
 import type { ForgeMergeRecord } from '@archon/workflows/item-merge-record';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import { projectSelector } from '@archon/workflows/schemas/registered-project';
 import { cliActor } from '../utils/calling-node';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { createCliCommandHost } from '../utils/command-host';
@@ -27,10 +27,16 @@ export interface RunMergeFacts {
   branch: string;
 }
 
-/** The run's item, or undefined for a run on none. A file-store run is never on an item. */
-async function runItem(runId: string): Promise<WorkflowItem | undefined> {
+/**
+ * The run's item, as an item operation's input names it (`projectSelector`), or undefined for a
+ * run on none. A file-store run is never on an item.
+ */
+async function runItem(runId: string): Promise<{ project: string; item: string } | undefined> {
   try {
-    return await resolveRunItem(await createCliCommandHost(), runId);
+    const host = await createCliCommandHost();
+    const { projectKey, key } = await resolveRunItem(host, runId);
+    const project = await host.deps.store.getProjectByKey(projectKey);
+    return { project: projectSelector(projectKey, project), item: key };
   } catch (error) {
     if (error instanceof NoRunItemError) return undefined;
     throw error;
@@ -51,7 +57,7 @@ export async function recordRunMerge(
     const item = await runItem(runId);
     if (item === undefined) return 'no_item';
     if (at === undefined) return 'no_merge_time';
-    const input = { project: item.projectKey, item: item.key, change, at, branch };
+    const input = { ...item, change, at, branch };
     const recorded = await invokeCliOperation(
       'itemMergeRecord',
       commit === null ? input : { ...input, commit },
@@ -80,7 +86,7 @@ export async function recordRunChange(
     if (item === undefined) return 'no_item';
     const recorded = await invokeCliOperation(
       'itemChangeRecord',
-      { project: item.projectKey, item: item.key, change },
+      { ...item, change },
       cliActor(undefined, OPERATOR_CALLER, env),
       'forge',
       env

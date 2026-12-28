@@ -6,7 +6,7 @@ import { formatDeprecationNotice } from './deprecation';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { getWorkflowEventEmitter } from './event-emitter';
 import type { ExecuteWorkflowOptions } from './executor';
-import { logWorkflowResume, logWorkflowStart } from './logger';
+import { logStartNotice, logWorkflowResume, logWorkflowStart } from './logger';
 import { misnamedPackSettingsMessage } from './pack-settings';
 import { sendCriticalMessage, type SendMessageContext } from './platform-messages';
 import type { RunDispatch } from './run-dispatch';
@@ -80,8 +80,10 @@ export async function announceRunStart(
   const notices = [
     packSettingsNotice(cwd, workflow, dispatch),
     packDeprecationNotice(workflow, workflowRun, dispatch),
+    // Last, so `workflow status`, which shows a run's latest notice, shows one of these.
+    ...(opts.creationWarnings ?? []).map(creationWarningNotice),
   ].filter(notice => notice !== undefined);
-  for (const notice of notices) recordStartNotice(deps, workflowRun, notice);
+  for (const notice of notices) await recordStartNotice(deps, workflowRun, notice, paths.logDir);
   await sendStartupMessage(
     platform,
     conversationId,
@@ -227,12 +229,13 @@ function recordStartEvents(
 }
 
 /**
- * What a fresh run tells the operator as it starts: in its startup message, and as a
- * `workflow_notice` with `labels`. `log` is the warning the log records it under.
+ * What a fresh run tells the operator as it starts: in its startup message, in its
+ * transcript, and as a `workflow_notice` with `labels`. `log` is the warning the log records
+ * it under.
  */
 interface StartNotice {
   readonly text: string;
-  readonly labels: Readonly<Record<string, string>>;
+  readonly labels: Readonly<{ kind: string } & Record<string, string>>;
   readonly log: { readonly event: string; readonly fields: Record<string, unknown> };
 }
 
@@ -278,24 +281,47 @@ function packDeprecationNotice(
 }
 
 /**
- * The notice's durable record: a `workflow_notice` on the run's attention stream, and a
- * warning in the log. The startup message carries the same text to whoever started the run.
+ * What creating the run's worktree left for the operator. A `workflow:` child gives it too:
+ * the warning is about the child's own worktree.
  */
-function recordStartNotice(
+function creationWarningNotice(warning: string): StartNotice {
+  return {
+    text: warning,
+    labels: { kind: 'worktree_creation_warning' },
+    log: { event: 'worktree.creation_warning', fields: { warning } },
+  };
+}
+
+/**
+ * The notice's durable records: a row in the run's transcript, which a followed CLI run
+ * prints, a `workflow_notice` on its attention stream, and a warning in the log. The startup
+ * message carries the same text to whoever started the run. None of them can fail the start,
+ * and the store write is not awaited.
+ */
+async function recordStartNotice(
   deps: WorkflowDeps,
   workflowRun: WorkflowRun,
-  notice: StartNotice
-): void {
+  notice: StartNotice,
+  logDir: string
+): Promise<void> {
   const { text, labels, log } = notice;
   getLog().warn({ workflowRunId: workflowRun.id, ...log.fields }, log.event);
-  const data = workflowNoticeDataSchema.safeParse({ text, node: null, labels });
-  // A path too long for a notice leaves the warning above and the startup message.
-  if (!data.success) return;
+  await logStartNotice(logDir, workflowRun.id, text);
+  const fitting = workflowNoticeDataSchema.safeParse({ text, node: null, labels });
+  // Text or a label outside a notice's bounds, such as a long path, is not cut: the notice
+  // names the transcript, which has the whole text.
+  const data = fitting.success
+    ? fitting.data
+    : {
+        text: `This run's start left a warning that does not fit a notice. Read it: archon workflow logs ${workflowRun.id}`,
+        node: null,
+        labels: { kind: labels.kind },
+      };
   deps.store
     .createWorkflowEvent({
       workflow_run_id: workflowRun.id,
       event_type: 'workflow_notice',
-      data: data.data,
+      data,
     })
     .catch((err: Error) => {
       getLog().error(

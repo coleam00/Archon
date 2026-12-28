@@ -1,3 +1,4 @@
+import type { ReadExecutionEvent } from '../../../node-record-reader';
 import type { NodeExecutionResult } from '../../../node-record-serialization';
 import type { NodeCredential, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type {
@@ -32,12 +33,20 @@ export type LoopGroupBodyResult = NodeExecutionResult &
     maxIterations?: number;
     /** Owner branches a completed group's export gave up (`resolveGroupExport`). */
     sessionDroppedBranches?: string[];
+    /** What a completed nested group carried into its enclosing body (`publishGroupExports`). */
+    sessionExports?: Record<string, SessionCursor>;
   };
 
 export interface LoopGroupProgress {
   usage: Pick<NodeExecutionResult, 'costUsd' | 'costPartial' | 'tokens' | 'tokensUnknown'>;
   lastStartedIteration: number;
 }
+
+/**
+ * The latest execution record of each body node, by body node id, in each round of one group
+ * invocation. A round that ran again keeps only its last run's records.
+ */
+export type BodyRounds = ReadonlyMap<number, ReadonlyMap<string, ReadExecutionEvent>>;
 
 /** The round a failed or interrupted group invocation stopped in, read from its body rows. */
 export interface InterruptedIteration {
@@ -46,6 +55,7 @@ export interface InterruptedIteration {
   finished: boolean;
   /** The group failed because it ran out of rounds, so it has none left. */
   exhausted: boolean;
+  rounds: BodyRounds;
 }
 
 /**
@@ -63,7 +73,7 @@ export interface LoopGroupResume {
   loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
   isEscalatedWaitResume: boolean;
   /** Set only for the failure or kill shape; `done` means the round does not run again. */
-  interruptedRound: (InterruptedIteration & { done: boolean }) | undefined;
+  interruptedRound: (Omit<InterruptedIteration, 'rounds'> & { done: boolean }) | undefined;
   /** Named owner sessions of body nodes that resume a session context; undefined when none do. */
   bodySessionCursors: Map<string, SessionCursor> | undefined;
   bodySessionCursorAncestry: Map<string, Map<string, SessionCursor>>;

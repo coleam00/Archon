@@ -29,6 +29,8 @@ export function formatBytes(bytes: number): string {
 
 export const KEPT_REASONS: Record<RetentionKeptReason, string> = {
   not_ended: 'it has not ended',
+  run_hold:
+    'a run hold keeps it, since its host commands were not confirmed stopped (archon hold list)',
   open_asks_or_waits: 'it left asks or waits open on its item',
   live_sub_run: 'a sub-run of it has not ended',
   live_continuation: 'a run that continues from it has not ended',

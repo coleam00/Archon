@@ -51,8 +51,7 @@ for (const command of commands) {
             expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, error: message });
           } else {
             expect(result.stdout).toBe('');
-            const prefix = command[0] === 'workflow' ? 'Failed to read the attention queue: ' : '';
-            expect(result.stderr).toBe(`Error: ${prefix}${message}\n`);
+            expect(result.stderr).toBe(`Error: ${message}\n`);
           }
         } finally {
           await removeTempTree(home);

@@ -1,6 +1,10 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { isOperatorPaused } from '@archon/workflows/schemas/pause-cause';
-import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
+import {
+  isWorkflowWaitContext,
+  recordedResumeRefusal,
+} from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowDb from '../../db/workflows';
 import type { WorkflowRequest } from '../../types';
@@ -70,25 +74,25 @@ async function readContinuation(
   // continue — it shows that menu and returns. Only a genuine continuation holds back the
   // supplied inputs' contract violations (`inputsHeldBackByResume`); a fresh start's are
   // refused by `runStart`.
-  const willContinueExistingRun =
-    resumableRun !== null &&
-    Boolean(resumableRun.working_path) &&
-    continuesImplicitly(resumableRun);
+  const willContinueExistingRun = resumableRun !== null && continuesImplicitly(resumableRun);
   return { kind: 'single', resumableRun, willContinueExistingRun };
 }
 
 /**
  * A paused run a new request for its workflow continues without asking. An operator
- * pause ends only on an explicit resume, so that run is offered, not continued.
+ * pause ends only on an explicit resume, and continuing a run asked to stop would undo the
+ * cancel, so either is offered, not continued.
  */
 export function continuesImplicitly(run: WorkflowRun): boolean {
-  return run.status === 'paused' && !isOperatorPaused(run);
+  return run.status === 'paused' && !isOperatorPaused(run) && runStopRequest(run) === undefined;
 }
 
 /**
  * The runs this request could continue: the conversation's resumable runs of this workflow,
  * unless the request forces a fresh one. An attention wait is answered rather than
- * continued, and a run with no working path is never continued, so neither is a candidate.
+ * continued, and a run whose record refuses a resume (`recordedResumeRefusal`: no checkout,
+ * retired files, or a workflow source that could not be used) cannot be, so neither is a
+ * candidate.
  */
 async function findResumableRuns(
   { conversation, codebase }: Pick<DispatchScope, 'conversation' | 'codebase'>,
@@ -103,7 +107,7 @@ async function findResumableRuns(
   );
   return runs.filter(
     run =>
-      Boolean(run.working_path) &&
+      recordedResumeRefusal(run) === undefined &&
       !(isWorkflowWaitContext(run.metadata.wait) && run.metadata.wait.kind === 'attention')
   );
 }

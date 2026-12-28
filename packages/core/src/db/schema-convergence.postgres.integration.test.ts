@@ -1,6 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
+import { EngineTablesLostError } from './postgres-tables';
+import { findMissingTables } from './schema-tables';
 import { APP_VERSION } from './schema-version';
 import { endPgPool } from '../test/end-pg-pool';
 
@@ -81,6 +83,56 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
   test('a second boot of the same build runs no DDL', async () => {
     const before = await notifyTriggerOid();
     await boot();
+    expect(await notifyTriggerOid()).toBe(before);
+  });
+
+  // One table the currency query never reads, and one it does: its absence raises 42P01 there.
+  test.each(['remote_agent_web_push_subscriptions', 'remote_agent_workflow_event_sequence'])(
+    'a boot does not recreate the lost table %s: queries name it until the repair runs',
+    async table => {
+      await scratch.query(`DROP TABLE ${table}`);
+      await boot();
+      const db = new PostgresAdapter(scratchUrl);
+      try {
+        expect(await findMissingTables(db)).toEqual([table]);
+        const read = `SELECT * FROM ${table}`;
+        for (const failed of [db.query(read), db.withTransaction(query => query(read))]) {
+          const error: unknown = await failed.catch((e: unknown) => e);
+          expect(error).toBeInstanceOf(EngineTablesLostError);
+          expect((error as Error).message).toContain(table);
+        }
+
+        expect(await db.recreateMissingTables()).toEqual([table]);
+        expect(await findMissingTables(db)).toEqual([]);
+        await db.query(read);
+      } finally {
+        await db.close();
+      }
+      const repaired = await notifyTriggerOid();
+      await boot();
+      expect(await notifyTriggerOid()).toBe(repaired);
+    }
+  );
+
+  test('a table missing under another build is one the upgrade adds: the boot creates it', async () => {
+    await scratch.query('DROP TABLE remote_agent_web_push_subscriptions');
+    await scratch.query("UPDATE remote_agent_schema_version SET schema_fingerprint = 'other'");
+    const db = new PostgresAdapter(scratchUrl);
+    try {
+      await db.query('SELECT 1 FROM remote_agent_web_push_subscriptions');
+    } finally {
+      await db.close();
+    }
+  });
+
+  test('recreating tables on a complete store runs no DDL', async () => {
+    const before = await notifyTriggerOid();
+    const db = new PostgresAdapter(scratchUrl);
+    try {
+      expect(await db.recreateMissingTables()).toEqual([]);
+    } finally {
+      await db.close();
+    }
     expect(await notifyTriggerOid()).toBe(before);
   });
 
@@ -336,5 +388,146 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     } finally {
       await db.close();
     }
+  });
+
+  // Bun fails a test on an uncaught error, so these also fail when a drop raises one.
+  describe('a connection PostgreSQL drops', () => {
+    async function drop(pid: number): Promise<void> {
+      const ended = await scratch.query<{ ended: boolean }>(
+        'SELECT pg_terminate_backend($1, 5000) AS ended',
+        [pid]
+      );
+      expect(ended.rows[0].ended).toBe(true);
+    }
+
+    test.each([
+      ['between two statements', 'SELECT 1', false],
+      ['during a statement', 'SELECT pg_sleep(30)', true],
+    ])(
+      '%s fails that transaction only, and the next one succeeds',
+      async (_when, statement, running) => {
+        const db = new PostgresAdapter(scratchUrl);
+        try {
+          let attempts = 0;
+          const failed = db.withTransaction(async query => {
+            attempts++;
+            const backend = await query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+            const [{ pid }] = backend.rows;
+            if (!running) await drop(pid);
+            await Promise.all([query(statement), ...(running ? [drop(pid)] : [])]);
+          });
+          await expect(failed).rejects.toThrow();
+          // Whether a dropped transaction's COMMIT landed is unknown, so it is never rerun.
+          expect(attempts).toBe(1);
+
+          const next = await db.withTransaction(query => query<{ n: number }>('SELECT 1 AS n'));
+          expect(next.rows).toEqual([{ n: 1 }]);
+        } finally {
+          await db.close();
+        }
+      }
+    );
+
+    test('while opening waits on the schema lock rejects the first query', async () => {
+      const holder = await scratch.connect();
+      let db: PostgresAdapter | undefined;
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT pg_advisory_xact_lock(1796)');
+        db = new PostgresAdapter(scratchUrl);
+        const failed = db.query('SELECT 1').then(
+          () => undefined,
+          (error: unknown) => error
+        );
+        let waiter: number | undefined;
+        for (let i = 0; i < 200 && waiter === undefined; i++) {
+          const waiting = await scratch.query<{ pid: number }>(
+            `SELECT pid FROM pg_locks
+              WHERE locktype = 'advisory' AND objid = 1796 AND NOT granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+          );
+          waiter = waiting.rows[0]?.pid;
+          if (waiter === undefined) await Bun.sleep(10);
+        }
+        if (waiter === undefined) throw new Error('the open never waited on the schema lock');
+        await drop(waiter);
+        expect(await failed).toBeInstanceOf(Error);
+      } finally {
+        await holder.query('ROLLBACK');
+        holder.release();
+        await db?.close();
+      }
+    });
+
+    test('while it listens is reported to the listener once', async () => {
+      const db = new PostgresAdapter(scratchUrl);
+      try {
+        const onError = mock((_err: Error) => {});
+        await db.listen('drop_probe', () => {}, onError);
+        const listening = await scratch.query<{ pid: number }>(
+          "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN drop_probe'"
+        );
+        await drop(listening.rows[0].pid);
+        // A new checkout is a round trip after the drop, so a second report would have arrived.
+        await db.query('SELECT 1');
+        expect(onError).toHaveBeenCalledTimes(1);
+      } finally {
+        await db.close();
+      }
+    });
+  });
+
+  // On a store with rows, the bundled SQL would fill two of these as a first upgrade does, and
+  // the sequences the other two own would number from 1 again.
+  test('the repair leaves lost tables empty and continues their numbering', async () => {
+    const lost = [
+      'remote_agent_credential_adoptions',
+      'remote_agent_item_run_configs',
+      'remote_agent_resource_start_requests',
+      'remote_agent_workflow_events',
+    ];
+    await scratch.query(`
+      WITH u AS (INSERT INTO remote_agent_users (display_name) VALUES ('Removed') RETURNING id)
+      INSERT INTO remote_agent_user_provider_keys (user_id, provider, kind, api_key_encrypted)
+      SELECT id, 'anthropic', 'api_key', 'ciphertext' FROM u;
+      WITH i AS (INSERT INTO remote_agent_items (project_key, key) VALUES ('acme/web', '1') RETURNING id),
+           r AS (INSERT INTO remote_agent_start_limit_resets
+                   (item_id, workflow_name, reset_at, after_position, queued_ids)
+                 SELECT id, 'wf', NOW(), 40, '[]' FROM i)
+      INSERT INTO remote_agent_workflow_runs
+        (workflow_name, user_message, item_id, metadata)
+      SELECT 'wf', '', id, '{"run_config":{"label":"old"}}' FROM i;
+      INSERT INTO remote_agent_workflow_event_archive (id, event_type, event_order)
+      VALUES (gen_random_uuid(), 'x', 45);
+      UPDATE remote_agent_workflow_event_sequence SET value = 40;
+      DROP TABLE ${lost.join(', ')} CASCADE;
+      -- A partial restore without the table keeps its sequence, so the new table owns another.
+      CREATE SEQUENCE remote_agent_resource_start_requests_queue_position_seq`);
+    const db = new PostgresAdapter(scratchUrl);
+    try {
+      expect(await db.recreateMissingTables()).toEqual(lost);
+    } finally {
+      await db.close();
+    }
+    const repaired = await notifyTriggerOid();
+    await boot();
+    expect(await notifyTriggerOid()).toBe(repaired);
+
+    const refilled = await scratch.query(`
+      SELECT (SELECT count(*)::int FROM remote_agent_credentials c
+                JOIN remote_agent_user_provider_keys k ON k.id = c.id
+                JOIN remote_agent_users u ON u.id = k.user_id
+               WHERE u.display_name = 'Removed') AS credentials,
+             (SELECT count(*)::int FROM remote_agent_item_run_configs) AS configs`);
+    expect(refilled.rows).toEqual([{ credentials: 0, configs: 0 }]);
+    await scratch.query(
+      `INSERT INTO remote_agent_workflow_events (workflow_run_id, event_type, data)
+       SELECT id, 'x', '{}' FROM remote_agent_workflow_runs`
+    );
+    const next = await scratch.query(`
+      SELECT (SELECT value::int > 45 FROM remote_agent_workflow_event_sequence) AS event,
+             nextval(pg_get_serial_sequence(
+               'remote_agent_resource_start_requests', 'queue_position'))::int AS start`);
+    expect(next.rows).toEqual([{ event: true, start: 41 }]);
   });
 });

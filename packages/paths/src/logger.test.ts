@@ -49,12 +49,32 @@ describe('logger', () => {
     });
   });
 
-  describe('child logger level inheritance', () => {
-    it('child created after error level only enables error+', () => {
-      setLogLevel('error');
-      const log = createLogger('test-child');
+  describe('level of a logger that already exists', () => {
+    afterEach(() => {
+      setLogSink(undefined);
+    });
+
+    it('follows each later level change, up and down', () => {
+      const written: string[] = [];
+      setLogSink(line => {
+        const { module, msg } = JSON.parse(line) as { module: string; msg: string };
+        written.push(`${module}: ${msg}`);
+      });
+      const log = createLogger('test-existing');
+
+      setLogLevel('warn');
       expect(log.isLevelEnabled('info')).toBe(false);
-      expect(log.isLevelEnabled('error')).toBe(true);
+      log.info('info at warn');
+      log.warn('warn at warn');
+
+      setLogLevel('debug');
+      expect(log.isLevelEnabled('debug')).toBe(true);
+      log.debug('debug at debug');
+
+      setLogLevel('silent');
+      log.fatal('fatal at silent');
+
+      expect(written).toEqual(['test-existing: warn at warn', 'test-existing: debug at debug']);
     });
   });
 

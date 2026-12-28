@@ -1,6 +1,6 @@
 {
   "name": "@archon/docs-web",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "type": "module",
   "private": true,
   "scripts": {
@@ -20,7 +20,8 @@
   },
   "testGroups": [
     [
-      "src/data/plugins.test.ts"
+      "src/data/plugins.test.ts",
+      "src/data/plugin-installs.test.ts"
     ],
     [
       "src/api.test.ts"

@@ -7,7 +7,6 @@ import {
   declaredSkillRoots,
   parseMcpConfigText,
   requireProvider,
-  isEffortRung,
   withUserCredentials,
 } from '@archon/provider-contract';
 import {
@@ -43,6 +42,7 @@ import {
   providerConflictKey,
   providerConflictMessage,
   resolveNodeModel,
+  assistantEffort,
   assistantModelDefaults,
 } from '../node-model-resolution';
 import { safeSendMessage } from '../platform-messages';
@@ -288,6 +288,8 @@ export function runModelStart(
       provider: run.workflowProvider,
       model: run.workflowModel,
       preset: run.workflowPreset,
+      // Names a binding only for run preflight's effort report, which resolves on its own.
+      presetRef: undefined,
       tier: run.workflowLevelOptions.workflowTier,
       effort: run.workflowLevelOptions.effort,
       // Only used to LABEL an inherited provider in a dry run; the executor discards it.
@@ -687,10 +689,7 @@ function reportedEffort(
   nodeConfig: NodeConfig,
   assistantConfig: Record<string, unknown>
 ): EffortLevel | undefined {
-  const assistantEffort = isEffortRung(assistantConfig.modelReasoningEffort)
-    ? assistantConfig.modelReasoningEffort
-    : undefined;
-  return nodeConfig.effort ?? assistantEffort;
+  return nodeConfig.effort ?? assistantEffort(assistantConfig);
 }
 
 /**

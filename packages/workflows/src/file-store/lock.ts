@@ -10,6 +10,7 @@ import {
   type ProcessOwner,
 } from '@archon/paths/process-owner';
 import { createLogger } from '@archon/paths/logger';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
 
 const log = createLogger('file-store');
 const queues = new Map<string, Promise<void>>();
@@ -67,70 +68,19 @@ function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
 
-const windowsHandleCodes = ['EPERM', 'EBUSY', 'EACCES'];
-/** How long a Windows handle error is retried before the original error is rethrown. */
-const windowsHandleDeadlineMs = 2000;
-
 interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;
 }
 const systemClock: Clock = { now: () => Date.now(), sleep: ms => Bun.sleep(ms) };
 
-/**
- * Windows reports a name it cannot touch yet as EPERM, EBUSY or EACCES: another
- * process holds a handle that denies delete sharing, or the file was unlinked
- * while open and stays delete-pending until the last handle closes. Every read,
- * link, rename and unlink of a shared lock or store file retries those codes for
- * up to `windowsHandleDeadlineMs` of elapsed time, then rethrows the original
- * error. The bound is time, not attempts, because a loaded runner makes each
- * attempt slower. The retry never changes what the operation decides.
- */
-export async function retryFileStoreHandles<T>(
-  operation: string,
-  path: string,
-  attempt: () => Promise<T>,
-  clock: Clock = systemClock
-): Promise<{ value: T; retries: number }> {
-  const codes: string[] = [];
-  const startedAt = clock.now();
-  for (;;) {
-    try {
-      const value = await attempt();
-      if (codes.length > 0) {
-        log.debug({ operation, path, codes }, 'file_store.windows_handle_retry');
-      }
-      return { value, retries: codes.length };
-    } catch (error) {
-      const code = windowsHandleCodes.find(candidate => hasCode(error, candidate));
-      if (process.platform !== 'win32' || !code) throw error;
-      const elapsedMs = clock.now() - startedAt;
-      if (elapsedMs >= windowsHandleDeadlineMs) {
-        log.warn(
-          {
-            operation,
-            path,
-            attempts: codes.length + 1,
-            codes: [...new Set([...codes, code])],
-            elapsedMs,
-          },
-          'file_store.windows_handle_retry_exhausted'
-        );
-        throw error;
-      }
-      codes.push(code);
-      await clock.sleep(10);
-    }
-  }
-}
-
 export async function renameReplacing(source: string, target: string): Promise<number> {
-  const { retries } = await retryFileStoreHandles('rename', target, () => rename(source, target));
+  const { retries } = await retryWindowsHandles('rename', target, () => rename(source, target));
   return retries;
 }
 
 async function remove(path: string): Promise<void> {
-  await retryFileStoreHandles('unlink', path, async () => {
+  await retryWindowsHandles('unlink', path, async () => {
     try {
       await unlink(path);
     } catch (error) {
@@ -167,7 +117,7 @@ async function writeOwner(path: string): Promise<void> {
 }
 
 async function readOwner(path: string): Promise<ProcessOwner | null> {
-  const { value: contents } = await retryFileStoreHandles('read', path, async () => {
+  const { value: contents } = await retryWindowsHandles('read', path, async () => {
     try {
       return await readFile(path, 'utf8');
     } catch (error) {
@@ -208,7 +158,7 @@ async function readScratchOwner(name: string, path: string): Promise<ProcessOwne
 }
 
 async function tryLink(source: string, target: string): Promise<boolean> {
-  const { value } = await retryFileStoreHandles('link', target, async () => {
+  const { value } = await retryWindowsHandles('link', target, async () => {
     try {
       await link(source, target);
       return true;
@@ -348,7 +298,7 @@ export async function probeFileStoreFilesystem(root: string): Promise<void> {
   try {
     await writeOwner(source);
     try {
-      await retryFileStoreHandles('link', target, () => link(source, target));
+      await retryWindowsHandles('link', target, () => link(source, target));
     } catch (error) {
       if (unsupportedLinkCodes.some(code => hasCode(error, code))) {
         throw new FileStoreUnsupportedFilesystemError(root, error);

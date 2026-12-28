@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { fireItemKey } from '@archon/core/workflows/fire-binding';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
 import {
   resourceStartBindingIntentSchema,
   triggerConfigSchema,
 } from '@archon/workflows/schemas/resource-start';
-import { fireItemKey, refusedBindingsOf } from './trigger';
+import { refusedBindingsOf } from './trigger';
 
 const binding = {
   bindingId: 'proof',
@@ -68,6 +69,7 @@ describe('the refused bindings trigger list offers a retry for', () => {
     refusal: { reason: 'workflow_unknown' },
     requestStatus: null,
     disposition: null,
+    withdrawn: false,
     retriedBy,
   });
 

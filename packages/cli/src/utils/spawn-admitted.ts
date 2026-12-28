@@ -1,11 +1,11 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HandOffUncertainError, type StartedExecutor } from '@archon/core/workflows/start-executor';
 import { resolveUserGithubIdentityEnv } from '@archon/workflows/run-credential-env';
-import { cliProgramArguments } from './cli-program-arguments';
 import { detachedChildEnv } from './detached-run-control';
 import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escape';
 
@@ -27,7 +27,7 @@ import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escap
  * is not read as a PAT next to App credentials. GITHUB_TOKEN is emptied so a spawner's
  * own token cannot reach the run. Nodes set both keys for themselves.
  *
- * `program` is the Archon that executes the start: this process's own by default. `archon
+ * `program` is the Archon that executes the start: this install's CLI by default. `archon
  * update` passes the CLI it updated, so a start it releases runs the new code even where the
  * upgrade removed the file this process was started from (Homebrew deletes the old keg).
  */
@@ -39,7 +39,7 @@ export async function spawnAdmitted(
   },
   requestId: string,
   hostId: string,
-  program: readonly [string, ...string[]] = cliProgramArguments()
+  program: readonly [string, ...string[]] = archonCliInvocation()
 ): Promise<StartedExecutor | null> {
   const request = await host.deps.store.getResourceStartRequest(requestId);
   if (request?.status !== 'admitted') throw new Error('The admitted start request is unavailable.');

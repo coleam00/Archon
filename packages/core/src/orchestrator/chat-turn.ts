@@ -16,7 +16,6 @@ import { withStaleResumeRetry } from '@archon/workflows/stale-resume';
 import { classifyAndFormatError, formatProviderFailure } from '../utils/error-formatter';
 import { toError } from '../utils/error';
 import type { getAgentProvider } from '../services/provider-admission';
-import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import { getLog } from './agent-log';
 import { joinReplyBlocks, shiftReplyChunk, type ReplyChunk } from './batch-reply';
 import { chatWriters } from './chat-writers';
@@ -71,8 +70,8 @@ export interface ChatTurn {
  * provider that does not report `failure` yet; its subtype and SDK detail still go
  * through credential redaction and are shown as diagnostics without inferred advice.
  */
-function resultFailureMessage(msg: ResultChunk, surface: WorkflowCommandSurface): string {
-  if (msg.failure !== undefined) return formatProviderFailure(msg.failure);
+function resultFailureMessage(msg: ResultChunk, surface: IPlatformAdapter): string {
+  if (msg.failure !== undefined) return formatProviderFailure(msg.failure, surface);
   const errorDetail = [msg.errorSubtype, ...(msg.errors ?? [])].filter(Boolean).join(': ');
   return classifyAndFormatError(new Error(errorDetail || 'AI result error'), surface);
 }
@@ -240,6 +239,7 @@ async function reportFailedResult(
       conversationId,
       errorSubtype: msg.errorSubtype,
       failureClass: msg.failure?.class,
+      evidence: msg.failure?.evidence,
       errors: msg.errors,
       stopReason: msg.stopReason,
     },

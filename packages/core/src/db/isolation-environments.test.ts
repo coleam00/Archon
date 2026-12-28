@@ -15,6 +15,9 @@ mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
+  getDatabase: () => ({
+    withTransaction: <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => fn(mockQuery),
+  }),
   getDialect: () => mockPostgresDialect,
   getDatabaseType: () => databaseType,
 }));
@@ -379,6 +382,7 @@ describe('isolation-environments', () => {
 
   describe('updateMetadata', () => {
     test('merges metadata with existing', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
       await updateMetadata('env-123', { pr_number: 42 });

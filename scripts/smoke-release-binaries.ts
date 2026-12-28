@@ -13,6 +13,9 @@
  *   forge metadata     the GitHub forge plugin answers metadata with protocol 1
  *   Slack chat plugin  packages/chat-slack/src/test/smoke.ts
  *   archon serve       scripts/smoke-serve.ts
+ *   script steps       scripts/smoke-script-steps.ts: inline and named `runtime: bun` steps run
+ *                      with no bun on the PATH and import a node_modules package, a tsconfig
+ *                      alias and a package.json imports entry
  *   provider plugins   each mode of packages/core/src/test/provider-plugin-smoke.ts: initialize,
  *                      Claude Code missing and installed (not on Windows), Pi Bedrock, Pi
  *                      OAuth, Pi OAuth doctor, Pi image
@@ -276,6 +279,12 @@ const smokes: { name: string; run: () => void | Promise<void> }[] = [
     name: 'archon serve',
     run: () =>
       smokeCli([join(repoRoot, 'scripts/smoke-serve.ts'), cli, server, webTarball, version]),
+  },
+  {
+    // The script builds its own env without any directory holding a `bun`, so the binary has
+    // to run the steps on the Bun it carries.
+    name: 'bun script steps',
+    run: () => smokeCli([join(repoRoot, 'scripts/smoke-script-steps.ts'), cli]),
   },
   {
     name: 'provider plugins initialize',

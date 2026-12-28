@@ -3,16 +3,25 @@
  * entered with, the sessions a body may fork, and the sessions a completed group exports.
  * The rules themselves live in `../../resume-lineage`; this module applies them to a run.
  */
-import type { LoopGroupNode, SessionCursor } from '../../../schemas';
+import type { ReadExecutionEvent } from '../../../node-record-reader';
+import {
+  isLoopGroupNode,
+  isNodeContextResume,
+  type DagNode,
+  type LoopGroupNode,
+  type SessionCursor,
+} from '../../../schemas';
 import { getLog } from '../../log';
-import type { LoopGroupResume } from './loop-group-state';
+import type { BodyRounds, LoopGroupResume } from './loop-group-state';
 import { forkableHandle, type RunLayersContext } from '../../run-context';
 import {
   clearGroupExports,
+  exportableSources,
   exportCheckpointKey,
   groupExports,
   isExportedSessionKey,
   lineageAt,
+  ownsBodySessionCursor,
   resolveResumeLineage,
   sourcesResumedWithin,
   type ResumeLineage,
@@ -86,14 +95,16 @@ function bodySessionHandles(ctx: RunLayersContext): Map<string, SessionCursor> {
  * enclosing body it is a handle of the current iteration, and for a source outside that
  * body it also joins the body's owner cursors, which every pause of the enclosing group
  * persists, so it survives an approval there. A failed or suspended group exports nothing.
- * Returns the branches the exports gave up.
+ * Returns the branches the exports gave up, and for a nested group that can export a session
+ * what it added to the enclosing body's owner cursors. The group's record keeps the latter, so
+ * a failure resume can put it back ({@link ownerCursorsFromRounds}).
  */
 export async function publishGroupExports(
   ctx: RunLayersContext,
   group: LoopGroupNode,
   bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
   invocationId: string
-): Promise<string[]> {
+): Promise<{ dropped: string[]; carried: Record<string, SessionCursor> | undefined }> {
   const scopeNodes = ctx.layers.flat();
   const { exports, dropped } = groupExports(group, bodyCursors, sourceId => {
     const { forkKey } = resolveResumeLineage(
@@ -107,6 +118,7 @@ export async function publishGroupExports(
   });
   clearGroupExports(group, ctx.nodeSessionHandles, ctx.bodySessionCursors);
   const inBody = ctx.loopGroupPath.length > 0;
+  const carried: Record<string, SessionCursor> = {};
   for (const { key, sourceId, cursor } of exports) {
     if (!inBody) {
       await ctx.deps.store.upsertWorkflowRunNodeSession({
@@ -120,11 +132,88 @@ export async function publishGroupExports(
       // enclosing body is forked afresh each iteration, so its export stays in this
       // iteration's handles only.
       ctx.bodySessionCursors?.set(key, cursor);
+      carried[key] = cursor;
     }
     ctx.nodeSessionHandles?.set(key, cursor);
   }
   if (dropped.length > 0) {
     getLog().info({ nodeId: group.id, dropped }, 'dag.session_branches_dropped');
   }
-  return [...dropped];
+  return {
+    dropped: [...dropped],
+    carried: inBody && exportableSources(group).length > 0 ? carried : undefined,
+  };
+}
+
+/**
+ * The owner cursors a group held when round `nextRound` was about to start, from its body
+ * nodes' durable records: what `recordSessionCursors` and {@link publishGroupExports} left
+ * there live. Only completed turns count, and a skipped owner keeps its earlier cursor. A
+ * record that should hold a cursor and does not fails, rather than letting the owner start over.
+ */
+export function ownerCursorsFromRounds(
+  group: LoopGroupNode,
+  bodyNodes: readonly DagNode[],
+  rounds: BodyRounds,
+  nextRound: number
+): Map<string, SessionCursor> {
+  const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
+  const owners = bodyNodes.filter(n =>
+    isLoopGroupNode(n) ? exportableSources(n).length > 0 : ownsBodySessionCursor(n, bodyNodeIds)
+  );
+  const cursors = new Map<string, SessionCursor>();
+  for (let round = 1; round < nextRound; round++) {
+    for (const owner of owners) {
+      applyOwnerRecord(cursors, owner, rounds.get(round)?.get(owner.id), reason => {
+        const at = `iteration ${String(round)} node '${owner.id}'`;
+        return new Error(
+          `Loop group '${group.id}' cannot restore named owner sessions: ${at} ${reason}.`
+        );
+      });
+    }
+  }
+  return cursors;
+}
+
+const OLDER = '; history from an older Archon version does not record it, so start a new run';
+
+/** Leave in `cursors` what one owner's latest record of a finished round left there live. */
+function applyOwnerRecord(
+  cursors: Map<string, SessionCursor>,
+  owner: DagNode,
+  record: ReadExecutionEvent | undefined,
+  fail: (reason: string) => Error
+): void {
+  if (record?.eventType !== 'node_completed' && record?.eventType !== 'node_skipped')
+    throw fail('has no finished record');
+  const completed = record.eventType === 'node_completed';
+  if (isLoopGroupNode(owner)) {
+    clearGroupExports(owner, undefined, cursors);
+    if (!completed) return;
+    const exports = record.data.session_exports;
+    if (exports === undefined) throw fail(`completed without its exported sessions${OLDER}`);
+    for (const [key, cursor] of Object.entries(exports)) cursors.set(key, cursor);
+    return;
+  }
+  const cursor = completed ? recordedCursor(owner, record, fail) : undefined;
+  if (cursor !== undefined) cursors.set(owner.id, cursor);
+}
+
+/** The cursor a completed owner turn left, as `completedSession` builds it live. */
+function recordedCursor(
+  owner: DagNode,
+  { data, metadata }: ReadExecutionEvent,
+  fail: (reason: string) => Error
+): SessionCursor | undefined {
+  if (data.session_id === undefined) return undefined;
+  const { provider, model } = metadata.binding;
+  if (provider === undefined) throw fail('completed without the provider of its session');
+  if (data.session_record === undefined && isNodeContextResume(owner.context))
+    throw fail(`completed without its session's lineage${OLDER}`);
+  return {
+    sessionId: data.session_id,
+    provider,
+    ...(model?.requested !== undefined ? { model: model.requested } : {}),
+    ...data.session_record,
+  };
 }

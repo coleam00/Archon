@@ -54,7 +54,14 @@ export async function getPackGraph(projectId: string, pack: string): Promise<Pac
 
 export type Observing = components['schemas']['Observing'];
 
-/** What the install reads for event bindings without webhooks, and the watcher's last pass. */
+/** The last pass the installed wake watcher recorded. */
 export async function getObserving(): Promise<Observing> {
   return requestJson('/api/observing', 'get');
+}
+
+export type EventList = components['schemas']['EventListResult'];
+
+/** A project's event bindings and fire-only bindings, as `archon event list` reads them. */
+export async function listEvents(project: string): Promise<EventList> {
+  return requestJson('/api/event/list', 'get', { query: { project } });
 }

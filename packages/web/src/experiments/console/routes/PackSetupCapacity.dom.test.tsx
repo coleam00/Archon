@@ -115,6 +115,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
       limit: 4,
       previous: 1,
       drainedHosts: ['host'],
+      refusedStarts: [],
       failures: [],
       slot: {
         resource: 'checks',
@@ -198,7 +199,20 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     limit: 4,
     previous: null,
     drainedHosts: [],
-    failures: [{ hostId: 'server-host', error: 'the queue did not read' }],
+    refusedStarts: [
+      {
+        receiptId: 'r-1',
+        bindingId: 'timer',
+        hostId: 'server-host',
+        workflow: 'hello',
+        itemKey: null,
+        reason: 'launch_preparation_failed',
+        reasonText: 'gone.',
+        retryable: true,
+        lines: ['the start of hello was refused: gone.', 'start it again: retry r-1'],
+      },
+    ],
+    failures: [{ hostId: 'server-host', error: 'the queue did not read.' }],
     slot: {
       resource: 'checks',
       limit: 4,
@@ -212,9 +226,12 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     undrainedHosts: ['other-host'],
   });
   expect(lines[0]).toBe('Saved: checks runs 4 at once.');
-  expect(lines[1]).toContain('Draining host server-host failed: the queue did not read');
-  expect(lines[1]).toContain('archon trigger drain --host server-host');
+  expect(lines[1]).toBe(
+    'Refused: the start of hello was refused: gone.; start it again: retry r-1'
+  );
+  expect(lines[2]).toContain('archon trigger drain --host server-host');
+  expect(lines[2]).toEndWith('The cause: the queue did not read.');
   // The line names the operation's `undrainedHosts`; the failed host's retry line covers it.
-  expect(lines[2]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
-  expect(lines).toHaveLength(3);
+  expect(lines[3]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
+  expect(lines).toHaveLength(4);
 });

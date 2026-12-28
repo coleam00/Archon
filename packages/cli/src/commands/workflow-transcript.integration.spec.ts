@@ -1,11 +1,11 @@
 // @archon-test-isolated
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
+import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const cleanupPaths: string[] = [];
@@ -86,27 +86,16 @@ async function runCli(
   return { exitCode, stdout, stderr };
 }
 
-/** Read-only handle that waits out a lock held by a live writer instead of throwing SQLITE_BUSY. */
-function openReadOnly(databasePath: string): Database {
-  const database = new Database(databasePath, { readonly: true });
-  database.run('PRAGMA busy_timeout = 5000');
-  return database;
-}
-
 function readRunId(archonHome: string, workflowName: string): string | undefined {
-  const databasePath = join(archonHome, 'archon.db');
-  if (!existsSync(databasePath)) return undefined;
-  const database = openReadOnly(databasePath);
-  try {
+  if (!existsSync(archonDbPath(archonHome))) return undefined;
+  return readArchonDb(archonHome, database => {
     return database
       .query<{ id: string }, [string]>(
         `SELECT id FROM remote_agent_workflow_runs
          WHERE workflow_name = ? ORDER BY started_at DESC LIMIT 1`
       )
       .get(workflowName)?.id;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 async function waitFor<T>(what: string, read: () => T | undefined): Promise<T> {

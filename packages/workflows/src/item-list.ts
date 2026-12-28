@@ -1,0 +1,221 @@
+/**
+ * The list of a project's items by where they stand now (the `itemList` operation, `archon
+ * item list`): every item of the project, run or not, placed by `placeItem` (so by
+ * `itemStanding`) and kept by its state. Each entry is short: the item, its standing, the run it
+ * stands at and what it waits on. One item's whole history is the item read's (`item-read.ts`),
+ * and the items with a run in a window are the window read's (`item-window.ts`).
+ */
+import { z } from 'zod';
+import { attentionQueueItemVariants, type AttentionQueueItem } from './attention-queue-item';
+import { attentionItemBrief } from './attention-brief';
+import { waitsOn } from './item-depends-on';
+import { itemOpenWaitSchema, readInstallFacts, type ItemReadSource } from './item-read';
+import { itemStandingSchema, type ItemStanding } from './item-standing';
+import { everyItem, itemStateTotalsSchema, placeItems } from './item-window';
+import { runFields, runFieldsSchema } from './run-fields';
+import { eventWaitRef } from './run-queue-items';
+import { attentionDegradedSchema } from './schemas/attention-degraded';
+import { holdSchema } from './schemas/hold';
+import { observesItemRecorded, startMovesItem } from './schemas/item-role';
+import { operatorPause } from './schemas/operator-pause';
+import { runStopRequest } from './schemas/run-stop-request';
+import { runAttention } from './schemas/run-attention';
+import { pendingScheduledResume, pendingWorkflowWaitDeadline } from './schemas/run-wait';
+import { readStartWait, startWaitSchema } from './schemas/start-wait';
+import { workflowItemSchema, type WorkflowRun } from './schemas/workflow-run';
+import type { IWorkflowStore } from './store';
+
+const attentionKinds = Object.keys(attentionQueueItemVariants) as AttentionQueueItem['kind'][];
+
+/** One thing an item waits on, by `on`; ids here are what the other operations take. */
+export const itemWaitsOnSchema = z.discriminatedUnion('on', [
+  /** A question, stop or other entry of the attention queue: its ref, and what it says first. */
+  z.object({
+    on: z.literal('attention'),
+    kind: z.enum(attentionKinds),
+    ref: z.string(),
+    text: z.string(),
+  }),
+  /** An event outside Archon, such as checks finishing, that a completed run left a wait for. */
+  itemOpenWaitSchema
+    .pick({ event: true, about: true, subject: true, deadline: true, overdue: true })
+    .extend({ on: z.literal('event') }),
+  /** An item it depends on that is still open. */
+  z.object({ on: z.literal('item'), item: workflowItemSchema }),
+  /**
+   * A start on it that has not begun: `held` until its host prepares it, `preparing`, `queued`
+   * for a slot with `ahead` starts before it, or `admitted` as a run that waits to begin. `id`
+   * is its receipt while held or preparing, else its request, which becomes the run's id.
+   * `waitsFor` is what it is known to wait for.
+   */
+  z.object({
+    on: z.literal('start'),
+    state: z.enum(['held', 'preparing', 'queued', 'admitted']),
+    id: z.string(),
+    workflow: z.string().nullable(),
+    ahead: z.number().int().optional(),
+    waitsFor: startWaitSchema.shape.kind.optional(),
+  }),
+  /** A hold that keeps its waiting start. */
+  holdSchema.pick({ id: true, target: true }).extend({ on: z.literal('hold') }),
+  /** A run of it continues by itself at `until`. */
+  z.object({ on: z.literal('time'), runId: z.string(), until: z.string().datetime() }),
+  /** A paused run of it waits for `event` to be signaled by `ref`, at the latest until `until`. */
+  z.object({
+    on: z.literal('signal'),
+    runId: z.string(),
+    event: z.string(),
+    ref: z.string(),
+    until: z.string().datetime(),
+  }),
+  /** A paused run of it waits for its `count` sub-runs. */
+  z.object({ on: z.literal('sub_runs'), runId: z.string(), count: z.number().int() }),
+  /** An operator paused a run of it; it continues when resumed. */
+  z.object({ on: z.literal('resume'), runId: z.string() }),
+]);
+export type ItemWaitsOn = z.infer<typeof itemWaitsOnSchema>;
+
+export const itemListEntrySchema = z
+  .object({
+    item: workflowItemSchema,
+    standing: itemStandingSchema,
+    /**
+     * The run `standing.runId` names: its live step, else its last. The stage it is at is
+     * `pack.workflow`, or `workflow` for a run of no pack. Null when no step has a run.
+     */
+    run: runFieldsSchema.nullable(),
+    waitsOn: z.array(itemWaitsOnSchema),
+    /** Its runs that could not be read, so its standing is without them. */
+    degraded: z.array(attentionDegradedSchema),
+  })
+  .meta({ id: 'ItemListEntry' });
+export type ItemListEntry = z.infer<typeof itemListEntrySchema>;
+
+/**
+ * `states` names the states read, `totals` counts every item of the project in each state, and
+ * `items` holds those standing in one of `states`, most recently active first.
+ */
+export const itemListSchema = z.object({
+  states: z.array(itemStandingSchema.shape.state),
+  items: z.array(itemListEntrySchema),
+  totals: itemStateTotalsSchema,
+});
+export type ItemList = z.infer<typeof itemListSchema>;
+
+type Place = Awaited<ReturnType<typeof placeItems>>['kept'][number];
+
+/**
+ * What a run of the item waits on that the attention queue does not list: a run an operator
+ * paused, one blocked on sub-runs, one waiting for a time or a signal, a failed one with a
+ * resume scheduled, or an admitted one that has not begun.
+ */
+function runWaitsOn(run: WorkflowRun): ItemWaitsOn[] {
+  const runId = run.id;
+  if (run.status === 'pending') {
+    const waitsFor = readStartWait(run)?.kind;
+    const workflow = run.workflow_name;
+    return [{ on: 'start', state: 'admitted', id: runId, workflow, ...(waitsFor && { waitsFor }) }];
+  }
+  // Asked to stop: its executor ends it, whatever it was paused on.
+  if (runStopRequest(run) !== undefined) return [];
+  if (operatorPause(run)?.state === 'paused') return [{ on: 'resume', runId }];
+  const attention = runAttention(run);
+  if (attention?.kind === 'blocked_on_children')
+    return [{ on: 'sub_runs', runId, count: attention.childRunIds.length }];
+  const scheduled = pendingScheduledResume(run);
+  if (scheduled !== undefined) return [{ on: 'time', runId, until: scheduled.resumeAt }];
+  const wait = pendingWorkflowWaitDeadline(run);
+  if (wait?.kind === 'time') return [{ on: 'time', runId, until: wait.resumeAt }];
+  const ref = eventWaitRef(run);
+  return wait?.kind === 'event' && wait.signaledAt === undefined && ref !== undefined
+    ? [{ on: 'signal', runId, event: wait.event, ref, until: wait.resumeAt }]
+    : [];
+}
+
+/** What is open on the item, from what placed it: no rule of its own about where it stands. */
+export function itemWaitsOn(
+  place: Pick<Place, 'own' | 'run' | 'standing'> & { facts: Omit<Place['facts'], 'item'> },
+  waitingForRunLimit: readonly string[]
+): ItemWaitsOn[] {
+  const { facts, own, run: at, standing } = place;
+  // An ended run waits on nothing unless it is the one the item stands at (a scheduled resume).
+  const steps = own.values.filter(
+    run =>
+      !observesItemRecorded(run.metadata) &&
+      (run === at || run.status === 'pending' || run.status === 'paused')
+  );
+  const starts: ItemWaitsOn[] = [
+    ...facts.held.map(
+      ({ receiptId, workflow }) =>
+        ({ on: 'start', state: 'held', id: receiptId, workflow }) as const
+    ),
+    ...facts.preparing.map(
+      ({ receiptId, workflow }) =>
+        ({ on: 'start', state: 'preparing', id: receiptId, workflow }) as const
+    ),
+    ...facts.queued.filter(startMovesItem).map(({ requestId, workflow, ahead }) => ({
+      on: 'start' as const,
+      state: 'queued' as const,
+      id: requestId,
+      workflow,
+      ahead,
+      ...(waitingForRunLimit.includes(requestId) ? { waitsFor: 'run_limit' as const } : {}),
+    })),
+  ];
+  return [
+    ...facts.questions.map(question => ({
+      on: 'attention' as const,
+      kind: question.kind,
+      ref: question.ref,
+      text: attentionItemBrief(question),
+    })),
+    ...facts.waits.map(({ event, about, subject, deadline, overdue }) => ({
+      on: 'event' as const,
+      event,
+      about,
+      subject,
+      deadline,
+      overdue,
+    })),
+    // An open dependency holds the item back only where the standing rule says it waits.
+    ...(standing.state === 'waiting' ? waitsOn(facts.dependsOn) : []).map(item => ({
+      on: 'item' as const,
+      item,
+    })),
+    ...steps.flatMap(runWaitsOn),
+    ...starts,
+    ...(starts.length === 0 ? [] : facts.holds).map(({ id, target }) => ({
+      on: 'hold' as const,
+      id,
+      target,
+    })),
+  ];
+}
+
+export interface ItemListSource extends ItemReadSource {
+  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems'>;
+}
+
+/** Every item of the project, run or not, standing in one of `states`, unpaged. */
+export async function readItemList(
+  source: ItemListSource,
+  projectKey: string,
+  states: readonly ItemStanding['state'][]
+): Promise<ItemList> {
+  const install = await readInstallFacts(source);
+  const candidates = await everyItem(page =>
+    source.store.listProjectItems({ projectKey, ...page })
+  );
+  const { kept, totals } = await placeItems(source, candidates, { states }, install);
+  return {
+    states: [...states],
+    items: kept.map(place => ({
+      item: place.facts.item,
+      standing: place.standing,
+      run: place.run === undefined ? null : runFields(place.run),
+      waitsOn: itemWaitsOn(place, install.runLimit?.waiting ?? []),
+      degraded: place.facts.degraded,
+    })),
+    totals,
+  };
+}

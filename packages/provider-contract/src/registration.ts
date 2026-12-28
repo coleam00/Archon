@@ -73,6 +73,18 @@ export function noDefaultProviderMessage(registry: ProviderRegistry): string {
     : NO_DEFAULT_PROVIDER_MESSAGE;
 }
 
+/**
+ * The codes a refusal for want of a provider answers: none installed at all, or none set as
+ * the default. {@link NoDefaultProviderError} carries which one applies, so a start refused in
+ * preparation stores it and an API refusal answers it beside its message. Every reader branches
+ * on the code, never on the error's text.
+ */
+export const NO_DEFAULT_PROVIDER_REFUSALS = [
+  'no_default_provider',
+  'no_provider_installed',
+] as const;
+export type NoDefaultProviderRefusal = (typeof NO_DEFAULT_PROVIDER_REFUSALS)[number];
+
 export class NoDefaultProviderError extends Error {
   /**
    * True when the registry it was raised with holds no provider, so the fix is an install
@@ -80,11 +92,14 @@ export class NoDefaultProviderError extends Error {
    * preflight raises it again with one.
    */
   readonly noneInstalled: boolean;
+  /** Which of {@link NO_DEFAULT_PROVIDER_REFUSALS} this refusal is. */
+  readonly code: NoDefaultProviderRefusal;
 
   constructor(registry?: ProviderRegistry) {
     super(registry ? noDefaultProviderMessage(registry) : NO_DEFAULT_PROVIDER_MESSAGE);
     this.name = 'NoDefaultProviderError';
     this.noneInstalled = registry !== undefined && registry.list().length === 0;
+    this.code = this.noneInstalled ? 'no_provider_installed' : 'no_default_provider';
   }
 }
 

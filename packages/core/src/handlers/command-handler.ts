@@ -14,6 +14,7 @@ import {
   handleRemoveProject,
   handleSetProject,
 } from '../orchestrator/project-commands';
+import type { ReplyText } from '../utils/public-message';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
 import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
@@ -66,8 +67,8 @@ export type ChatCommandRoute = { readonly name: string } & (
 export type ChatCommand = ChatCommandHelp & ChatCommandRoute;
 
 /** A project command's reply; these report success and refusal alike as text. */
-async function projectReply(reply: Promise<string>): Promise<CommandReply> {
-  return { success: true, message: await reply };
+async function projectReply(reply: Promise<ReplyText>): Promise<CommandReply> {
+  return { success: true, ...(await reply) };
 }
 
 /**
@@ -111,8 +112,10 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
       'Make this conversation neutral after resolving its runs and attached environment; keep the project registered',
     group: 'projects',
     phase: 'before-conversation',
-    handler: ({ platform, conversationId, args, parentConversationId }) =>
-      projectReply(handleDetachProject(platform, conversationId, args, parentConversationId)),
+    handler: async ({ platform, conversationId, args, parentConversationId }) => ({
+      success: true,
+      message: await handleDetachProject(platform, conversationId, args, parentConversationId),
+    }),
   },
   {
     name: 'commands',

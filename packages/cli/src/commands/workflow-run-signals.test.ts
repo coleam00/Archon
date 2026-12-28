@@ -52,6 +52,17 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     });
   }
 
+  /** The row the signal handler reads before it fails the run: running, under this claim. */
+  function stubClaimedRun(): void {
+    const workflowsDb = require('@archon/core/db/workflows');
+    (workflowsDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'run-dead',
+      status: 'running',
+      metadata: {},
+      working_path: null,
+    });
+  }
+
   /** Flush the cleanup handler's fire-and-forget promise chain. */
   async function settleCleanup(): Promise<void> {
     for (let i = 0; i < 5; i++) {
@@ -130,6 +141,7 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     (executeWorkflow as ReturnType<typeof mock>).mockImplementationOnce(
       async (...args: Parameters<typeof import('@archon/workflows/executor').executeWorkflow>) => {
         args[7]?.onExecutionClaimed?.(null);
+        stubClaimedRun();
         // The signal lands while the handler is still registered.
         const [handler] = addedSigtermListeners(sigtermBefore);
         expect(handler).toBeDefined();
@@ -168,6 +180,7 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     (executeWorkflow as ReturnType<typeof mock>).mockImplementationOnce(
       async (...args: Parameters<typeof import('@archon/workflows/executor').executeWorkflow>) => {
         args[7]?.onExecutionClaimed?.(null);
+        stubClaimedRun();
         const [handler] = addedSigtermListeners(sigtermBefore);
         expect(handler).toBeDefined();
         handler();

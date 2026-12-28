@@ -104,7 +104,10 @@ export async function readSuppliedInputs(
   return Object.keys(supplied).length > 0 ? supplied : undefined;
 }
 
-/** `workflow dry-run`: trace the workflow through the simulator. No run is created. */
+/**
+ * `workflow dry-run`: trace the workflow through the simulator. No run is created.
+ * Resolves to the exit code once the trace is written; throws for a failure before it.
+ */
 export async function runDryRun(
   host: CliReaders,
   workflow: ResolvedWorkflow,
@@ -113,7 +116,7 @@ export async function runDryRun(
   options: WorkflowRunOptions,
   /** The composed base-plus-local definitions a real run would capture, when there are any. */
   definitionsRoot?: string
-): Promise<void> {
+): Promise<number> {
   assertDryRunFlags(options);
   const modelOverrides = options.modelAssignments
     ? parseRunModelAssignments(options.modelAssignments)
@@ -143,7 +146,7 @@ export async function runDryRun(
         `Created dry-run stub scaffold for ${workflow.name}: ${stubsInitPath} (${String(nodeCount)} nodes)\n`
       );
     }
-    return;
+    return 0;
   }
   const stubs = await loadDryRunStubs(stubsPath);
   // The install's config + AI profile are what make the per-node provider/model report
@@ -190,17 +193,19 @@ export async function runDryRun(
   } else {
     await writeStdout(`${formatDryRunTrace(result)}\n`);
   }
-  if (result.outcome === 'failed') {
-    // Same filter `checkFixture` applies: a stub an `all_done` join tolerated
-    // never blocked anything, so naming it as a cause of this failure points
-    // the reader at the wrong node (#2869).
-    const blockingMissingStubs = result.missingStubs.filter(
-      nodeId => !result.toleratedMissingStubs.includes(nodeId)
-    );
-    throw new Error(
-      blockingMissingStubs.length > 0
-        ? `Dry-run failed; missing stubs: ${blockingMissingStubs.join(', ')}`
-        : 'Dry-run failed. See the trace for details.'
-    );
-  }
+  if (result.outcome !== 'failed') return 0;
+  // Under --json the trace is the whole report and already says `outcome: "failed"`;
+  // throwing here would add a second document to stdout.
+  if (options.json) return 1;
+  // Same filter `checkFixture` applies: a stub an `all_done` join tolerated
+  // never blocked anything, so naming it as a cause of this failure points
+  // the reader at the wrong node (#2869).
+  const blockingMissingStubs = result.missingStubs.filter(
+    nodeId => !result.toleratedMissingStubs.includes(nodeId)
+  );
+  throw new Error(
+    blockingMissingStubs.length > 0
+      ? `Dry-run failed; missing stubs: ${blockingMissingStubs.join(', ')}`
+      : 'Dry-run failed. See the trace for details.'
+  );
 }

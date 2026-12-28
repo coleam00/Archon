@@ -4,18 +4,20 @@
  * host reads the failures from its isolation records, since the workflow package knows no
  * container; this module turns them into items and says what each one needs.
  */
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { containerLeakedRef } from './attention-item-refs';
 import type { AttentionQueueItem, ContainerLeakedQueueItem } from './attention-queue';
 import type { ContainerTeardownFailure } from './container-context';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from './deps';
-import { projectRef } from './project-ref';
+import { projectRefForIdentity } from './project-ref';
 import { isLiveRunStatus } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { oneLine } from './one-line';
 
 /** The store reads a leaked container's queue item needs. */
-export type ContainerLeakedItemStore = Pick<IWorkflowStore, 'getWorkflowRun' | 'getCodebase'>;
+export type ContainerLeakedItemStore = Pick<
+  IWorkflowStore,
+  'getWorkflowRun' | 'getProjectIdentity'
+>;
 
 /**
  * The managed containers whose removal failed and that are still recorded active, as queue
@@ -31,14 +33,10 @@ export async function containerLeakedItems(
   for (const failure of failures) {
     const run = failure.runId === null ? null : await store.getWorkflowRun(failure.runId);
     if (run !== null && isLiveRunStatus(run.status)) continue;
-    const codebase = await store.getCodebase(failure.codebaseId);
     items.push({
       kind: 'container_leaked',
       ref: containerLeakedRef(failure.envId),
-      project:
-        codebase === null
-          ? null
-          : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+      project: projectRefForIdentity(await store.getProjectIdentity(failure.codebaseId)),
       priority: false,
       revision: 1,
       labels: {},

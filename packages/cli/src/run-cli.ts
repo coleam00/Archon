@@ -172,7 +172,6 @@ async function parseCliArgs(args: string[], operations: CliOperations): Promise<
  * Commands default to warn: info records are engine internals that bury the
  * command's own output, even on stderr. `serve` is the exception: its logs are
  * its output, so they stay at info on stdout, as when the server runs directly.
- * Lazy loggers pick up this level at first creation.
  */
 function applyOutputPolicy(
   values: Record<string, unknown>,
@@ -462,6 +461,8 @@ const NO_GIT_COMMANDS = [
   'home',
   'tracker',
   'trigger',
+  // The event files are the install's.
+  'event',
   'hold',
   // The update acts on the checkout this CLI runs from, never the working directory.
   'update',
@@ -502,15 +503,17 @@ function requiresGitRepo(
   { command, subcommand, positionals, values }: CliRouteContext,
   operations: CliOperations
 ): boolean {
-  // `workflow attention` resolves its own scope: `--all`, `--project`, or the working
-  // directory's project, which need not be registered or a git repository. `workflow
-  // notice` acts on the run its environment names, wherever the node runs, and so does
-  // an `--item-of` read or write or a `result --project-of` read, which `archon:script`
-  // makes from any directory.
+  // `--all` reads the whole install, so it needs no directory; the flag check has already
+  // refused it on a command that does not read it. `workflow attention` resolves its own
+  // scope: `--all`, `--project`, or the working directory's project, which need not be
+  // registered or a git repository. `workflow notice` acts on the run its environment
+  // names, wherever the node runs, and so does an `--item-of` read or write or a `result
+  // --project-of` read, which `archon:script` makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
   if (operationOf(operations.declarations, positionals, values) !== undefined) return false;
   if (command !== 'workflow') return true;
+  if (values.all === true) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
   return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
@@ -613,6 +616,8 @@ async function dispatchGatedCommand(
       return await routes.runTracker(ctx);
     case 'trigger':
       return await routes.runTrigger(ctx);
+    case 'event':
+      return await routes.runEvent(ctx);
     case 'update':
       return await routes.runUpdate(ctx);
     case 'version':

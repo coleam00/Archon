@@ -114,7 +114,7 @@ test("withdrawing the update's hold drains what it kept, and startHeld reports w
   if (mine.alreadySet) throw new Error('the install was already held');
 
   // A start on the trigger file's host, which the update's hold keeps. Its run-as user does
-  // not exist, so the drain's preparation of it fails, and that failure is what startHeld reads.
+  // not exist, so the drain refuses it, and startHeld names what starts it again.
   const store = createWorkflowStore();
   const receiptId = crypto.randomUUID();
   await store.acceptStartReceipt({
@@ -147,7 +147,7 @@ test("withdrawing the update's hold drains what it kept, and startHeld reports w
   // The withdrawal drained the host: the start is no longer waiting.
   expect(await store.listHeldStarts()).toEqual([]);
   expect(await writes.startHeld()).toEqual([
-    expect.stringContaining('The hold is withdrawn, but draining host host failed'),
+    expect.stringContaining(`archon trigger retry --receipt ${receiptId} --binding `),
   ]);
 });
 

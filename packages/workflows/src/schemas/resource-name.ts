@@ -25,7 +25,7 @@ export const notProviderResource = {
   message: `Resource names starting with '${PROVIDER_RESOURCE_PREFIX}' are reserved for provider admission`,
 };
 
-/** The capacity of a resource that no start, binding or install config gave a number. */
+/** The capacity a new slot records when the start that creates it declares none. */
 export const DEFAULT_RESOURCE_CAPACITY = 1;
 
 /** A capacity a start declares: a workflow's `resource.capacity` or a binding's `capacity`. */
@@ -41,7 +41,7 @@ export const resourceNameSchema = z
 /**
  * A workflow's `resource:`, as the loader normalizes it: `resource: build` is
  * `{ name: 'build' }`. `capacity` is the number this workflow's hand starts declare, and
- * its binding starts when the binding sets none; omitted, they declare the default.
+ * its binding starts when the binding sets none; omitted, they declare none.
  */
 export const workflowResourceSchema = z
   .object({ name: resourceNameSchema, capacity: declaredCapacitySchema.optional() })

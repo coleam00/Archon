@@ -154,10 +154,6 @@ describe('git utilities', () => {
         { code: 'permission_denied', path: '/workspace/repo' },
       ],
       [
-        'ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n',
-        { code: 'permission_denied', path: '/workspace/repo' },
-      ],
-      [
         'fatal: write error: No space left on device\n',
         { code: 'no_space', path: '/workspace/repo' },
       ],
@@ -169,6 +165,27 @@ describe('git utilities', () => {
       expect(await git.syncRepository(repo('/workspace/repo'), branch('main'))).toEqual({
         ok: false,
         error,
+      });
+    });
+
+    test('returns git text when a fetch reports a missing repository over SSH', async () => {
+      const stderr =
+        'ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n';
+      execSpy.mockRejectedValue(
+        new git.GitFailure(
+          'unclassified',
+          'git fetch failed',
+          Object.assign(new Error('git exited'), { code: 128, stderr })
+        )
+      );
+
+      expect(await git.syncRepository(repo('/workspace/repo'), branch('main'))).toEqual({
+        ok: false,
+        error: {
+          code: 'unknown',
+          message: `Fetch failed: git fetch failed (exit code 128)\n${stderr}`,
+          publicReason: 'repository not found',
+        },
       });
     });
 

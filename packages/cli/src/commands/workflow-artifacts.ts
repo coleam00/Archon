@@ -5,7 +5,9 @@ import type { CliReaders } from '../utils/command-host';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { listArtifactFiles, resolveRunArtifactsDir } from './workflow-inspect';
-import { getLog, resolveRunIdArg } from './workflow-shared';
+import { getLog } from './workflow-shared';
+import { queuedStartLines, readQueuedStart } from './queued-start-text';
+import { missingRunLines, readRunTarget } from './run-target';
 
 interface ArtifactsOptions {
   json?: boolean;
@@ -48,10 +50,14 @@ async function resolveArtifactsRun(
   let run: WorkflowRun | null = null;
   let artifactsDir: string | null;
   try {
-    run = await host.deps.store.getWorkflowRun(
-      await resolveRunIdArg(host, runId, opts.cwd, 'refuse-outside-project')
-    );
-    if (!run) return fail(opts.json, `Workflow run not found: ${runId}`, runId);
+    const target = await readRunTarget(host, runId, opts.cwd);
+    if (target.kind === 'missing')
+      return fail(opts.json, missingRunLines(runId, target).join('\n'), runId);
+    if (target.kind === 'queued') {
+      const queued = await readQueuedStart(host.deps.store, target.request);
+      return fail(opts.json, queuedStartLines(queued).join('\n'), runId);
+    }
+    run = target.run;
     artifactsDir = await resolveRunArtifactsDir(host, run);
   } catch (error) {
     const id = run?.id ?? runId;

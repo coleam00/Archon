@@ -18,7 +18,10 @@ import { CONFORMANCE_CONVERSATION_ID } from '@archon/workflows/store-conformance
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
 
-const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
+const projectKey = projectKeyForCodebase(
+  { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+  ''
+);
 const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };

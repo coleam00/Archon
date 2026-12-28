@@ -10,7 +10,6 @@
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   cpSync,
   existsSync,
@@ -48,6 +47,7 @@ import { workflowAttentionCommand } from './workflow-attention';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -61,7 +61,6 @@ const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, proc
 let root = '';
 let projectRoot = '';
 let archonHome = '';
-let database = '';
 
 let seeded = '';
 const PROJECT = 'item-commands';
@@ -77,7 +76,6 @@ beforeAll(async () => {
   seeded = realpathSync(mkdtempSync(join(tmpdir(), 'archon-item-commands-seed-')));
   projectRoot = join(root, 'project');
   archonHome = join(root, 'home');
-  database = join(archonHome, 'archon.db');
   mkdirSync(join(projectRoot, '.archon', 'workflows'), { recursive: true });
   writeFileSync(
     join(projectRoot, '.archon', 'workflows', 'item-proof.yaml'),
@@ -235,12 +233,7 @@ const readItemJson = async (key: string) =>
   );
 
 function rows<T>(sql: string): T[] {
-  const db = new Database(database, { readonly: true });
-  try {
-    return db.query<T, []>(sql).all();
-  } finally {
-    db.close();
-  }
+  return readArchonDb(archonHome, db => db.query<T, []>(sql).all());
 }
 
 const runsWithItems = () =>
@@ -301,70 +294,104 @@ test.serial(
     );
     expect(textUnknown.exitCode).toBe(1);
 
-    // A start refused before any start made its item names it all the same.
+    // An accepted start writes its item, so the item reads while a hold keeps its first start.
+    const hold = (name: 'holdSet' | 'holdWithdraw') =>
+      invoke(host => operatorOperationCommand(host, name, { project: PROJECT }, true, callerEnv));
+    succeeded(await hold('holdSet'));
+    const receiptId = await unpreparedStart('item-8', {
+      cwd: projectRoot,
+      workflowName: 'triage',
+    });
+    expect(await readItemJson('item-8')).toMatchObject({
+      standing: { runId: null, state: 'queued' },
+      held: [{ receiptId, workflow: 'triage' }],
+    });
+    const heldText = await invoke(host =>
+      workflowRunsCommand(host, projectRoot, { item: 'item-8' })
+    );
+    expect(heldText.exitCode).toBe(0);
+    expect(heldText.stdout).toContain(receiptId);
+    succeeded(await hold('holdWithdraw'));
+
+    // Refused in preparation, it stops the item and is its question.
+    await invoke(async ({ deps: { store } }) => {
+      const identity = { receiptId, bindingId: 'triage', ownerId: crypto.randomUUID() };
+      expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+      await store.failStartBindingPreparation({
+        ...identity,
+        error: 'launch_preparation_failed',
+        refusal: 'no_default_provider',
+      });
+    });
+    expect(await readItemJson('item-8')).toMatchObject({
+      standing: { runId: null, state: 'stopped' },
+      runs: [],
+      questions: [
+        { kind: 'refused_start', start: { itemKey: 'item-8', reason: 'no_default_provider' } },
+      ],
+    });
+
+    // One refused before it was accepted writes no item, and names the key all the same.
     await invoke(async host => {
       const receiptId = crypto.randomUUID();
-      const { store } = host.deps;
-      await store.acceptStartReceipt({
+      await host.deps.store.acceptStartReceipt({
         receipt: {
           id: receiptId,
-          sourceInstanceId: 'fire',
+          sourceInstanceId: 'source',
           deliveryId: null,
           contentDigest: receiptId,
           receivedAt: new Date().toISOString(),
           occurredAt: null,
           sourceActor: null,
-          itemKey: 'item-8',
         },
-        outcome: 'matched',
-        bindings: [
+        outcome: 'unmatched',
+        reason: 'the event maps no ref',
+        bindings: [],
+        evaluatedBindings: [
           {
             bindingId: 'triage',
             bindingRevision: null,
-            hostId: 'host',
-            runAsUserId: 'operator',
-            resource: 'pool',
-            overlap: 'queue',
-            launch: {
-              cwd: projectRoot,
-              workflowName: 'triage',
-              inputs: {},
-              isolation: { kind: 'in-place' },
+            status: 'rejected',
+            reason: 'the event maps no ref',
+            itemKey: 'item-7',
+            intent: {
+              bindingId: 'triage',
+              bindingRevision: null,
+              hostId: 'host',
+              runAsUserId: 'operator',
+              resource: 'pool',
+              overlap: 'queue',
+              launch: {
+                cwd: projectRoot,
+                workflowName: 'triage',
+                inputs: {},
+                isolation: { kind: 'in-place' },
+              },
             },
           },
         ],
       });
-      const identity = { receiptId, bindingId: 'triage', ownerId: crypto.randomUUID() };
-      await store.claimStartBindingPreparation(identity);
-      await store.failStartBindingPreparation({
-        ...identity,
-        error: 'launch_preparation_failed',
-        retryable: false,
-        refusal: 'no_default_provider',
-      });
     });
     const refusedJson = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-8', json: true })
+      workflowRunsCommand(host, projectRoot, { item: 'item-7', json: true })
     );
     expect(refusedJson.exitCode).toBe(1);
     expect(JSON.parse(refusedJson.stdout)).toMatchObject({
       error: 'not_found',
       refused: [
-        { kind: 'refused_start', start: { itemKey: 'item-8', reason: 'no_default_provider' } },
+        { kind: 'refused_start', start: { itemKey: 'item-7', reason: 'rejected_by_source' } },
       ],
     });
     const refusedText = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-8' })
+      workflowRunsCommand(host, projectRoot, { item: 'item-7' })
     );
-    expect(refusedText.stderr).toContain('archon ai default <provider>');
-    const writable = new Database(database);
-    try {
+    expect(refusedText.stderr).toContain('no accepted start has named it');
+    expect(refusedText.stderr).toContain('the event maps no ref');
+    writeArchonDb(archonHome, writable =>
       writable.run(
         "INSERT INTO remote_agent_items (project_key, key) SELECT project_key, 'item-3' FROM remote_agent_items WHERE key = 'item-1'"
-      );
-    } finally {
-      writable.close();
-    }
+      )
+    );
     expect(await readItemJson('item-3')).toMatchObject({
       item: { key: 'item-3' },
       runs: [],
@@ -631,14 +658,14 @@ test.serial(
   }
 );
 
-/** A binding start on `key` not yet prepared, as a fire or a run's end writes it. */
+/** A binding start on `key` not yet prepared, as a fire or a run's end writes it; its receipt. */
 async function unpreparedStart(
   key: string,
   launch: { cwd: string; workflowName: string },
   sourceActor: { source: string; id: string } | null = null
-): Promise<void> {
+): Promise<string> {
+  const receiptId = crypto.randomUUID();
   const result = await captureWorkflowCommand(archonHome, async host => {
-    const receiptId = crypto.randomUUID();
     await host.deps.store.acceptStartReceipt({
       receipt: {
         id: receiptId,
@@ -665,6 +692,7 @@ async function unpreparedStart(
     });
   });
   expect(result.status, result.stderr).toBe(0);
+  return receiptId;
 }
 
 /** `archon item end` on item `key` of the project, as `triage-agent`. */

@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { dirname, join, normalize } from 'node:path';
+import { join } from 'node:path';
 import { BASELINE_PATH } from './check-mock-modules';
 import type { PackageManifest } from './check-package-edges';
 import { LINT_CHECKS, type LintStep, lintSteps } from './lint';
 import {
+  namedFiles,
   packRunnerInputs,
   rootScriptImports,
   shouldRunEveryJob,
@@ -122,34 +123,11 @@ export function packageShippedInputs(
     if (file.endsWith('.md') || file.endsWith('.mdx')) continue;
     const name = byDirectory.get(/^packages\/[^/]+/.exec(file)?.[0] ?? '');
     if (name === undefined) continue;
-    for (const target of namedFiles(repo, file, wanted)) {
+    for (const target of namedFiles(readFileSync(join(repo, file), 'utf8'), file, wanted)) {
       owners.set(target, (owners.get(target) ?? new Set()).add(name));
     }
   }
   return owners;
-}
-
-/** The changed files `file` names: a repository path, or an import relative to `file`. */
-function namedFiles(repo: string, file: string, wanted: ReadonlySet<string>): string[] {
-  const source = readFileSync(join(repo, file), 'utf8');
-  const found: string[] = [];
-  // A reference is delimited, not spelled: everything up to whitespace, a quote or a bracket
-  // is one path, and only then is its extension checked. A whitelist of path characters
-  // would cut `config/settings.yaml.example` at `.yaml`, or `a+config/settings.yaml` at `+`,
-  // and name a file nobody referenced. Trailing punctuation ends a sentence, not a path.
-  for (const match of source.matchAll(/[^\s'"`()[\]{}<>]+/g)) {
-    const token = match[0].replace(/[.,;:]+$/, '');
-    if (!/\.(?:md|mdx|sql|txt|yaml|yml)$/.test(token)) continue;
-    // `./` and `../` name a path relative to the naming file only; anything else is a
-    // repository path. Looking a relative reference up at the root as well would give a
-    // package an unrelated root file that happens to share the relative path.
-    const target =
-      token.startsWith('./') || token.startsWith('../')
-        ? normalize(join(dirname(file), token)).replaceAll('\\', '/')
-        : token;
-    if (wanted.has(target)) found.push(target);
-  }
-  return found;
 }
 
 function packageScope(file: string, graph: WorkspaceGraph): FileScope | undefined {

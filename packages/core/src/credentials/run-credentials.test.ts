@@ -43,7 +43,10 @@ await db.query(
   "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ('cb-1', 'acme/app', $1)",
   [appCwd]
 );
-const projectKey = projectKeyForCodebase({ name: 'acme/app', default_cwd: appCwd }, appCwd);
+const projectKey = projectKeyForCodebase(
+  { name: 'acme/app', default_cwd: appCwd, storage_key: null },
+  appCwd
+);
 
 beforeEach(async () => {
   await db.query('DELETE FROM remote_agent_credentials', []);

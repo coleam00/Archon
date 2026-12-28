@@ -257,6 +257,28 @@ async function run(
   }
 }
 
+/** `archon plugin list --json`, parsed. */
+async function listed(
+  env: PluginCommandEnvironment,
+  options: { updates?: boolean } = {}
+): Promise<{ plugins: Record<string, unknown>[] }> {
+  let written = '';
+  const write = spyOn(process.stdout, 'write').mockImplementation(((
+    text: string,
+    done: (error?: Error) => void
+  ) => {
+    written += text;
+    done();
+    return true;
+  }) as typeof process.stdout.write);
+  try {
+    expect(await pluginCommand('list', [], env, { ...options, json: true })).toBe(0);
+  } finally {
+    write.mockRestore();
+  }
+  return JSON.parse(written) as { plugins: Record<string, unknown>[] };
+}
+
 /** Every file under a directory with a digest, to prove a failure wrote nothing. */
 async function snapshot(dir: string): Promise<Record<string, string>> {
   let entries: string[];
@@ -321,6 +343,30 @@ describe('archon plugin: workflow packs', () => {
     const removed = await run(env, 'remove', ID);
     expect(removed.code).toBe(0);
     expect(await snapshot(env.pluginsDir)).toEqual({});
+  });
+
+  test('list --updates says what update would install, and list alone never asks', async () => {
+    const env = await environment();
+    const offline = { ...env, githubUrl: 'file:///nowhere', rawUrl: 'http://127.0.0.1:1' };
+    const update = async (from: PluginCommandEnvironment): Promise<unknown> =>
+      (await listed(from, { updates: true })).plugins[0]?.update;
+
+    await run(env, 'add', ID);
+    expect(await update(env)).toEqual({ state: 'current' });
+    expect((await listed(offline)).plugins[0]).not.toHaveProperty('update');
+    expect(await update(offline)).toMatchObject({ state: 'unknown' });
+
+    // An install from the default branch at an earlier commit.
+    const receipt = JSON.parse(await readFile(receiptPath(env.pluginsDir, ID), 'utf8')) as object;
+    await writeFile(
+      receiptPath(env.pluginsDir, ID),
+      JSON.stringify({ ...receipt, commit: commit('v1') })
+    );
+    expect(await update(env)).toEqual({ state: 'available', commit: commit('head') });
+
+    // A tag is the operator's choice, whatever the default branch holds.
+    await run(env, 'update', `${ID}@v1`);
+    expect(await update(offline)).toEqual({ state: 'pinned' });
   });
 
   // An update that changes nothing is settled from `ls-remote` alone: fetching the

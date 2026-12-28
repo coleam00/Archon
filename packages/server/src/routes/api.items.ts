@@ -100,14 +100,16 @@ const getItemWindowRoute = createRoute({
 });
 
 /**
- * The key of the project a request names, or the item target's refusal (no registered project,
+ * The key and name of the project a request names, or the item target's refusal (no registered project,
  * an ambiguous name). Reading the codebases can still throw, a 500.
  */
 async function projectKeyOf(
   spec: string
-): Promise<{ key: string } | { refusal: ProjectTargetRefusal }> {
+): Promise<{ key: string; name: string } | { refusal: ProjectTargetRefusal }> {
   const resolved = await resolveTargetProject(codebaseDb, spec);
-  return resolved.ok ? { key: resolved.project.key } : { refusal: resolved.refusal };
+  return resolved.ok
+    ? { key: resolved.project.key, name: resolved.project.name }
+    : { refusal: resolved.refusal };
 }
 
 export function registerItemRoutes(
@@ -124,7 +126,8 @@ export function registerItemRoutes(
       if ('refusal' in project) return refuseProject(c, project.refusal);
       const projectKey = project.key;
       const read = await readItem(source, projectKey, query.key);
-      if (read === null) return apiError(c, 404, `No item '${query.key}' in project ${projectKey}`);
+      if (read === null)
+        return apiError(c, 404, `No item '${query.key}' in project ${project.name}`);
       return c.json(read);
     } catch (error) {
       getLog().error({ err: error }, 'api.item_read_failed');

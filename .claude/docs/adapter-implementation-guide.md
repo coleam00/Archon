@@ -13,7 +13,7 @@ Defined at `packages/core/src/types/index.ts` — search for `export interface I
 
 | Method | Signature | Required |
 |--------|-----------|----------|
-| `capabilities` | `{ messagePersistence: 'core' \| 'adapter'; canDetachProject?: true }` (readonly property) | Yes |
+| `capabilities` | readonly property; its fields are on the declaration. A platform whose threads others can read must declare `publicThreads`, or failure replies show server paths | Yes |
 | `sendMessage` | `(conversationId: string, message: string, metadata?: MessageMetadata): Promise<void>` | Yes |
 | `ensureThread` | `(originalConversationId: string, messageContext?: unknown): Promise<string>` | Yes |
 | `getStreamingMode` | `(): 'stream' \| 'batch'` | Yes |

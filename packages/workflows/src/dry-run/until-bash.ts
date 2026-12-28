@@ -93,6 +93,10 @@ export async function evaluateLoopCompletion(
     const { env, credentialValues: preparedCredentials } = await prepareCodeExecution(
       ctx,
       inputEnv,
+      {
+        nodeId: node.id,
+        source: { text: control.until_bash, label: `${node.kind}.until_bash`, runtime: 'sh' },
+      },
       execution,
       { ...listings, loopPrevOutput: previousText }
     );

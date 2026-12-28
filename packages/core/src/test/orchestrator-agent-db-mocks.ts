@@ -47,13 +47,16 @@ export const mockGetConversationByPlatformId = mock<
   typeof ConversationDb.getConversationByPlatformId
 >(() => Promise.resolve(null));
 
-export const mockListCodebases = mock<typeof CodebaseDb.listCodebases>(() => Promise.resolve([]));
+export const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
+  Promise.resolve([])
+);
 export const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
   Promise.resolve({
     id: 'new-codebase-id',
     name: 'test-project',
     repository_url: null,
     default_cwd: '/repos/test-project',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',

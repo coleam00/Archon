@@ -53,6 +53,7 @@ describe('wait --item', () => {
       id: 'cb-1',
       name: 'project',
       default_cwd: '/test/path',
+      storage_key: null,
     });
   });
 

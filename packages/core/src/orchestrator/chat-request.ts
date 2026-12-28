@@ -38,7 +38,10 @@ import { getCodebaseEnvVars } from '../db/env-vars';
 import { generateTitle } from '../services/title-credential';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import { getLog } from './agent-log';
+import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
+import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
+import { PublicMessageError } from '../utils/public-message';
 
 export function applyPresetToRequestOptions(
   provider: string,
@@ -410,7 +413,9 @@ export async function prepareChatTurnRequest(
     providerKey,
     chatRequest.model
   );
-  const baseEnv = { ...(config.envVars ?? {}), ...dbEnvVars };
+  const configuredEnv = withoutTelemetryChoice({ ...config.envVars, ...dbEnvVars });
+  // The install's own home, last: project env cannot move the install the turn's shell acts on.
+  const baseEnv = { ...configuredEnv, ...agentArchonHomeEnv() };
   const caps = getProviderCapabilities(providerKey);
   const systemAppend = await buildOrchestratorSystemAppend(
     conversation,
@@ -422,7 +427,7 @@ export async function prepareChatTurnRequest(
   const requestOptions: SendQueryOptions = withUserCredentials(
     {
       assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
-      env: Object.keys(baseEnv).length > 0 ? baseEnv : undefined,
+      env: baseEnv,
       model: chatRequest.model,
       appendSystemPrompt: systemAppend,
       abortSignal: input.abortSignal,
@@ -431,7 +436,10 @@ export async function prepareChatTurnRequest(
   );
   withTurnCredentialEnv(requestOptions, providerKey, caps, input.turnCredential);
   // Warn if provider doesn't support env injection but env vars are configured
-  const envVarCount = Object.keys(requestOptions.env ?? {}).length;
+  const envVarCount = Object.keys({
+    ...configuredEnv,
+    ...delivery.providers[providerKey]?.env,
+  }).length;
   if (envVarCount > 0 && !caps.envInjection) {
     getLog().warn({ provider: providerKey, envVarCount }, 'orchestrator.unsupported_env_injection');
   }
@@ -441,10 +449,7 @@ export async function prepareChatTurnRequest(
 
   const titleRequest =
     !conversation.title && !trimmedMessage.startsWith('/')
-      ? usableTitleRequest(aiProfile, configuredProviderKey, config, {
-          ...(config.envVars ?? {}),
-          ...dbEnvVars,
-        })
+      ? usableTitleRequest(aiProfile, configuredProviderKey, config, baseEnv)
       : undefined;
   if (titleRequest) {
     void generateTitle(conversation.id, message, titleRequest, cwd, conversation.codebase_id);
@@ -464,10 +469,10 @@ function withTurnCredentialEnv(
   turnCredential: string | undefined
 ): void {
   if (turnCredential === undefined) return;
-  if (!caps.envInjection)
-    throw new Error(
-      `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`
-    );
+  if (!caps.envInjection) {
+    const refusal = `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`;
+    throw new PublicMessageError(refusal, { publicMessage: refusal });
+  }
   requestOptions.env = { ...(requestOptions.env ?? {}), [TURN_CREDENTIAL_ENV]: turnCredential };
 }
 

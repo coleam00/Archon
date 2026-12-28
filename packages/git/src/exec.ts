@@ -1,16 +1,16 @@
-import { realpath, stat } from 'node:fs/promises';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import { redactCredentialText } from '@archon/paths/credential-redaction';
-import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { isMissingPathError } from '@archon/paths/missing-path';
-import { GitFailure, type GitFailureKind } from './errors';
 import { execFile } from 'child_process';
 import { engineGitEnv } from './credential-helper-env';
+import { gitDeadline, timeLeft } from './git-deadline';
+import { type GitRunOptions, toGitFailure } from './git-failure';
 import { existsSync } from 'fs';
 import { mkdir as fsMkdir } from 'fs/promises';
 import { promisify } from 'util';
 
 const promisifiedExecFile = promisify(execFile);
+
+/** The execFile options a call may pass, and its stdin `input`. */
+type RunFileOptions = GitRunOptions & { input?: string };
+type Output<E extends 'utf8' | 'buffer'> = E extends 'buffer' ? Buffer : string;
 
 /**
  * Common Git-Bash install locations on Windows, scanned in order when
@@ -71,118 +71,6 @@ export function resolveBashPath(): string {
   return 'bash';
 }
 
-async function isMissingPath(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return false;
-  } catch (error) {
-    if (isMissingPathError(error)) return true;
-    throw error;
-  }
-}
-
-/**
- * Whether Git's own discovery from `path` would reach a `.git` entry or a bare
- * repository. The walk stops where Git's does: before entering a
- * `GIT_CEILING_DIRECTORIES` entry, and at a filesystem boundary unless
- * `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set. A marker beyond either is not one
- * Git saw, so it must not turn absence into a repository failure.
- */
-async function hasRepositoryMarker(path: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const ceilings = new Set(
-    await Promise.all(
-      (env.GIT_CEILING_DIRECTORIES ?? '')
-        .split(delimiter)
-        .filter(entry => isAbsolute(entry))
-        .map(entry => realpath(entry).catch(() => entry))
-    )
-  );
-  const acrossFilesystems = ['1', 'true', 'yes', 'on'].includes(
-    (env.GIT_DISCOVERY_ACROSS_FILESYSTEM ?? '').toLowerCase()
-  );
-  let current = await realpath(path);
-  const device = (await stat(current)).dev;
-  while (true) {
-    if (await hasRepositoryMarkerAt(current)) return true;
-    const parent = dirname(current);
-    if (parent === current || ceilings.has(parent)) return false;
-    if (!acrossFilesystems && (await stat(parent)).dev !== device) return false;
-    current = parent;
-  }
-}
-
-async function hasRepositoryMarkerAt(path: string): Promise<boolean> {
-  for (const marker of ['.git', 'HEAD']) {
-    try {
-      const entry = await stat(join(path, marker));
-      if (marker === '.git') return true;
-      if (entry.isFile() && (await stat(join(path, 'objects'))).isDirectory()) return true;
-    } catch (error) {
-      if (!isMissingPathError(error)) throw error;
-    }
-  }
-  return false;
-}
-
-async function classifyGitFailure(
-  cause: unknown,
-  args: string[],
-  options: Parameters<typeof execFileAsync>[2]
-): Promise<GitFailureKind> {
-  let kind: GitFailureKind = 'unclassified';
-  if (
-    cause instanceof Error &&
-    'killed' in cause &&
-    cause.killed === true &&
-    'code' in cause &&
-    cause.code === null &&
-    options?.timeout
-  )
-    kind = 'timeout';
-  const path = args[0] === '-C' ? args[1] : options?.cwd;
-  const env = options?.env ?? process.env;
-  if (
-    path &&
-    cause instanceof Error &&
-    'code' in cause &&
-    (cause.code === 128 || cause.code === 'ENOENT') &&
-    !env.GIT_DIR
-  ) {
-    try {
-      // A vanished start path fails `-C` with exit 128 and `cwd` with a spawn
-      // ENOENT; either way no repository is there.
-      if (await isMissingPath(path)) kind = 'not_repository';
-      else if (cause.code === 128 && !(await hasRepositoryMarker(path, env))) {
-        // Repository discovery also exits 128 for invalid configuration. Verify
-        // Git can load its configuration before treating absence as the cause.
-        await promisifiedExecFile('git', ['-C', path, 'config', '--list', '--name-only'], {
-          windowsHide: true,
-          ...options,
-        });
-        kind = 'not_repository';
-      }
-    } catch {
-      // Failed inspection leaves the original Git evidence unclassified.
-    }
-  }
-  return kind;
-}
-
-/**
- * Mask credentials in a failed git command before anything can log, return or wrap it:
- * its message repeats the command line, and git and ssh repeat the address and may echo
- * a token Archon registered or holds in its env.
- */
-function maskGitFailure(cause: unknown, args: readonly string[]): void {
-  if (!(cause instanceof Error)) return;
-  const addresses = args.filter(arg => maskRemoteCredentials(arg) !== arg);
-  const fields: Error & { stderr?: unknown; stdout?: unknown; cmd?: unknown } = cause;
-  for (const key of ['message', 'stack', 'stderr', 'stdout', 'cmd'] as const) {
-    const value = fields[key];
-    if (typeof value === 'string') fields[key] = redactCredentialText(value, { addresses });
-  }
-}
-
 /**
  * Wrapper around child_process.execFile for test mockability.
  *
@@ -203,48 +91,69 @@ function maskGitFailure(cause: unknown, args: readonly string[]): void {
  *
  * It is a DEFAULT rather than a hard-coded true so a caller that genuinely needs a
  * visible console (an interactive prompt) can still opt out by passing false.
+ *
+ * Every engine git process starts here (`scripts/check-git-exec.ts` refuses one started
+ * elsewhere), so this is where a git call gets its bound: the caller's `timeout`, else
+ * `GIT_TIMEOUT_MS` (see git-timeouts.ts). Running past it fails as a `GitFailure` of kind
+ * `timeout` that names the command, the checkout and the bound.
  */
-export async function execFileAsync(
+export function execFileAsync(
   cmd: string,
   args: string[],
-  options?: {
-    timeout?: number;
-    cwd?: string;
-    maxBuffer?: number;
-    env?: NodeJS.ProcessEnv;
-    windowsHide?: boolean;
-    killSignal?: NodeJS.Signals;
-    input?: string;
-  }
+  options?: RunFileOptions
 ): Promise<{ stdout: string; stderr: string }> {
-  const { input, ...callerOptions } = options ?? {};
-  const execOptions =
-    cmd === 'git'
-      ? { ...callerOptions, env: await engineGitEnv(args, callerOptions) }
-      : callerOptions;
-  const pending = promisifiedExecFile(cmd, args, { windowsHide: true, ...execOptions });
+  return runFile(cmd, args, options ?? {}, 'utf8');
+}
+
+/**
+ * {@link execFileAsync} for output that is not text (blobs, NUL-separated paths): stdout and
+ * stderr come back as bytes. A failure is the same `GitFailure`, with git's stderr as text;
+ * its `cause` keeps stdout as bytes.
+ */
+export function execFileBytes(
+  cmd: string,
+  args: string[],
+  options?: RunFileOptions
+): Promise<{ stdout: Buffer; stderr: Buffer }> {
+  return runFile(cmd, args, options ?? {}, 'buffer');
+}
+
+async function runFile<E extends 'utf8' | 'buffer'>(
+  cmd: string,
+  args: string[],
+  options: RunFileOptions,
+  encoding: E
+): Promise<{ stdout: Output<E>; stderr: Output<E> }> {
+  const { input, ...callerOptions } = options;
+  // A git call always runs under a deadline: the caller's bound, else the default. The
+  // credential-helper probe, the command and the inspection of its failure share it.
+  const deadline = cmd === 'git' ? gitDeadline(callerOptions.timeout) : undefined;
+  const execOptions = deadline
+    ? {
+        ...callerOptions,
+        env: await engineGitEnv(args, { ...callerOptions, deadline }),
+        timeout: await timeLeft(deadline, args, callerOptions),
+      }
+    : callerOptions;
+  const pending = promisifiedExecFile(cmd, args, { windowsHide: true, ...execOptions, encoding });
   let inputError: Error | undefined;
   if (input !== undefined) {
     pending.child.stdin?.on('error', error => {
       inputError = error;
     });
-    pending.child.stdin?.end(input, 'utf8');
+    pending.child.stdin?.end(input);
   }
   const result = await pending.catch(async (cause: unknown) => {
     if (cause instanceof TypeError || cause instanceof RangeError) throw cause;
-    if (cmd !== 'git') throw cause;
-    maskGitFailure(cause, args);
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    const kind = await classifyGitFailure(cause, args, execOptions);
-    throw new GitFailure(kind, detail, cause);
+    if (!deadline) throw cause;
+    // A byte-mode failure still reports git's stderr as text; stdout stays bytes on the cause.
+    if (cause instanceof Error && 'stderr' in cause && Buffer.isBuffer(cause.stderr))
+      cause.stderr = cause.stderr.toString('utf8');
+    throw await toGitFailure(cause, args, execOptions, deadline);
   });
   if (inputError) throw Object.assign(inputError, { stdout: result.stdout, stderr: result.stderr });
-  // An options object (never `undefined`) selects execFile's string overload, so both
-  // fields are already utf8 strings.
-  return {
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
-  };
+  // The explicit `encoding` makes execFile return exactly this type for both fields.
+  return { stdout: result.stdout as Output<E>, stderr: result.stderr as Output<E> };
 }
 
 /** Wrapper around fs.mkdir for test mockability */

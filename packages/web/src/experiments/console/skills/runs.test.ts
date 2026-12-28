@@ -34,8 +34,9 @@ describe('run responses', () => {
   });
 
   test('listRuns retains dashboard enrichment without a terminal record', async () => {
-    const { terminal_record, ...dashboardRun } = detailFixture.run;
+    const { terminal_record, supplied_inputs, ...dashboardRun } = detailFixture.run;
     void terminal_record;
+    void supplied_inputs;
     const progress: components['schemas']['RunProgress'] = {
       steps: [{ node_id: 'a', state: 'running' }],
       silent_by_design: false,
@@ -63,8 +64,16 @@ describe('run responses', () => {
       total: 1,
       counts: { all: 1, running: 0, completed: 1, failed: 0, cancelled: 0, pending: 0, paused: 0 },
     };
-    respond(response);
+    const requested: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        requested.push(String(input));
+        return Response.json(response);
+      },
+      { preconnect: originalFetch.preconnect }
+    );
     const result = await listRuns();
+    expect(requested).toEqual(['/api/dashboard/runs']);
     expect(result.runs[0]).toMatchObject({
       projectName: 'Archon',
       itemKey: 'crusader/crusader-engine#138',
@@ -75,6 +84,7 @@ describe('run responses', () => {
       workerPlatformId: null,
       terminalRecord: null,
     });
+    expect(result.runs[0]?.suppliedInputs).toEqual({});
     expect(result.counts).toEqual(response.counts);
     expect(result.total).toBe(1);
   });
@@ -132,6 +142,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
     lines: { 'ask:a1': ['Keep it?'] },
   });
   expect<unknown>(await listRunsNeedingAttention()).toEqual({
+    askedAt: expect.any(Number),
     // The row names no item, as a sub-run's does not; the queue item does.
     runs: [{ ...toRun(detailFixture.run), itemKey: 'issues/8' }],
     stuck: [],
@@ -249,6 +260,7 @@ describe('an entry no run holds that is not an ask', () => {
         stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
         // The server says its text offers the restart.
         restartable: true,
+        resumeAfterFix: false,
       },
       {
         ref: 'refused:receipt-2:b-2',
@@ -275,6 +287,25 @@ describe('an entry no run holds that is not an ask', () => {
     expect(
       (await listRunsNeedingAttention()).entries.map(entry =>
         entry.kind === 'stopped' ? entry.restartable : undefined
+      )
+    ).toEqual([false, true]);
+  });
+
+  test('a stop offers resume exactly when the server marks its failure resumeAfterFix', async () => {
+    const offBranch = {
+      ...stopped,
+      ref: 'stopped:run-8',
+      failed: { error: 'the run ended off its branch', resumeAfterFix: true as const },
+    };
+    respond({
+      runs: [],
+      items: [stopped, offBranch],
+      answerRefusals: {},
+      lines: { [stopped.ref]: stoppedLines, [offBranch.ref]: stoppedLines },
+    });
+    expect(
+      (await listRunsNeedingAttention()).entries.map(entry =>
+        entry.kind === 'stopped' ? entry.resumeAfterFix : undefined
       )
     ).toEqual([false, true]);
   });

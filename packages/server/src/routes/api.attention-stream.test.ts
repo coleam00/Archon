@@ -23,6 +23,7 @@ const site = {
   name: 'site',
   repository_url: null,
   default_cwd: '/repos/site',
+  storage_key: null,
   default_branch: null,
   ai_assistant_type: null,
   kind: 'repo' as const,
@@ -33,7 +34,7 @@ const site = {
 const realCodebaseDb = { ...(await import('@archon/core/db/codebases')) };
 mock.module('@archon/core/db/codebases', () => ({
   ...realCodebaseDb,
-  listCodebases: async () => [site],
+  listCodebaseClaims: async () => [site],
 }));
 
 const roots = trackTempRoots();

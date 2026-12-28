@@ -4,10 +4,15 @@
  */
 import { z } from 'zod';
 import type { HeldStart, UsageLimitedStart } from '@archon/workflows/resource-start-store';
-import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
+import {
+  CLAIMABLE_START_BINDING_STATUSES,
+  OWED_START_BINDING_STATUSES,
+  resourceStartBindingIntentSchema,
+} from '@archon/workflows/schemas/resource-start';
 import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import { getDatabase } from './connection';
-import { lockAdmission, type TransactionQuery } from './resource-slots';
+import { sqlInList } from './sql-in-list';
+import { readAdmissionFacts, type AdmissionFacts, type TransactionQuery } from './resource-slots';
 import { readHoldCover, readHoldsNow } from './holds';
 import { readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
@@ -15,40 +20,40 @@ import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { storedStartCause } from './item-step';
 import { parseProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
-import { loadRunLimit } from '../config/concurrency-config';
+import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
 
 /**
  * The run limit, how many run trees count against it and the queued starts only it holds now
  * (`readRunLimitWaiting`); null when no limit is set. Read from the decision the drain admits
- * from, so a start reported waiting is one the next drain holds. On PostgreSQL it is read
- * under `lockAdmission`. On SQLite it is a read-only snapshot that does not wait on another
- * connection's writer lock: it skips the slot locks and dead-holder releases admission takes.
- * It still queues behind this process's earlier database calls (`SqliteAdapter.serialize`).
+ * from, in one read-only snapshot (`readAdmissionReport`), so a start reported waiting is one
+ * the next drain would hold as of that snapshot; an admission still in flight can make it
+ * momentarily stale.
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
-  if ((await loadRunLimit()) === undefined) return null;
-  return readAdmissionReport(readRunLimitWaiting);
+  const config = await loadAdmissionConfig();
+  if (config.runLimit() === undefined) return null;
+  return readAdmissionReport(readRunLimitWaiting, config);
 }
 
 /** The queued starts a provider's usage limit holds now, read as `getRunLimit` reads. */
-export function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
-  return readAdmissionReport(readUsageLimitedStarts);
+export async function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
+  return readAdmissionReport(readUsageLimitedStarts, await loadAdmissionConfig());
 }
 
 /**
- * A report read from the admission decision: under `lockAdmission` on PostgreSQL, a read-only
- * snapshot on SQLite (see `getRunLimit`).
+ * A report read from the admission decision in a read-only transaction: it takes no
+ * `lockAdmission` or slot lock, waits on no writer, and leaves dead holders in place for
+ * admission to release. On SQLite it still queues behind this process's earlier database calls
+ * (`SqliteAdapter.serialize`).
  */
 function readAdmissionReport<T>(
-  read: (query: TransactionQuery, options: { readOnly?: boolean }) => Promise<T>
+  read: (query: TransactionQuery, facts: AdmissionFacts, options: { readOnly: true }) => Promise<T>,
+  config: AdmissionConfig
 ): Promise<T> {
-  const db = getDatabase();
-  if (db.dialect === 'sqlite')
-    return db.withTransaction(query => read(query, { readOnly: true }), { readOnly: true });
-  return db.withTransaction(async query => {
-    await lockAdmission(query);
-    return read(query, {});
-  });
+  return getDatabase().withTransaction(
+    async query => read(query, await readAdmissionFacts(query, config), { readOnly: true }),
+    { readOnly: true }
+  );
 }
 
 // Stripped, not strict like its owner, so a start whose intent a newer binary extended still lists.
@@ -88,7 +93,7 @@ export interface PreparingBinding {
  * Every binding a process is preparing now (`preparation_status = 'preparing'`), with the
  * process that claimed it, oldest update first. A claim by an older binary records none, and a
  * record that does not read is treated the same: such a preparer can never be proven gone.
- * Exported, with `heldStartsSql`, so the index test in `sqlite-migrations.test.ts` explains the
+ * Exported, with `heldStartsQuery`, so the index test in `sqlite-migrations.test.ts` explains the
  * statements that ship, not copies of them.
  */
 export const preparingBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
@@ -137,10 +142,10 @@ function storedPreparer(stored: unknown): ProcessOwner | null {
 }
 
 /**
- * The bindings on item key `itemKey` that have not been prepared yet: waiting, being prepared,
- * or retrying after a preparation that failed, under the install hold or not. Each carries its
- * checkout, which `store-adapter` resolves to the item's project, and its cause. Its role is
- * `unprepared` (`item-step.ts`): nothing records one before preparation.
+ * The bindings on item key `itemKey` whose start is still owed: waiting to be prepared or being
+ * prepared, under the install hold or not. Each carries its checkout, which `store-adapter`
+ * resolves to the item's project, and its cause. Its role is `unprepared` (`item-step.ts`):
+ * nothing records one before preparation.
  */
 export async function listUnpreparedStarts(itemKey: string): Promise<
   {
@@ -152,6 +157,8 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
     cause: ReturnType<typeof storedStartCause>;
   }[]
 > {
+  const params: unknown[] = [itemKey];
+  const owed = sqlInList(params, OWED_START_BINDING_STATUSES);
   const rows = await getDatabase().query<{
     receipt_id: string;
     binding_id: string;
@@ -165,10 +172,10 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE r.outcome = 'matched'
-        AND b.preparation_status IN ('pending', 'preparing', 'failed')
+        AND b.preparation_status IN (${owed})
         AND COALESCE(b.item_key, r.item_key) = $1
       ORDER BY b.created_at, b.binding_id`,
-    [itemKey]
+    params
   );
   return rows.rows.map(row => {
     const intent = heldIntent(row.intent);
@@ -188,12 +195,16 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
 }
 
 /** Every start waiting to be prepared, oldest first; exported for the index test. */
-export const heldStartsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
+export function heldStartsQuery(): { sql: string; params: string[] } {
+  const params: string[] = [];
+  const sql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
             r.item_key AS receipt_item_key, r.received_at
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status IN ('pending','failed')
+      WHERE b.preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})
       ORDER BY b.created_at, b.binding_id`;
+  return { sql, params };
+}
 
 const queuedPlaceSchema = z.object({
   run: z.object({ codebase_id: z.string() }).strip(),
@@ -218,6 +229,7 @@ export async function listHeldStarts(
   projectKeyOf: (cwd: string) => Promise<string | null>
 ): Promise<HeldStart[]> {
   const db = getDatabase();
+  const held = heldStartsQuery();
   const bindings = await db.query<{
     receipt_id: string;
     binding_id: string;
@@ -226,7 +238,7 @@ export async function listHeldStarts(
     item_key: string | null;
     receipt_item_key: string | null;
     received_at: string | Date;
-  }>(heldStartsSql);
+  }>(held.sql, held.params);
   const queued = await db.query<{
     id: string;
     host_id: string;

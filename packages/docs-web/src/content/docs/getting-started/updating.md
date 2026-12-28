@@ -99,8 +99,8 @@ what to run in its place.
 
 6. Update each workflow pack you use and re-apply its bindings, as
    [update a pack and its bindings](#update-a-pack-and-its-bindings) describes.
-   The server reads the GitHub source plugin's config only when it starts, so
-   do this before starting it.
+   A running watcher takes an added or changed event binding on its next pass,
+   and one started after this step reads it at once.
 
 7. Start the server. If you removed a wake watcher, install it again with the
    interval you noted in step 3, and check that its status shows a successful
@@ -160,16 +160,14 @@ tool:
   writing, and checked with `PRAGMA quick_check`. A copy that fails or does not
   check is reported as a failure and leaves nothing behind.
 - `files/`: the files you own: `config.yaml`, `.env`, `credential-key`,
-  `bindings/`, `triggers/`, home-scoped `workflows/`, `commands/` and
+  `bindings/`, `events/`, `triggers/`, home-scoped `workflows/`, `commands/` and
   `scripts/`, the web push keys, `store-id`, and the GitHub App private key the
   install uses: an inline `GITHUB_APP_PRIVATE_KEY`, even one set only in the
   environment, wins over `GITHUB_APP_PRIVATE_KEY_PATH` as it does at runtime,
   and either is stored under `files/external/` unless the key file lives in
-  the home. The event-sources file `ARCHON_WEBHOOK_SOURCES` names is held the
-  same way, in the home or outside it, and so is the sources file an installed
-  wake watcher loads (its `--sources`), taken from the record the watcher
-  keeps. A watcher's file the backup cannot copy is named by path in the
-  result's `notHeld`, so the backup never reports plain success without it.
+  the home. A sources file from before 0.21 that the install still names
+  (`ARCHON_WEBHOOK_SOURCES`) is not held: the result's `notHeld` names it, and
+  [`archon event move`](/upgrading/0-21/) brings it into `events/`.
   A backup holds no links: a link to a
   file is copied as the file, so the backup holds it independently, and a link
   to a directory inside a copied entry is left out.
@@ -220,9 +218,8 @@ with no server needed. Each run takes a backup through the same code as
 `archon home backup`, with the same checks and refusals, and installing on
 PostgreSQL or the file store is refused for the same reasons. The job's
 environment holds only `ARCHON_HOME/.env`, not your shell's: set the GitHub
-App private key and `ARCHON_WEBHOOK_SOURCES` there, or the scheduled backups
-do not hold those files. `install` refuses when its own environment sets them
-differently from `ARCHON_HOME/.env`. Only after the new backup checked
+App private key there, or the scheduled backups do not hold it. `install`
+refuses when its own environment sets it differently from `ARCHON_HOME/.env`. Only after the new backup checked
 does the run remove backups, and only the oldest ones this schedule took of
 this home beyond `--keep`, counting the new one. It never removes a backup you
 or `archon update` took, one another home or schedule took, or anything it
@@ -368,14 +365,14 @@ above).
    ```
 
 3. Re-apply the bindings with the same flags as the first apply: `--repo`, and
-   `--host`, `--run-as`, `--cwd`, `--out`, `--config`, `--workflow-source` and
-   `--labellers` when you passed them. A flag you leave out takes its default,
-   and the apply then rewrites every file that held another value: leaving out
-   `--config` puts new items' starts on the install's config, and leaving out
-   `--labellers` lets anyone start the label bindings. The command prints each
-   value it chose by default. Preview the apply first; the preview needs
-   `--run-as` even when the apply does not (`archon trigger whoami` prints
-   yours):
+   `--host`, `--run-as`, `--cwd`, `--out`, `--config` and `--workflow-source`
+   when you passed them. A flag you leave out takes its default, and the apply
+   then rewrites every file that held another value: leaving out `--config`
+   puts new items' starts on the install's config. The command prints each
+   value it chose by default. `--labellers` is a setting: the label, the
+   labellers and the read interval you chose stay without it. Preview the apply
+   first; the preview needs `--run-as` even when the apply does not
+   (`archon trigger whoami` prints yours):
 
    ```bash
    archon pack bindings <pack> --repo <host>/<owner>/<name> [<the same flags>] --apply --dry-run
@@ -387,51 +384,46 @@ above).
    apply when its `pack` field names the same pack and repository. The apply:
 
    - adds the files of bindings the pack added;
-   - replaces its own files whose content changed;
+   - replaces its own files whose content changed, and keeps one you edited:
+     it names the file, and the command that drops the edit;
    - removes its own files of bindings the pack dropped, unschedules their
      timers and reschedules a timer whose interval changed;
-   - names each dropped event binding and where it sits in the GitHub source
-     plugin's config, which you delete yourself;
+   - does the same for its event bindings, which stay with their
+     [event source](/guides/workflow-triggers/#change-event-sources-and-bindings);
+     an install without one gets a GitHub source that polls. An event binding
+     you removed or never registered stays out, and the output prints the
+     command that registers it; one the pack gained is registered and named as
+     new, so read the preview for it;
    - refuses, and writes nothing, when a file at a path the pack writes
-     belongs to another pack or repository, or has no `pack` field.
+     belongs to another pack or repository, or has no `pack` field, or when it
+     cannot tell which event source a new binding belongs to, or when the
+     install still names an old sources file: run `archon event move` first.
 
    A file with no `pack` field counts as written by hand, and `--force` makes
-   the apply take it over and lose your edit. So `--force` is not the answer to
+   the apply take it over and lose what you wrote. So `--force` is not the answer to
    a refusal: read the file first, and use it only when you want the pack's
    file in its place. A pack's own files written by an engine older than this
    release have no `pack` field either; this release's apply rewrites them
-   without `--force` when their binding matches the pack's, so a refusal of a
-   "no pack provenance" file you never edited means the engine is older than
-   this release: update it first. The `--dry-run` preview lists each such file
-   the apply will rewrite, and each one it refuses with the fields whose values
-   differ from the pack's. New timers are not scheduled unless you add
+   without `--force` when their content matches the pack's. A refusal names the
+   fields that differ: a hand edit, or something the pack changed since. The
+   `--dry-run` preview lists each such file the apply will rewrite, and each one
+   it refuses with those fields. New timers are not scheduled unless you add
    `--schedule`; the apply prints the command for each. See
    [apply a pack's bindings](/reference/cli/#apply-a-packs-bindings) for every
    rule.
 
-4. Bring the event bindings in step. Archon never writes the GitHub source
-   plugin's config, the file `ARCHON_WEBHOOK_SOURCES` names. The apply lists
-   each event binding's file under `Event bindings`; each holds a `binding`
-   object, which is what goes in the `bindings` array of the plugin's `config`.
-   Whenever the apply adds or replaces an event binding's file in `--out`, copy
-   that file's `binding` object into the config, in place of the entry with the
-   same `bindingId`. Copy `binding`, not the whole file: the plugin refuses keys
-   it does not know. Delete each entry the apply names as dropped. The server
-   reads the config only when it starts, so a change reaches it at the next
-   start (step 7 above). A wake watcher that a `wake schedule` job runs starts
-   again on its own when the file changes.
-
-5. Check the bindings. `archon trigger check` checks every file in the triggers
-   directory and every installed timer against the workflow it starts, and
-   names the fix for each problem. It exits 1 when one fails.
+4. Check the bindings. `archon trigger check` checks every file in the triggers
+   directory and every installed timer against the workflow it starts, and that
+   the running watchers use the event bindings. It names the fix for each
+   problem and exits 1 when one fails.
 
    ```bash
    archon trigger check
    ```
 
 To update a pack without updating the engine, follow the same steps under the
-hold. When an event binding changed, restart the server afterward so it reads
-the config again.
+hold. A running server or wake watcher uses changed event bindings on its next
+pass, without a restart.
 
 ## Homebrew
 

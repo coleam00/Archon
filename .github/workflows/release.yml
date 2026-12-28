@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       dry-run:
-        description: 'Build and smoke-test every binary, publish nothing (run before tagging)'
+        description: 'Build and smoke-test every published binary on its own platform, publish nothing (run before tagging)'
         required: false
         default: false
         type: boolean
@@ -62,18 +62,22 @@ jobs:
   build:
     needs: web-dist
     strategy:
+      # One run reports every platform; `release` needs them all, so any failure still blocks it.
+      fail-fast: false
       matrix:
+        # Each target builds on a runner of its own platform, so the smoke step can run every
+        # binary before it is uploaded.
         include:
           - os: ubuntu-latest
             target: bun-linux-x64
             binary: archon-linux-x64
-          - os: ubuntu-latest
+          - os: ubuntu-26.04-arm
             target: bun-linux-arm64
             binary: archon-linux-arm64
-          - os: ubuntu-latest
+          - os: windows-latest
             target: bun-windows-x64
             binary: archon-windows-x64.exe
-          - os: macos-latest
+          - os: macos-26-intel
             target: bun-darwin-x64
             binary: archon-darwin-x64
           - os: macos-latest
@@ -81,7 +85,16 @@ jobs:
             binary: archon-darwin-arm64
 
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      # The binaries embed text files from the checkout (packs, skills), which git on Windows
+      # would check out with CRLF. `input`, not `false`: under `* text=auto`, `false` still
+      # writes the platform's own line endings.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf input
+
       - uses: actions/checkout@v4
 
       - name: Setup Bun
@@ -91,6 +104,8 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
 
       - name: Download packaged web dist
         uses: actions/download-artifact@v4
@@ -118,7 +133,6 @@ jobs:
           VERSION="$VERSION" GIT_COMMIT="$GIT_COMMIT" TARGET="$TARGET" OUTFILE="$OUTFILE" bash scripts/build-binaries.sh
 
       - name: Smoke-test release binaries
-        if: matrix.target == 'bun-linux-x64' && runner.os == 'Linux'
         env:
           RAW_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
           TARGET: ${{ matrix.target }}
@@ -138,7 +152,8 @@ jobs:
           retention-days: 1
 
   release:
-    # A dry run proves the binaries build and pass their smoke tests without publishing.
+    # A dry run proves every published binary builds and passes the release smokes on its own
+    # platform, without publishing.
     if: ${{ github.event_name == 'push' || !inputs.dry-run }}
     needs:
       - build

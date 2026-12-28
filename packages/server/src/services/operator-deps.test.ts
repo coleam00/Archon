@@ -51,7 +51,7 @@ async function runStartDeps() {
     webAdapter: {} as never,
     drainQueuedStarts: async () => {
       drains += 1;
-      return { hostIds: [], failures: [] };
+      return { hostIds: [], refusedStarts: [], failures: [] };
     },
     triggerHostId: 'install-host',
     wakes: false,
@@ -88,7 +88,7 @@ test.each([true, false])(
     const deps = serverOperatorDeps({
       platforms: {} as never,
       webAdapter: {} as never,
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'install-host',
       wakes,
       appVersion: 'test',

@@ -18,6 +18,7 @@ const project: Codebase = {
   name: 'owner/child',
   repository_url: null,
   default_cwd: '/parent/projects/child',
+  storage_key: null,
   default_branch: null,
   ai_assistant_type: null,
   kind: 'repo',

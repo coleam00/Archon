@@ -64,6 +64,10 @@ export function runStatusLabel(run: Run): string {
 }
 
 function pausedStatusLabel(run: Run): string {
+  if (run.stopping === true)
+    return run.ownerObservation === 'unreachable'
+      ? 'Paused · owner not answering'
+      : 'Paused · stopping';
   if (run.operatorPause?.state === 'paused') return 'Paused by operator';
   if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
   // The server's attention decides whether the operator is asked; the wait only says what for.
@@ -108,12 +112,13 @@ export function runTone(
   return isStalled(run) || run.waitingToStart === true ? 'paused' : run.status;
 }
 
-// A stall outranks an unknown owner and a requested pause: it is the one to act on. So does an
-// owner that is gone, because no process is left to carry the pause out.
+// An owner that is gone outranks a requested stop or pause, because no process is left to carry
+// it out. A stop outranks a stall it ends, and a stall an unknown owner and a requested pause.
 function runningStatusLabel(run: Run): string {
   if (run.waitingToStart === true) return WAITING_TO_START_LABEL;
-  if (isStalled(run)) return `Running · ${STALLED_LABEL.toLowerCase()}`;
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
+  if (run.stopping === true) return 'Running · stopping';
+  if (isStalled(run)) return `Running · ${STALLED_LABEL.toLowerCase()}`;
   if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
   if (run.ownerObservation === 'unknown') return 'Running · owner unknown';
   return statusLabel.running;
@@ -143,9 +148,9 @@ export function runElapsedLabel(
   return run.status === 'running' && !isRunLive(run) ? `since launch ${elapsed}` : elapsed;
 }
 
-/** Why a running run is not shown as live, for the surfaces that have room to say so. */
+/** Why a running run, or a paused one asked to stop, is not shown as live, for the surfaces that have room to say so. */
 export function ownerObservationHint(run: Run): string | null {
-  if (run.status !== 'running') return null;
+  if (run.status !== 'running' && run.stopping !== true) return null;
   if (run.ownerObservation === 'unreachable')
     return "No process on this server's host answers for this run. If its work has stopped, abandon it to release the record.";
   if (run.ownerObservation === 'unknown')

@@ -34,10 +34,7 @@ import { nodeTypeName } from './node-type-name';
 function flattenNodes(nodes: readonly DagNode[], prefix = ''): { path: string; node: DagNode }[] {
   return nodes.flatMap(node => {
     const path = prefix + node.id;
-    const body =
-      node.kind === 'loop_group'
-        ? flattenNodes(node.loop_group.nodes as readonly DagNode[], `${path}/`)
-        : [];
+    const body = node.kind === 'loop_group' ? flattenNodes(node.loop_group.nodes, `${path}/`) : [];
     return [{ path, node }, ...body];
   });
 }

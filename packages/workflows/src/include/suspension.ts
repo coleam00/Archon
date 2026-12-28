@@ -1,4 +1,4 @@
-import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
+import type { AuthoredNode, WorkflowDefinition } from '../schemas';
 import {
   isComposeFanOutNode,
   isIncludeDirective,
@@ -13,7 +13,7 @@ export interface ComposedSuspensionPath {
 }
 
 type SuspensionWorkflow = Pick<WorkflowDefinition, 'name'> & {
-  readonly nodes: readonly (DagNode | IncludeDirective)[];
+  readonly nodes: readonly AuthoredNode[];
 };
 
 /**
@@ -45,7 +45,7 @@ export function collectComposedSuspensionPaths(
     visitDefinition(target);
   };
 
-  const visitNodes = (nodes: readonly (DagNode | IncludeDirective)[]): void => {
+  const visitNodes = (nodes: readonly AuthoredNode[]): void => {
     for (const candidate of nodes) {
       if (isIncludeDirective(candidate)) {
         visitTarget(candidate.include, candidate.id, 'include');

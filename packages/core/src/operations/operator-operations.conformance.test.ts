@@ -1,12 +1,13 @@
 // @archon-test-isolated
 import { attentionClaimLeaseConformance } from './attention-claim-operations.conformance';
+import { itemOrderRaceConformance } from './item-order.conformance';
 import { coreSurface, runOperatorConformance } from './operation.conformance';
 import { operatorOperations } from './operator-operations';
 
 runOperatorConformance(
   'core',
   ({ deps, users }) => coreSurface(operatorOperations, deps, users),
-  // The lease's default and cap come from one input schema, so one surface proves them.
-  [attentionClaimLeaseConformance],
+  // What one schema or the store decides, whichever surface calls, is proved once.
+  [attentionClaimLeaseConformance, itemOrderRaceConformance],
   { signsIn: true, namesOperator: true }
 );

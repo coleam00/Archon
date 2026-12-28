@@ -216,6 +216,20 @@ describe("a run's definitions", () => {
     expect(snapshot(checkout)).toBe(before);
   });
 
+  test('from a checkout below the repository root come from that directory of the base', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { 'pkg/.archon/workflows/build.yaml': 'name: build\nversion: pkg\n' });
+    write(checkout, 'pkg/.archon/workflows/trial.yaml', 'name: trial\n');
+
+    const { definitions, read } = await compose(join(checkout, 'pkg'));
+
+    expect(read('.archon/workflows/build.yaml')).toBe('name: build\nversion: pkg\n');
+    expect(read('.archon/workflows/trial.yaml')).toBe('name: trial\n');
+    expect(definitions.local_files).toEqual([
+      { path: '.archon/workflows/trial.yaml', change: 'added' },
+    ]);
+  });
+
   test('refuse a file changed both in the checkout and on the base, naming both sides', async () => {
     const { checkout, upstream } = project();
     land(upstream, {
@@ -356,6 +370,31 @@ describe("a run's definitions", () => {
     expect(error.message).toContain('shares no history with origin/dev');
   });
 
+  test("refuse with git's own error when git cannot read the merge base", async () => {
+    const { checkout } = project();
+    write(checkout, 'one.txt', '1');
+    commitAll(checkout, 'one');
+    const lost = git(checkout, 'rev-parse', 'HEAD');
+    write(checkout, 'two.txt', '2');
+    commitAll(checkout, 'two');
+    rmSync(join(checkout, '.git', 'objects', lost.slice(0, 2), lost.slice(2)), { force: true });
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('could not be read');
+    expect(error.message).toContain(lost);
+    expect(error.message).not.toContain('shares no history');
+  });
+
+  test('refuse a checkout with no commit', async () => {
+    const { checkout } = project();
+    git(checkout, 'switch', '-q', '--orphan', 'unborn');
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('has no commit');
+  });
+
   test('read the local branch as the base of a repository with no remote', async () => {
     const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
     git(root, 'init', '-q', '--initial-branch=main');
@@ -376,12 +415,59 @@ describe("a run's definitions", () => {
     const { checkout } = project();
 
     const error = await withLayeredDefinitions(
-      { checkout, baseOverride: 'missing' },
+      {
+        checkout,
+        baseOverride: 'missing',
+        project: { id: 'cb-1', name: 'acme/widget' },
+      },
       async () => undefined
     ).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(DefinitionSourceError);
     expect((error as Error).message).toContain('origin/missing');
+    // The start named this base, so the fix is the start's, never the project's.
+    expect((error as Error).message).not.toContain('archon project set');
+  });
+
+  test("a project's missing default branch whose remote cannot be read names no project command", async () => {
+    const { checkout } = project();
+    git(checkout, 'remote', 'set-url', 'origin', join(checkout, 'no-such-remote.git'));
+
+    const error = await withLayeredDefinitions(
+      {
+        checkout,
+        defaultBranch: 'missing',
+        project: { id: 'cb-1', name: 'acme/widget' },
+      },
+      async () => undefined
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DefinitionSourceError);
+    expect((error as Error).message).toContain('origin/missing');
+    // Nothing proved the branch is absent, so no repair is offered.
+    expect((error as Error).message).not.toContain('archon project set');
+  });
+
+  test("a project's missing default branch names the project command that fixes it", async () => {
+    const { checkout } = project();
+
+    const error = await withLayeredDefinitions(
+      {
+        checkout,
+        defaultBranch: 'missing',
+        project: { id: 'cb-1', name: 'acme/widget' },
+      },
+      async () => undefined
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DefinitionSourceError);
+    const message = (error as Error).message;
+    expect(message).toContain('origin/missing');
+    expect(message).toContain('project "acme/widget"');
+    // The one wording that names this fix, owned by the worktree provider.
+    expect(message).toContain('change it with projectSet');
+    expect(message).toContain('`archon project set --project "cb-1" --base-branch <branch>`');
+    expect(message).toContain('`--clear-base-branch`');
   });
 
   test('carry an uncommitted edit made through a definition symlink, listed under the link', async () => {
@@ -585,6 +671,7 @@ describe("a run's definitions", () => {
       commands: {},
     }),
     projectOf: async () => ({
+      id: 'cb-1',
       kind: 'repo' as const,
       name: 'project',
       default_cwd: checkout,
@@ -743,9 +830,16 @@ describe("a queued start's worktree base", () => {
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 
-    await expect(definitionsStartCommit(run, codebase, undefined)).rejects.toThrow(
+    const env = async () => process.env;
+    await expect(definitionsStartCommit(run, codebase, undefined, env)).rejects.toThrow(
       "from origin/release, but now starts on base 'dev'"
     );
-    expect((await definitionsStartCommit(run, codebase, 'release'))?.commit).toBe('c'.repeat(40));
+    // A named base reads no remote, so an identity that cannot be resolved does not stop it.
+    const unresolvable = async (): Promise<NodeJS.ProcessEnv> => {
+      throw new Error('the App is not installed');
+    };
+    expect((await definitionsStartCommit(run, codebase, 'release', unresolvable))?.commit).toBe(
+      'c'.repeat(40)
+    );
   }, 30_000);
 });

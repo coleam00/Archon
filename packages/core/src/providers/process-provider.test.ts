@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as paths from '@archon/paths';
-import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import {
   buildProviderSubprocessEnv,
   MAINTAINED_PROVIDER_IDS,
@@ -55,22 +55,13 @@ async function collect(stream: AsyncIterable<ProviderChunk>): Promise<ProviderCh
   for await (const chunk of stream) output.push(chunk);
   return output;
 }
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
-  }
-}
 
 test('registration runs a real process, preserving chunks and exiting after settled', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'archon-provider-complete-'));
   try {
     const file = join(directory, 'pid');
     expect(await collect(provider('record-pid', file).sendQuery('turn', tmpdir()))).toEqual(chunks);
-    expect(alive(Number(readFileSync(file, 'utf8')))).toBe(false);
+    expect(processHasExited(Number(readFileSync(file, 'utf8')))).toBe(true);
   } finally {
     await removeTempTree(directory);
   }
@@ -149,10 +140,10 @@ test('cancel kills the child tree even while the consumer is suspended', async (
   try {
     expect((await turn.next()).value).toEqual({ type: 'state_update', state: 'running' });
     const pids = JSON.parse(readFileSync(pidFile, 'utf8')) as number[];
-    expect(pids.every(alive)).toBe(true);
+    expect(pids.some(processHasExited)).toBe(false);
     abort.abort();
-    for (let i = 0; i < 200 && pids.some(alive); i++) await Bun.sleep(25);
-    expect(pids.some(alive)).toBe(false);
+    for (let i = 0; i < 200 && !pids.every(processHasExited); i++) await Bun.sleep(25);
+    expect(pids.every(processHasExited)).toBe(true);
     expect(existsSync(`${pidFile}.cancelled`)).toBe(true);
     expect(await collect(turn)).toEqual([]);
   } finally {
@@ -169,8 +160,8 @@ test('early consumer return kills the tree', async () => {
     await turn.next();
     const pids = JSON.parse(readFileSync(file, 'utf8')) as number[];
     await turn.return(undefined);
-    for (let i = 0; i < 120 && pids.some(alive); i++) await Bun.sleep(25);
-    expect(pids.some(alive)).toBe(false);
+    for (let i = 0; i < 120 && !pids.every(processHasExited); i++) await Bun.sleep(25);
+    expect(pids.every(processHasExited)).toBe(true);
   } finally {
     await removeTempTree(directory);
   }
@@ -302,11 +293,11 @@ test('abort while a settled child is closing does not deliver settled', async ()
     for (let i = 0; i < 100 && !existsSync(file); i++) await Bun.sleep(5);
     expect(existsSync(file)).toBe(true);
     const pids = JSON.parse(readFileSync(`${file}.pids`, 'utf8')) as number[];
-    expect(pids.every(alive)).toBe(true);
+    expect(pids.some(processHasExited)).toBe(false);
     abort.abort();
     expect((await terminal).done).toBe(true);
-    for (let i = 0; i < 120 && pids.some(alive); i++) await Bun.sleep(25);
-    expect(pids.some(alive)).toBe(false);
+    for (let i = 0; i < 120 && !pids.every(processHasExited); i++) await Bun.sleep(25);
+    expect(pids.every(processHasExited)).toBe(true);
   } finally {
     await turn.return(undefined);
     await removeTempTree(directory);
@@ -329,12 +320,12 @@ test('live transport EOF terminates the provider process', async () => {
       runtime.checkCredential({ env: {}, signal: new AbortController().signal })
     ).rejects.toBeInstanceOf(ProviderPluginExitedError);
     expect(watchdogFired).toBe(false);
-    expect(alive(Number(readFileSync(file, 'utf8')))).toBe(false);
+    expect(processHasExited(Number(readFileSync(file, 'utf8')))).toBe(true);
   } finally {
     clearTimeout(watchdog);
     if (existsSync(file)) {
       const pid = Number(readFileSync(file, 'utf8'));
-      if (alive(pid)) process.kill(pid, 'SIGKILL');
+      if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
     }
     await removeTempTree(directory);
   }
@@ -474,7 +465,7 @@ test('information hooks round-trip through fresh processes and close them', asyn
       ],
     });
     const firstPid = Number(readFileSync(file, 'utf8'));
-    expect(alive(firstPid)).toBe(false);
+    expect(processHasExited(firstPid)).toBe(true);
     expect(
       await runtime.listModels({ scope: 'install', env: {}, signal: new AbortController().signal })
     ).toEqual({
@@ -486,7 +477,7 @@ test('information hooks round-trip through fresh processes and close them', asyn
     });
     const secondPid = Number(readFileSync(file, 'utf8'));
     expect(secondPid).not.toBe(firstPid);
-    expect(alive(secondPid)).toBe(false);
+    expect(processHasExited(secondPid)).toBe(true);
   } finally {
     await removeTempTree(directory);
   }
@@ -557,7 +548,7 @@ test.each(['models', 'diagnose'] as const)(
       expect(existsSync(file)).toBe(true);
       abort.abort(new Error('model list cancelled'));
       await expect(pending).rejects.toThrow();
-      expect(alive(Number(readFileSync(file, 'utf8')))).toBe(false);
+      expect(processHasExited(Number(readFileSync(file, 'utf8')))).toBe(true);
     } finally {
       abort.abort();
       await removeTempTree(directory);
@@ -569,6 +560,10 @@ test.each(['models', 'diagnose'] as const)(
 test('Claude resume and fork retain per-query cost across fresh processes and factory lookups', async () => {
   const { descriptor: claude } = await import('@archon/providers/claude/descriptor');
   const directory = mkdtempSync(join(tmpdir(), 'claude-process-spend-'));
+  // The pinned host binary only has to pass the node-start version check: the fixture
+  // process answers the query itself and never spawns it.
+  const claudeBinaryPath = join(directory, 'claude');
+  writeFileSync(claudeBinaryPath, '#!/bin/sh\necho "2.1.354 (Claude Code)"\n', { mode: 0o755 });
   const registration = () =>
     processProviderRegistration(claude, [
       process.execPath,
@@ -581,7 +576,7 @@ test('Claude resume and fork retain per-query cost across fresh processes and fa
         .sendQuery('turn', directory, resume, {
           forkSession,
           env: { CLAUDE_CONFIG_DIR: directory },
-          assistantConfig: { claudeBinaryPath: process.execPath },
+          assistantConfig: { claudeBinaryPath },
         })
     );
     const result = output.find(chunk => chunk.type === 'result');

@@ -22,13 +22,11 @@ mock.module('../schemas/workflow-run', () => ({
 }));
 
 const { createFileWorkflowStore } = await import('./store');
-const { skipFsyncInThisFile } = await import('./test-utils');
 const { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } = await import(
   '../store-conformance/fixtures'
 );
 const { resourceStartFixtures } = await import('../resource-start-conformance');
 
-skipFsyncInThisFile();
 const roots = trackTempRoots();
 
 const makeStore = async () =>
@@ -42,6 +40,7 @@ const makeStore = async () =>
             name: 'conformance',
             repository_url: null,
             default_cwd: '/conformance',
+            storage_key: null,
             kind: 'repo',
           }
         : null,

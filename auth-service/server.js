@@ -31,9 +31,21 @@ try {
   process.exit(1);
 }
 
+if (!Number.isSafeInteger(COOKIE_MAX_AGE) || COOKIE_MAX_AGE <= 0) {
+  console.error('[auth-service] COOKIE_MAX_AGE must be a positive integer number of seconds');
+  process.exit(1);
+}
+
+// Signing key bound to the current credentials: changing AUTH_USERNAME or
+// AUTH_PASSWORD_HASH changes the key, so every existing session fails verifyCookie.
+// Env values cannot contain NUL, so it is a safe separator.
+const SESSION_KEY = createHmac('sha256', COOKIE_SECRET)
+  .update(`archon-auth-session\0${USERNAME}\0${PASSWORD_HASH}`)
+  .digest();
+
 // ── Cookie helpers ─────────────────────────────────────────────────────────────
 function signCookie(value) {
-  const sig = createHmac('sha256', COOKIE_SECRET).update(value).digest('base64url');
+  const sig = createHmac('sha256', SESSION_KEY).update(value).digest('base64url');
   return `${value}.${sig}`;
 }
 
@@ -41,12 +53,29 @@ function verifyCookie(signed) {
   const dot = signed.lastIndexOf('.');
   if (dot === -1) return null;
   const value = signed.slice(0, dot);
-  const expected = createHmac('sha256', COOKIE_SECRET).update(value).digest('base64url');
+  const expected = createHmac('sha256', SESSION_KEY).update(value).digest('base64url');
   const sigBuf = Buffer.from(signed.slice(dot + 1), 'base64url');
   const expBuf = Buffer.from(expected, 'base64url');
   if (sigBuf.length !== expBuf.length) return null;
   if (!timingSafeEqual(sigBuf, expBuf)) return null; // constant-time
   return value;
+}
+
+// A session cookie's signed payload is its expiry in Unix seconds, so the
+// server ends it COOKIE_MAX_AGE after login whatever the browser keeps.
+function issueSession(now) {
+  return signCookie(String(now + COOKIE_MAX_AGE));
+}
+
+function sessionValid(cookie, now) {
+  const value = verifyCookie(cookie);
+  if (value === null) return false;
+  const exp = Number(value);
+  return Number.isSafeInteger(exp) && exp > now;
+}
+
+function nowSeconds() {
+  return Math.floor(Date.now() / 1000);
 }
 
 function parseCookies(header) {
@@ -142,8 +171,7 @@ function readBody(req) {
 // GET /verify — Caddy forward_auth calls this for every protected request
 function handleVerify(req, res) {
   const cookies = parseCookies(req.headers['cookie']);
-  const session = verifyCookie(cookies[COOKIE_NAME] ?? '');
-  if (session === 'authenticated') {
+  if (sessionValid(cookies[COOKIE_NAME] ?? '', nowSeconds())) {
     res.writeHead(200, { 'X-Auth-User': USERNAME });
     return res.end();
   }
@@ -177,7 +205,7 @@ async function handleLogin(req, res) {
     return res.end(loginPage(encodeURIComponent(safeRd), 'Invalid username or password.'));
   }
 
-  const cookieValue = signCookie('authenticated');
+  const cookieValue = issueSession(nowSeconds());
   res.writeHead(302, {
     Location: safeRd,
     'Set-Cookie': `${COOKIE_NAME}=${cookieValue}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}`,
@@ -239,4 +267,11 @@ if (require.main === module) {
   });
 }
 
-module.exports = { signCookie, verifyCookie, isSafeRedirect, parseCookies };
+module.exports = {
+  signCookie,
+  verifyCookie,
+  issueSession,
+  sessionValid,
+  isSafeRedirect,
+  parseCookies,
+};

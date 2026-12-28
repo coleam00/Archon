@@ -2,13 +2,13 @@
  * The operator operations as CLI commands. Each command parses its input flags, or the
  * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
  * the operation every surface calls, and prints its result or its typed refusal. This module
- * owns only the transport: flags (a relative path flag resolved against the working
- * directory), the JSON envelope, and the exit code of a refusal, and
- * the host's own part (`OperationHost`): an input default from where it runs. How a result
- * reads as text is optional per operation; without it, text mode prints the result.
+ * owns only the transport: flags (a relative path flag resolved against the working directory),
+ * the JSON envelope, the exit code of a refusal, and the host's own part (`OperationHost`): an
+ * input default from where it runs. Text is optional per operation; without it, text mode prints the result.
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
 import {
@@ -82,6 +82,7 @@ import {
 } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
+import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
@@ -92,6 +93,8 @@ import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
+import { EVENT_OPERATION_TEXT } from './event-operation-text';
+import { cliItemOrderDeps } from './item-order-deps';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
@@ -105,10 +108,10 @@ import { getArchonVersion } from './version';
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
 
-/** What an operation's text reads beside its result: the store, to say how to act next. */
+/** What an operation's text reads beside its result: the store, to name a project and say how to act next. */
 export type OperationTextStore = Pick<
   IWorkflowStore,
-  'getWorkflowRun' | 'listQueuedStartsOffHosts'
+  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey' | QueuedStartRead
 >;
 
 /** How one operation reads as CLI text, without `--json`. */
@@ -154,6 +157,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_CLAIM_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
+  ...EVENT_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   ...RUN_CLEANUP_OPERATION_TEXT,
   ...NODE_SESSION_OPERATION_TEXT,
@@ -489,8 +493,7 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
 
 /**
  * A start `--no-queue` refuses because it queued: its request withdrawn and its captured source
- * released, as `refused`. A start admitted before the withdrawal reached it is no longer
- * queued, so it stands as admitted.
+ * released, as `refused`. One admitted before the withdrawal reached it stands as admitted.
  */
 async function refuseQueuedStart(
   host: WorkflowHost,
@@ -498,7 +501,8 @@ async function refuseQueuedStart(
 ): Promise<{ ok: true; result: RunStarted } | { ok: false; refusal: RunStartRefusal }> {
   const requestId = start.runId ?? '';
   const withdrawn = await withdrawQueuedStart(host.deps.store, requestId);
-  if (withdrawn === null) return { ok: true, result: { ...start, status: 'admitted' } };
+  if (withdrawn === null || 'status' in withdrawn)
+    return { ok: true, result: { ...start, status: 'admitted' } };
   const reason = 'its slot is full, and --no-queue refuses to queue it';
   const left =
     withdrawn.source === 'left' ? `, but its source was not removed: ${withdrawn.problem}` : '.';
@@ -562,7 +566,7 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
  */
 function startedHere(
   host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart' | 'run_start'
+  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
     const failures = await startWrittenStarts(host, written);
@@ -614,6 +618,7 @@ export async function cliOperatorDeps(
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    events: { bundled: bundledSourcePlugins, codebases: host.records.codebases },
     endTurns: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,
@@ -653,6 +658,7 @@ export async function cliOperatorDeps(
       hostId: triggerHostId,
       started: startedHere(host, 'run_restart'),
     }),
+    itemOrder: cliItemOrderDeps(host, startedHere(host, 'item_order')),
     // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
     ...runStartDeps(host, {
       hostId: triggerHostId,
@@ -667,7 +673,7 @@ export async function cliOperatorDeps(
  * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
  * a workflow host of its own. An operation that continues a run in this process (`workflow
  * signal`) builds a host that executes workflows, and a start this process prepares
- * (`workflow run`, whose preparation fetches the project's base with the forge credential) one
+ * (`workflow run` and `item order`, whose preparation fetches the project's base with the forge credential) one
  * that prepares only, so a misconfigured GitHub App fails before anything is written.
  */
 export async function cliOperatorOperation(
@@ -688,7 +694,7 @@ export async function cliOperatorOperation(
   const { forgeTrustedEnv, cwd, subcommand, caller } = context;
   const execution = isContinueSubcommand(subcommand)
     ? { forgeTrustedEnv }
-    : name === 'runStart'
+    : name === 'runStart' || name === 'itemOrder'
       ? { forgeTrustedEnv, preparesOnly: true as const }
       : undefined;
   const host = await createCliWorkflowHost(execution);
@@ -720,7 +726,7 @@ export async function invokeCliOperation<N extends OperatorOperationName>(
   actor: RunActor,
   via: RecordSurface,
   forgeTrustedEnv: NodeJS.ProcessEnv
-) {
+): Promise<Awaited<ReturnType<typeof invokeOperation<OperatorOperations[N]>>>> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const deps = await cliOperatorDeps(await createCliWorkflowHost(), process.cwd(), forgeTrustedEnv);
   return invokeOperation(
@@ -747,12 +753,10 @@ export async function operatorOperationCommand(
   cwd: string = process.cwd(),
   caller: CliCaller = OPERATOR_CALLER
 ): Promise<number> {
-  // The store the command's text reads beside what the operations read.
   const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller);
-  const deps = { ...operator, store: host.deps.store };
   return runOperationCommand(
     operatorOperations,
-    deps,
+    { ...operator, store: host.deps.store },
     name,
     flags,
     json,

@@ -1,11 +1,21 @@
 // @archon-test-isolated
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const tempRoots = trackTempRoots();
+const cliPath = join(import.meta.dir, 'cli.ts');
+const telemetryPath = join(import.meta.dir, '../../paths/src/telemetry.ts');
+const transportPath = join(import.meta.dir, '../../paths/src/telemetry-transport.ts');
+// The CLI's own 75 ms exit flush drops the batch on purpose when ingestion is
+// slow, so a loaded host would see nothing. The CLI children here assert
+// delivery, not that deadline: their flush waits for the host's answer, and
+// this budget only bounds a broken host. The deadline itself is bounded by
+// 'exit flush returns at the 75 ms deadline ...' in packages/paths/src/telemetry.test.ts.
+const FLUSH_BUDGET_MS = 10_000;
+
 function childEnv(host: string): NodeJS.ProcessEnv {
   return {
     ...process.env,
@@ -56,6 +66,21 @@ describe('telemetry exit transport', () => {
         return Response.json({ status: 'ok' });
       },
     });
+    const preload = join(
+      tempRoots(mkdtempSync(join(tmpdir(), 'archon-telemetry-preload-'))),
+      'preload.ts'
+    );
+    writeFileSync(
+      preload,
+      `import { mock } from 'bun:test';
+const path = ${JSON.stringify(transportPath)};
+const transport = await import(path);
+// Capture before mocking: Bun patches the live namespace, so the export would become the mock.
+const real = transport.shutdownTelemetry;
+mock.module(path, () => ({ ...transport, shutdownTelemetry: () => real(${FLUSH_BUDGET_MS}) }));
+`
+    );
+    const cli = (...args: string[]): string[] => ['--preload', preload, cliPath, ...args];
     try {
       for (const [args, code] of [
         [['--help'], 0],
@@ -65,10 +90,7 @@ describe('telemetry exit transport', () => {
         [['serve', '--help'], 0],
       ] as const) {
         const before = events.length;
-        const result = await runChild(
-          [join(import.meta.dir, 'cli.ts'), ...args],
-          childEnv(server.url.href)
-        );
+        const result = await runChild(cli(...args), childEnv(server.url.href));
         expect(result.code).toBe(code);
         expect(events.slice(before)).toMatchObject([
           {
@@ -77,7 +99,7 @@ describe('telemetry exit transport', () => {
           },
         ]);
       }
-      const result = await runChild([join(import.meta.dir, 'cli.ts'), '--help'], {
+      const result = await runChild(cli('--help'), {
         ...childEnv(server.url.href),
         ARCHON_TELEMETRY_DISABLED: '1',
       });
@@ -85,7 +107,7 @@ describe('telemetry exit transport', () => {
       expect(events).toHaveLength(4);
 
       // The parent CLI already reported a detached run owner's invocation.
-      const owner = await runChild([join(import.meta.dir, 'cli.ts'), '--help'], {
+      const owner = await runChild(cli('--help'), {
         ...childEnv(server.url.href),
         ARCHON_DETACHED_RUN_OWNER: '1',
       });
@@ -97,31 +119,35 @@ describe('telemetry exit transport', () => {
   });
 
   it('cancels stalled ingestion so a child using shutdown can exit naturally', async () => {
-    let received = false;
     const server = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
       fetch() {
-        received = true;
         return Promise.withResolvers<Response>().promise;
       },
     });
     try {
-      const telemetryPath = join(import.meta.dir, '../../paths/src/telemetry.ts');
-      const transportPath = join(import.meta.dir, '../../paths/src/telemetry-transport.ts');
-      const source = `import { captureArchonStarted } from ${JSON.stringify(telemetryPath)};
-        import { shutdownTelemetry } from ${JSON.stringify(transportPath)};
+      // The transport reads the global fetch at call time, so wrap it before the
+      // imports to see the signal on the batch request.
+      const source = `const called = Promise.withResolvers();
+        const real = globalThis.fetch;
+        globalThis.fetch = Object.assign((url, options) => {
+          called.resolve(options?.signal);
+          return real(url, options);
+        }, { preconnect: real.preconnect });
+        const { captureArchonStarted } = await import(${JSON.stringify(telemetryPath)});
+        const { shutdownTelemetry } = await import(${JSON.stringify(transportPath)});
         captureArchonStarted({ surface: 'cli' });
-        const started = performance.now();
         await shutdownTelemetry();
-        console.log(JSON.stringify({ shutdownMs: performance.now() - started }));`;
-      const started = performance.now();
+        const signal = await called.promise;
+        console.log(JSON.stringify({ aborted: signal?.aborted ?? null }));`;
       const result = await runChild(['-e', source], childEnv(server.url.href));
+      // The SDK's deadline only races its flush and leaves the fetch, its 10 s
+      // timer and its socket alive. The transport must abort that fetch by the
+      // time shutdownTelemetry returns, so the child, which never calls
+      // process.exit, ends on its own.
+      expect(JSON.parse(result.stdout)).toEqual({ aborted: true });
       expect(result.code).toBe(0);
-      expect(received).toBe(true);
-      expect(JSON.parse(result.stdout).shutdownMs).toBeLessThan(300);
-      // An SDK Promise.race alone leaves its 10-second fetch timer/socket alive.
-      expect(performance.now() - started).toBeLessThan(2000);
       expect(result.stderr).toBe('');
     } finally {
       await server.stop(true);

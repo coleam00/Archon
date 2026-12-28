@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const cleanupPaths: string[] = [];
@@ -166,11 +166,7 @@ test('a process killed after the returns node completed leaves no outcome on the
   // SIGKILL runs no handler: the store keeps exactly what it held when the process died.
   process.kill(pid, 'SIGKILL');
   for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(50)) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      break;
-    }
+    if (processHasExited(pid)) break;
   }
 
   expect(await getRun(fixture, runId)).toMatchObject({

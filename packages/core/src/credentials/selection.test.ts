@@ -162,7 +162,10 @@ describe('projectKeyOfCodebase', () => {
       [join(root, 'app')]
     );
     expect(await projectKeyOfCodebase('cb-1')).toBe(
-      projectKeyForCodebase({ name: 'acme/app', default_cwd: join(root, 'app') }, join(root, 'app'))
+      projectKeyForCodebase(
+        { name: 'acme/app', default_cwd: join(root, 'app'), storage_key: null },
+        join(root, 'app')
+      )
     );
   });
 
@@ -181,7 +184,7 @@ describe('readCredentialChoices', () => {
       [join(root, 'client')]
     );
     const clientKey = projectKeyForCodebase(
-      { name: 'client/app', default_cwd: join(root, 'client') },
+      { name: 'client/app', default_cwd: join(root, 'client'), storage_key: null },
       join(root, 'client')
     );
     // Nothing stored: every project uses the provider's own login.

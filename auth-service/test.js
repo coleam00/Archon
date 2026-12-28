@@ -2,7 +2,24 @@
 // Run with: node auth-service/test.js
 
 const assert = require('node:assert/strict');
-const { createHmac, timingSafeEqual } = require('node:crypto');
+const { createHmac } = require('node:crypto');
+
+// Fixed config so the server module loads without exported env vars.
+// getRounds only parses the hash, so any well-formed bcrypt string works.
+const ENV = {
+  AUTH_USERNAME: 'admin',
+  AUTH_PASSWORD_HASH: '$2a$04$WSh9gl2GN90kMtU2S3o9le05KEYZAhA47iUrxZgQBx6r99K9t1NHy',
+  COOKIE_SECRET: 'test-cookie-secret',
+  COOKIE_MAX_AGE: '3600',
+};
+Object.assign(process.env, ENV);
+
+// Re-require server.js with env overrides, so its module constants pick them up.
+function loadServer(overrides = {}) {
+  Object.assign(process.env, ENV, overrides);
+  delete require.cache[require.resolve('./server.js')];
+  return require('./server.js');
+}
 
 // ── isSafeRedirect ─────────────────────────────────────────────────────────
 const { isSafeRedirect } = require('./server.js');
@@ -47,4 +64,40 @@ const wrongSig = createHmac('sha256', 'wrong-secret').update('authenticated').di
 assert.equal(verifyCookie(`authenticated.${wrongSig}`), null, 'wrong secret returns null');
 
 console.log('signCookie/verifyCookie: all assertions passed');
+
+// ── issueSession / sessionValid ────────────────────────────────────────────
+const { issueSession, sessionValid } = require('./server.js');
+
+// Expiry is COOKIE_MAX_AGE (3600) seconds after login
+const session = issueSession(1000);
+assert.equal(sessionValid(session, 1000 + 3599), true, 'session valid before expiry');
+assert.equal(sessionValid(session, 1000 + 3600), false, 'session rejected at expiry');
+
+// The pre-expiry cookie format, built exactly like issue #5256's reproduction
+const legacySig = createHmac('sha256', ENV.COOKIE_SECRET)
+  .update('authenticated')
+  .digest('base64url');
+assert.equal(sessionValid(`authenticated.${legacySig}`, 0), false, 'legacy cookie rejected');
+
+// A correctly signed payload that is not an expiry
+assert.equal(sessionValid(signCookie('authenticated'), 0), false, 'non-numeric payload rejected');
+
+// Changing a credential ends existing sessions
+const old = issueSession(1000);
+assert.equal(
+  loadServer({
+    AUTH_PASSWORD_HASH: '$2a$04$Nrm03.8VKX3ZFh8XCdZ2qOFlYiCWzqz4WzhtQiph.GWHyKF3gNGAe',
+  }).sessionValid(old, 1001),
+  false,
+  'session rejected after password hash change'
+);
+assert.equal(
+  loadServer({ AUTH_USERNAME: 'someone-else' }).sessionValid(old, 1001),
+  false,
+  'session rejected after username change'
+);
+// Same credentials again: the rejections above came from the credentials, not a broken key
+assert.equal(loadServer().sessionValid(old, 1001), true, 'session valid with original credentials');
+
+console.log('issueSession/sessionValid: all assertions passed');
 console.log('All tests passed.');

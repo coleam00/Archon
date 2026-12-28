@@ -4,6 +4,7 @@ import {
   readForgeBlock,
 } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { discoverPlugins, type PluginDiscovery, type SourcePlugin } from '@archon/forge/discovery';
 import {
@@ -11,12 +12,7 @@ import {
   type HostForgeDiscovery,
   hostForgeDiscovery,
 } from '@archon/forge/host-plugins';
-import {
-  checkForgeAccess,
-  dispatchForge,
-  type ForgeOperationAudit,
-  type LimitWaitEnd,
-} from '@archon/forge/dispatch';
+import { checkForgeAccess, dispatchForge, type ForgeOperationAudit } from '@archon/forge/dispatch';
 import {
   forgeRequestSchema,
   isMutationRequest,
@@ -128,26 +124,49 @@ const AGENT_SHELL_LIMIT_WAIT_CAP_MS = 60_000;
 const TERMINATION_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
 
 /**
- * Sleeps out a rate-limit wait unless a termination signal arrives first. The handlers
- * exist only for the sleep, so a signal at any other moment ends the process as it always
- * did; one during the sleep lets the command answer with the refusal instead of dying
- * with no answer. SIGKILL cannot be caught and still leaves only the refused attempt.
+ * Dispatch's two rate-limit wait callbacks for a node's call, which a termination signal can
+ * interrupt. The handlers exist from before the run is told of the wait until the wait ends or
+ * cannot be recorded, so a signal then lets the command answer with the refusal instead of
+ * dying with no answer. One that arrives while the wait is being recorded ends it as soon as
+ * the recording finishes. At any other moment a signal ends the process as usual. SIGKILL
+ * cannot be caught and still leaves only the refused attempt.
  */
-function waitUnlessSignalled(ms: number): Promise<LimitWaitEnd> {
-  return new Promise(resolve => {
-    const end = (how: LimitWaitEnd): void => {
-      clearTimeout(timer);
-      for (const signal of TERMINATION_SIGNALS) process.off(signal, interrupted);
-      resolve(how);
-    };
-    const interrupted = (): void => {
-      end('interrupted');
-    };
-    const timer = setTimeout(() => {
-      end('elapsed');
-    }, ms);
-    for (const signal of TERMINATION_SIGNALS) process.once(signal, interrupted);
-  });
+function interruptibleLimitWait(
+  runId: string,
+  context: ForgeCommandContext
+): Required<Pick<ForgeDispatchOptions, 'onLimitWait' | 'waitForLimit'>> {
+  const stop = new AbortController();
+  const interrupt = (): void => {
+    stop.abort();
+  };
+  const release = (): void => {
+    for (const signal of TERMINATION_SIGNALS) process.off(signal, interrupt);
+  };
+  return {
+    onLimitWait: async refused => {
+      // `on`, not `once`: a repeated signal must not end the process while this records.
+      for (const signal of TERMINATION_SIGNALS) process.on(signal, interrupt);
+      try {
+        await announceLimitWait(refused, runId, context);
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
+    waitForLimit: async ms => {
+      try {
+        // Rejects at once when the signal came while the wait was being recorded.
+        await sleep(ms, undefined, { signal: stop.signal });
+        return 'elapsed';
+      } catch (error) {
+        if (!stop.signal.aborted) throw error;
+        context.attempt.limitWaitInterrupted = true;
+        return 'interrupted';
+      } finally {
+        release();
+      }
+    },
+  };
 }
 
 interface ForgeCommandOptions {
@@ -187,6 +206,7 @@ interface ForgeCommandContext {
   attempt: ForgeAttempt;
 }
 
+type ForgeDispatchOptions = NonNullable<Parameters<typeof dispatchForge>[1]>;
 type ForgeDispatchResult = Awaited<ReturnType<typeof dispatchForge>>;
 
 interface ForgeInput {
@@ -361,20 +381,15 @@ async function dispatchRequest(
     credentialEnv: context.env,
     // A node's call refused by a rate limit is waited out and resent once; the run is told
     // first what it waits on. Any other call gets the refusal at once: whoever is at the
-    // terminal decides whether to wait. A signal during the wait (a shell tool's or a node's
-    // timeout) ends it, and the answer is the refusal, recorded and printed like any other.
+    // terminal decides whether to wait. A signal during the wait or while it is being recorded
+    // (a shell tool's or a node's timeout) ends it, and the answer is the refusal, recorded
+    // and printed like any other.
     ...(waitingRun
       ? {
           ...(context.env.ARCHON_AGENT_SHELL
             ? { limitWaitCapMs: AGENT_SHELL_LIMIT_WAIT_CAP_MS }
             : {}),
-          onLimitWait: (refused: ForgeOperationAudit) =>
-            announceLimitWait(refused, waitingRun, context),
-          waitForLimit: async (ms: number): Promise<LimitWaitEnd> => {
-            const end = await waitUnlessSignalled(ms);
-            if (end === 'interrupted') attempt.limitWaitInterrupted = true;
-            return end;
-          },
+          ...interruptibleLimitWait(waitingRun, context),
         }
       : {}),
   });

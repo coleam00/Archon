@@ -1,9 +1,13 @@
-import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { runChildWorkflow } from './child-runs';
 import { layerRunCredentials } from './run-credential-env';
 import { runRepositorySource } from './run-forge-access';
 import { observeRunItemMerge } from './item-merge-observe';
-import { admitWorkflowRun, recordRunCheckoutBaseline } from './run-admission';
+import {
+  admitWorkflowRun,
+  recordRunCheckoutBaseline,
+  type HeldClaim,
+  type RecordClaim,
+} from './run-admission';
 import { resolveRunDispatch, type RunDispatch } from './run-dispatch';
 import { prepareRunPaths, type PreparedRunPaths } from './run-paths';
 import type { PreparedRunAiConfiguration } from './run-preflight';
@@ -25,7 +29,7 @@ export type { ContainerRunContext, ContainerWriteBackBackend } from './container
  */
 import { createLogger } from '@archon/paths';
 import type { ExecutionContext } from '@archon/provider-contract';
-import type { ChildIsolationResolver } from './child-isolation';
+import type { CheckoutCreation, ChildIsolationResolver } from './child-isolation';
 import type { ContainerRunContext } from './container-context';
 import {
   executeDagWorkflow,
@@ -38,9 +42,15 @@ import type { RunPhase } from './executor-shared';
 import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { withContainerRelease } from './dag/container-gate';
+import { withOwnRun } from './own-run';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
-import { recordUnhandledRunFailure, settleRunOutcome, type RunExitState } from './run-outcome';
+import {
+  recordStartFailure,
+  recordUnhandledRunFailure,
+  settleRunOutcome,
+  type RunExitState,
+} from './run-outcome';
 import type {
   ResolvedWorkflow,
   WorkflowExecutionResult,
@@ -66,7 +76,6 @@ import {
 } from './store';
 import type { ResumeCause } from './run-resume';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { PackSettingsError } from './pack-settings';
 import { enterRunExecution, releaseRunScratch } from './run-scratch';
 import { keepAwake } from './utils/keep-awake';
 import { defaultRunInputs } from './workflow-inputs';
@@ -118,164 +127,159 @@ type ResumePayload =
  * and spread them in. The executor never queries the store for a prior run on
  * its own; that decision belongs at the call site.
  */
-export type ExecuteWorkflowOptions = ResumePayload & {
-  /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
-  noWait?: boolean;
-  /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
-  callerRunId?: string;
-  /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
-  onExecutionClaimed?: (claim: string | null) => void;
-  /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
-  deferScratchCleanup?: (cleanup: () => Promise<void>) => void;
-  ownedWorktree?: OwnedWorktree;
-  /**
-   * The registered isolation environment whose worktree is `cwd`, created for this run
-   * or handed on to it. Absent for an in-place or container run, and for a resume whose
-   * host does not know it: such a run never moves a guarded node's scratch (#6750).
-   */
-  worktreeEnvId?: string;
-  preparedAiConfiguration?: PreparedRunAiConfiguration;
-  /** Codebase ID for env vars + isolation context. */
-  codebaseId?: string;
-  /**
-   * Caller-provided base branch fallback for `$BASE_BRANCH`, normally the
-   * codebase's stored `default_branch`. Repo config still wins when
-   * `worktree.baseBranch` is set, and `baseOverride` wins over both; git
-   * auto-detection remains the last resort.
-   */
-  baseBranch?: string;
-  /** Already resolved checkout base, including unresolved empty; recorded resumes take priority. */
-  resolvedBaseBranch?: string;
-  /**
-   * Per-dispatch base-branch override (CLI `--base <branch>`, else the landing branch of
-   * the item the fresh run is on), the top precedence level for `$BASE_BRANCH` — above
-   * repo config and the codebase default. Mirrors `IsolationRequest.baseOverride`, which does the same for
-   * the worktree cut-from, so one flag drives both halves of "base". Passing
-   * the override through `baseBranch` instead would rank it BELOW
-   * `worktree.baseBranch`, so a repo with that config set would cut its
-   * worktree from the override while reporting the configured branch here.
-   */
-  baseOverride?: string;
-  /**
-   * GitHub issue/PR context. When provided:
-   * - Stored in `WorkflowRun.metadata` as `{ github_context }`
-   * - Substituted into `$CONTEXT` / `$EXTERNAL_CONTEXT` / `$ISSUE_CONTEXT` variables
-   * - Appended to prompts that reference none of those variables
-   * Expected format: Markdown with title, author, labels, and body.
-   */
-  issueContext?: string;
-  /** Worktree / branch metadata for isolation-aware nodes. */
-  isolationContext?: {
-    branchName?: string;
+export type ExecuteWorkflowOptions = ResumePayload &
+  Partial<CheckoutCreation> & {
+    /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
+    noWait?: boolean;
+    /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
+    callerRunId?: string;
+    /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
+    onExecutionClaimed?: (claim: string | null) => void;
+    /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
+    deferScratchCleanup?: (cleanup: () => Promise<void>) => void;
+    ownedWorktree?: OwnedWorktree;
+    /**
+     * The registered isolation environment whose worktree is `cwd`, created for this run
+     * or handed on to it. Absent for an in-place or container run, and for a resume whose
+     * host does not know it: such a run never moves a guarded node's scratch (#6750).
+     */
+    worktreeEnvId?: string;
+    preparedAiConfiguration?: PreparedRunAiConfiguration;
+    /** Codebase ID for env vars + isolation context. */
+    codebaseId?: string;
+    /**
+     * Caller-provided base branch fallback for `$BASE_BRANCH`, normally the
+     * codebase's stored `default_branch`. Repo config still wins when
+     * `worktree.baseBranch` is set, and `baseOverride` wins over both; git
+     * auto-detection remains the last resort.
+     */
+    baseBranch?: string;
+    /** Already resolved checkout base, including unresolved empty; recorded resumes take priority. */
+    resolvedBaseBranch?: string;
+    /**
+     * Per-dispatch base-branch override (CLI `--base <branch>`, else the landing branch of
+     * the item the fresh run is on), the top precedence level for `$BASE_BRANCH` — above
+     * repo config and the codebase default. Mirrors `IsolationRequest.baseOverride`, which does the same for
+     * the worktree cut-from, so one flag drives both halves of "base". Passing
+     * the override through `baseBranch` instead would rank it BELOW
+     * `worktree.baseBranch`, so a repo with that config set would cut its
+     * worktree from the override while reporting the configured branch here.
+     */
+    baseOverride?: string;
+    /**
+     * GitHub issue/PR context. When provided:
+     * - Stored in `WorkflowRun.metadata` as `{ github_context }`
+     * - Substituted into `$CONTEXT` / `$EXTERNAL_CONTEXT` / `$ISSUE_CONTEXT` variables
+     * - Appended to prompts that reference none of those variables
+     * Expected format: Markdown with title, author, labels, and body.
+     */
+    issueContext?: string;
+    /** Worktree / branch metadata for isolation-aware nodes. */
+    isolationContext?: {
+      branchName?: string;
+    };
+    /**
+     * Discovery source of the workflow (bundled / global / project). Used only
+     * for anonymous telemetry — bundled workflows report their real name, custom
+     * ones report `"custom"`. Optional: defaults to the `"custom"`/project
+     * treatment when a caller doesn't thread it through.
+     */
+    source?: WorkflowSource;
+    /**
+     * Keys the engine dropped from this workflow's YAML (#2213), as produced by
+     * discovery. Recorded on the run as a `workflow_parse_warnings` event at
+     * start, so the finding survives independently of whether the chat/console
+     * notification could be delivered — and so it exists for CLI- and REST-started
+     * runs, which have no conversation to post into. Optional: a caller that
+     * doesn't thread it through simply records nothing.
+     */
+    parseWarnings?: readonly string[];
+    /**
+     * Execution context resolved by the isolation seam: `{ kind: 'host' }` (default)
+     * runs on the Archon host; `{ kind: 'container', … }` (folder-project container
+     * backend, Phase B) runs provider turns and subprocesses inside the prepared
+     * container. Threaded verbatim into `executeDagWorkflow`. Defaults to host when
+     * absent, so every existing caller is unchanged.
+     */
+    execContext?: ExecutionContext;
+    /**
+     * Container run context (folder-project container backend, Phase C). Present
+     * only when `execContext.kind === 'container'`; carries the prepared env id, the
+     * write-back policy, and the backend port the engine drives for suspend,
+     * write-back and teardown. Absent for host runs. A container run executes a
+     * `preCreatedRun`: the engine releases its container before the run's terminal write.
+     */
+    container?: ContainerRunContext;
+    /**
+     * Per-child isolation resolver (#2121 slice 2, PR-A). A structural port the
+     * engine calls once per `workflow:` child whose node declares
+     * `isolation: 'worktree'`, to obtain a per-child worktree cwd + branch. Built by
+     * the caller (CLI/orchestrator via `@archon/core`) over `WorktreeProvider` so
+     * `@archon/workflows` never imports `@archon/isolation`. Absent → a
+     * `isolation: 'worktree'` node fails fast (never a silent shared-checkout
+     * fallback). Threaded into the child-spawn closure.
+     */
+    resolveChildIsolation?: ChildIsolationResolver;
+    /**
+     * Declared inputs supplied by a DIRECT top-level invocation (#2554) — the CLI's
+     * `--input name=value`, `runStart`'s `inputs` map, or the console's run form —
+     * which may also set one of the workflow's pack settings for this run.
+     * The top layer of the run's `$INPUTS`: the fresh run layers them over its pack's
+     * settings and its declared defaults and stamps the result onto the row's
+     * `metadata.inputs`, the same key a `workflow:` parent writes for its child, so every
+     * delivery path (`$INPUTS.<name>` on AI/prompt surfaces, `INPUTS_<UPPER_SNAKE>` for
+     * bash/script) reads it and the values survive a cold resume.
+     *
+     * Logical values: a restart or detached child passes the map its row recorded
+     * (`readSubrunMetadata`), so a binding's number or boolean stays one. Text from
+     * `--input` or chat arrives as strings.
+     *
+     * ALREADY RESOLVED by the invocation gate (`resolveTopLevelInputs`), which validates
+     * against the workflow's declared `inputs:` and its pack's settings before any
+     * worktree, clone, or AI cost — like `baseOverride` and `parseWarnings`, this is a
+     * caller-resolved value. The executor does not re-validate: it would run after the
+     * cost the gate exists to prevent, and its message would be shaped for the wrong surface.
+     *
+     * Ignored on a resume: the row already carries the inputs fixed at its start.
+     */
+    inputs?: Readonly<Record<string, JsonValue>>;
+    /**
+     * Between-run continuation (#2747): the terminal run whose estate this run
+     * adopted (`--adopt`) or superseded (`--supersedes`). Written once onto the
+     * fresh run row's `adopted_from_run_id` — never on resume — and announced on
+     * THIS run's event log as `workflow.run_adopted` so the chain renders without
+     * joining on the column. The lane itself is resolved by the caller before
+     * dispatch; the executor only records provenance.
+     */
+    adoptedFromRunId?: string;
+    /** The item a fresh run belongs to, written once on the row this call creates. */
+    item?: string;
+    /** How `adoptedFromRunId` continues: estate adoption or fresh-lane supersession. */
+    continuationMode?: ContinuationMode;
+    /** One model-binding phase: raw at invocation boundaries, resolved for child runs. */
+    modelOverrideLayer?: import('./run-preflight').RunAiConfigurationOptions['modelOverrideLayer'];
+    /** Validated sparse config supplied by a fresh CLI/HTTP workflow invocation. */
+    runConfig?: WorkflowRunConfigInput;
+    /**
+     * The frozen source this run executes, from {@link prepareWorkflowSource}.
+     *
+     * Callers that run a workflow read off disk MUST prepare one and discover the workflow
+     * from it, so the YAML being executed and the commands and scripts beside it are one
+     * consistent set of bytes. Omitting it is for in-process callers that build a
+     * definition themselves and have no on-disk source to freeze.
+     *
+     * Ignored on a resume: the run resolves the source it recorded at start.
+     */
+    preparedSource?: PreparedWorkflowSource;
+    /**
+     * The owner's adopt/hold handle from the surrounding `withCapturedSource`. When set,
+     * `executeWorkflow` calls `adopt()` itself — at the rename success site — so a rename
+     * failure leaves the staged directory un-adopted and the wrap's `finally` reclaims
+     * it. When omitted, the caller owns adoption, as one that moves the staged capture
+     * itself does. Never set by a caller that did not wrap itself in `withCapturedSource`.
+     */
+    capturedSourceOwner?: CapturedSourceOwner;
   };
-  /**
-   * Discovery source of the workflow (bundled / global / project). Used only
-   * for anonymous telemetry — bundled workflows report their real name, custom
-   * ones report `"custom"`. Optional: defaults to the `"custom"`/project
-   * treatment when a caller doesn't thread it through.
-   */
-  source?: WorkflowSource;
-  /**
-   * Keys the engine dropped from this workflow's YAML (#2213), as produced by
-   * discovery. Recorded on the run as a `workflow_parse_warnings` event at
-   * start, so the finding survives independently of whether the chat/console
-   * notification could be delivered — and so it exists for CLI- and REST-started
-   * runs, which have no conversation to post into. Optional: a caller that
-   * doesn't thread it through simply records nothing.
-   */
-  parseWarnings?: readonly string[];
-  /**
-   * Execution context resolved by the isolation seam: `{ kind: 'host' }` (default)
-   * runs on the Archon host; `{ kind: 'container', … }` (folder-project container
-   * backend, Phase B) runs provider turns and subprocesses inside the prepared
-   * container. Threaded verbatim into `executeDagWorkflow`. Defaults to host when
-   * absent, so every existing caller is unchanged.
-   */
-  execContext?: ExecutionContext;
-  /**
-   * Container run context (folder-project container backend, Phase C). Present
-   * only when `execContext.kind === 'container'`; carries the prepared env id, the
-   * write-back policy, and the backend port the engine drives for suspend,
-   * write-back and teardown. Absent for host runs. A container run executes a
-   * `preCreatedRun`: the engine releases its container before the run's terminal write.
-   */
-  container?: ContainerRunContext;
-  /**
-   * Per-child isolation resolver (#2121 slice 2, PR-A). A structural port the
-   * engine calls once per `workflow:` child whose node declares
-   * `isolation: 'worktree'`, to obtain a per-child worktree cwd + branch. Built by
-   * the caller (CLI/orchestrator via `@archon/core`) over `WorktreeProvider` so
-   * `@archon/workflows` never imports `@archon/isolation`. Absent → a
-   * `isolation: 'worktree'` node fails fast (never a silent shared-checkout
-   * fallback). Threaded into the child-spawn closure.
-   */
-  resolveChildIsolation?: ChildIsolationResolver;
-  /**
-   * Declared inputs supplied by a DIRECT top-level invocation (#2554) — the CLI's
-   * `--input name=value`, `runStart`'s `inputs` map, or the console's run form —
-   * which may also set one of the workflow's pack settings for this run.
-   * The top layer of the run's `$INPUTS`: the fresh run layers them over its pack's
-   * settings and its declared defaults and stamps the result onto the row's
-   * `metadata.inputs`, the same key a `workflow:` parent writes for its child, so every
-   * delivery path (`$INPUTS.<name>` on AI/prompt surfaces, `INPUTS_<UPPER_SNAKE>` for
-   * bash/script) reads it and the values survive a cold resume.
-   *
-   * Logical values: a restart or detached child passes the map its row recorded
-   * (`readSubrunMetadata`), so a binding's number or boolean stays one. Text from
-   * `--input` or chat arrives as strings.
-   *
-   * ALREADY RESOLVED by the invocation gate (`resolveTopLevelInputs`), which validates
-   * against the workflow's declared `inputs:` and its pack's settings before any
-   * worktree, clone, or AI cost — like `baseOverride` and `parseWarnings`, this is a
-   * caller-resolved value. The executor does not re-validate: it would run after the
-   * cost the gate exists to prevent, and its message would be shaped for the wrong surface.
-   *
-   * Ignored on a resume: the row already carries the inputs fixed at its start.
-   */
-  inputs?: Readonly<Record<string, JsonValue>>;
-  /**
-   * Between-run continuation (#2747): the terminal run whose estate this run
-   * adopted (`--adopt`) or superseded (`--supersedes`). Written once onto the
-   * fresh run row's `adopted_from_run_id` — never on resume — and announced on
-   * THIS run's event log as `workflow.run_adopted` so the chain renders without
-   * joining on the column. The lane itself is resolved by the caller before
-   * dispatch; the executor only records provenance.
-   */
-  adoptedFromRunId?: string;
-  /** The item a fresh run belongs to, written once on the row this call creates. */
-  item?: string;
-  /** How `adoptedFromRunId` continues: estate adoption or fresh-lane supersession. */
-  continuationMode?: ContinuationMode;
-  /** One model-binding phase: raw at invocation boundaries, resolved for child runs. */
-  modelOverrideLayer?: import('./run-preflight').RunAiConfigurationOptions['modelOverrideLayer'];
-  /** Validated sparse config supplied by a fresh CLI/HTTP workflow invocation. */
-  runConfig?: WorkflowRunConfigInput;
-  /**
-   * The frozen source this run executes, from {@link prepareWorkflowSource}.
-   *
-   * Callers that run a workflow read off disk MUST prepare one and discover the workflow
-   * from it, so the YAML being executed and the commands and scripts beside it are one
-   * consistent set of bytes. Omitting it is for in-process callers that build a
-   * definition themselves and have no on-disk source to freeze.
-   *
-   * Ignored on a resume: the run resolves the source it recorded at start.
-   */
-  preparedSource?: PreparedWorkflowSource;
-  /**
-   * The commit the run's worktree branch was cut from, supplied only by a caller whose
-   * isolation step created that branch for this run (#3305). Recorded on the run's
-   * checkout baseline; never inferred when absent. Ignored on a resume.
-   */
-  cutFromCommit?: string;
-  /**
-   * The owner's adopt/hold handle from the surrounding `withCapturedSource`. When set,
-   * `executeWorkflow` calls `adopt()` itself — at the rename success site — so a rename
-   * failure leaves the staged directory un-adopted and the wrap's `finally` reclaims
-   * it. When omitted, the caller owns adoption, as one that moves the staged capture
-   * itself does. Never set by a caller that did not wrap itself in `withCapturedSource`.
-   */
-  capturedSourceOwner?: CapturedSourceOwner;
-};
 
 /**
  * Execute a complete DAG-based workflow.
@@ -295,13 +299,21 @@ export async function executeWorkflow(
   origin?: WorkflowRunOrigin,
   opts: ExecuteWorkflowOptions = {}
 ): Promise<WorkflowExecutionResult> {
-  const { deps, releaseContainerIfEnded } = withContainerRelease(
-    callerDeps,
-    opts.container,
-    opts.preCreatedRun?.id
-  );
-  if (opts.preCreatedRun?.status === 'running')
-    opts.onExecutionClaimed?.(executionClaim(opts.preCreatedRun.metadata));
+  const container = withContainerRelease(callerDeps, opts.container, opts.preCreatedRun?.id);
+  const { releaseContainerIfEnded } = container;
+  // Outermost, so its writes reach the container release through the store it delegates to.
+  const ownRun = withOwnRun(container.deps);
+  const { deps } = ownRun;
+  // The claim this process holds: handed over `running` by a resume, or won at admission.
+  let held: HeldClaim | undefined;
+  const recordClaim: RecordClaim = claim => {
+    held = claim;
+    ownRun.own(claim.runId);
+    opts.onExecutionClaimed?.(claim.claim);
+  };
+  const handedOver = opts.preCreatedRun;
+  if (handedOver?.status === 'running')
+    recordClaim({ runId: handedOver.id, claim: executionClaim(handedOver.metadata) });
 
   const started = await startRun(
     deps,
@@ -311,30 +323,10 @@ export async function executeWorkflow(
     workflow,
     userMessage,
     origin,
-    opts
+    opts,
+    recordClaim
   ).catch(async (error: unknown) => {
-    const run = opts.preCreatedRun;
-    if (
-      run?.status === 'running' &&
-      !isWorkflowExecutionInterruption(error) &&
-      !(error instanceof WorkflowExecutionHandoffError)
-    ) {
-      await requireTerminalStatusWrite(
-        deps.store.failWorkflowRun(run.id, error instanceof Error ? error.message : String(error), {
-          expectedExecutionClaim: executionClaim(run.metadata),
-        }),
-        { workflowRunId: run.id, site: 'workflow.setup_failed', failure: error }
-      );
-    }
-    // A pending row handed over for a fresh dispatch that its project's pack settings
-    // refuse can never start: nothing claimed it, and no retry would read the file any
-    // differently. Fail it here, so no launching surface leaves it pending.
-    if (run?.status === 'pending' && error instanceof PackSettingsError) {
-      await requireTerminalStatusWrite(
-        deps.store.failWorkflowRun(run.id, error.message, { exitReason: 'launch_failed' }),
-        { workflowRunId: run.id, site: 'workflow.pack_settings_refused', failure: error }
-      );
-    }
+    await recordStartFailure(deps, error, held, handedOver);
     throw error;
   });
   if (started.stopped) return started.result;
@@ -416,6 +408,9 @@ export async function executeWorkflow(
         )
       )
     );
+    // Before the outcome is read, so a stopped sub-run's parent sees it ended. A DAG that
+    // handed the run to a successor (an object result) leaves the stop to that successor.
+    if (typeof dagResult !== 'object') await ownRun.recordRequestedStop();
     return await settleRunOutcome(
       deps,
       platform,
@@ -436,6 +431,7 @@ export async function executeWorkflow(
       workflowRun,
       paths.logDir,
       error,
+      ownRun,
       exit
     );
   } finally {
@@ -444,6 +440,9 @@ export async function executeWorkflow(
     // exit path (success, thrown error, or backstop failure).
     keepAwake.release();
     leaveRunExecution();
+    // Before the backstop: a run left running is held before it is failed, and a stop an
+    // operator requested ends it cancelled, not failed.
+    await ownRun.exit(exit.executionStopped);
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
       await releaseContainerIfEnded?.();
@@ -485,7 +484,8 @@ async function startRun(
   workflow: ResolvedWorkflow,
   userMessage: string,
   origin: WorkflowRunOrigin | undefined,
-  opts: ExecuteWorkflowOptions
+  opts: ExecuteWorkflowOptions,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<StartedRun>> {
   const dispatched = await resolveRunDispatch(
     deps,
@@ -508,7 +508,8 @@ async function startRun(
     userMessage,
     origin,
     opts,
-    dispatch
+    dispatch,
+    recordClaim
   );
   if (admitted.stopped) return admitted;
   const { workflowRun, checkoutBaselineSample, checkoutExclusive } = admitted.value;
@@ -708,8 +709,8 @@ function onceObservedMerge(
   config: RunDispatch['prepared']['config']
 ): () => Promise<void> {
   let observed: Promise<void> | undefined;
-  // The env the run's own script nodes reach the forge with: the host's, under the run's
-  // prepared env (project config, stored project env, run config and GitHub credential).
+  // The host's env under the run's prepared env (project config, stored project env, run config
+  // and GitHub credential), as its script nodes get; `forgeThroughCli` adds the install's home.
   const runEnv = async () => ({ ...process.env, ...config.envVars });
   return () => (observed ??= observeRunItemMerge(deps.store, workflowRun, runEnv));
 }
@@ -759,7 +760,7 @@ async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<vo
 
 /**
  * The executor releases the scratch of every run it ends or sees ended while executing:
- * a terminal write it did not make (a cooperative cancel, a fan-out cancel) commits while
+ * a terminal write it did not make (a fan-out cancel) commits while
  * its nodes may still write. They have stopped now. A run released and resumed by another
  * executor names that executor as its owner, so `releaseRunScratch` keeps its scratch
  * while that executor may still run.
@@ -774,7 +775,7 @@ async function releaseScratchOnExit(
       getLog().warn({ workflowRunId: executed.id, err }, 'executor.exit_scratch_lookup_failed');
       return null;
     });
-    if (run && isTerminalRunStatus(run.status)) await releaseRunScratch(run);
+    if (run && isTerminalRunStatus(run.status)) await releaseRunScratch(deps.store, run);
   };
   if (deferCleanup) deferCleanup(cleanup);
   else await cleanup();

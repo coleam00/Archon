@@ -254,13 +254,18 @@ function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
 
 /**
  * The start a card explains, and the run it can open for it: for a failed or stopped item, the
- * refused start it names; for a queued one, what its next start waits for.
+ * refused start it names, on its own or on the item's stop (`refusedStarts`); for a queued one,
+ * what its next start waits for.
  */
 export function startHolder(read: ItemRead): StartWait | null {
   const [refused] = read.questions.flatMap(question =>
-    question.kind === 'refused_start' ? [question] : []
+    question.kind === 'refused_start'
+      ? [question.start]
+      : question.kind === 'stopped'
+        ? (question.refusedStarts ?? [])
+        : []
   );
-  if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused.start);
+  if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused);
   return read.standing.state === 'queued' ? itemStartWait(read) : null;
 }
 

@@ -30,7 +30,8 @@ use `_folder/my-app-2`. New managed projects with nested namespaces receive a
 safe two-part name: `org/team/subteam/project` starts at `org/team-subteam-project`,
 with a suffix if needed. That allocated identity scopes their checkout, storage,
 and worktrees together. Local repositories with bare names retain the `_local/<basename>`
-layout below. Existing projects keep their names and storage.
+layout below. Existing projects keep their names and storage. The identity is recorded with
+the project, so [renaming](/reference/cli/#project-rename) it moves none of these folders.
 
 ```
 ~/.archon/                          # ARCHON_HOME
@@ -59,6 +60,7 @@ layout below. Existing projects keep their names and storage.
 │           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
+├── cache/forge/<plugin>/           # Answers to observe reads, reused only when the forge confirms them; safe to delete
 ├── worktrees/                      # Worktrees older versions left; no longer created
 ├── vendor/codex/                   # Codex native binary (binary builds, user-placed)
 ├── plugins/                        # Installed plugins: executables and their companion files, installed/**/receipt.json, packs/
@@ -107,8 +109,10 @@ layout below. Existing projects keep their names and storage.
   its container is. A run whose nodes Archon cannot confirm stopped (its owner ran on another
   host, or its owner process is still alive) keeps its scratch and caches until the operator
   removes them.
-  A CLI run stopped by a signal (Ctrl-C, SIGTERM) is marked failed without stopping its nodes
-  through Archon, so it keeps its scratch and caches until it is abandoned or its conversation is reset.
+  A run whose executing process (the detached executor `workflow run` starts, or
+  `trigger execute`) is stopped by a signal (SIGINT, SIGTERM) is marked failed without stopping
+  its nodes through Archon, so it keeps its scratch and caches until it is abandoned or its conversation is reset. Ctrl-C on `workflow run` stops
+  only the follower, so the run and its scratch are untouched.
   A cache tag must be a regular file named `CACHEDIR.TAG` whose first 43 bytes are exactly
   `Signature: 8a477f597d28d172789f06886806bc55`; no newline is required. A valid tag makes
   that entire descendant directory disposable, including all its contents, even under
@@ -282,10 +286,12 @@ getCommandFolderSearchPaths(configuredFolder?: string): string[]
 
 ```typescript
 function isDocker(): boolean {
+  // An explicit answer wins; anything else, or unset, means detect.
+  if (process.env.ARCHON_DOCKER === 'true') return true;
+  if (process.env.ARCHON_DOCKER === 'false') return false;
   return (
     process.env.WORKSPACE_PATH === '/workspace' ||
-    (process.env.HOME === '/root' && Boolean(process.env.WORKSPACE_PATH)) ||
-    process.env.ARCHON_DOCKER === 'true'
+    (process.env.HOME === '/root' && Boolean(process.env.WORKSPACE_PATH))
   );
 }
 ```

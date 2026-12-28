@@ -46,7 +46,11 @@ import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
-import { createRegisteredWorktree, type RegisteredWorktreeInput } from './registered-worktree';
+import {
+  createRegisteredWorktree,
+  type RegisteredWorktree,
+  type RegisteredWorktreeInput,
+} from './registered-worktree';
 import { ensureIsolationConfigured } from './worktree-setup';
 import {
   prepareRunContainer,
@@ -257,6 +261,21 @@ interface WorktreeLane {
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
+  /** What creating the worktree left for the operator; empty for a reused one. */
+  creationWarnings: readonly string[];
+}
+
+function createdLane(created: RegisteredWorktree): WorktreeLane {
+  const { env, envId, ownedWorktree, cutFromCommit, resolvedBaseBranch, creationWarnings } =
+    created;
+  return {
+    cwd: env.workingPath,
+    envId,
+    ...(ownedWorktree ? { ownedWorktree } : {}),
+    ...(cutFromCommit !== undefined ? { cutFromCommit } : {}),
+    ...(resolvedBaseBranch !== undefined ? { resolvedBaseBranch } : {}),
+    creationWarnings,
+  };
 }
 
 /** A named branch names one reusable checkout, so repeated starts share it. */
@@ -271,7 +290,12 @@ async function adoptBranchWorktree(
   if (!existing) return undefined;
   await recordWorktreeAdoption(host.records.isolation, existing, codebase.default_cwd);
   const resolvedBaseBranch = readWorktreeBaseBranch(existing.metadata);
-  return { cwd: existing.working_path, envId: existing.id, resolvedBaseBranch };
+  return {
+    cwd: existing.working_path,
+    envId: existing.id,
+    resolvedBaseBranch,
+    creationWarnings: [],
+  };
 }
 
 /** The base commit a run's definitions were captured at; see `TaskIsolationRequest.startCommit`. */
@@ -280,15 +304,18 @@ type StartCommit = { commit: string; branch: BranchName };
 /**
  * Where a fresh worktree's cut comes from besides the lane's `fromBranch`: the commit the
  * run's definitions were captured at, or the pull-request head the lane names, which the
- * cut fetches when it is not here yet.
+ * cut fetches when it is not here yet. `landing` is the item's branch when that is the base.
  */
-type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead'>;
+type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead' | 'landing'>;
+
+/** Reads the remote as the run's user (`landingLane`). Required, so no lane reads as the host. */
+type RemoteEnv = () => Promise<NodeJS.ProcessEnv>;
 
 function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  cut: LaneCut,
+  cut: LaneCut & Pick<TaskIsolationRequest, 'remoteEnv'>,
   configRoot: string
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
@@ -308,7 +335,7 @@ function worktreeLaneRequest(
     baseOverride: lane.baseOverride ? toBranchName(lane.baseOverride) : undefined,
     ...cut,
     codebaseId: codebase.id,
-    codebaseName: codebase.name,
+    project: codebase,
     canonicalRepoPath: toRepoPath(codebase.default_cwd),
     configRoot,
     description: `Resource start: ${identifier}`,
@@ -324,26 +351,26 @@ async function worktreeLane(
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
   cut: LaneCut,
+  remoteEnv: RemoteEnv,
   configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const adopted = await adoptBranchWorktree(host, lane, codebase);
   if (adopted) return adopted;
   const created = await createRegisteredWorktree(host.records.isolation, {
-    request: worktreeLaneRequest(lane, codebase, identifier, cut, configRoot),
+    request: worktreeLaneRequest(
+      lane,
+      codebase,
+      identifier,
+      // Resolved here, not before: a reused checkout reads no remote, and resolving can fail.
+      { ...cut, remoteEnv: await remoteEnv() },
+      configRoot
+    ),
     setupExecutor,
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
   });
-  return {
-    cwd: created.env.workingPath,
-    envId: created.envId,
-    ...(created.ownedWorktree ? { ownedWorktree: created.ownedWorktree } : {}),
-    ...(created.cutFromCommit !== undefined ? { cutFromCommit: created.cutFromCommit } : {}),
-    ...(created.resolvedBaseBranch !== undefined
-      ? { resolvedBaseBranch: created.resolvedBaseBranch }
-      : {}),
-  };
+  return createdLane(created);
 }
 
 /**
@@ -394,6 +421,7 @@ async function continueLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
+  remoteEnv: RemoteEnv,
   configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
@@ -428,6 +456,7 @@ async function continueLane(
       cwd: env.working_path,
       envId: env.id,
       resolvedBaseBranch: readWorktreeBaseBranch(env.metadata),
+      creationWarnings: [],
     };
   }
   const created = await createRegisteredWorktree(host.records.isolation, {
@@ -436,20 +465,17 @@ async function continueLane(
       identifier: handoff.branch,
       taskBranch: lane.taskBranch,
       codebaseId: codebase.id,
-      codebaseName: codebase.name,
+      project: codebase,
       canonicalRepoPath: toRepoPath(codebase.default_cwd),
       configRoot,
+      remoteEnv: await remoteEnv(),
       description: `Resource start: continue run ${handoff.runId}`,
     },
     setupExecutor,
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
   });
-  return {
-    cwd: created.env.workingPath,
-    envId: created.envId,
-    ...(created.ownedWorktree ? { ownedWorktree: created.ownedWorktree } : {}),
-  };
+  return createdLane(created);
 }
 
 /**
@@ -477,13 +503,9 @@ async function assertAskingWorktree(
     );
 }
 
-export interface ExecutionLane {
+/** Where a run works. The worktree fields are absent for an in-place or container run. */
+export interface ExecutionLane extends Partial<WorktreeLane> {
   cwd: string;
-  /** The worktree's environment; absent for an in-place or container run. */
-  envId?: string;
-  cutFromCommit?: string;
-  resolvedBaseBranch?: string;
-  ownedWorktree?: OwnedWorktree;
   /** The container a container lane runs in; the engine tears it down when the run ends. */
   container?: { backend: ContainerBackend; envId: string } & Pick<
     PreparedEnv,
@@ -501,6 +523,7 @@ export function executionLaneOptions(
   | 'worktreeEnvId'
   | 'cutFromCommit'
   | 'resolvedBaseBranch'
+  | 'creationWarnings'
   | 'execContext'
   | 'container'
 > {
@@ -523,6 +546,7 @@ export function executionLaneOptions(
     worktreeEnvId: lane.envId,
     ...(lane.cutFromCommit !== undefined ? { cutFromCommit: lane.cutFromCommit } : {}),
     resolvedBaseBranch: lane.resolvedBaseBranch,
+    creationWarnings: lane.creationWarnings,
   };
 }
 
@@ -556,6 +580,12 @@ export async function executionLane(
     lane: PreparedWorkflowLaunch['execution']['isolation'];
     /** Cut a fresh worktree here; a hand-off lane ignores it. */
     startCommit?: StartCommit;
+    /**
+     * The item's landing branch when it is the run's base (`landingLane`). Required, because
+     * `lane` then names no base: a caller that left it out would cut from the default one.
+     */
+    landing: BranchName | undefined;
+    remoteEnv: RemoteEnv;
     codebase: Codebase;
     /** The prepared cwd, where an in-place run works. */
     cwd: string;
@@ -563,20 +593,29 @@ export async function executionLane(
     setupExecutor: WorktreeSetupExecutor;
   }
 ): Promise<ExecutionLane> {
-  const { run, lane, codebase, platformType, setupExecutor } = input;
+  const { run, lane, codebase, platformType, setupExecutor, remoteEnv } = input;
   const userId = run.user_id ?? undefined;
   const handoff = readCheckoutHandoff(run);
   if (handoff) await assertAskingWorktree(host, run);
   const configRoot = runProjectConfigRoot(run.metadata, codebase.default_cwd);
   if (handoff?.lane === 'continue')
-    return continueLane(host, handoff, codebase, platformType, userId, setupExecutor, configRoot);
+    return continueLane(
+      host,
+      handoff,
+      codebase,
+      platformType,
+      userId,
+      setupExecutor,
+      remoteEnv,
+      configRoot
+    );
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
   if (lane.kind === 'container') return containerLane(host, run, codebase);
   // A pull-request head is checked out detached at the commit preparation read and recorded,
   // in a worktree of the run's own, so concurrent starts on one pull request never share one.
   const prHead = readPrHead(run);
-  const cut: LaneCut = prHead
+  const cut = prHead
     ? { prHead: { commit: prHead.commit, ref: prHead.ref } }
     : handoff || !input.startCommit
       ? {}
@@ -589,7 +628,8 @@ export async function executionLane(
     platformType,
     userId,
     setupExecutor,
-    cut,
+    { ...cut, landing: input.landing },
+    remoteEnv,
     configRoot
   );
 }

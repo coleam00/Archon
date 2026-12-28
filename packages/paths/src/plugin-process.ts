@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { extname, isAbsolute } from 'node:path';
 import type { Writable } from 'node:stream';
 import { promisify } from 'node:util';
@@ -37,19 +37,25 @@ export async function inspectProcessGroups(
   return members;
 }
 
+/** Wait for every group of `pgids` to leave the listing; returns those still in it after `timeoutMs`. */
+export async function awaitProcessGroupsGone(
+  pgids: readonly number[],
+  timeoutMs: number
+): Promise<number[]> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const running = [...new Set(await inspectProcessGroups(pgids))];
+    if (running.length === 0 || Date.now() >= deadline) return running;
+    await new Promise<void>(resolve => setTimeout(resolve, 25));
+  }
+}
+
 export async function confirmProcessGroupsGone(
   pgids: readonly number[],
   timeoutMs: number
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const members = await inspectProcessGroups(pgids);
-    if (members.length === 0) return;
-    if (Date.now() >= deadline) {
-      throw new Error(`Process groups still running: ${[...new Set(members)].join(', ')}`);
-    }
-    await new Promise<void>(resolve => setTimeout(resolve, 25));
-  }
+  const running = await awaitProcessGroupsGone(pgids, timeoutMs);
+  if (running.length > 0) throw new Error(`Process groups still running: ${running.join(', ')}`);
 }
 
 export function validateCommand(command: string): string | undefined {
@@ -67,16 +73,89 @@ async function listPosixProcessGroupStates(): Promise<string> {
   return stdout;
 }
 
-function processGroupHasEnded(pgid: number, listing: string): boolean {
+const EXITING_GROUP_TIMEOUT_MS = 5_000;
+const EXITING_GROUP_POLL_MS = 25;
+
+type ProcessGroupState = 'ended' | 'exiting' | 'live';
+
+function parseGroupStateLine(line: string): [number, string] {
+  const fields = /^\s*(\d+)\s+(\S+)\s*$/.exec(line);
+  if (!fields) throw new Error('Invalid POSIX process listing');
+  const group = Number(fields[1]);
+  if (!Number.isSafeInteger(group)) throw new Error('Invalid POSIX process identifier');
+  return [group, fields[2]];
+}
+
+/** A zombie (`ps` state `Z`) has exited and only waits for its parent to reap it. */
+function isZombieState(stat: string): boolean {
+  return stat.startsWith('Z');
+}
+
+/**
+ * On macOS/BSD, an `E` after the run-state character (`?E`, `SE`, `RE`, ...) marks `P_WEXIT`:
+ * the kernel is tearing down the process and refuses signals to it with `EPERM` just before it
+ * becomes a zombie or disappears. Linux `ps` has no `E` flag.
+ */
+function isExitingState(stat: string): boolean {
+  return process.platform === 'darwin' && stat.slice(1).includes('E');
+}
+
+function classifyProcessGroup(pgid: number, listing: string): ProcessGroupState {
+  let state: ProcessGroupState = 'ended';
   for (const line of listing.split('\n')) {
     if (!line.trim()) continue;
-    const fields = /^\s*(\d+)\s+(\S+)\s*$/.exec(line);
-    if (!fields) throw new Error('Invalid POSIX process listing');
-    const group = Number(fields[1]);
-    if (!Number.isSafeInteger(group)) throw new Error('Invalid POSIX process identifier');
-    if (group === pgid && !fields[2].startsWith('Z')) return false;
+    const [group, stat] = parseGroupStateLine(line);
+    if (group !== pgid || isZombieState(stat)) continue;
+    if (!isExitingState(stat)) return 'live';
+    state = 'exiting';
   }
-  return true;
+  return state;
+}
+
+async function waitForGroupToEnd(pid: number, listGroups: () => Promise<string>): Promise<boolean> {
+  const deadline = Date.now() + EXITING_GROUP_TIMEOUT_MS;
+  while (true) {
+    const state = classifyProcessGroup(pid, await listGroups());
+    if (state === 'ended') return true;
+    const remaining = deadline - Date.now();
+    if (state === 'live' || remaining <= 0) return false;
+    await new Promise<void>(resolve =>
+      setTimeout(resolve, Math.min(EXITING_GROUP_POLL_MS, remaining))
+    );
+  }
+}
+
+/**
+ * Whether `pid` has exited: it is gone, or it is a zombie, by the same `isZombieState` rule
+ * `classifyProcessGroup` applies to group members. `process.kill(pid, 0)` cannot tell, because
+ * it succeeds for an unreaped zombie. This is a point-in-time observation for a process the
+ * caller owns; a PID another process has since reused reads as running.
+ *
+ * A failing `ps` throws rather than reading as gone. Windows has no zombies, so there an
+ * `ESRCH` from `kill(pid, 0)` is the answer.
+ */
+export function processHasExited(pid: number): boolean {
+  // Zero and negative ids address process groups for both `kill` and `ps`.
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`Invalid process id: ${pid}`);
+  if (process.platform === 'win32') {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+      throw error;
+    }
+  }
+  const ps = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  const stat = ps.stdout?.trim() ?? '';
+  // `ps -p` exits 1 with no output for a missing PID; any other failure is not an answer.
+  if (ps.error || (ps.status !== 0 && (ps.status !== 1 || stat !== ''))) {
+    throw new Error(`ps failed for PID ${pid}: ${ps.error?.message ?? ps.stderr}`);
+  }
+  return stat === '' || isZombieState(stat);
 }
 
 /** The parts of a spawned child that say whether the runtime has seen it exit. */
@@ -145,9 +224,10 @@ export async function terminateTree(
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ESRCH') return;
     if (code !== 'EPERM') throw error;
-    // Darwin can refuse signals to zombie-only groups. Failed observation proves nothing.
+    // Darwin can refuse signals to zombie-only or exiting groups. Wait for exiting members to
+    // finish exiting; failed observation or a live member still reports the original EPERM.
     try {
-      if (processGroupHasEnded(pid, await listGroups())) return;
+      if (await waitForGroupToEnd(pid, listGroups)) return;
     } catch (inspectionError) {
       try {
         createLogger('paths.plugin-process').warn(

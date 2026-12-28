@@ -24,6 +24,7 @@ import {
   spyOnNodeExec,
   dagOptions,
   makeWorkflowRun,
+  valueAtEnvLimit,
   nodeExecCalls,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
@@ -137,6 +138,38 @@ describe('executeDagWorkflow -- bash nodes', () => {
     );
     expect(result).toBe('complete');
   }, 20_000);
+
+  it('reads an input at the env limit literally, and refuses a literal read one byte over', async () => {
+    const deps = createMockDeps();
+    const edge = valueAtEnvLimit('INPUTS_EDGE');
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('env-limit', {
+          metadata: { inputs: { edge, big: valueAtEnvLimit('INPUTS_BIG', 1) } },
+        }),
+        workflow: {
+          name: 'env-limit',
+          nodes: [
+            { id: 'edge', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_EDGE}' },
+            { id: 'big', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_BIG}' },
+          ],
+        },
+      })
+    );
+    const events = persistedEvents(deps.store);
+    const completed = events.find(
+      event => event.event_type === 'node_completed' && event.step_name === 'edge'
+    );
+    expect(completed?.data?.node_output).toBe(String(edge.length));
+    const failed = events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'big'
+    );
+    expect(String(failed?.data?.error)).toContain(
+      "Node 'big' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment"
+    );
+  });
 
   it('bash node stdout is available for downstream $nodeId.output substitution', async () => {
     const mockDeps = createMockDeps();
@@ -888,6 +921,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       ARCHON_NODE_EXECUTION: '{"runId":"project-run","path":"elsewhere"}',
       ARCHON_CLI_COMMAND: '["project-archon"]',
       ARCHON_HOME: resolve('/project-home'),
+      ARCHON_DOCKER: 'true',
       ARTIFACTS_DIR: '/project/artifacts',
     };
     // Not the checkout and not the fixture default, so a wrong source cannot pass.
@@ -940,6 +974,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       ).toEqual([
         'ARCHON_AGENT_SHELL',
         'ARCHON_CLI_COMMAND',
+        'ARCHON_DOCKER',
         'ARCHON_HOME',
         'ARCHON_INSTALL_HOME',
         'ARCHON_NODE_EXECUTION',
@@ -970,6 +1005,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.ARCHON_HOME).toBe('');
       // Project env cannot move the install either: the carrier is the engine's own home.
       expect(env.ARCHON_INSTALL_HOME).toBe(process.env.ARCHON_HOME ?? '');
+      expect(env.ARCHON_DOCKER).toBe('false');
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
 

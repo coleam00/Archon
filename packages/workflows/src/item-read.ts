@@ -23,15 +23,17 @@ import {
   type AttentionDegraded,
   type IdentifiedAttentionDegraded,
 } from './schemas/attention-degraded';
-import { itemActFields } from './schemas/item-act';
 import {
+  heldStartsOn,
   heldStartUnplacedSchema,
   itemHeldStartSchema,
+  itemWithdrawnStartSchema,
   itemPreparingStartSchema,
+  preparingStartsOn,
   unplacedHeldStarts,
 } from './schemas/item-held-start';
 import { operatorPause, operatorPauseSchema } from './schemas/operator-pause';
-import { itemLinkDegradedSchema, itemLinkKindSchema, type ItemLink } from './schemas/item-link';
+import { itemLinkDegradedSchema, itemReadLinkSchema, itemReadLink } from './schemas/item-link';
 import { itemRulingDegradedSchema } from './schemas/item-ruling';
 import {
   itemMergeDegradedSchema,
@@ -59,10 +61,12 @@ import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schem
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
 import { holdSchema } from './schemas/hold';
+import { registeredProjectSchema } from './schemas/registered-project';
 import {
   PR_HEAD_METADATA_KEY,
   prHeadRunMetadataSchema,
   queuedItemStartSchema,
+  type QueuedItemStart,
   readResourceStartReceiptId,
   startCause,
   startCauseSchema,
@@ -212,11 +216,6 @@ export const itemSkippedStartSchema = z.object({
 });
 export type ItemSkippedStart = z.infer<typeof itemSkippedStartSchema>;
 
-/**
- * A link seen from the item read: `outgoing` when this item is the link's `from` (it
- * depends on, is part of, or is a duplicate of `other`), `incoming` when `other` points at
- * this item. An ended link stays, with `ended` set; a link is active while `ended` is null.
- */
 /** An open wait on the item, as the item read lists it. */
 export const itemOpenWaitSchema = z.object({
   event: z.string(),
@@ -229,22 +228,14 @@ export const itemOpenWaitSchema = z.object({
   overdue: z.boolean(),
 });
 
-export const itemReadLinkSchema = z.object({
-  id: z.string(),
-  kind: itemLinkKindSchema,
-  direction: z.enum(['outgoing', 'incoming']),
-  other: workflowItemSchema,
-  ...itemActFields,
-  ended: z.object(itemActFields).nullable(),
-});
-export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
-
 /**
- * An item and what is recorded about it. `runs` are the item's own readable runs; a `workflow:`
+ * An item and what is recorded about it. `project` is the registered project that has the
+ * item's `projectKey` now, null when none does. `runs` are the item's own readable runs; a `workflow:`
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
  * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * --request <requestId>` withdraws one. `skipped` are its refused starts. `holds` are the holds that keep a
+ * --request <requestId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
+ * its starts withdrawn before they ran, which do not count toward `standing`. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
  * not yet prepared into `queued` or a run: kept by those holds, else waiting for their host's next
@@ -278,10 +269,12 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  */
 export const windowItemSchema = z.object({
   item: workflowItemSchema,
+  project: registeredProjectSchema.nullable(),
   standing: itemStandingSchema,
   runs: z.array(windowItemRunSchema),
   queued: z.array(itemQueuedStartSchema),
   skipped: z.array(itemSkippedStartSchema),
+  withdrawn: z.array(itemWithdrawnStartSchema),
   holds: z.array(holdSchema),
   held: z.array(itemHeldStartSchema),
   preparing: z.array(itemPreparingStartSchema),
@@ -334,6 +327,7 @@ export interface ItemReadSource extends AttentionQueueSource {
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
+      | 'getProjectByKey'
       | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
       | 'listUsageHistories'
@@ -350,6 +344,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'getResourceStartRequest'
       | 'listQueuedItemStarts'
       | 'listSkippedItemStarts'
+      | 'listWithdrawnItemStarts'
       | 'readItemStartLimits'
       | 'listHolds'
       | 'holdsKeeping'
@@ -432,13 +427,6 @@ function stopRecordOf(run: WorkflowRun): Pick<WindowItemRun, 'stopRecord' | 'han
     ...(limit || refused ? { stopRecord: { limit, refused } } : {}),
     ...(handOffIncomplete ? { handOffIncomplete } : {}),
   };
-}
-
-function readLink(itemId: string, link: ItemLink): ItemReadLink {
-  const { from, to, ...rest } = link;
-  // A link joins two different items, so exactly one side is this item.
-  const outgoing = from.id === itemId;
-  return { ...rest, direction: outgoing ? 'outgoing' : 'incoming', other: outgoing ? to : from };
 }
 
 /**
@@ -592,7 +580,7 @@ async function readItemFacts(
   const unreadableRulings = rulingReads.filter(read => 'type' in read);
   const rulings = rulingReads.flatMap(read => ('type' in read ? [] : [read]));
   const unreadableLinks = linkReads.filter(read => 'type' in read);
-  const links = linkReads.flatMap(read => ('type' in read ? [] : [readLink(itemId, read)]));
+  const links = linkReads.flatMap(read => ('type' in read ? [] : [itemReadLink(itemId, read)]));
   const unreadableMerge: ItemMergeDegraded[] = merge !== null && 'type' in merge ? [merge] : [];
   const landing = await readLanding(source, item);
   const runConfig = await source.store.getItemRunConfig(itemId);
@@ -621,10 +609,16 @@ async function readItemFacts(
   };
 }
 
+/** What is open on a placed item, as `WindowItem` lists each part, with no further read. */
+type PlacedFacts = Pick<
+  WindowItem,
+  'item' | 'questions' | 'waits' | 'dependsOn' | 'held' | 'preparing' | 'holds'
+> & { queued: QueuedItemStart[]; degraded: AttentionDegraded[] };
+
 /**
- * Where the item stands, from the few reads that decide it, and `read` for the rest of the
- * item. A reader of many items that keeps only some of them (`readItemWindow` with `open`)
- * reads the rest of those alone. Null when the item has gone from the store.
+ * Where the item stands, from the few reads that decide it (`facts`), and `read` for the rest
+ * of the item. A reader of many items reads the rest only of those it shows whole
+ * (`item-window.ts`), or of none (`item-list.ts`). Null when the item has gone from the store.
  */
 export async function placeItem(
   source: ItemReadSource,
@@ -641,6 +635,8 @@ export async function placeItem(
   run: WorkflowRun | undefined;
   /** The item's own runs, and those that could not be read. */
   own: { values: WorkflowRun[]; degraded: IdentifiedAttentionDegraded[] };
+  /** What the item was placed by: what is open on it, and its runs that could not be read. */
+  facts: PlacedFacts;
   read: () => Promise<WindowItem>;
   /** A cycle of links was cut short in placing it (`readParts`). */
   cut: boolean;
@@ -651,26 +647,9 @@ export async function placeItem(
     install.holds.holds.length === 0
       ? []
       : await source.store.holdsKeeping({ projectKey: item.projectKey, itemKey: item.key });
-  const held = install.held
-    .filter(start => start.projectKey === item.projectKey && start.itemKey === item.key)
-    .map(({ receiptId, bindingId, hostId, workflow, receivedAt }) => ({
-      receiptId,
-      bindingId,
-      hostId,
-      workflow,
-      receivedAt,
-    }));
+  const held = heldStartsOn(install.held, item);
   const unplacedHeld = unplacedHeldStarts(install.held, item.key);
-  const preparing = install.preparing
-    .filter(start => start.item?.id === item.id)
-    .map(({ receiptId, bindingId, hostId, workflow, ownerId, claimedAt }) => ({
-      receiptId,
-      bindingId,
-      hostId,
-      workflow,
-      ownerId,
-      claimedAt,
-    }));
+  const preparing = preparingStartsOn(install.preparing, item);
   const reading = install.itemReads.get(item.id) ?? readPlacementFacts(source, item);
   install.itemReads.set(item.id, reading);
   const placing = await reading;
@@ -727,6 +706,20 @@ export async function placeItem(
     parts,
     dependsOn,
   });
+  const facts: PlacedFacts = {
+    item: found.item,
+    questions,
+    waits,
+    dependsOn,
+    queued: queuedStarts,
+    held,
+    preparing,
+    holds: holdsOnItem,
+    degraded: distinctByRun([
+      ...own.degraded,
+      ...degraded.filter(report => tree.has(report.runId)),
+    ]),
+  };
   const read = async (): Promise<WindowItem> => {
     const events =
       tree.size === 0
@@ -735,7 +728,7 @@ export async function placeItem(
     const {
       rulings,
       degraded: factsDegraded,
-      ...facts
+      ...itemFacts
     } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
     const terminalEvents = await completionEvents(source, own.values);
     const askReads = await source.store.listItemAsks(found.item.id);
@@ -765,7 +758,8 @@ export async function placeItem(
         heldBehind: (await holds.skippedHeldBehind(start)) ?? null,
       });
     return {
-      item: found.item,
+      ...facts,
+      project: await source.store.getProjectByKey(found.item.projectKey),
       standing,
       runs: await Promise.all(
         own.values.map(async run =>
@@ -781,29 +775,22 @@ export async function placeItem(
       ),
       queued,
       skipped,
-      holds: holdsOnItem,
-      held,
-      preparing,
+      withdrawn: await source.store.listWithdrawnItemStarts(found.item.id),
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },
       startLimits: await withLimitBindings(startLimits.limits, source.limitBindings),
-      waits,
-      questions,
       answers,
-      ...facts,
+      ...itemFacts,
       // A paused item run the store could not read is in both reports, and an unreadable
       // open ask in the queue's and the item's; list each run once.
       degraded: [
-        ...distinctByRun([
-          ...own.degraded,
-          ...degraded.filter(report => tree.has(report.runId)),
-          ...asks.degraded,
-        ]),
+        ...distinctByRun([...facts.degraded, ...asks.degraded]),
         ...factsDegraded,
         ...unplacedHeld,
       ],
     };
   };
-  return { standing, run: own.values.find(run => run.id === standing.runId), own, read, cut };
+  const run = own.values.find(({ id }) => id === standing.runId);
+  return { standing, run, own, facts, read, cut };
 }
 
 /**

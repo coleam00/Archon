@@ -4,16 +4,22 @@
  * on its binding row, and attention lists it while it is its item's newest step.
  */
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { reportItemMetrics } from '@archon/workflows/item-metrics';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG } from '@archon/workflows/workflow-source';
 import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
-import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import {
+  OPERATOR_START_SOURCE_ACTOR,
+  RUN_ENDED_SOURCE_ACTOR,
+} from '@archon/workflows/schemas/resource-start';
+import * as codebaseDb from './codebases';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -68,7 +74,13 @@ function intent(extra: Partial<ResourceStartBindingIntent> = {}): ResourceStartB
 }
 
 /** A receipt of one binding on `issue-1`, claimed for preparation; a fire's unless `actor`. */
-async function claimed(binding: ResourceStartBindingIntent, actor: unknown = null) {
+async function claimed(
+  binding: ResourceStartBindingIntent,
+  actor: unknown = null,
+  receipt: { itemKey?: string; sourceInstanceId?: string; retries?: string } = {
+    itemKey: 'issue-1',
+  }
+) {
   const receiptId = crypto.randomUUID();
   await store().acceptStartReceipt({
     receipt: {
@@ -79,7 +91,7 @@ async function claimed(binding: ResourceStartBindingIntent, actor: unknown = nul
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: actor as null,
-      itemKey: 'issue-1',
+      ...receipt,
     },
     outcome: 'matched',
     bindings: [binding],
@@ -188,7 +200,6 @@ test('a run-caused stop names each refusal by its own standing: one held refusal
   await store().failStartBindingPreparation({
     ...report,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   const source = attentionQueueSource(store(), {
@@ -254,7 +265,6 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
   await store().failStartBindingPreparation({
     ...report,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   const source = attentionQueueSource(store(), {
@@ -382,7 +392,6 @@ test('an item with an open part reads resting only when attention lists no stop 
   await store().failStartBindingPreparation({
     ...report,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   expect(await readers()).toEqual({ listed: ['refused'], standing: 'stopped' });
@@ -458,7 +467,6 @@ test('a start refused in preparation names its reason and detail, and leaves att
   await store().failStartBindingPreparation({
     ...failed,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'file_setting_missing',
     fileSetting,
   });
@@ -518,7 +526,6 @@ test('a linked start refused before launch also stops its own item, naming the r
   await store().failStartBindingPreparation({
     ...linked,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
 
@@ -571,7 +578,6 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
   await store().failStartBindingPreparation({
     ...linked,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   const listed = (causedBy?: unknown) =>
@@ -624,7 +630,6 @@ test('a linked refusal with no stored intent is placed in its causing run projec
   await store().failStartBindingPreparation({
     ...linked,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'checkout_refused',
   });
   // An older binary recorded a hand-off refusal with no intent, so no checkout to place it by.
@@ -665,7 +670,6 @@ test('a corrupt stored intent rolls back, while a schema fault still records the
     store().failStartBindingPreparation({
       ...failed,
       error: 'launch_preparation_failed',
-      retryable: false,
       refusal: 'launch_preparation_failed',
     });
   const status = async () => {
@@ -698,7 +702,6 @@ test('a start a run caused is shown on that run, and a source rejection with no 
   await store().failStartBindingPreparation({
     ...caused,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'launch_preparation_failed',
   });
   const receiptId = crypto.randomUUID();
@@ -723,6 +726,8 @@ test('a start a run caused is shown on that run, and a source rejection with no 
       },
     ],
   });
+  // The run-caused one shows on its run's stop. The rejection names no item, and a later event
+  // of its binding is no answer to it, so it is not listed per binding: trigger list shows it.
   expect(await refused()).toEqual([]);
   // The rejection still records why, for the read that will name it once it has an item.
   const stored = await getDatabase().query<{ refusal: string | null }>(
@@ -781,4 +786,174 @@ test('a source rejection that names its item is listed on it in its launch proje
       }),
     }),
   ]);
+});
+
+test('a start on no item is listed once per binding as its newest refusal, until a later start of the binding', async () => {
+  const refuse = async (receipt: { sourceInstanceId?: string; retries?: string } = {}) => {
+    const start = await claimed(intent(), null, receipt);
+    await store().failStartBindingPreparation({
+      ...start,
+      error: 'launch_preparation_failed',
+      refusal: 'item_missing',
+    });
+    // Receipts of one binding are ordered by when they were received.
+    await Bun.sleep(5);
+    return start;
+  };
+  // A schedule refused on two ticks shows once, as the second, in its binding's project.
+  await refuse();
+  const second = await refuse();
+  const listed = await refused();
+  expect(listed).toEqual([
+    expect.objectContaining({
+      ref: `refused:${second.receiptId}:build`,
+      project: expect.objectContaining({ codebaseId: CODEBASE_ID }),
+      start: expect.objectContaining({
+        bindingId: 'build',
+        workflow: 'build',
+        itemKey: null,
+        reason: 'item_missing',
+        retryable: true,
+      }),
+    }),
+  ]);
+  expect(listed[0]).not.toHaveProperty('item');
+  // A later start of the binding that is not refused clears it.
+  const third = await claimed(intent(), null, {});
+  await store().completeStartBindingPreparation({ ...third, launch: launch() });
+  expect(await refused()).toEqual([]);
+
+  // A retry of a refusal is a later start of its binding: refused again, it takes its place.
+  const fourth = await refuse();
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${fourth.receiptId}:build`]);
+  const retry = await refuse({ retries: fourth.receiptId });
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
+
+  // An operator's start on no item answered its caller and is not listed.
+  await refuse({ sourceInstanceId: OPERATOR_START_SOURCE_ACTOR });
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
+
+  // A later event the source rejected is no start of the binding: neither listed nor replacing.
+  const rejected = crypto.randomUUID();
+  await store().acceptStartReceipt({
+    receipt: {
+      id: rejected,
+      sourceInstanceId: 'source',
+      deliveryId: null,
+      contentDigest: rejected,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'unmatched',
+    bindings: [],
+    evaluatedBindings: [
+      {
+        bindingId: 'build',
+        bindingRevision: null,
+        status: 'rejected',
+        reason: "Input 'x': missing",
+      },
+    ],
+  });
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
+});
+
+// A stored path older versions could write: `code/broken` keeps the key `_local/broken`; `.`
+// names no directory, so its project has no key.
+test.each([
+  ['code/broken', '_local/broken'],
+  ['.', null],
+])(
+  "what a project stored at '%s' left is listed, and other projects' attention and item metrics still read",
+  async (stored, key) => {
+    const brokenId = '55555555-5555-4555-8555-555555555555';
+    await getDatabase().query(
+      `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'broken', $2)`,
+      [brokenId, join(root, 'broken')]
+    );
+    const failed = async (codebaseId: string, itemKey?: string) => {
+      const run = await store().createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: codebaseId,
+        ...(itemKey === undefined ? {} : { item_key: itemKey }),
+      });
+      await store().claimPendingWorkflowRun(run.id);
+      await store().failWorkflowRun(run.id, 'boom');
+      return run.id;
+    };
+    await failed(brokenId);
+    const stopping = await failed(brokenId, 'issue-0');
+    // Its own checkout names no project, so the refused start is placed in the causing run's.
+    const gone = intent({ launch: { ...intent().launch, cwd: join(root, 'gone') } });
+    const start = await claimed(gone, { source: RUN_ENDED_SOURCE_ACTOR, id: stopping });
+    await store().failStartBindingPreparation({
+      ...start,
+      error: 'launch_preparation_failed',
+      refusal: 'no_default_provider',
+    });
+    await failed(CODEBASE_ID, 'issue-9');
+    await getDatabase().query(
+      'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
+      [stored, brokenId]
+    );
+
+    const source = attentionQueueSource(store(), {
+      findLatestByCodebaseAndWorkingPath: async () => null,
+      listActive: async () => [],
+    });
+    const listed = (await listAttentionQueue(source)).flatMap(item =>
+      'kind' in item ? [`${item.kind} ${String(item.project?.key ?? null)}`] : []
+    );
+    expect(listed.sort()).toEqual(
+      [
+        `refused_start ${String(key)}`,
+        `run_failed ${String(key)}`,
+        `stopped ${String(key)}`,
+        `stopped _local/${basename(root)}`,
+      ].sort()
+    );
+    const nowhere = join(root, 'no-packs');
+    const metrics = await reportItemMetrics(
+      source,
+      {
+        kind: 'live',
+        config: { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, load_default_workflows: false },
+        project: null,
+        globalWorkflows: nowhere,
+        globalCommands: nowhere,
+        globalScripts: nowhere,
+        bundledWorkflows: nowhere,
+        installed: { kind: 'receipts', pluginsDir: nowhere },
+      },
+      `_local/${basename(root)}`,
+      {
+        since: new Date(Date.now() - 86_400_000).toISOString(),
+        until: new Date(Date.now() + 60_000).toISOString(),
+      }
+    );
+    expect(metrics.items).toBe(1);
+  }
+);
+
+test('one listing resolves a checkout once, however many starts in it are preparing or refused', async () => {
+  for (const itemKey of ['issue-1', 'issue-2']) await claimed(intent(), null, { itemKey });
+  for (const itemKey of ['issue-3', 'issue-4'])
+    await store().failStartBindingPreparation({
+      ...(await claimed(intent(), null, { itemKey })),
+      error: 'launch_preparation_failed',
+      refusal: 'file_setting_missing',
+      fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' },
+    });
+  // Every resolution of a checkout starts with this read.
+  const resolved = spyOn(codebaseDb, 'findCodebaseByDefaultCwd');
+  try {
+    expect(await store().listPreparingStarts()).toHaveLength(2);
+    expect(resolved).toHaveBeenCalledTimes(1);
+    expect(await store().listRefusedStarts()).toHaveLength(2);
+    expect(resolved).toHaveBeenCalledTimes(2);
+  } finally {
+    resolved.mockRestore();
+  }
 });

@@ -11,7 +11,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { getRunArtifactsDirForRoot, resolveRunStorageRoot } from '@archon/paths/archon-paths';
-import { noExecutorCanWrite } from '@archon/workflows/run-scratch';
+import { nothingCanWrite } from '@archon/workflows/run-scratch';
 import type { ReleaseVerificationImages, WorkflowDeps } from '@archon/workflows/deps';
 import {
   isContainerRun,
@@ -33,7 +33,7 @@ export const VERIFICATION_IMAGE_RECORD_DIR = 'verification-images';
  * binds the resource owner for calls without a live backend.
  */
 export function createRunResourceRelease(
-  store: Pick<IWorkflowStore, 'getWorkflowRun'>,
+  store: Pick<IWorkflowStore, 'getWorkflowRun' | 'listHolds' | 'getRunAncestry'>,
   release?: typeof releaseRunVerificationImages
 ): NonNullable<WorkflowDeps['releaseRunResources']> {
   const hostRelease = release ?? releaseRunVerificationImages;
@@ -41,8 +41,8 @@ export function createRunResourceRelease(
     const log = createLogger('cleanup.verification-images');
     try {
       const run = await store.getWorkflowRun(runId);
-      if (!run || !isTerminalRunStatus(run.status) || !noExecutorCanWrite(run)) {
-        log.debug({ runId }, 'verification_images.kept_for_owner');
+      if (!run || !isTerminalRunStatus(run.status) || !(await nothingCanWrite(store, run))) {
+        log.debug({ runId }, 'verification_images.kept_for_writer');
         return;
       }
       // Failed runs and fan-out-cancelled children can resume under the same ID

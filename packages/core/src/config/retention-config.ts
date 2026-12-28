@@ -13,6 +13,6 @@ export const DEFAULT_RETENTION_DAYS = 14;
  * broken config throws, naming the file and the key: a pass must not guess a window.
  */
 export async function loadRetentionDays(): Promise<number | false> {
-  const config = await loadGlobalConfig(true, { readOnly: true });
+  const config = await loadGlobalConfig(true);
   return config.retention?.days ?? DEFAULT_RETENTION_DAYS;
 }

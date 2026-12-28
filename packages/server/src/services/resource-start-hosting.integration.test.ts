@@ -13,6 +13,9 @@ import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { deadlineWaitCursor } from '@archon/workflows/store';
 import { usageLimitedStartItems } from '@archon/workflows/queue-items-without-run';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { runFailedRef } from '@archon/workflows/attention-item-refs';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import type { WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import {
   getWorkflowRun,
@@ -32,6 +35,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { registerFolder, registerRepository } from '@archon/core';
 import {
@@ -42,9 +46,9 @@ import {
 import { getStartReceipt, hasStartReceiptForDelivery } from '@archon/core/db/resource-starts';
 import { getItem, getItemRuns } from '@archon/core/db/items';
 import { claimPendingWorkflowRun } from '@archon/core/db/workflows';
+import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import {
   drainResourceStartHost,
-  ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
@@ -56,7 +60,10 @@ import { createServerResourceStartHost } from './resource-start-hosting';
 import type { RunDeliveryPlatform, RunDeliveryPlatforms } from './run-delivery';
 import type { WorkflowMessageMetadata } from '@archon/workflows/deps';
 import { getConversationById } from '@archon/core/db/conversations';
-import { loadWebhookSourcePlugins } from '@archon/core/workflows/source-plugins';
+import {
+  loadTestSourceHost,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -219,35 +226,32 @@ async function fixture(
       },
     });\n`
   );
-  const configPath = join(root, 'sources.json');
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'events',
-          module: modulePath,
-          config: {
-            binding: {
-              bindingId: 'hosted',
-              bindingRevision: null,
-              hostId: HOST_ID,
-              runAsUserId: USER_ID,
-              resource: 'repo:hosted',
-              capacity: 1,
-              launch: {
-                cwd: launchCwd ?? project,
-                discoveryCwd: project,
-                workflowName: 'hosted',
-                inputs: {},
-                isolation,
-              },
+  const directory = join(root, 'events');
+  await writeEventFiles(
+    [
+      {
+        sourceInstanceId: 'events',
+        module: modulePath,
+        config: {
+          binding: {
+            bindingId: 'hosted',
+            bindingRevision: null,
+            hostId: HOST_ID,
+            runAsUserId: USER_ID,
+            resource: 'repo:hosted',
+            capacity: 1,
+            launch: {
+              cwd: launchCwd ?? project,
+              discoveryCwd: project,
+              workflowName: 'hosted',
+              inputs: {},
+              isolation,
             },
           },
         },
-      ],
-    })
+      },
+    ],
+    directory
   );
 
   const engine = recordingEngine();
@@ -256,11 +260,12 @@ async function fixture(
   const app = new OpenAPIHono();
   registerWebhookSourceRoutes(
     app,
-    await loadWebhookSourcePlugins(configPath, {
+    await loadTestSourceHost(directory, {
       acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
       isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
       hasDeliveryReceipt: hasStartReceiptForDelivery,
       getReceipt: getStartReceipt,
+      bells: { ring: async () => undefined, recent: async () => [] },
     }),
     autoDrain ? (): void => void host.requestDrain() : undefined
   );
@@ -301,7 +306,7 @@ beforeEach(async () => {
   await mkdir(process.env.ARCHON_HOME);
   await writeFile(join(process.env.ARCHON_HOME, 'config.yaml'), 'defaultAssistant: claude\n');
   delete process.env.DATABASE_URL;
-  setPlatformPolicies([]);
+  setPlatformPolicies(defaultPlatformPolicies);
   resetDatabase();
   await getDatabase().query(
     `INSERT INTO remote_agent_users (id, display_name) VALUES ($1, 'Trigger actor')`,
@@ -324,6 +329,7 @@ describe('server resource-start host', () => {
     const sqlHost = createSqlWorkflowHost();
     expect(await createServerResourceStartHost([HOST_ID], sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
+      refusedStarts: [],
       failures: [],
     });
     const broken = createServerResourceStartHost(
@@ -347,9 +353,28 @@ describe('server resource-start host', () => {
     );
     expect(await broken.drain()).toEqual({
       hostIds: ['adopted-host'],
+      refusedStarts: [],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
+  test('a start refused in one pass is still reported when a second request makes the drain pass again', async () => {
+    const { deliver, host } = await fixture(false);
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'gone',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    expect((await deliver('refused', 'queue', { launch })).status).toBe(200);
+
+    const [first] = await Promise.all([host.drain(), host.requestDrain()]);
+    expect(first).toMatchObject({
+      hostIds: [HOST_ID],
+      refusedStarts: [{ receiptId: await receiptIdOf('refused'), bindingId: 'hosted' }],
+      failures: [],
+    });
+  });
+
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);
@@ -831,6 +856,7 @@ describe('server resource-start host', () => {
     expect(result.error).toContain('Credential preflight failed');
     expect(result.error).not.toContain('planted-secret');
     expect((await getWorkflowRun(admitted[0]))?.status).toBe('failed');
+    await expectRefusalShown(admitted[0], result.error);
     expect(engine.submitted).toHaveLength(0);
     expect(
       (await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: project })).stdout
@@ -845,6 +871,48 @@ describe('server resource-start host', () => {
       },
     });
     expect(admitted).toHaveLength(2);
+  });
+
+  test('an effort the model does not offer fails the start, and attention says the refusal', async () => {
+    const { deliver, engine } = await fixture(false);
+    await writeFile(
+      join(root, 'project', '.archon', 'workflows', 'hosted.yaml'),
+      'name: hosted\ndescription: AI start\nnodes:\n  - id: one\n    provider: claude\n    model: opus\n    effort: max\n    prompt: do work\n'
+    );
+    await saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'api_key',
+      apiKey: 'planted-secret',
+    });
+    await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: USER_ID });
+    expect((await deliver('effort', 'queue')).status).toBe(200);
+    const requestId = await admitWithoutStarting();
+    const sqlHost = createSqlWorkflowHost();
+    const result = await startAdmittedResourceStart({
+      requestId,
+      hostId: HOST_ID,
+      host: {
+        ...sqlHost,
+        engine,
+        deps: {
+          ...sqlHost.deps,
+          listRunModels: async () => ({
+            state: 'models',
+            models: [{ id: 'opus', label: 'Opus', reasoningLevels: ['low', 'high'] }],
+          }),
+        },
+      },
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
+    });
+    if (result.success) throw new Error('Expected effort refusal');
+    expect(result.error).toContain("effort 'max'");
+    expect(engine.submitted).toHaveLength(0);
+    await expectRefusalShown(requestId, result.error);
   });
 
   test('switching the default reaches a run paused on the old credential and a start it holds, on the running server', async () => {
@@ -1082,9 +1150,12 @@ describe('server resource-start host', () => {
       status: 'failed',
       metadata: {
         error: diagnostic,
-        stop_reason: { reason: 'launch_failed' },
         resource_start: before?.metadata.resource_start,
       },
+    });
+    // Exactly: no preflight refused it, so attention keeps its error masked.
+    expect((await getWorkflowRun(requestId))?.metadata.stop_reason).toEqual({
+      reason: 'launch_failed',
     });
     expect(await getStartReceipt(await receiptIdOf('first'))).toEqual(receipt);
     const events = await listWorkflowEvents(requestId);
@@ -1476,6 +1547,13 @@ describe('where a drained start streams', () => {
       codebase_id: other.id,
       cwd: null,
     });
+    // Hosted non-web threads receive their terminal workflow_result card, matching CLI delivery.
+    const card = await until(() =>
+      slack.sent.find(
+        message => message.to === 'C1:111.0' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
   });
 
   test('a start naming a conversation on a platform this server does not host fails visibly, creating nothing', async () => {
@@ -1494,6 +1572,19 @@ describe('where a drained start streams', () => {
     expect(engine.submitted).toEqual([]);
   });
 });
+
+/** Run `runId` recorded that preflight refused it, and its attention item says `message`. */
+async function expectRefusalShown(runId: string, message: string): Promise<void> {
+  expect((await getWorkflowRun(runId))?.metadata.stop_reason).toEqual({
+    reason: 'launch_failed',
+    preflight_refusal: true,
+  });
+  const { deps, records } = createSqlWorkflowHost();
+  const items = await listAttentionQueue(attentionQueueSource(deps.store, records.isolation));
+  expect(items).toContainEqual(
+    expect.objectContaining({ ref: runFailedRef(runId), failed: { error: message } })
+  );
+}
 
 async function admitWithoutStarting(): Promise<string> {
   const admitted: string[] = [];

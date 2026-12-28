@@ -18,6 +18,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { spellRunCommand } from './deps';
 import { executeWorkflow } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { prepareRunAiConfiguration } from './run-preflight';
@@ -1489,7 +1490,7 @@ nodes:
     }
   });
 
-  it('a throw during the parent auto-resume pass lands the parent in failed, never wedged at running', async () => {
+  it('a throw during the parent auto-resume pass fails the parent once and tells the operator how to resume it', async () => {
     await writeWorkflow(
       'child-gated',
       `
@@ -1529,18 +1530,20 @@ nodes:
     expect(parentRun?.status).toBe('paused');
 
     // Sabotage the auto-resume pass: the resumed parent carries a codebase_id, so
-    // executeWorkflow's early setup (before its failWorkflowRun catch-all) calls
-    // getCodebaseEnvVars — make it throw. The child's own resume drive below does
-    // not pass a codebaseId, so only the parent's pass hits the mine.
+    // executeWorkflow's setup after its claim calls getCodebaseEnvVars — make it throw.
+    // The child's own resume drive below does not pass a codebaseId, so only the
+    // parent's pass hits the mine.
     parentRun!.codebase_id = 'cb-1';
     store.getCodebaseEnvVars = () => Promise.reject(new Error('env lookup exploded'));
+    const failRun = spyOn(store, 'failWorkflowRun');
+    const platform = makePlatform();
 
     store.answerWait(child!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
     const childWf = await discover('child-gated');
     await executeWorkflow(
       deps,
-      makePlatform(),
+      platform,
       'conv-plat',
       cwd,
       childWf,
@@ -1557,7 +1560,18 @@ nodes:
     // which resumeWorkflow refuses and only a destructive abandon could clear.
     const finalParent = await store.getWorkflowRun(parentRun!.id);
     expect(finalParent?.status).toBe('failed');
-    expect(String(finalParent?.metadata.error)).toContain('Auto-resume after sub-run failed');
+    expect(finalParent?.metadata.error).toBe('env lookup exploded');
+    // Only the start that held the claim writes the failure.
+    expect(
+      failRun.mock.calls.filter(([id]) => id === parentRun!.id).map(([, error]) => error)
+    ).toEqual(['env lookup exploded']);
+
+    const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+      .map(call => String(call[1]))
+      .filter(message => message.includes('env lookup exploded'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain(`parent run \`${parentRun!.id.slice(0, 8)}\``);
+    expect(notices[0]).toContain(spellRunCommand(platform, 'resume', parentRun!.id));
   });
 
   it('a child ended by its own cancel node records that node, and its parent still fails', async () => {
@@ -1900,6 +1914,7 @@ nodes:
         cwd: '/never',
         envId: 'never',
         branchName: 'never',
+        creationWarnings: [],
         baseBranch: 'never',
       }));
       const result = await executeWorkflow(

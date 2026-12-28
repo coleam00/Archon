@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import { probeRunOwner } from '@archon/core/services/run-live-owner';
@@ -312,13 +313,12 @@ describe('run job escape', () => {
   it('uses the real CLI prefix by default', async () => {
     const pipe = brokerPipe();
     const server = await serveRunJobEscape(pipe);
-    const program = join(import.meta.dir, '..', 'cli.ts');
     try {
       expect(
         await relayOutsideRunJob(
           pipe,
           {
-            argv: [process.execPath, program, 'workflow', 'resume', '--help'],
+            argv: [...archonCliInvocation(), 'workflow', 'resume', '--help'],
             cwd: process.cwd(),
             env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
           },
@@ -352,13 +352,7 @@ describe('run job escape', () => {
           await relayOutsideRunJob(
             pipe,
             {
-              argv: [
-                process.execPath,
-                join(import.meta.dir, '..', 'cli.ts'),
-                'workflow',
-                'resume',
-                '--help',
-              ],
+              argv: [...archonCliInvocation(), 'workflow', 'resume', '--help'],
               cwd: dir,
               env,
             },

@@ -13,6 +13,7 @@ import {
   selectGitHubAuthMode,
   type GitHubAuthModeDecision,
 } from '@archon/core/utils/github-auth-mode';
+import { resolveGitHubMention } from '@archon/core/utils/github-mention';
 import { getLog } from './server-log';
 
 /**
@@ -48,10 +49,6 @@ export interface PlatformAdapters {
 }
 
 export const NO_PLATFORM_ADAPTERS: PlatformAdapters = { github: null };
-
-function botMention(mentionEnvVar: string, botName: string): string {
-  return process.env[mentionEnvVar] || process.env.BOT_DISPLAY_NAME || botName;
-}
 
 /**
  * Starts the GitHub webhook adapter when the environment configures it: in App mode when
@@ -98,7 +95,7 @@ async function startGitHubAppAdapter(
     webhookSecret,
     ctx.lockManager,
     ctx.operatorDeps,
-    botMention('GITHUB_BOT_MENTION', ctx.botName),
+    resolveGitHubMention(process.env, ctx.botName),
     { getUserToken }
   );
   await github.start();
@@ -124,7 +121,7 @@ async function startGitHubPatAdapter(
     webhookSecret,
     ctx.lockManager,
     ctx.operatorDeps,
-    botMention('GITHUB_BOT_MENTION', ctx.botName)
+    resolveGitHubMention(process.env, ctx.botName)
   );
   await github.start();
   activatePlatform(ctx.registry, github, 'GitHub');

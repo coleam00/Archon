@@ -6,6 +6,7 @@
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { execFileAsync } from '@archon/git';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
   describeIssues,
   PLUGIN_MANIFEST_FILE,
@@ -15,7 +16,7 @@ import {
   type WorkflowPackManifest,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
-import { packTreePath, receiptPath, RECEIPT_FILE } from '@archon/plugin-manifest/store';
+import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { readPackWorkflowFolders } from '@archon/workflows/pack-layout';
 import { liveFiles } from '@archon/workflows/workflow-files';
 import type { PluginRef, resolveSource } from './plugin-source';
@@ -242,13 +243,10 @@ export async function installPack(
   const receiptFile = receiptPath(env.pluginsDir, ref.id);
   const writeReceipt = async (receipt: PluginReceipt): Promise<void> => {
     await mkdir(dirname(receiptFile), { recursive: true });
-    const staged = join(dirname(receiptFile), stagingName(RECEIPT_FILE));
-    try {
-      await writeFile(staged, `${JSON.stringify(pluginReceiptSchema.parse(receipt), null, 2)}\n`);
-      await rename(staged, receiptFile);
-    } finally {
-      await rm(staged, { force: true });
-    }
+    await replaceFileAsync(
+      receiptFile,
+      `${JSON.stringify(pluginReceiptSchema.parse(receipt), null, 2)}\n`
+    );
   };
 
   // The installed commit again: its tree already holds these bytes. Settled without a

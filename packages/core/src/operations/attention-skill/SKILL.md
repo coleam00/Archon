@@ -100,4 +100,5 @@ and listed in `resources/list`, with who may use it, which tool runs it, and its
 input schema; read the one you need before you call it. An operation whose answer is a secret, such as creating
 an operator token, is not among them: it would stay in your transcript, so a person runs it on
 the CLI or over HTTP. Every reply is `{"ok":true,...}` or
-`{"ok":false,"refusal":{"code","message"}}`; a refusal says what to change.
+`{"ok":false,"refusal":{"code","message"}}`; when a caller lookup fails partway through an
+item-wide batch it is `{"ok":false,"error","outcomes":[...]}` instead. A refusal says what to change.

@@ -18,13 +18,16 @@ export function expandTilde(path: string): string {
 }
 
 /**
- * Detect if running in Docker container
+ * Whether this is a Docker install. `ARCHON_DOCKER` set to `true` or `false` is the answer; any
+ * other value means detect it from WORKSPACE_PATH and HOME. The explicit answer wins because
+ * Archon hands its own to the processes it starts (see `archonHomeEnv`), whose WORKSPACE_PATH
+ * and HOME may be a project's.
  */
 export function isDocker(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.ARCHON_DOCKER === 'true') return true;
+  if (env.ARCHON_DOCKER === 'false') return false;
   return (
-    env.WORKSPACE_PATH === '/workspace' ||
-    (env.HOME === '/root' && Boolean(env.WORKSPACE_PATH)) ||
-    env.ARCHON_DOCKER === 'true'
+    env.WORKSPACE_PATH === '/workspace' || (env.HOME === '/root' && Boolean(env.WORKSPACE_PATH))
   );
 }
 

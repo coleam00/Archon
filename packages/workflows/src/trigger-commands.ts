@@ -53,9 +53,12 @@ export function retryLine(
   return `once that is fixed, start it again from its recorded start: ${retry} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
 }
 
-/** `archon trigger withdraw`: an untouched queued start leaves its queue, its source with it. */
-export function withdrawCommand(requestId: string): string {
-  return `archon trigger withdraw --request ${requestId}`;
+/**
+ * `archon trigger withdraw`: a start that has not run is dropped, by its queued request or by the
+ * receipt that recorded it (and its binding when the receipt made several starts).
+ */
+export function withdrawCommand(id: string, bindingId?: string): string {
+  return `archon trigger withdraw --request ${id}${bindingId === undefined ? '' : ` --binding ${bindingId}`}`;
 }
 
 /**

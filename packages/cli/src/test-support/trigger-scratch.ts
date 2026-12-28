@@ -5,7 +5,6 @@
  * `detach`). A spec calls `registerTriggerScratch()` once at its top level.
  */
 import { afterAll, afterEach, beforeAll, expect } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   existsSync,
   mkdirSync,
@@ -25,6 +24,7 @@ import { startAdmittedResourceStart } from '@archon/core/workflows/resource-star
 import { triggerCommand } from '../commands/trigger';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import { captureWorkflowCommand } from './command';
+import { archonDbPath, readArchonDb } from './archon-db';
 
 /** Scratch roots the current test made; removed after it. */
 export const tempRoots: string[] = [];
@@ -206,17 +206,10 @@ export async function drain(host: WorkflowHost, hostId: string): Promise<string[
 
 /**
  * Hands an admitted start to a real detached `trigger execute` process, as the CLI's own
- * fire does. `spawnAdmitted` starts the program this process runs, which under `bun test`
- * is the test runner, so the CLI's entry stands in for it while it spawns.
+ * fire does.
  */
 export async function detach(host: WorkflowHost, requestId: string, hostId: string): Promise<void> {
-  const argv = process.argv;
-  process.argv = [process.execPath, cliPath];
-  try {
-    await spawnAdmitted(host, requestId, hostId);
-  } finally {
-    process.argv = argv;
-  }
+  await spawnAdmitted(host, requestId, hostId);
 }
 
 /** The identity a node of run `runId` hands the commands it runs. */
@@ -250,15 +243,10 @@ export interface RunRow {
   output_root: string | null;
 }
 
-export function readRows<T>(databasePath: string, sql: string): T[] {
-  if (!existsSync(databasePath)) return [];
-  const database = new Database(databasePath, { readonly: true });
-  try {
-    database.run('PRAGMA busy_timeout = 5000');
-    return database.query<T, []>(sql).all();
-  } finally {
-    database.close();
-  }
+/** Rows `sql` selects from `archon.db` under `archonHome`; none before the database exists. */
+export function readRows<T>(archonHome: string, sql: string): T[] {
+  if (!existsSync(archonDbPath(archonHome))) return [];
+  return readArchonDb(archonHome, database => database.query<T, []>(sql).all());
 }
 
 /**
@@ -306,7 +294,6 @@ export async function heldTriggerRun(label: string, holdPrefix = '') {
   };
   writeWorkflow(`${holdPrefix}echo "$PPID $$" > '${pidFile}'; exec sleep 60`);
 
-  const databasePath = join(archonHome, 'archon.db');
   const hostId = `${label}-host`;
   const configPath = join(root, 'trigger.json');
   writeFileSync(
@@ -333,14 +320,13 @@ export async function heldTriggerRun(label: string, holdPrefix = '') {
   );
   const runs = (): RunRow[] =>
     readRows<RunRow>(
-      databasePath,
+      archonHome,
       'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
     );
   return {
     root,
     projectRoot,
     archonHome,
-    databasePath,
     configPath,
     workflowPath,
     hostId,
@@ -375,17 +361,8 @@ export async function heldTriggerRun(label: string, holdPrefix = '') {
     runs,
     requests: (): RequestRow[] =>
       readRows<RequestRow>(
-        databasePath,
+        archonHome,
         'SELECT id,status,launch FROM remote_agent_resource_start_requests ORDER BY queue_position'
       ),
   };
-}
-
-export function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }

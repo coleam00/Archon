@@ -4,6 +4,7 @@
  */
 import { isAbsolute } from 'path';
 import { z } from 'zod';
+import { NO_DEFAULT_PROVIDER_REFUSALS } from '@archon/provider-contract';
 // A value import with no runtime cycle: output-ref imports from schemas only as types.
 import {
   canonicalValueText,
@@ -272,8 +273,7 @@ export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
   'inputs_unmapped',
   'link_refused',
-  'no_default_provider',
-  'no_provider_installed',
+  ...NO_DEFAULT_PROVIDER_REFUSALS,
   'file_setting_missing',
   'workflow_unknown',
   'inputs_missing',
@@ -345,8 +345,8 @@ export const storedStoppedRefusalSchema = z.object({
   retryable: z.boolean().optional(),
 });
 export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
-// As a newer binary may have written it: a checkout wait or route this one does not know reads as absent.
-const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
+/** As a newer binary may have written it: a checkout wait or route this one does not know reads as absent. */
+export const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
   checkoutHeld: storedCheckoutHeldSchema.optional(),
   route: recordedRouteSchema.optional().catch(undefined),
 });
@@ -383,7 +383,7 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
-  // A key a newer binary adds, and an entry that does not read, is dropped; a new reason is kept.
+  // Dropped from this view only: stop writers patch stored JSON, so unread parts stay on write-back.
   const readLimit = stoppedLimitSchema.safeParse(limit);
   const readRefused = readEntries(refused, readableStoppedRefusalSchema);
   const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);

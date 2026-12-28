@@ -39,10 +39,12 @@ const OPTIONS: ItemAsk['options'] = [
 function read(key: string, partOf: string | null = null): ItemRead {
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: null },
+    project: null,
     standing: { runId: `run-${key}`, state: 'waiting', pack: null },
     runs: [],
     queued: [],
     skipped: [],
+    withdrawn: [],
     holds: [],
     held: [],
     preparing: [],

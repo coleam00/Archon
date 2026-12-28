@@ -5,7 +5,6 @@
  * run in this process, except the detached hand start, whose child is a real CLI process.
  */
 import { describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -23,6 +22,7 @@ import {
   runOn,
   STAGE_B,
 } from '../test-support/run-ended-fixture';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
@@ -121,12 +121,9 @@ describe("an item's later starts", () => {
     await fixture.cli(route.run, [...runOn('stage-b', 'issue-1'), '--config', config]);
     await fixture.settle();
     completedRuns(fixture, 1);
-    const database = new Database(join(fixture.archonHome, 'archon.db'));
-    try {
-      database.query('UPDATE remote_agent_item_run_configs SET run_config = ?').run('{');
-    } finally {
-      database.close();
-    }
+    writeArchonDb(fixture.archonHome, database =>
+      database.query('UPDATE remote_agent_item_run_configs SET run_config = ?').run('{')
+    );
 
     const fired = await fixture.attempt(route.trigger, [
       ...['trigger', 'fire', '--binding', fixture.fireConfig('again', 'stage-b', 'stage-b')],

@@ -26,6 +26,7 @@ function store(
   links: ItemLinkRead[]
 ): Parameters<typeof resolveItemLanding>[0] {
   return {
+    getProjectByKey: async () => ({ id: 'cb-1', name: 'acme/renamed' }),
     getItemLanding: async (id): Promise<ItemLanding | ItemLandingDegraded | null> => {
       const branch = branches[id.slice('id-'.length)];
       if (branch === undefined) return null;

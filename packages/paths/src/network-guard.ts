@@ -6,13 +6,13 @@
  * that is an intermittent CI timeout; for a model provider it is a paid request through the
  * login of whatever machine runs the suite, and the test can still pass.
  *
- * `scripts/test-preload.ts` sets `ARCHON_TEST_NETWORK=blocked`, installs the guard, raises
- * recorded refusals from `afterEach` (code under test may swallow its own network errors),
- * and passes `network-guard-preload.ts` to every Bun child through `BUN_OPTIONS`. A child has
- * no `afterEach`: there the refusal is only the thrown error. The compiled Claude Code binary
- * is a Bun program and loads the preload too, so its model call is refused in that process.
- * The Codex binary is native: its app-server spawner refuses to start it instead
- * (`refuseIfNetworkBlocked`).
+ * `test-process-preload.ts` installs the guard in the test process and in every Bun child.
+ * `scripts/test-preload.ts` imports it, passes it to children through `BUN_OPTIONS`, sets
+ * `ARCHON_TEST_NETWORK=blocked`, and raises recorded refusals from `afterEach` (code under
+ * test may swallow its own network errors). A child has no `afterEach`: there the refusal is
+ * only the thrown error. The compiled Claude Code binary is a Bun program and loads the
+ * preload too, so its model call is refused in that process. The Codex binary is native: its
+ * app-server spawner refuses to start it instead (`refuseIfNetworkBlocked`).
  *
  * Allowed without an opt-in: loopback (`127.0.0.0/8`, `::1`, `localhost`) and local sockets (a
  * unix socket or Windows named pipe path), which fixtures, IPC and run-owner endpoints use.

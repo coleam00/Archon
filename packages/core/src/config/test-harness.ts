@@ -32,7 +32,11 @@ export const mockFsWriteFile = mock<(path: string, content: string) => Promise<v
 );
 export const mockFsMkdir = mock<(path: string) => Promise<void>>(() => Promise.resolve());
 
+const realFsPromises = await import('node:fs/promises');
+
 mock.module('fs/promises', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFsPromises,
   readFile: mockFsReadFile,
   writeFile: mockFsWriteFile,
   mkdir: mockFsMkdir,

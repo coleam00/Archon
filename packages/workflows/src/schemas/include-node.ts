@@ -9,9 +9,8 @@ import { fanOutConfigSchema, numericFanOutParallelismSchema } from './workflow-n
  * target workflow name, `with` is its load-time input mapping, and the structural
  * graph fields (id / depends_on / when / trigger_rule) attach the expanded sub-DAG.
  * `expandWorkflowIncludes` (include-expander.ts) consumes every `IncludeDirective`
- * at discovery time; by the time a `WorkflowDefinition` reaches the executor, none
- * survive — `dag/dispatch.ts` asserts this defensively rather than dispatching on it,
- * since `IncludeDirective` is not a member of the `DagNode` union it type-checks against.
+ * at discovery time. `resolveWorkflow` (graph-plan.ts) asserts that none survive at any
+ * depth, and `DagNode`, the type every later reader sees, cannot hold one.
  */
 export const includeDirectiveSchema = dagNodeBaseSchema
   .pick({

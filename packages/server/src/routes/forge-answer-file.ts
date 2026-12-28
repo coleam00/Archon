@@ -22,11 +22,12 @@
  * the background once its shorter life is over, instead of holding a read for a first lookup.
  */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import { getLog } from './api-route-kit';
 
 /** One kept answer and when it settled, as the route's caches hold it. */
@@ -242,11 +243,9 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
       changes: Object.fromEntries(changes),
     });
     const path = at();
-    const temp = `${path}.${String(process.pid)}.tmp`;
     try {
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(temp, body);
-      await rename(temp, path);
+      await replaceFileAsync(path, body);
     } catch (error) {
       getLog().warn({ err: error, path }, 'forge_answer_file_write_failed');
     }

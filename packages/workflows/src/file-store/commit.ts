@@ -15,12 +15,8 @@ import {
   type WorkflowRun,
 } from '../schemas/workflow-run';
 import { workflowEventRowSchema, type WorkflowEventRow } from '../schemas/workflow-event';
-import {
-  probeFileStoreFilesystem,
-  renameReplacing,
-  withFileStoreLock,
-  retryFileStoreHandles,
-} from './lock';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
+import { probeFileStoreFilesystem, renameReplacing, withFileStoreLock } from './lock';
 
 const log = createLogger('file-store');
 export const persistedRunSchema = workflowRunSchema.extend({
@@ -155,7 +151,7 @@ function documentPath(root: string, path: string): string {
 }
 export async function readJson(path: string): Promise<unknown> {
   try {
-    const { value } = await retryFileStoreHandles('read', path, () => readFile(path, 'utf8'));
+    const { value } = await retryWindowsHandles('read', path, () => readFile(path, 'utf8'));
     return JSON.parse(value);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
@@ -188,7 +184,7 @@ export async function replaceJson(path: string, value: unknown): Promise<void> {
 }
 async function removeDocument(path: string): Promise<void> {
   try {
-    await retryFileStoreHandles('unlink', path, () => unlink(path));
+    await retryWindowsHandles('unlink', path, () => unlink(path));
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   }
@@ -198,7 +194,7 @@ async function publishJson(path: string, value: unknown): Promise<void> {
   const scratch = `${path}.publish.tmp`;
   let existing: string | undefined;
   try {
-    existing = (await retryFileStoreHandles('read', path, () => readFile(path, 'utf8'))).value;
+    existing = (await retryWindowsHandles('read', path, () => readFile(path, 'utf8'))).value;
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   }
@@ -228,7 +224,7 @@ async function readLog(
   let contents: Buffer;
   try {
     const path = join(archived ? archivedRunPath(root, id) : runPath(root, id), 'log.jsonl');
-    contents = (await retryFileStoreHandles('read', path, () => readFile(path))).value;
+    contents = (await retryWindowsHandles('read', path, () => readFile(path))).value;
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
       return { lines: [], bytes: 0, total: 0 };
@@ -285,7 +281,7 @@ async function archiveRunLog(root: string, id: string): Promise<void> {
 }
 async function lastLogLine(root: string, id: string): Promise<RunCommitLine | null> {
   return (
-    await retryFileStoreHandles('read', join(runPath(root, id), 'log.jsonl'), () =>
+    await retryWindowsHandles('read', join(runPath(root, id), 'log.jsonl'), () =>
       readLastLogLine(root, id)
     )
   ).value;
@@ -359,14 +355,14 @@ async function apply(root: string, intent: Intent): Promise<void> {
   }
   for (const id of intent.deleteRuns) {
     await archiveRunLog(root, id);
-    await retryFileStoreHandles('remove', runPath(root, id), () =>
+    await retryWindowsHandles('remove', runPath(root, id), () =>
       rm(runPath(root, id), { recursive: true, force: true })
     );
   }
   if (intent.deleteRuns.length) await syncDirectory(join(root, 'runs'));
   await updateFeedIndex(root, intent);
   await replaceJson(join(root, 'head.json'), { format: 1, seq: intent.seq });
-  await retryFileStoreHandles('unlink', join(root, 'intent.json'), () =>
+  await retryWindowsHandles('unlink', join(root, 'intent.json'), () =>
     unlink(join(root, 'intent.json'))
   );
   await syncDirectory(root);

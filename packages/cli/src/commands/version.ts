@@ -2,7 +2,8 @@
  * Version command - displays version info
  *
  * For compiled binaries, the version is embedded via `@archon/paths` build-time constants
- * (rewritten by `scripts/build-binaries.sh`); from source it is read from package.json.
+ * (substituted at compile time by `scripts/compile-archon.ts`); from source it is read from
+ * package.json.
  * The commit comes from `readArchonCommit`, which names Archon's own commit, never the
  * caller's working directory; the line is omitted when no commit is known.
  */

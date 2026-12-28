@@ -2,8 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
-import { stableExecutable } from './cli-program-arguments';
+import { installationOf, stableExecutable } from './cli-program-arguments';
 
 const track = trackTempRoots();
 const testOnPosixHost = test.skipIf(process.platform === 'win32');
@@ -73,8 +74,22 @@ describe('stableExecutable', () => {
   });
 });
 
+describe('installationOf', () => {
+  test("a source job an earlier version recorded without Bun's flag is still this install's", async () => {
+    const [bun, ...rest] = archonCliInvocation();
+    const entry = rest.at(-1) ?? '';
+    const here = await realpath(entry);
+    expect(installationOf([bun, ...rest, 'workflow', 'wake'], false)).toBe(here);
+    expect(installationOf([bun, entry, 'workflow', 'wake'], false)).toBe(here);
+
+    const other = await stub(join(await scratch(), 'cli.ts'));
+    expect(installationOf([bun, '--no-env-file', other, 'workflow', 'wake'], false)).toBe(other);
+    expect(installationOf([bun, other, 'workflow', 'wake'], false)).toBe(other);
+  });
+});
+
 describe('source CLI re-invocation', () => {
-  // From source, cliProgramArguments() re-invokes [bun, <path>/cli.ts], and a
+  // From source, archonCliInvocation() re-invokes Bun on <path>/cli.ts, and a
   // detached child (`trigger execute`, background runs) is spawned with the
   // launch's own working directory rather than packages/cli. Module resolution
   // must therefore not depend on packages/cli's tsconfig paths.

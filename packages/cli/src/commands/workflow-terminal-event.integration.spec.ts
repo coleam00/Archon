@@ -3,7 +3,6 @@
 // Scheduled: every case is a real detached executor process, its subject, past the 10 s budget.
 import { terminalRecordSchema } from '@archon/workflows/schemas/terminal-record';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,6 +10,7 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { probeRunOwner } from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
+import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 const cleanupPaths: string[] = [];
 const activeRunIds = new Set<string>();
@@ -45,13 +45,6 @@ afterEach(async () => {
  */
 const DETACHED_RUN_DEADLINE_MS = 15_000;
 
-/** Read-only handle that waits out a lock held by a live writer instead of throwing SQLITE_BUSY. */
-function openReadOnly(databasePath: string): Database {
-  const database = new Database(databasePath, { readonly: true });
-  database.run('PRAGMA busy_timeout = 5000');
-  return database;
-}
-
 async function waitFor<T>(
   read: () => T | undefined | Promise<T | undefined>,
   timeoutMs: number
@@ -78,13 +71,9 @@ async function waitForDetachedRun<T>(
   return waitFor(read, DETACHED_RUN_DEADLINE_MS);
 }
 
-function readRun(
-  databasePath: string,
-  workflowName: string
-): { id: string; status: string } | undefined {
-  if (!existsSync(databasePath)) return undefined;
-  const database = openReadOnly(databasePath);
-  try {
+function readRun(home: string, workflowName: string): { id: string; status: string } | undefined {
+  if (!existsSync(archonDbPath(home))) return undefined;
+  return readArchonDb(home, database => {
     return (
       database
         .query<{ id: string; status: string }, [string]>(
@@ -93,19 +82,16 @@ function readRun(
         )
         .get(workflowName) ?? undefined
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** The run row named by an ack, without waiting for it to appear (#2872). */
 function readRunById(
-  databasePath: string,
+  home: string,
   runId: string
 ): { id: string; status: string; working_path: string | null } | undefined {
-  if (!existsSync(databasePath)) return undefined;
-  const database = openReadOnly(databasePath);
-  try {
+  if (!existsSync(archonDbPath(home))) return undefined;
+  return readArchonDb(home, database => {
     return (
       database
         .query<{ id: string; status: string; working_path: string | null }, [string]>(
@@ -113,27 +99,18 @@ function readRunById(
         )
         .get(runId) ?? undefined
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
-function readTerminalEvents(
-  databasePath: string,
-  runId: string,
-  eventType: string
-): { data: string }[] {
-  const database = openReadOnly(databasePath);
-  try {
+function readTerminalEvents(home: string, runId: string, eventType: string): { data: string }[] {
+  return readArchonDb(home, database => {
     return database
       .query<{ data: string }, [string, string]>(
         `SELECT data FROM remote_agent_workflow_events
          WHERE workflow_run_id = ? AND event_type = ? ORDER BY event_order`
       )
       .all(runId, eventType);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** One CLI process run from `cwd` against the scratch home, to its exit. */
@@ -190,7 +167,6 @@ nodes:
     );
 
     const cliPath = resolve(import.meta.dir, '..', 'cli.ts');
-    const databasePath = join(archonHome, 'archon.db');
     const cases = [
       { workflow: 'terminal-success', status: 'completed', event: 'workflow_completed' },
       { workflow: 'terminal-failure', status: 'failed', event: 'workflow_failed' },
@@ -220,9 +196,9 @@ nodes:
       // #2872: an admitted start means a queryable run. Admission wrote the row before the
       // executor was spawned, so the id it returned names a row NOW — no waiting.
       const ackRunId = ack.runId;
-      expect(readRunById(databasePath, ackRunId)?.id).toBe(ackRunId);
+      expect(readRunById(archonHome, ackRunId)?.id).toBe(ackRunId);
 
-      const created = await waitForDetachedRun(() => readRun(databasePath, fixture.workflow));
+      const created = await waitForDetachedRun(() => readRun(archonHome, fixture.workflow));
       activeRunIds.add(created.id);
       expect(created.id).toBe(ackRunId);
       // The executor fills in the checkout the start could not know at admission.
@@ -232,9 +208,7 @@ nodes:
       // variant here disagrees with it on Windows (#2927).
       const resolvedProjectRoot = await canonicalPath(projectRoot);
       await waitForDetachedRun(() =>
-        readRunById(databasePath, created.id)?.working_path === resolvedProjectRoot
-          ? true
-          : undefined
+        readRunById(archonHome, created.id)?.working_path === resolvedProjectRoot ? true : undefined
       );
       // `canConnect` is the owner's own probe. The copy that used to live here timed the
       // connect out after 250ms and reported a live endpoint as gone whenever CI starved
@@ -247,7 +221,7 @@ nodes:
       activeRunIds.delete(created.id);
 
       const terminal = await waitForDetachedRun(() => {
-        const run = readRun(databasePath, fixture.workflow);
+        const run = readRun(archonHome, fixture.workflow);
         return run?.status === fixture.status ? run : undefined;
       });
       expect(terminal.id).toBe(created.id);
@@ -261,7 +235,7 @@ nodes:
       // the status already observed above, and the owner's endpoint is unreachable, so
       // nothing can append a second row after the first read succeeds.
       const events = await waitForDetachedRun(() => {
-        const rows = readTerminalEvents(databasePath, terminal.id, fixture.event);
+        const rows = readTerminalEvents(archonHome, terminal.id, fixture.event);
         return rows.length > 0 ? rows : undefined;
       });
       expect(events).toHaveLength(1);
@@ -394,9 +368,8 @@ async function completeDetachedWorktreeRun(
   const runId = ack.runId;
   if (runId === null) throw new Error('Start admitted no run');
   activeRunIds.add(runId);
-  const databasePath = join(fixture.home, 'archon.db');
   const run = await waitForDetachedRun(() => {
-    const row = readRunById(databasePath, runId);
+    const row = readRunById(fixture.home, runId);
     if (row?.status === 'failed') throw new Error(`run ${runId} failed`);
     return row?.status === 'completed' ? row : undefined;
   });
@@ -404,20 +377,17 @@ async function completeDetachedWorktreeRun(
     (await probeRunOwner(run.id)) === 'answers' ? undefined : true
   );
   activeRunIds.delete(run.id);
-  return { run, databasePath };
+  return { run, home: fixture.home };
 }
 
-function readWorktreeEnvironments(databasePath: string) {
-  const database = openReadOnly(databasePath);
-  try {
+function readWorktreeEnvironments(home: string) {
+  return readArchonDb(home, database => {
     return database
       .query<{ branch_name: string; working_path: string; status: string }, []>(
         'SELECT branch_name, working_path, status FROM remote_agent_isolation_environments'
       )
       .all();
-  } finally {
-    database.close();
-  }
+  });
 }
 
 describe('detached run worktree ownership', () => {
@@ -425,8 +395,8 @@ describe('detached run worktree ownership', () => {
     'completes a clean pushed isolated run with branch %s',
     async branch => {
       const fixture = createWorktreeFixture([{ name: 'release', bash: 'git push origin HEAD' }]);
-      const { run, databasePath } = await completeDetachedWorktreeRun(fixture, 'release', branch);
-      const environments = readWorktreeEnvironments(databasePath);
+      const { run, home } = await completeDetachedWorktreeRun(fixture, 'release', branch);
+      const environments = readWorktreeEnvironments(home);
       expect(environments).toHaveLength(1);
       const env = environments[0];
       expect(run.working_path).toBe(env.working_path);
