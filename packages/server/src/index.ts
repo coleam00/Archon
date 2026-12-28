@@ -120,6 +120,7 @@ import { appVersion } from './app-version';
 import { serverForgeOptions } from './services/forge-options';
 import { serverOperatorDeps } from './services/operator-deps';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import { onStopSignal } from './stop-signals';
 import { registerServerRoutes } from './server-routes';
 import { startGitCredentialSource } from '@archon/core/github-auth/git-credential-source';
 import { getLog } from './server-log';
@@ -317,9 +318,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
   const { eventWatcher } = resourceStarts;
-  const shutdown = createShutdown({ web, dashboard, chat, tracker, eventWatcher });
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher }));
   // Published only once shutdown is wired, so a clean stop always removes it.
   recordListeningServer({ port: server.port, host: bind.hostname, storeId });
   chat.host.start();
@@ -690,23 +689,9 @@ interface ServerServices {
   eventWatcher: EventWatcherRecorder;
 }
 
-/** How long after a stop signal another one is taken for the same request. */
-const REPEATED_SIGNAL_MS = 1_000;
-
-/**
- * Graceful shutdown: flush buffered messages, stop services, then close the pool and exit. One
- * Ctrl-C reaches the server more than once, from the terminal and from each script runner above it,
- * so a repeat right after the first signal is ignored. A later one, for a shutdown that hangs, exits
- * at once.
- */
+/** Graceful shutdown: flush buffered messages, stop services, then close the pool and exit. */
 function createShutdown(services: ServerServices): () => void {
-  let stoppingSince: number | undefined;
   return () => {
-    if (stoppingSince !== undefined) {
-      if (performance.now() - stoppingSince >= REPEATED_SIGNAL_MS) process.exit(1);
-      return;
-    }
-    stoppingSince = performance.now();
     getLog().info('server_shutting_down');
     try {
       removeServerRecord(process.pid);
