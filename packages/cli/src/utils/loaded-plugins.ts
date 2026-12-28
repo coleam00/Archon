@@ -1,12 +1,7 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { getPluginsPath } from '@archon/paths';
-import { RECEIPT_FILE } from '@archon/plugin-manifest/store';
-
-/** Where the installed plugins' receipts are, under the install's home. */
-export function installedPluginsPath(): string {
-  return join(getPluginsPath(), 'installed');
-}
+import { installedPluginsPath, receiptEntries } from '@archon/plugin-manifest/store';
 
 /**
  * Names the plugins installed right now by their receipt files, which an install, update or
@@ -14,12 +9,9 @@ export function installedPluginsPath(): string {
  * its start value tells it they moved on.
  */
 export function installedPluginsIdentity(): string {
-  const root = installedPluginsPath();
-  // Checked on its own: on Windows, Bun's recursive readdir reports a missing directory as EINVAL.
-  if (!existsSync(root)) return '';
-  return readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter(entry => basename(entry) === RECEIPT_FILE)
-    .sort()
+  const pluginsDir = getPluginsPath();
+  const root = installedPluginsPath(pluginsDir);
+  return receiptEntries(pluginsDir)
     .map(entry => {
       const file = statSync(join(root, entry), { throwIfNoEntry: false });
       return `${entry}:${String(file?.ino)}:${String(file?.mtimeMs)}:${String(file?.size)}`;
@@ -31,10 +23,13 @@ let loaded: string | undefined;
 
 /** Record the plugins this process is about to register. Called before it registers them. */
 export function recordLoadedPlugins(): void {
-  loaded ??= installedPluginsIdentity();
+  loaded = installedPluginsIdentity();
 }
 
-/** The plugins this process registered; those installed now when it recorded none. */
+/** The plugins this process registered. */
 export function loadedPluginsIdentity(): string {
-  return loaded ?? installedPluginsIdentity();
+  // Reading them now instead would hide every change since they were registered.
+  if (loaded === undefined)
+    throw new Error('The plugins this process registered were not recorded before it did.');
+  return loaded;
 }

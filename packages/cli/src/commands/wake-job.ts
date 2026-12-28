@@ -1,7 +1,8 @@
 /**
  * What a `workflow wake --watch` started by the installed wake job knows about that job: the
  * job's definition file it follows and the record of its passes.
- * The env files a watch loaded are followed by every watch, job or not (`watchedEnv`).
+ * The env files and plugins a watch loaded are followed by every watch, job or not
+ * (`watchedInputs`).
  * The job discards the watch's output, so this record is what `wake schedule status`,
  * `trigger check` and `archon update` read. The job's definition sets its launch key in the
  * watch's environment (`SCHEDULE_KEY_ENV`), and only a watch whose key is the installed
@@ -24,17 +25,14 @@ import {
   type WakeLastPass,
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
-import { createLogger } from '@archon/paths';
+import { createLogger, getPluginsPath } from '@archon/paths';
+import { installedPluginsPath } from '@archon/plugin-manifest/store';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { archonEnvFiles } from '@archon/paths/env-loader';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
-import {
-  installedPluginsIdentity,
-  installedPluginsPath,
-  loadedPluginsIdentity,
-} from '../utils/loaded-plugins';
+import { installedPluginsIdentity, loadedPluginsIdentity } from '../utils/loaded-plugins';
 import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
 import { workflowWakeScheduleTarget } from './wake-schedule';
 
@@ -86,7 +84,7 @@ export function watchedInputs(watch: boolean): WatchedInput[] {
     ...paths.map(path => ({ stop: 'env_changed' as const, path, identity: fileIdentity(path) })),
     {
       stop: 'plugins_changed',
-      path: installedPluginsPath(),
+      path: installedPluginsPath(getPluginsPath()),
       identity: loadedPluginsIdentity(),
     },
   ];
@@ -127,7 +125,7 @@ function launchKey(): string | undefined {
  * its job is removed, so the watch stops itself once that file is gone or is another file:
  * `remove` deletes it, and an `install` after a `remove` writes a new one, even before this
  * watch next looks. Any other watch has nothing to follow and never stops for this; the env
- * files are followed by every watch (`watchedEnv`).
+ * files and plugins are followed by every watch (`watchedInputs`).
  * `revision` is the engine the watch loaded; `scheduler` reaches a scheduler's files elsewhere.
  */
 export async function followedWakeJob(

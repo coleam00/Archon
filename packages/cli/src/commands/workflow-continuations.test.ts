@@ -162,7 +162,8 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
 }
 import type { EventSetSnapshot } from '@archon/core/workflows/event-set';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
-import { workflowContinuationCommand } from './workflow-continuations';
+import { workflowContinuationCommand as continuationCommand } from './workflow-continuations';
+import { recordLoadedPlugins } from '../utils/loaded-plugins';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
 import { followedWakeJob, inputChange, lastPassRecorder } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
@@ -183,6 +184,12 @@ afterAll(() => {
   if (savedTriggerHost === undefined) delete process.env.ARCHON_TRIGGER_HOST;
   else process.env.ARCHON_TRIGGER_HOST = savedTriggerHost;
 });
+
+/** The command as a new process runs it: its plugins are recorded as it registers them. */
+const workflowContinuationCommand: typeof continuationCommand = (...args) => {
+  recordLoadedPlugins();
+  return continuationCommand(...args);
+};
 
 /** The hosts drained other than the install's own, in order. */
 const observedDrains = (): string[] =>
