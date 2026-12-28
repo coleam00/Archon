@@ -224,6 +224,12 @@ describe('wait --item', () => {
       expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
         `Timed out waiting on the start of plan (receipt ${RETURNED_START.receiptId}) — still pending.`
       );
+
+      returnStart(host, { status: 'complete', withdrawn: true });
+      expect(await wait(false)).toBe(1);
+      expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
+        `No run came of the start of plan (receipt ${RETURNED_START.receiptId}).\nThe start was withdrawn before it ran.`
+      );
     });
   });
 });

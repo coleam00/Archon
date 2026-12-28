@@ -46,6 +46,7 @@ import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import {
+  endedStartLines,
   type MissingTarget,
   missingRunLines,
   missingStartFields,
@@ -233,20 +234,31 @@ export function waitOutcomePayload(
   } as const;
 }
 
-/** The human-readable answer: the run and what it needs, or why there is no run. */
-export function formatWaitOutcome(watchedRunId: string, result: WaitOutcome): string {
+/**
+ * The human-readable answer: the run and what it needs, or why there is no run. `name` says what
+ * was waited on when it has no run id (`unqueuedStartName`).
+ */
+export function formatWaitOutcome(
+  watchedRunId: string | null,
+  result: WaitOutcome,
+  name = `run ${watchedRunId}`
+): string {
   switch (result.kind) {
     case 'deadline':
-      return `Timed out waiting on run ${watchedRunId} — still ${result.observedStatus}.`;
+      return `Timed out waiting on ${name} — still ${result.observedStatus}.`;
     case 'aborted':
       return `Stopped waiting on run ${watchedRunId}.`;
     case 'not_found':
-      return missingRunLines(watchedRunId, result).join('\n');
+      return (
+        watchedRunId === null
+          ? [`No run came of ${name}.`, ...endedStartLines(result)]
+          : missingRunLines(watchedRunId, result)
+      ).join('\n');
     case 'owner_lost':
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
         'The run was not changed. After verifying its work has stopped, run: ' +
-        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', watchedRunId)
+        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
       );
     case 'attention':
       break;

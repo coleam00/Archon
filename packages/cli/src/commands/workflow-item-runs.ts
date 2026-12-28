@@ -31,7 +31,7 @@ import {
   type WaitOutcome,
 } from './workflow-inspect';
 import { unqueuedStartName } from './queued-start-text';
-import { endedStartText, readRunTarget } from './run-target';
+import { readRunTarget } from './run-target';
 import { itemRunLine } from './run-operation-text';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
 
@@ -173,19 +173,15 @@ function itemWaitResult(wait: ItemWait): { outcome: WaitOutcome; payload: object
       text: formatWaitOutcome(runId, result),
     };
   }
-  const { runId, receiptId, bindingId, workflow, state } = wait.start;
+  const { runId, receiptId, bindingId, workflow } = wait.start;
   const outcome = startOutcome(wait.start);
   const payload = waitOutcomePayload(runId, runId, outcome);
   if (runId !== null) return { outcome, payload, text: formatWaitOutcome(runId, outcome) };
-  const name = unqueuedStartName(workflow, receiptId);
   return {
     outcome,
     // No run id names it, so its receipt and binding do.
     payload: { ...payload, receiptId, bindingId },
-    text:
-      state.status === 'queued' || state.status === 'pending'
-        ? `Timed out waiting on ${name} — still ${state.status}.`
-        : `No run came of ${name}.\n${endedStartText(state)}`,
+    text: formatWaitOutcome(runId, outcome, unqueuedStartName(workflow, receiptId)),
   };
 }
 

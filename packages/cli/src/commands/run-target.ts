@@ -149,9 +149,10 @@ export function missingStartFields({ start }: Pick<MissingTarget, 'start'>) {
       };
 }
 
+/** How the start of an id with no run ended; none when no start had the id. */
+export const endedStartLines = ({ start }: Pick<MissingTarget, 'start'>): string[] =>
+  start === undefined ? [] : [endedStartText(start.state)];
+
 export function missingRunLines(runId: string, target: Pick<MissingTarget, 'start'>): string[] {
-  return [
-    `Workflow run not found: ${runId}`,
-    ...(target.start === undefined ? [] : [endedStartText(target.start.state)]),
-  ];
+  return [`Workflow run not found: ${runId}`, ...endedStartLines(target)];
 }
