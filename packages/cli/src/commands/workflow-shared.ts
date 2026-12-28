@@ -171,7 +171,7 @@ export function cliResumeRefusalError(
       break;
     case 'live_owner':
       // Cancel is not the next step: it records the run `cancelled`, which resume refuses.
-      text = `${subject('')}\nResume it once that process is gone; cancel would end the run for good.`;
+      text = `${subject('')}\nResume it once that process no longer holds the run; cancel would end the run for good.`;
       break;
     case 'not_resumable':
     case 'awaiting_answer':

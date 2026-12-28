@@ -45,8 +45,13 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
-import { type MissingTarget, missingRunLines, missingStartMessage } from './run-target';
-import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
+import {
+  type MissingTarget,
+  missingRunLines,
+  missingStartFields,
+  type WaitingTarget,
+} from './run-target';
+import { describeWaitingStart } from './queued-start-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
@@ -181,7 +186,7 @@ async function stallMessageStatusLines(
  */
 export type WaitOutcome =
   | Exclude<RunWaitResult, { kind: 'not_found' }>
-  | { kind: 'deadline'; runId: string; observedStatus: 'queued' }
+  | { kind: 'deadline'; runId: string; observedStatus: WaitingTarget['kind'] }
   | { kind: 'not_found'; runId: string; start?: MissingTarget['start'] };
 
 export async function writeWaitOutcome(
@@ -196,16 +201,14 @@ export async function writeWaitOutcome(
 
 /** The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it. */
 export function waitOutcomePayload(runId: string, resolvedId: string, result: WaitOutcome) {
-  if (result.kind === 'not_found') {
-    const message = missingStartMessage(result);
+  if (result.kind === 'not_found')
     return {
       ok: false,
       runId,
       action: 'wait',
       error: 'not_found',
-      ...(message ? { message } : {}),
+      ...missingStartFields(result),
     } as const;
-  }
   return {
     ok: true,
     action: 'wait',
@@ -269,8 +272,8 @@ export function formatWaitOutcome(watchedRunId: string, result: WaitOutcome): st
 }
 
 /**
- * Say once, on stderr, that the wait is now watching the run. A wait on a queued start says
- * so first (`announceWaitQueued`), as there is no run to watch yet.
+ * Say once, on stderr, that the wait is now watching the run. A wait on a start that waits
+ * says so first (`announceWaitStart`), as there is no run to watch yet.
  *
  * Until this line the command is completely silent, and neither a human nor a host
  * can tell an attached wait from one still resolving the id — or from one that died
@@ -301,17 +304,20 @@ export function announceWaitAttached(
   });
 }
 
-/** Say on stderr that the wait is waiting for a queued start's run, and what the start waits for. */
-export function announceWaitQueued(queued: QueuedStart, json?: boolean): Promise<void> {
-  const text = `\n${queuedStartLines(queued).join('\n')}`;
-  return announceWaiting(queued.request.id, 'queued', json, text, {
-    start: queuedStartJson(queued),
-  });
+/** Say on stderr that the wait is waiting for a start's run, and what the start waits for. */
+export async function announceWaitStart(
+  store: Parameters<typeof describeWaitingStart>[0],
+  target: WaitingTarget,
+  json?: boolean
+): Promise<void> {
+  const start = await describeWaitingStart(store, target);
+  const text = `\n${start.lines.join('\n')}`;
+  return announceWaiting(target.request.id, target.kind, json, text, { start: start.json });
 }
 
 function announceWaiting(
   runId: string,
-  observedStatus: WorkflowRunStatus | 'queued',
+  observedStatus: WorkflowRunStatus | WaitingTarget['kind'],
   json: boolean | undefined,
   text: string,
   fields: Record<string, unknown>

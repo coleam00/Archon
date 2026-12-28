@@ -1378,7 +1378,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List codebases with the newest representative of each resolved repository remote */
+    /** List codebases with the project that owns each resolved repository remote */
     get: {
       parameters: {
         query?: never;
@@ -18253,6 +18253,11 @@ export interface components {
         codebaseId: string;
         repositoryUrl: string | null;
         path: string;
+        problem?: {
+          /** @enum {string} */
+          kind: 'relative_path' | 'missing_checkout';
+          message: string;
+        };
         environments: {
           id: string;
           branchName: string;

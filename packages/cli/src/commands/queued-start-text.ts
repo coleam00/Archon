@@ -1,5 +1,6 @@
 /**
- * How the CLI describes one queued start: a run id whose run does not exist yet. `workflow
+ * How the CLI describes one start that waits: a run id whose run does not exist yet, queued, or
+ * sent back from the queue to be prepared again (`pendingStartLines`). `workflow
  * restart`, `workflow run` and the by-id reads (`run-target`) all read it here, so they say the
  * same. What holds the resource and which holds stand are read now; the blocker the request recorded when
  * it queued is never refreshed, so it is only what the start queued behind. The text names what
@@ -11,6 +12,7 @@ import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { withdrawHoldCommand } from './hold-operation-text';
+import type { ReturnedStart, WaitingTarget } from './run-target';
 
 /** The store reads that find a queued start and what it waits for. */
 export type QueuedStartRead =
@@ -119,4 +121,41 @@ export function queuedStartJson({ request, slot, holds, runHolds }: QueuedStart)
     holds,
     run_holds: runHolds,
   };
+}
+
+/** A start a drain sent back from the queue, which waits to be prepared again. */
+function pendingStartLines({ request, start }: ReturnedStart): string[] {
+  const { receiptId, bindingId, preparing } = start;
+  return [
+    `Workflow run ${named(request.id, request.launch.run.workflow_name)} was sent back from the queue to be prepared again and has not started.`,
+    preparing
+      ? 'A process is preparing it now.'
+      : `A drain of host ${request.hostId} prepares it once no hold keeps it.`,
+    `Read where it stands: archon trigger inspect ${receiptId}`,
+    `Withdraw this start: ${withdrawCommand(receiptId, bindingId)}`,
+  ];
+}
+
+/** The start waiting to be prepared again as `workflow get --json` prints it. */
+function pendingStartJson({ request, start }: ReturnedStart) {
+  return {
+    id: request.id,
+    status: 'pending' as const,
+    workflow_name: request.launch.run.workflow_name,
+    codebase_id: request.launch.run.codebase_id,
+    host_id: request.hostId,
+    receipt_id: start.receiptId,
+    binding_id: start.bindingId,
+  };
+}
+
+/** A start that waits, in words and as `workflow get --json` prints it. */
+export async function describeWaitingStart(
+  store: Parameters<typeof readQueuedStart>[0],
+  target: WaitingTarget
+) {
+  if (target.kind === 'pending')
+    return { lines: pendingStartLines(target), json: pendingStartJson(target) };
+  const queued = await readQueuedStart(store, target.request);
+  return { lines: queuedStartLines(queued), json: queuedStartJson(queued) };
 }

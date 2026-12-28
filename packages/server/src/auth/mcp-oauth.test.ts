@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mcpScopeFor, mcpScopesCover, resolveMcpOAuth } from './mcp-oauth';
+import { clientAdmissionEndpoint, mcpScopeFor, mcpScopesCover, resolveMcpOAuth } from './mcp-oauth';
 
 const WEB_LOGIN = {
   DATABASE_URL: 'postgresql://nobody@127.0.0.1/never',
@@ -42,6 +42,15 @@ describe('resolveMcpOAuth', () => {
       resolveMcpOAuth({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: 'http://192.168.1.10:3090' })
     ).toThrow(/ARCHON_PUBLIC_URL must be an https URL/);
   });
+});
+
+test.each([
+  ['/api/auth/oauth2/register', 'register'],
+  ['/api/auth/oauth2/authorize', 'authorize'],
+  ['/api/auth/oauth2/token', null],
+  ['/api/auth/sign-in/email', null],
+] as const)('clientAdmissionEndpoint(%s) is %p', (path, endpoint) => {
+  expect(clientAdmissionEndpoint(path)).toBe(endpoint);
 });
 
 describe('operator scopes', () => {

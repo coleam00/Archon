@@ -84,7 +84,7 @@ for await (const line of console) {
       spies.push(spyOn(prompts.log, 'info').mockImplementation(() => undefined));
       spies.push(spyOn(prompts.log, 'warning').mockImplementation(() => undefined));
       const config = await collectAIConfig(
-        { repoPath: root, providers: ['codex'] },
+        { repoPath: root, providers: ['codex'], inheritedEnv: {} },
         undefined,
         async () => []
       );

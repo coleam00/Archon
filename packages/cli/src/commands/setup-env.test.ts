@@ -7,12 +7,15 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import {
   checkExistingConfig,
+  effectiveEnv,
+  envLayers,
   formatExistingConfigSummary,
   generateEnvContent,
   writeScopedEnv,
   serializeEnv,
   resolveScopedEnvPath,
 } from './setup-env';
+import { loadArchonEnv } from '@archon/paths/env-loader';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parse as parseDotenv } from 'dotenv';
 
@@ -26,6 +29,46 @@ describe('setup env file', () => {
 
   afterEach(async () => {
     await removeTempTree(TEST_DIR);
+  });
+
+  describe('envLayers', () => {
+    it.each(['home', 'project'] as const)(
+      'layers the env as loadArchonEnv applies it, writing the %s file',
+      scope => {
+        const home = join(TEST_DIR, 'home');
+        const repo = join(TEST_DIR, 'repo');
+        const homeFile = join(home, '.env');
+        const repoFile = join(repo, '.archon', '.env');
+        mkdirSync(home, { recursive: true });
+        mkdirSync(join(repo, '.archon'), { recursive: true });
+        writeFileSync(homeFile, 'IN_FILES=home\nIN_ALL=home\nBLANKED=home\n');
+        writeFileSync(repoFile, 'IN_FILES=project\nIN_ALL=project\nBLANKED=\n');
+        const inheritedEnv = { ARCHON_HOME: home, IN_SHELL: 'shell', IN_ALL: 'shell' };
+        const savedHome = process.env.ARCHON_HOME;
+        process.env.ARCHON_HOME = home;
+        try {
+          const loaded: NodeJS.ProcessEnv = { ...inheritedEnv };
+          loadArchonEnv(repo, { env: loaded });
+
+          const layers = envLayers({
+            scope,
+            repoPath: repo,
+            targetEnvPath: scope === 'home' ? homeFile : repoFile,
+            inheritedEnv,
+          });
+          expect(layers.map(({ place }) => place)).toEqual([
+            'your shell environment',
+            homeFile,
+            repoFile,
+          ]);
+          expect(effectiveEnv(layers)).toEqual(loaded);
+          expect(loaded).toMatchObject({ IN_ALL: 'project', IN_SHELL: 'shell', BLANKED: '' });
+        } finally {
+          if (savedHome === undefined) delete process.env.ARCHON_HOME;
+          else process.env.ARCHON_HOME = savedHome;
+        }
+      }
+    );
   });
 
   describe('checkExistingConfig', () => {

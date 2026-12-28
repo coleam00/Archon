@@ -33,6 +33,7 @@ function projectName(project: { repositoryUrl: string | null; path: string }): s
 function listedProjectLines(project: EnvironmentList['projects'][number]): string[] {
   return [
     `\n${projectName(project)}:`,
+    ...(project.problem ? [`  Problem: ${project.problem.message}`] : []),
     ...project.environments.flatMap(env => [
       `  ${env.branchName}`,
       `    Path: ${env.workingPath}`,

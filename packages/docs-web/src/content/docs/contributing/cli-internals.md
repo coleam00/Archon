@@ -289,10 +289,11 @@ ownership. A failed lookup is logged and displayed as `run lookup failed`.
 ```text
 archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCleanup(n)
   │
-  ├─ For each project: when its checkout is missing (checkoutExists), report its
-  │    worktree records in repositoryGone and reconcile nothing; otherwise reconcile
-  │    missing worktrees (preserve container rows). A throw stops the project; its
-  │    report keeps what it did, with the error
+  ├─ For each project: when its stored path is relative, throw the repair before touching
+  │    anything; when its checkout is missing (checkoutExists), report its worktree
+  │    records in repositoryGone and reconcile nothing; otherwise reconcile missing
+  │    worktrees (preserve container rows). A throw stops the project, its containers
+  │    included; its report keeps what it did, with the error
   │
   ├─ findStaleEnvironments(days), read after reconciliation, grouped by project
   │    └─ Filter provider = 'worktree'; none of a project whose checkout is missing
@@ -326,8 +327,8 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
 1. The `isolationCleanupMerged` operation's `sweepMergedCleanup` reads the codebases with an active
    worktree through `listWorktreeCodebases`, which reconciles nothing (unlike the stale
    sweep's per-project reconciliation), and calls `cleanupMergedWorktrees` for
-   each codebase. A codebase whose sweep throws is reported as `failed` and the next one is
-   still swept; the result's `totals` are counted in core. When the
+   each codebase. A codebase whose sweep throws, or whose stored path is relative, is reported
+   as `failed` and the next one is still swept; the result's `totals` are counted in core. When the
    codebase's checkout directory exists, `reconcileGhosts` first retires each unheld
    worktree whose own directory is missing. When the checkout directory does not
    exist, it returns `repository-gone` and does not sweep: without `--release-gone` it lists

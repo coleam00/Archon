@@ -753,9 +753,10 @@ async function returnToPreparation(
   );
   const launch = selected.rows[0] && readableLaunch(selected.rows[0].launch);
   if (!launch) return null;
-  // Withdrawn, so `trigger inspect <request>` still finds it, and detached from its
-  // binding: a binding's requests are joined on its receipt and binding, and the request
-  // its next preparation writes is its one disposition.
+  // Withdrawn, so its id still finds it, and its launch still names the receipt that says where
+  // the start went (`startOfRequest`). Detached from its binding: a binding's requests are
+  // joined on its receipt and binding, and the request its next preparation writes is its one
+  // disposition.
   await query(
     `UPDATE remote_agent_resource_start_requests SET status = 'withdrawn', receipt_id = NULL, binding_id = NULL
       WHERE id = $1 AND status = 'queued'`,

@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, spyOn } from 'bun:test';
+import { beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { readFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -43,6 +43,8 @@ export class GitHubSetupFixture {
   replaceOptions!: { label?: string; hint?: string }[] | undefined;
   scope!: 'home' | 'project';
   output!: string[];
+  /** Every `gh` call setup makes. It succeeds unless a test says otherwise. */
+  gh!: Mock<typeof git.execFileAsync>;
   restore!: (() => void)[];
   initialAuthMode!: unknown;
   passwordMessages!: string[];
@@ -181,10 +183,24 @@ export class GitHubSetupFixture {
       const success = spyOn(prompts.log, 'success').mockImplementation(message => {
         this.output.push(message);
       });
+      const warning = spyOn(prompts.log, 'warning').mockImplementation(message => {
+        this.output.push(message);
+      });
+      const nativeSpinner = prompts.spinner;
+      const spinner = spyOn(prompts, 'spinner').mockImplementation(options => {
+        const native = nativeSpinner(options);
+        return {
+          ...native,
+          stop: message => {
+            this.output.push(message ?? '');
+            native.stop(message);
+          },
+        };
+      });
       const cancellationOutput = spyOn(prompts, 'cancel').mockImplementation(message => {
         this.output.push(message ?? '');
       });
-      const gh = spyOn(git, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
+      this.gh = spyOn(git, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
       this.restore = [
         cancellation,
         cancellationOutput,
@@ -196,7 +212,9 @@ export class GitHubSetupFixture {
         notes,
         info,
         success,
-        gh,
+        warning,
+        spinner,
+        this.gh,
       ].map(spy => () => spy.mockRestore());
     });
     afterEach(async () => {

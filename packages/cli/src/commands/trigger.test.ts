@@ -67,6 +67,7 @@ describe('the refused bindings trigger list offers a retry for', () => {
       launch: { cwd: '/p', workflowName: 'review', inputs: {}, isolation: { kind: 'default' } },
     }),
     refusal: { reason: 'workflow_unknown' },
+    requestId: null,
     requestStatus: null,
     disposition: null,
     withdrawn: false,

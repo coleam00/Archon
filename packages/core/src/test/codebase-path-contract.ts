@@ -54,12 +54,15 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
   for (const read of [
     () => codebases.getCodebase(project.id),
     () => codebases.findCodebaseByDefaultCwd('projects/repo'),
-    () => environments.findStaleEnvironments(7),
     () => environments.findActiveByBranchName(project.id, 'path-contract'),
-    () => environments.listAllActiveWithCodebase(),
   ]) {
     await expect(read()).rejects.toBeInstanceOf(codebases.InvalidCodebaseDefaultCwdError);
   }
+  // A read over every project returns the row as stored; whoever uses the checkout checks it.
+  expect(await environments.listAllActiveWithCodebase()).toMatchObject([
+    { id: env.id, codebase_name: project.name, codebase_default_cwd: 'projects/repo' },
+  ]);
+  expect((await environments.findStaleEnvironments(7)).map(row => row.id)).toEqual([env.id]);
   expect(await codebases.findCodebaseByPathPrefix(absolutePath)).toBeNull();
   expect(await codebases.listCodebaseClaims()).toMatchObject([
     { id: project.id, default_cwd: 'projects/repo' },
@@ -89,7 +92,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
   expect(await codebases.getCodebaseCommands(project.id)).toEqual({
     probe: { path: 'probe.md', description: 'Probe' },
   });
-  expect((await environments.findStaleEnvironments(7))[0]?.codebase_name).toBe(project.name);
+  expect((await environments.findStaleEnvironments(7)).map(row => row.id)).toEqual([env.id]);
   expect(
     (await environments.findActiveByBranchName(project.id, 'path-contract'))?.metadata
   ).toEqual(env.metadata);

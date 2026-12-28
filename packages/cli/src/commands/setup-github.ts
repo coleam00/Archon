@@ -19,10 +19,9 @@ import { existsSync, readFileSync } from 'fs';
 import { parse as parseDotenv } from 'dotenv';
 import { resolve } from 'path';
 import { randomBytes, createPrivateKey } from 'crypto';
-import { spawnSync } from 'child_process';
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { expandTilde, getArchonConfigPath } from '@archon/paths';
-import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
+import { GITHUB_APP_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
 import {
   GITHUB_APP_CREDENTIAL_KEYS,
@@ -39,6 +38,8 @@ import {
   type SetupTarget,
 } from './setup-shared';
 import {
+  effectiveEnv,
+  envLayers,
   hasCompleteAppCredential,
   isDifferentGitHubApp,
   mergeScopedEnv,
@@ -49,7 +50,10 @@ import {
 import { readInstallConfig } from './setup-ai';
 
 /** What the GitHub questions read to say what an unanswered one keeps. */
-type GitHubQuestionContext = Pick<SetupTarget, 'scope' | 'repoPath' | 'saved' | 'inheritedEnv'>;
+type GitHubQuestionContext = Pick<
+  SetupTarget,
+  'scope' | 'repoPath' | 'targetEnvPath' | 'saved' | 'inheritedEnv'
+>;
 
 /**
  * Generate a cryptographically secure webhook secret
@@ -197,7 +201,7 @@ async function collectGitHubPatConfig(context: GitHubQuestionContext): Promise<G
 
   if (isCancel(token)) cancelSetup();
 
-  await ensureGhCliAuth();
+  await checkTokenWithGh(token, context);
   const allowedUsers = await collectGitHubAllowedUsers(context.saved);
   const botMention = await collectBotMention(context);
 
@@ -222,72 +226,50 @@ function patWebhookSecret(saved: SetupTarget['saved']): string {
 }
 
 /**
- * Probe `gh` CLI auth — workflows that shell out to `gh` (e.g. `gh issue
- * create`, `gh pr edit`) need this even if the PAT is set, because they call
- * the local `gh` binary, not the API directly.
+ * Ask GitHub, through `gh`, whether it accepts the token just typed. Only warns.
+ *
+ * The request runs as that token because setup's own environment may still hold the old saved
+ * one. It is an API request, not `gh auth status`, because that also judges the logins gh has
+ * stored, and older versions of gh cannot limit it to one.
  */
-async function ensureGhCliAuth(): Promise<void> {
-  const ghAuthError = await probeGhCliAuth();
-  if (ghAuthError === undefined) return;
-  log.warning(
-    `gh auth check failed: ${ghAuthError}\n` +
-      (ghAuthError.includes('not found') ? '' : 'Run: gh auth login')
-  );
-  // gh auth login is an interactive OAuth flow — only offer it from a TTY.
-  if (process.stdout.isTTY) await offerGhAuthLogin();
-}
-
-/** Returns why `gh auth status` failed, or undefined when gh is authenticated. */
-async function probeGhCliAuth(): Promise<string | undefined> {
-  const ghSpin = spinner();
-  ghSpin.start('Checking gh CLI authentication...');
+async function checkTokenWithGh(token: string, context: GitHubQuestionContext): Promise<void> {
+  const env = effectiveEnv(envLayers(context, context.saved));
+  let github: GitHubHost;
   try {
-    await execFileAsync('gh', ['auth', 'status'], { timeout: 10_000 });
-    ghSpin.stop('gh CLI is authenticated');
-    return undefined;
+    github = resolveGitHubHost(env);
   } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    ghSpin.stop('gh CLI check failed');
-    return e.code === 'ENOENT'
-      ? 'gh not found in PATH — install it first (https://cli.github.com)'
-      : (e.message ?? 'unknown error');
+    log.warning(`The token was not checked: ${(err as Error).message}`);
+    return;
   }
-}
-
-async function offerGhAuthLogin(): Promise<void> {
-  const runGhLogin = await confirm({
-    message: 'Run `gh auth login` now?',
-    initialValue: true,
-  });
-  if (isCancel(runGhLogin) || !runGhLogin) return;
-  // spawnSync with inherited stdio so the OAuth prompt reaches the terminal.
-  // windows-hide-exempt: the OAuth prompt is meant to be visible in the operator's terminal.
-  const ghLoginResult = spawnSync('gh', ['auth', 'login'], { stdio: 'inherit' });
-  if (ghLoginResult.error) {
+  const tokenKeys = ghTokenKeysForHost(new URL(github.webUrl).hostname);
+  const ghSpin = spinner();
+  ghSpin.start(`Checking the token with ${github.host}...`);
+  try {
+    await execFileAsync('gh', ['api', 'graphql', '--silent', '-f', 'query={viewer{login}}'], {
+      timeout: 10_000,
+      env: {
+        ...process.env,
+        GH_HOST: github.host,
+        ...Object.fromEntries(tokenKeys.map(key => [key, token])),
+      },
+    });
+    ghSpin.stop(`${github.host} accepted the token`);
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException & { stderr?: string };
+    ghSpin.stop('Token check failed');
     log.warning(
-      `Could not run gh auth login: ${ghLoginResult.error.message}. ` +
-        'Install the gh CLI from https://cli.github.com/ and run it manually.'
-    );
-  } else if (ghLoginResult.status !== 0) {
-    // gh exited non-zero (user cancelled, OAuth callback failed, etc.).
-    // .error is only set on spawn failure, so without this the wizard
-    // would proceed as if auth succeeded.
-    log.warning(
-      `gh auth login exited with code ${ghLoginResult.status ?? 'null'}. ` +
-        'Authentication may not have completed — re-run `gh auth login` manually if needed.'
+      e.code === 'ENOENT'
+        ? 'gh not found in PATH — install it first (https://cli.github.com)'
+        : `gh could not log in to ${github.host} with the token you just typed: ${e.stderr?.trim() || e.message}\n` +
+            'Setup continues. To use a different token, run `archon setup` again.'
     );
   }
 }
 
 /** The @mention the install answers to if this question changes nothing. */
-function currentMention({ scope, repoPath, saved, inheritedEnv }: GitHubQuestionContext): string {
-  const otherEnvPath = otherScopeEnvPath(scope, repoPath);
+function currentMention(context: GitHubQuestionContext): string {
   return resolveGitHubMention(
-    effectiveEnv(scope, {
-      inheritedEnv,
-      selected: saved,
-      other: otherEnvPath === undefined ? {} : readEnvFile(otherEnvPath),
-    }),
+    effectiveEnv(envLayers(context, context.saved)),
     readInstallConfig(getArchonConfigPath())?.botName || DEFAULT_BOT_NAME
   );
 }
@@ -313,31 +295,6 @@ async function collectBotMention(context: GitHubQuestionContext): Promise<string
 
   if (isCancel(mention)) cancelSetup();
   return mention.trim();
-}
-
-/** What `reconcileGitHubAuth` settled and found, for the write step. */
-interface GitHubAuthReconciliation {
-  /** Saved keys the operator agreed to drop for the chosen GitHub authentication. */
-  replaceKeys: readonly string[];
-  otherGitHubEnv: Record<string, string>;
-}
-
-/**
- * The env the loader builds from the environment and both Archon env files, where `selected`
- * holds the values of the file `scope` writes. The project file outranks the home file.
- */
-function effectiveEnv(
-  scope: SetupTarget['scope'],
-  layers: {
-    inheritedEnv: NodeJS.ProcessEnv;
-    selected: Readonly<Record<string, string>>;
-    other: Readonly<Record<string, string>>;
-  }
-): NodeJS.ProcessEnv {
-  const { inheritedEnv, selected, other } = layers;
-  return scope === 'project'
-    ? { ...inheritedEnv, ...other, ...selected }
-    : { ...inheritedEnv, ...selected, ...other };
 }
 
 function assertOtherScopeGitHubAuth(
@@ -392,12 +349,13 @@ async function confirmGitHubAuthReplacement(
 /**
  * Check the collected GitHub choice against the GitHub auth already saved in
  * the target env file and the other scope's env file. Exits setup on a
- * conflict it cannot resolve, and asks before replacing the saved auth mode.
+ * conflict it cannot resolve, and asks before replacing the saved auth mode. Returns the saved
+ * keys the operator agreed to drop for the chosen GitHub authentication.
  */
 export async function reconcileGitHubAuth(
   config: SetupConfig,
   { scope, force, repoPath, targetEnvPath }: SetupTarget
-): Promise<GitHubAuthReconciliation> {
+): Promise<readonly string[]> {
   const otherEnvPath = otherScopeEnvPath(scope, repoPath);
   const otherGitHubEnv = otherEnvPath === undefined ? {} : readEnvFile(otherEnvPath);
   // Read here even under --force, which still asks before it drops the other auth mode.
@@ -416,7 +374,7 @@ export async function reconcileGitHubAuth(
       replaceKeys = await confirmGitHubAuthReplacement(config.github, savedEnv);
     }
   }
-  return { replaceKeys, otherGitHubEnv };
+  return replaceKeys;
 }
 
 /**
@@ -427,16 +385,16 @@ export async function reconcileGitHubAuth(
 export function assertEffectiveGitHubAuth(
   config: SetupConfig,
   envContent: string,
-  { scope, force, targetEnvPath, inheritedEnv, saved }: SetupTarget,
-  otherGitHubEnv: Record<string, string>,
+  target: SetupTarget,
   decision: SavedValuesDecision
 ): void {
+  const { force, targetEnvPath, saved } = target;
   const selected = parseDotenv(
     !force && existsSync(targetEnvPath)
       ? mergeScopedEnv(envContent, readFileSync(targetEnvPath, 'utf8'), decision).content
       : envContent
   );
-  const effective = effectiveEnv(scope, { inheritedEnv, selected, other: otherGitHubEnv });
+  const effective = effectiveEnv(envLayers(target, selected));
   const mode = selectGitHubAuthMode(effective);
   if (config.github?.mode === 'pat' && mode.kind !== 'pat') {
     throw new Error(
@@ -449,8 +407,8 @@ export function assertEffectiveGitHubAuth(
     config.github?.mode === 'app' ||
     (!config.github &&
       mode.kind !== 'pat' &&
-      [inheritedEnv, otherGitHubEnv, saved].some(layer =>
-        GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(layer[key]))
+      envLayers(target, saved).some(({ env }) =>
+        GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(env[key]))
       ))
   ) {
     assertEffectiveGitHubAppAuth(mode, effective);

@@ -519,6 +519,11 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       const second = await queue();
       expect(first.result?.status).toBe('admitted');
       expect(second.result?.status).toBe('queued');
+      const requestIdNow = async () =>
+        (await store.getStartReceipt(second.identity.receiptId))?.bindings.map(
+          ({ requestId }) => requestId
+        );
+      expect(await requestIdNow()).toEqual([second.prepared.run.id]);
       const returnOf = ({ identity, prepared }: typeof first) =>
         store.returnQueuedStartToPreparation({
           requestId: prepared.run.id,
@@ -528,6 +533,7 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       expect(await returnOf(first)).toBeNull();
       expect((await returnOf(second))?.run.id).toBe(second.prepared.run.id);
       expect(await returnOf(second)).toBeNull();
+      expect(await requestIdNow()).toEqual([null]);
       expect(await store.listQueuedResourceStartsForHost('host')).toEqual([]);
       // The request it left stays inspectable, withdrawn.
       expect((await store.getResourceStartRequest(second.prepared.run.id))?.status).toBe(
@@ -554,6 +560,7 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       expect((await store.getStartReceipt(second.identity.receiptId))?.bindings).toMatchObject([
         { status: 'complete', disposition: { status: 'queued', requestId: prepared.run.id } },
       ]);
+      expect(await requestIdNow()).toEqual([prepared.run.id]);
     });
     test('a queued start whose binding does not read leaves the queue for preparation, which reports it', async () => {
       const queue = async (deliveryId: string) => {

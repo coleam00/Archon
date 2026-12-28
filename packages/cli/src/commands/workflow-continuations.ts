@@ -14,7 +14,6 @@ import type { EndedOutcome, SettledOutcome } from '@archon/core/workflows/contin
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
-import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -25,8 +24,12 @@ import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { writeStdout } from '../utils/stdout';
-import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
-import { drainInstallHosts } from '../utils/install-hosts';
+import {
+  drainFailureReasons,
+  type QueuedStartDrain,
+  queuedStartDrainOf,
+} from '@archon/core/operations/queued-start-drain';
+import { drainHosts, drainInstallHosts } from '../utils/install-hosts';
 
 import { startRetentionLoop } from './wake-retention';
 import {
@@ -427,7 +430,9 @@ async function reportObserved(
 /**
  * Hand the starts observation recorded to their executors, host by host. A met wait is
  * closed when its receipt is recorded, so a later pass never observes it again: a host
- * whose drain fails stays owed and is drained again on this process's next pass. Every wake
+ * whose drain fails stays owed and is drained again on this process's next pass. One whose
+ * drain only refused starts is not owed: another drain does nothing for them, so each is
+ * reported with what starts it again, and the pass is not ok. Every wake
  * pass also drains the hosts this install's trigger files name (`wakePass`), but a source
  * binding's host is named in the source configuration and may be in no trigger file, so
  * observation drains its own. A drain that leaves a start queued at capacity succeeds, and
@@ -445,23 +450,39 @@ async function drainOwed(
 ): Promise<boolean> {
   let ok = true;
   for (const hostId of [...owed]) {
-    try {
-      await drainResourceStartHost({
-        ...host,
-        hostId,
-        startAdmitted: requestId => observation.dispatch(requestId, hostId),
-      });
-      owed.delete(hostId);
-    } catch (drainError) {
-      ok = false;
-      const error = `host '${hostId}' drain failed: ${errorMessage(drainError)}`;
-      const hint = `A running watch retries it on its next pass; otherwise run archon trigger drain --host ${hostId}.`;
-      errors.push(error);
-      if (json) await writeJsonLine({ ok, action: 'observe', drain: hostId, error, hint });
-      else console.error(`observe: ${error}. ${hint}`);
-    }
+    const { refusedStarts, failures } = queuedStartDrainOf(
+      await drainHosts(host, [hostId], observation.dispatch)
+    );
+    if (failures.length === 0) owed.delete(hostId);
+    if (failures.length === 0 && refusedStarts.length === 0) continue;
+    ok = false;
+    errors.push(
+      ...refusedStarts.map(({ lines }) => lines.join('; ')),
+      ...failures.map(({ error }) => `${drainFailed(hostId)}: ${error}`)
+    );
+    await reportOwedDrain(hostId, refusedStarts, failures[0], json);
   }
   return ok;
+}
+
+const drainFailed = (hostId: string): string => `host '${hostId}' drain failed`;
+
+/** Each start an owed host's drain refused, then its failure: only that names another drain. */
+async function reportOwedDrain(
+  hostId: string,
+  refusedStarts: QueuedStartDrain['refusedStarts'],
+  failure: QueuedStartDrain['failures'][number] | undefined,
+  json: boolean
+): Promise<void> {
+  const hint = `A running watch retries it on its next pass; otherwise run archon trigger drain --host ${hostId}.`;
+  if (json) {
+    const failed = failure && { error: `${drainFailed(hostId)}: ${failure.error}`, hint };
+    await writeJsonLine({ ok: false, action: 'observe', drain: hostId, refusedStarts, ...failed });
+    return;
+  }
+  for (const { lines } of refusedStarts) console.error(`observe: ${lines.join('\n  ')}`);
+  if (failure)
+    console.error(`observe: ${drainFailed(hostId)}. ${hint}\n  The cause: ${failure.error}`);
 }
 
 /** What the two loops of one `wake` share: whether it is stopping, and a sleep stop ends. */

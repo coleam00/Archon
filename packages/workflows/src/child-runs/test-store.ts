@@ -12,9 +12,12 @@ import {
   FAN_OUT_CANCEL_REASONS,
   runStopRequestWrite,
   waitCompletionEvents,
+  WorkflowNotResumableError,
   WorkflowRunPauseConflictError,
 } from '../store';
-import { STOP_REQUEST_METADATA_KEY } from '../schemas/run-stop-request';
+import { mergeRunMetadata } from '../file-store/merge-run-metadata';
+import { resumeRun } from '../file-store/run-resume';
+import { isResumableRunStatus } from '../schemas/run-status';
 import type { WorkflowRun, WorkflowWaitContext } from '../schemas/workflow-run';
 import { prepareWorkflowRunFailure } from '../workflow-run-failure';
 
@@ -169,28 +172,22 @@ export class InMemoryStore {
     return Promise.resolve(out);
   };
 
-  resumeWorkflowRun = (id: string): Promise<WorkflowRun> => {
+  // Both ways back to running apply the real stores' resume transition to the map's row.
+  resumeWorkflowRun = async (id: string): Promise<WorkflowRun> => {
     const r = this.runs.get(id);
     if (!r) throw new Error(`no run ${id}`);
-    r.status = 'running';
-    return Promise.resolve(this.clone(r));
+    if (!isResumableRunStatus(r.status)) throw new WorkflowNotResumableError(id, r.status);
+    return resumeRun(r, event => this.events.push(event));
   };
 
-  recoverCancelledFanOutRun = (id: string): Promise<WorkflowRun> => {
+  recoverCancelledFanOutRun = async (id: string): Promise<WorkflowRun> => {
     const r = this.runs.get(id);
     const reason = r?.metadata[CANCELLED_REASON_METADATA_KEY];
     if (!r || r.status !== 'cancelled' || !FAN_OUT_CANCEL_REASONS.some(known => known === reason)) {
       throw new Error(`run ${id} is not recoverable`);
     }
-    r.status = 'running';
-    r.completed_at = null;
-    const {
-      [CANCELLED_REASON_METADATA_KEY]: _cancelledReason,
-      [STOP_REQUEST_METADATA_KEY]: _stopRequest,
-      ...metadata
-    } = r.metadata;
-    r.metadata = metadata;
-    return Promise.resolve(this.clone(r));
+    delete r.metadata[CANCELLED_REASON_METADATA_KEY];
+    return resumeRun(r, event => this.events.push(event));
   };
 
   updateWorkflowRun: IWorkflowStore['updateWorkflowRun'] = (id, updates) => {
@@ -232,25 +229,22 @@ export class InMemoryStore {
   getWorkflowRunStatus = (id: string): Promise<WorkflowRun['status'] | null> =>
     Promise.resolve(this.runs.get(id)?.status ?? null);
 
-  completeWorkflowRun: IWorkflowStore['completeWorkflowRun'] = (
+  completeWorkflowRun: IWorkflowStore['completeWorkflowRun'] = async (
     id,
     _completion,
     metadata,
     result
   ) => {
     const r = this.runs.get(id);
-    // Mirror the real store's CAS guard (`WHERE status = 'running'`): a run cancelled
-    // mid-flight (e.g. a fan-out sibling cancelled) must NOT be flipped
-    // back to completed when its own execution finishes.
-    if (r && r.status === 'running') {
-      r.status = 'completed';
-      r.completed_at = new Date();
-      if (metadata) r.metadata = { ...r.metadata, ...metadata };
-      const outcome = result?.outcome;
-      r.outcome = outcome?.kind === 'boolean' ? outcome.value : null;
-      r.completed_outcome = outcome?.value ?? null;
-    }
-    return Promise.resolve({ startReceipts: [] });
+    // A run ended underneath its executor rejects the write instead of flipping to completed.
+    if (r?.status !== 'running') throw new Error(`run ${id} not found or not in running state`);
+    r.status = 'completed';
+    r.completed_at = new Date();
+    r.metadata = mergeRunMetadata(r.metadata, metadata);
+    const outcome = result?.outcome;
+    r.outcome = outcome?.kind === 'boolean' ? outcome.value : null;
+    r.completed_outcome = outcome?.value ?? null;
+    return { startReceipts: [] };
   };
 
   // The real stores' failure decision, applied to the map. Like the file store, a store

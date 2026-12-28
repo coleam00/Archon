@@ -23,8 +23,9 @@ export interface HandleRetryClock {
   sleepSync(ms: number): void;
 }
 
+/** Measures waits only, so it must not follow the wall clock, which can be set back. */
 const systemClock: HandleRetryClock = {
-  now: () => Date.now(),
+  now: () => performance.now(),
   sleep: ms => Bun.sleep(ms),
   sleepSync: ms => Bun.sleepSync(ms),
 };

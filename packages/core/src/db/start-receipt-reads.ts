@@ -135,21 +135,24 @@ function readForgeRefusal(stored: unknown): ForgeRefusal | null {
   return stored == null ? null : forgeRefusalSchema.parse(parseStoredJson(stored));
 }
 
+const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
 function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
   // Null when the join found no request, or one with a status this binary does not know.
   const requestStatus = resourceStartRequestStatusSchema.safeParse(row.request_status).data ?? null;
+  const requestId = textOrNull(row.request_id);
   let requestDisposition: ResourceStartDisposition | null = null;
   if (
-    typeof row.request_id === 'string' &&
+    requestId !== null &&
     (requestStatus === 'queued' || requestStatus === 'admitted' || requestStatus === 'skipped')
   ) {
     requestDisposition = disposition({
-      id: row.request_id,
+      id: requestId,
       resource_key: '',
       host_id: '',
       overlap_policy: 'queue',
       status: requestStatus,
-      blocker_run_id: typeof row.request_blocker_id === 'string' ? row.request_blocker_id : null,
+      blocker_run_id: textOrNull(row.request_blocker_id),
       blocker_kind:
         row.request_blocker_kind === 'run' || row.request_blocker_kind === 'request'
           ? row.request_blocker_kind
@@ -160,17 +163,18 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
   return {
     receiptId: String(row.receipt_id),
     bindingId: String(row.binding_id),
-    bindingRevision: typeof row.binding_revision === 'string' ? row.binding_revision : null,
-    hostId: typeof row.host_id === 'string' ? row.host_id : null,
+    bindingRevision: textOrNull(row.binding_revision),
+    hostId: textOrNull(row.host_id),
     status: row.preparation_status as StartBindingInspection['status'],
-    ownerId: typeof row.preparation_owner === 'string' ? row.preparation_owner : null,
-    error: typeof row.preparation_error === 'string' ? row.preparation_error : null,
+    ownerId: textOrNull(row.preparation_owner),
+    error: textOrNull(row.preparation_error),
     forgeRefusal: readForgeRefusal(row.forge_refusal),
     intent: row.intent == null ? null : readStoredIntent(row),
+    requestId,
     requestStatus,
     disposition: requestDisposition,
     withdrawn: startWithdrawn({ withdrawnAt: row.withdrawn_at, requestStatus }),
-    retriedBy: typeof row.retried_by === 'string' ? row.retried_by : null,
+    retriedBy: textOrNull(row.retried_by),
     ...refusalOf(row.refusal),
   };
 }

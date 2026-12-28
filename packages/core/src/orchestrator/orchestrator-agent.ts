@@ -124,7 +124,7 @@ export async function handleMessage(
     let conversation = await chatWriters.getOrCreateConversation(
       platform.getPlatformType(),
       conversationId,
-      undefined,
+      context.codebaseId,
       parentConversationId,
       userId
     );
@@ -590,7 +590,7 @@ async function refuseUnusableProjectDirectory(
   if (conversation.codebase_id === null) return false;
   const scoped = codebases.find(c => c.id === conversation.codebase_id);
   if (scoped === undefined) return false;
-  const switchProject = '- `/setproject <name>` to switch this conversation to a different project';
+  const switchProject = `- ${platform.projectChoice ?? '`/setproject <name>` to switch this conversation to a different project'}`;
   const problem = defaultCwdProblem(scoped.default_cwd, scoped.name);
   if (problem) {
     getLog().warn(
