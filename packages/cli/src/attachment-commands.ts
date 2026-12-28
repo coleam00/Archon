@@ -34,6 +34,11 @@ export const attachmentCommands = {
         },
       ],
     },
+    check: {
+      args: '<folder|owner/repo[/path][@tag]>',
+      description:
+        'For publishers: whether a plugin can be installed, on which platforms, and what to fix',
+    },
     add: {
       args: '<owner/repo[/path][@tag]>',
       description:

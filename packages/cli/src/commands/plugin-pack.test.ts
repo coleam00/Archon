@@ -603,11 +603,21 @@ describe('archon plugin: workflow packs', () => {
       `${ID}@crafted-skill-missing`,
       'skill "review-kit" names skill, which has no SKILL.md',
     ],
-  ])('refuses a pack with %s and writes nothing', async (_case, target, message) => {
+  ])('add and check refuse a pack with %s and write nothing', async (_case, target, message) => {
     const env = await environment();
-    const result = await run(env, 'add', target);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain(message);
+    for (const subcommand of ['add', 'check']) {
+      const { code, out, err } = await run(env, subcommand, target);
+      expect(code).toBe(1);
+      expect(`${out}\n${err}`).toContain(message);
+    }
+    expect(await snapshot(env.pluginsDir)).toEqual({});
+  });
+
+  test('check accepts a pack that installs, names its commit and installs nothing', async () => {
+    const env = await environment();
+    const { code, out } = await run(env, 'check', `${ID}@v1`);
+    expect(code).toBe(0);
+    expect(out).toContain(`v1 (commit ${commit('v1')})`);
     expect(await snapshot(env.pluginsDir)).toEqual({});
   });
 

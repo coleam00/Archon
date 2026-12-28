@@ -1063,6 +1063,8 @@ Commands:
   skill export --out <dir>   Write the archon-attention skill /mcp serves into <dir>/archon-attention/
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
   plugin search [words]      Find plugins listed on archon.diy/plugins
+  plugin check <folder|owner/repo[/path][@tag]>
+                             For publishers: whether a plugin can be installed, on which platforms, and what to fix
   plugin add <owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
   plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { checksumFor, downloadVerifiedAsset, type Release } from './github-release';
+import {
+  checksumFor,
+  downloadVerifiedAsset,
+  latestReleaseTag,
+  type Release,
+} from './github-release';
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
@@ -63,5 +68,29 @@ describe('downloadVerifiedAsset', () => {
     await expect(downloadVerifiedAsset(release({ [asset]: bytes }), asset)).rejects.toThrow(
       'has no checksums.txt'
     );
+  });
+});
+
+describe('latestReleaseTag', () => {
+  it.each([
+    ['/o/r/releases/tag/v1.0.0', 'v1.0.0'],
+    // A monorepo's tag. GitHub redirects with the slash as it is.
+    ['/o/r/releases/tag/tool/v1.0.0', 'has the tag tool/v1.0.0, which Archon cannot install from'],
+    // A repository with no release.
+    ['/o/r/releases', 'Could not find the latest release of o/r'],
+  ])('GitHub redirects to %s: %s', async (location, expected) => {
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(null, { status: 302, headers: { location } }),
+    });
+    try {
+      const answer = await latestReleaseTag('o/r', server.url.origin).catch(
+        (error: Error) => error.message
+      );
+      expect(answer).toContain(expected);
+    } finally {
+      await server.stop(true);
+    }
   });
 });

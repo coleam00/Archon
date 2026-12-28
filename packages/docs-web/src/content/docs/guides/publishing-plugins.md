@@ -44,26 +44,33 @@ In `hello-pack/`, make it a Git repository, check it and run it:
 git init
 git add .
 git commit -m "Say hello"
+archon plugin check .
 archon validate workflows --workflow-source .
-archon project add --path .
+archon project add --path . --name hello-pack
 archon workflow try --workflow hello --project hello-pack --source .
 ```
 
 Pass `--workflow-source .`: without it, `validate` also checks Archon's own workflows and
 your project's.
 
-Then publish it with the [GitHub CLI](https://cli.github.com/), and install it as anyone else would:
+Add a `README.md` that says what it needs and how to use it, and commit it: the plugin's page
+links to it. Then publish the pack with the [GitHub CLI](https://cli.github.com/), signed in with
+`gh auth login`, and install and run it as anyone else would:
 
 ```bash
 gh repo create hello-pack --public --source . --push
 gh repo edit --add-topic archon-plugin
+archon plugin check <you>/hello-pack
 archon plugin add <you>/hello-pack
+archon workflow run --workflow <you>/hello-pack:hello --project hello-pack
 ```
 
-It appears on [archon.diy/plugins](/plugins/) at the next daily refresh. Add a `README.md`
-that says what it needs and how to use it: the page links to it.
+It appears on [archon.diy/plugins](/plugins/) at the next daily refresh.
 
 ### Before you share it
+
+Run `archon plugin check <owner/repo[/path]>` on what you published, and again after each
+release. It works for every kind of plugin and names the first two mistakes below.
 
 - **Leave the newest Archon open.** `"archon": ">=0.20.0"` keeps working after an Archon
   release. A range with an upper limit, such as `>=0.20.0 <0.21.0`, refuses every new

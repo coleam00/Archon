@@ -1,7 +1,17 @@
+/** Every `<os>-<arch>` a release can publish an executable for. */
+export const RELEASE_PLATFORMS = [
+  'darwin-arm64',
+  'darwin-x64',
+  'linux-arm64',
+  'linux-x64',
+  'windows-arm64',
+  'windows-x64',
+] as const;
+
 export function releaseAsset(executable: string, bunTarget: string): string {
-  const match = /^bun-(darwin|linux|windows)-(x64|arm64)$/.exec(bunTarget);
-  if (!match) throw new Error(`Unsupported release target: ${bunTarget}`);
-  return `${executable}-${match[1]}-${match[2]}${match[1] === 'windows' ? '.exe' : ''}`;
+  const platform = RELEASE_PLATFORMS.find(name => bunTarget === `bun-${name}`);
+  if (!platform) throw new Error(`Unsupported release target: ${bunTarget}`);
+  return `${executable}-${platform}${platform.startsWith('windows-') ? '.exe' : ''}`;
 }
 
 /** The Bun compile target a release builds for this machine, as `releaseAsset` takes it. */

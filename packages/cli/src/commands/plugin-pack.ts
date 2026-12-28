@@ -3,7 +3,9 @@
  * with git at depth 1 and the plugin directory of that commit becomes one installed
  * tree that workflow discovery reads.
  */
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { execFileAsync } from '@archon/git';
 import { replaceFileAsync } from '@archon/paths/replace-file';
@@ -179,25 +181,25 @@ async function fetchPack(
 
 /** Proves the tree is the pack its manifest describes before anything is written. */
 function assertPackTree(
-  ref: PluginRef,
+  id: string,
   manifest: WorkflowPackManifest,
-  files: ReadonlySet<string>
+  hasFile: (path: string) => boolean
 ): void {
-  if (manifest.document !== undefined && !files.has(manifest.document))
+  if (manifest.document !== undefined && !hasFile(manifest.document))
     throw new Error(
-      `Refusing ${ref.id}: document names ${manifest.document}, which is not in the pack`
+      `Refusing ${id}: document names ${manifest.document}, which is not in the pack`
     );
   for (const [name, path] of Object.entries(manifest.entrypoints)) {
-    if (!files.has(path)) {
+    if (!hasFile(path)) {
       throw new Error(
-        `Refusing ${ref.id}: entrypoint "${name}" names ${path}, which is not in the pack`
+        `Refusing ${id}: entrypoint "${name}" names ${path}, which is not in the pack`
       );
     }
   }
   const { skill } = manifest;
-  if (skill && !files.has(`${skill.path}/SKILL.md`)) {
+  if (skill && !hasFile(`${skill.path}/SKILL.md`)) {
     throw new Error(
-      `Refusing ${ref.id}: skill "${skill.name}" names ${skill.path}, which has no SKILL.md`
+      `Refusing ${id}: skill "${skill.name}" names ${skill.path}, which has no SKILL.md`
     );
   }
 }
@@ -208,17 +210,17 @@ function assertPackTree(
  * workflow folders.
  */
 async function assertEntrypointFolders(
-  ref: PluginRef,
+  id: string,
   manifest: WorkflowPackManifest,
   tree: string
 ): Promise<void> {
-  const listing = await readPackWorkflowFolders(liveFiles, tree, ref.id);
-  if ('error' in listing) throw new Error(`Refusing ${ref.id}: ${listing.error.error}`);
+  const listing = await readPackWorkflowFolders(liveFiles, tree, id);
+  if ('error' in listing) throw new Error(`Refusing ${id}: ${listing.error.error}`);
   // A declared group the tree breaks (missing, or holding YAML of its own) is refused
   // whether or not an entrypoint sits in it, as local validation reports it.
   for (const entry of listing.folders) {
     if (entry.kind === 'error' && listing.groups.includes(entry.folder))
-      throw new Error(`Refusing ${ref.id}: ${entry.error.error}`);
+      throw new Error(`Refusing ${id}: ${entry.error.error}`);
   }
   for (const [name, path] of Object.entries(manifest.entrypoints)) {
     const folder = posix.dirname(path);
@@ -228,7 +230,55 @@ async function assertEntrypointFolders(
       entry?.kind === 'error'
         ? entry.error.error
         : `${folder} is not a workflow folder of the pack`;
-    throw new Error(`Refusing ${ref.id}: entrypoint "${name}" names ${path}: ${reason}`);
+    throw new Error(`Refusing ${id}: entrypoint "${name}" names ${path}: ${reason}`);
+  }
+}
+
+/** Everything an install refuses in a pack folder on disk, for `archon plugin check <folder>`. */
+export async function assertPackFolder(
+  id: string,
+  manifest: WorkflowPackManifest,
+  folder: string
+): Promise<void> {
+  assertPackTree(id, manifest, path =>
+    Boolean(statSync(join(folder, path), { throwIfNoEntry: false })?.isFile())
+  );
+  await assertEntrypointFolders(id, manifest, folder);
+}
+
+/** Check a fetched pack and write its plugin directory under `staging`; returns that tree. */
+async function stagePackTree(
+  ref: PluginRef,
+  { gitDir, commit, prefix, manifest, files }: FetchedPack,
+  staging: string
+): Promise<string> {
+  assertPackTree(ref.id, manifest, path => files.has(path));
+  // Git writes the plugin directory, with its executable bits, from the one commit.
+  const stagedTree = join(staging, 'tree');
+  const indexEnv = { GIT_INDEX_FILE: join(staging, 'index') };
+  await git(['--git-dir', gitDir, 'read-tree', `${commit}:${prefix}`], indexEnv);
+  await mkdir(stagedTree);
+  await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], indexEnv);
+  await assertEntrypointFolders(ref.id, manifest, stagedTree);
+  return stagedTree;
+}
+
+/**
+ * Fetch a published pack into a temporary directory and refuse what an install would, short
+ * of what depends on this machine's other installs. Installs nothing.
+ */
+export async function verifyPublishedPack(
+  ref: PluginRef,
+  tag: string | undefined,
+  env: PluginEnvironment
+): Promise<{ commit: string; manifest: WorkflowPackManifest }> {
+  const staging = await mkdtemp(join(tmpdir(), 'archon-plugin-check-'));
+  try {
+    const pack = await fetchPack(ref, tag, staging, env);
+    await stagePackTree(ref, pack, staging);
+    return { commit: pack.commit, manifest: pack.manifest };
+  } finally {
+    await rm(staging, { recursive: true, force: true });
   }
 }
 
@@ -283,7 +333,8 @@ export async function installPack(
   const staging = join(env.pluginsDir, stagingName('pack'));
   await mkdir(staging, { recursive: true });
   try {
-    const { gitDir, commit, prefix, manifest, files } = await fetchPack(ref, tag, staging, env);
+    const pack = await fetchPack(ref, tag, staging, env);
+    const { commit, manifest } = pack;
     assertCompatible(`${ref.id}@${tag ?? commit}`, manifest, env.archonVersion);
     // `owner/plugin:entrypoint` is the public identity, so one owner cannot have
     // two installed packs with the same name. GitHub owners are case-insensitive.
@@ -302,15 +353,7 @@ export async function installPack(
     // The fetched commit is the one installed. If the ref moved back to the installed
     // commit between `ls-remote` and the fetch, the same rule applies.
     if (await settleSameCommit(commit, manifest)) return;
-    assertPackTree(ref, manifest, files);
-
-    // Git writes the plugin directory, with its executable bits, from the one commit.
-    const stagedTree = join(staging, 'tree');
-    const indexEnv = { GIT_INDEX_FILE: join(staging, 'index') };
-    await git(['--git-dir', gitDir, 'read-tree', `${commit}:${prefix}`], indexEnv);
-    await mkdir(stagedTree);
-    await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], indexEnv);
-    await assertEntrypointFolders(ref, manifest, stagedTree);
+    const stagedTree = await stagePackTree(ref, pack, staging);
 
     const tree = packTreePath(env.pluginsDir, ref.id, commit);
     await mkdir(dirname(tree), { recursive: true });
