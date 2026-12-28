@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from 'fs';
 import { parse as parseDotenv } from 'dotenv';
 import { resolve } from 'path';
 import { randomBytes, createPrivateKey } from 'crypto';
-import { execFileAsync, readGitHubHost } from '@archon/git';
+import { execFileAsync, resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { expandTilde, getArchonConfigPath } from '@archon/paths';
 import { GITHUB_APP_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
@@ -228,11 +228,12 @@ function patWebhookSecret(saved: SetupTarget['saved']): string {
  * stored, and older versions of gh cannot limit it to one.
  */
 async function checkTokenWithGh(token: string, context: GitHubQuestionContext): Promise<void> {
-  const github = readGitHubHost(keptEnv(context));
-  if (!github) {
-    log.warning(
-      'The token was not checked: GITHUB_URL must be a base URL such as https://github.example.com, with no path, query or credentials.'
-    );
+  const env = keptEnv(context);
+  let github: GitHubHost;
+  try {
+    github = resolveGitHubHost(env);
+  } catch (err) {
+    log.warning(`The token was not checked: ${(err as Error).message}`);
     return;
   }
   const tokenKeys = ghTokenKeysForHost(new URL(github.webUrl).hostname);
