@@ -96,40 +96,32 @@ function isZombieState(stat: string): boolean {
  * the kernel is tearing down the process and refuses signals to it with `EPERM` just before it
  * becomes a zombie or disappears. Linux `ps` has no `E` flag.
  */
-function isExitingState(stat: string, platform: NodeJS.Platform): boolean {
-  return platform === 'darwin' && stat.slice(1).includes('E');
+function isExitingState(stat: string): boolean {
+  return process.platform === 'darwin' && stat.slice(1).includes('E');
 }
 
-function classifyProcessGroup(
-  pgid: number,
-  listing: string,
-  platform: NodeJS.Platform
-): ProcessGroupState {
+function classifyProcessGroup(pgid: number, listing: string): ProcessGroupState {
   let state: ProcessGroupState = 'ended';
   for (const line of listing.split('\n')) {
     if (!line.trim()) continue;
     const [group, stat] = parseGroupStateLine(line);
     if (group !== pgid || isZombieState(stat)) continue;
-    if (!isExitingState(stat, platform)) return 'live';
+    if (!isExitingState(stat)) return 'live';
     state = 'exiting';
   }
   return state;
 }
 
-async function waitForGroupToEnd(
-  pid: number,
-  listGroups: () => Promise<string>,
-  platform: NodeJS.Platform,
-  timeoutMs: number,
-  pollIntervalMs: number
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
+async function waitForGroupToEnd(pid: number, listGroups: () => Promise<string>): Promise<boolean> {
+  const deadline = Date.now() + EXITING_GROUP_TIMEOUT_MS;
   while (true) {
-    const state = classifyProcessGroup(pid, await listGroups(), platform);
+    const state = classifyProcessGroup(pid, await listGroups());
     if (state === 'ended') return true;
     const remaining = deadline - Date.now();
     if (state === 'live' || remaining <= 0) return false;
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(pollIntervalMs, remaining)));
+    await new Promise<void>(resolve =>
+      setTimeout(resolve, Math.min(EXITING_GROUP_POLL_MS, remaining))
+    );
   }
 }
 
@@ -220,12 +212,7 @@ export function stdinKeptOpen(stdin: Writable): WritableStream<Uint8Array> {
 export async function terminateTree(
   pid: number,
   posixSignal: NodeJS.Signals = 'SIGKILL',
-  listGroups: () => Promise<string> = listPosixProcessGroupStates,
-  options: {
-    exitingTimeoutMs?: number;
-    pollIntervalMs?: number;
-    platform?: NodeJS.Platform;
-  } = {}
+  listGroups: () => Promise<string> = listPosixProcessGroupStates
 ): Promise<void> {
   if (process.platform === 'win32') {
     await terminateWindowsTree(pid);
@@ -239,14 +226,8 @@ export async function terminateTree(
     if (code !== 'EPERM') throw error;
     // Darwin can refuse signals to zombie-only or exiting groups. Wait for exiting members to
     // finish exiting; failed observation or a live member still reports the original EPERM.
-    const {
-      exitingTimeoutMs = EXITING_GROUP_TIMEOUT_MS,
-      pollIntervalMs = EXITING_GROUP_POLL_MS,
-      platform = process.platform,
-    } = options;
     try {
-      if (await waitForGroupToEnd(pid, listGroups, platform, exitingTimeoutMs, pollIntervalMs))
-        return;
+      if (await waitForGroupToEnd(pid, listGroups)) return;
     } catch (inspectionError) {
       try {
         createLogger('paths.plugin-process').warn(
