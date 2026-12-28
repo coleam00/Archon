@@ -6,11 +6,11 @@
  * to end it.
  *
  * A run paused on a time, event or usage-limit wait continues by a wake pass. A laptop may have
- * no wake job, so once the wait is due the follower starts one pass of `archon workflow wake`
- * detached: the pass's claims make it safe beside a server or a wake job, and the run it
- * continues is not this process's, so Ctrl-C still leaves it running. A usage-limit wait is also
- * announced, since an operator can end it sooner by switching the credential, which gets a pass
- * of its own.
+ * no wake job, so once the store lists the run as due the follower starts a pass of `archon
+ * workflow wake` detached, and another each time the engine lets a refused one be tried again:
+ * the pass's claims make it safe beside a server or a wake job, and the run it continues is not
+ * this process's, so Ctrl-C still leaves it running. A usage-limit wait is also announced, since
+ * an operator can end it sooner by switching the credential.
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
@@ -27,6 +27,7 @@ import {
   preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
+import { readContinuationRetryAt } from '@archon/workflows/schemas/continuation-retry';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { pausedUsageLimitWait, workflowWaitDue } from '@archon/workflows/schemas/run-wait';
 import {
@@ -54,8 +55,8 @@ import {
   type TranscriptReadState,
 } from './workflow-transcript';
 import {
+  listedAsDue,
   pendingDurableWait,
-  usageLimitReleasedEarly,
   WAIT_CONTINUATION_POLL_MS,
 } from './workflow-wait-continuation';
 
@@ -142,22 +143,22 @@ async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<voi
 
 /**
  * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
- * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself; at a
- * wait's deadline (or once its event is signalled) one detached wake pass is started for it, once
- * per wait. A switch of credential default that releases a usage-limit wait sooner gets one pass
- * too, and the deadline keeps its own in case that one did not continue the run. A usage-limit
- * wait is announced when first seen, once per wait. A paused run asked to stop has not ended
- * either: its executor records that.
+ * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself: while
+ * the store lists it as due, one detached wake pass is started per attempt. The engine records a
+ * retry time on a run whose pass it refused, so a new time is a new attempt. A usage-limit wait
+ * that a switch of credential default released before its reset is attempted then, and again at
+ * the reset, in case the early pass recorded nothing. A usage-limit wait is announced when first
+ * seen, once per wait. A paused run asked to stop has not ended either: its executor records that.
  */
 function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {
   const announced = new Set<string>();
   const woken = new Set<string>();
-  let nextReleaseReadAt = 0;
-  /** `usageLimitReleasedEarly`, read far less often than the transcript is polled. */
-  const releasedEarly = async (run: WorkflowRun): Promise<boolean> => {
-    if (Date.now() < nextReleaseReadAt) return false;
-    nextReleaseReadAt = Date.now() + WAIT_CONTINUATION_POLL_MS;
-    return await usageLimitReleasedEarly(host, run);
+  let nextDueReadAt = 0;
+  /** `listedAsDue`, read far less often than the transcript is polled. */
+  const listed = async (run: WorkflowRun): Promise<boolean> => {
+    if (Date.now() < nextDueReadAt) return false;
+    nextDueReadAt = Date.now() + WAIT_CONTINUATION_POLL_MS;
+    return await listedAsDue(host, run);
   };
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
@@ -170,9 +171,12 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
       await printUsageLimitPause(host, run);
     }
     const due = workflowWaitDue(wait.context, Date.now());
-    const pass = due ? key : `${key} released`;
-    if (woken.has(pass) || !(due || (await releasedEarly(run)))) return false;
-    woken.add(pass);
+    // Before its time only a usage-limit wait can be due, so no other reads the list.
+    if (!due && pausedUsageLimitWait(run) === undefined) return false;
+    const retryAt = readContinuationRetryAt(run.metadata) ?? '';
+    const attempt = `${key} ${due ? 'due' : 'released'} ${retryAt}`;
+    if (woken.has(attempt) || !(await listed(run))) return false;
+    woken.add(attempt);
     await spawnDetachedCli(
       [...archonCliInvocation(), 'workflow', 'wake'],
       cwd,
