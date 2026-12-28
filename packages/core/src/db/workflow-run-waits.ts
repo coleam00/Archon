@@ -18,6 +18,7 @@ import {
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import { CONTINUATION_RETRY_METADATA_KEY } from '@archon/workflows/schemas/continuation-retry';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
 import {
@@ -154,7 +155,7 @@ export function dueWorkflowContinuationsSql(): string {
   const waitKind = metadataText('wait.kind');
   const scheduledResumeAt = metadataText('scheduled_resume.resumeAt');
   const scheduledTriggeredAt = metadataText('scheduled_resume.triggeredAt');
-  const retryAt = metadataText('continuation_retry_at');
+  const retryAt = metadataText(CONTINUATION_RETRY_METADATA_KEY);
   const answeredAttention = `status = 'paused' AND ${waitKind} = 'attention'
                AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'
                AND ${metadataText('wait.pauseId')} IS NOT NULL
@@ -382,7 +383,7 @@ export async function deferWorkflowContinuation(
            AND (${releaseId} = $9 OR (${releaseId} IS NULL AND $9 IS NULL))))`,
       [
         id,
-        JSON.stringify({ continuation_retry_at: retryAt }),
+        JSON.stringify({ [CONTINUATION_RETRY_METADATA_KEY]: retryAt }),
         cursor.kind === 'wait' || cursor.kind === 'quota' ? cursor.resumeAt : null,
         cursor.kind === 'quota' ? null : cursor.nodeId,
         cursor.kind === 'quota' ? cursor.attempt : null,

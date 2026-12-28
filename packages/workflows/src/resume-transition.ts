@@ -8,6 +8,7 @@ import {
   readWorkflowWaitContext,
 } from './schemas/workflow-run';
 import { EXECUTION_OWNER_METADATA_KEY } from './schemas/run-metadata';
+import { CONTINUATION_RETRY_METADATA_KEY } from './schemas/continuation-retry';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from './schemas/continuation-give-up';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
 import { OPERATOR_PAUSE_METADATA_KEY } from './schemas/operator-pause';
@@ -32,7 +33,7 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
     error: null,
     [RUN_STOP_REASON_METADATA_KEY]: null,
     [RUN_FAILED_METADATA_KEY]: null,
-    continuation_retry_at: null,
+    [CONTINUATION_RETRY_METADATA_KEY]: null,
     [CONTINUATION_GIVEN_UP_METADATA_KEY]: null,
     [CAPACITY_WAIT_METADATA_KEY]: null,
     [SOURCE_RELEASE_METADATA_KEY]: null,
