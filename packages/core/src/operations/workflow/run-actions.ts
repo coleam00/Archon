@@ -75,8 +75,8 @@ export async function getWorkflowStatus(
  * Does NOT execute the workflow — callers decide whether to run.
  *
  * A failed or paused run resumes. A `running` run, or a paused one asked to stop, resumes only
- * when no owner answers for it ({@link assertNoLiveOwner}): its process is gone. The store's
- * resume then pins the execution claim read here, so of two resumers only one wins.
+ * when no owner answers for it ({@link assertNoLiveOwner}). The store's resume then pins the
+ * execution claim read here, so of two resumers only one wins.
  */
 export async function resumeWorkflow(
   ctx: OperationContext,
@@ -288,7 +288,8 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
       kind: 'live_owner',
       message:
         `Run ${run.id} is still ${status}: its owner (${ownerName}) answers on this host${at}. ` +
-        `Resuming it would start a second executor, so run ${run.id} was not changed.`,
+        `Resuming it would start a second executor, so run ${run.id} was not changed. ` +
+        `Resume it again once that process no longer answers at run ${id}, unless run ${run.id} has completed or been cancelled by then; the process need not exit.`,
     });
   }
   for (const owner of probe.recordedOwners) {

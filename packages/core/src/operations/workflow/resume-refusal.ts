@@ -25,8 +25,10 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  *   the refusal is final and the message ends with the command that starts the run again.
  * `awaiting_answer`: the run is paused at an attention wait that needs an answer.
  * `live_owner`: a process on this host holds the run's live-owner endpoint: it executes the
- *   run, or it paused or stopped the run and has not exited yet, or it is another resume of
- *   the run starting. Nothing tells those apart, so this resume did not continue the run.
+ *   run, or it paused or stopped the run and has not let go of it yet, or it is another resume
+ *   of the run starting. Nothing tells those apart, so this resume did not continue the run.
+ *   The holder closes the endpoint when its execution of the run settles, which for a server
+ *   is not when its process exits.
  * `owner_unreachable`: nobody here can tell whether the owner is gone: it is recorded on
  *   another host or user, or its endpoint did not answer in time.
  * `already_continuing`: this resume lost the store's claim to a run that is now `running`.
@@ -116,12 +118,12 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
           lostClaim: { runId: error.runId, status: error.currentStatus },
         };
   }
-  // The endpoint is held, but its holder may be an owner that paused the run and is exiting:
-  // only a claim lost to a `running` row proves another process is executing it.
+  // The endpoint is held, but its holder may be an owner that paused the run and has not let
+  // go of it yet: only a claim lost to a `running` row proves another process is executing it.
   if (error instanceof RunLiveOwnerAlreadyOwnedError)
     return {
       kind: 'live_owner',
-      message: `Run ${error.runId} was not continued: another process on this host still holds it. It may be pausing or exiting, or starting the run itself. If the run stays paused once that process has exited, resume it again.`,
+      message: `Run ${error.runId} was not continued: another process on this host still holds it. It may be executing, pausing or ending the run, or starting it itself. Resume it again once that process no longer holds the run, unless the run has completed or been cancelled by then; the process need not exit.`,
     };
   if (error instanceof WorkflowResourceBusyError)
     return {
