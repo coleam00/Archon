@@ -636,9 +636,9 @@ export async function usageLimitedStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that still stop it, or per
- * binding when they name no item, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
- * that holds on the item included; nothing here changes them.
+ * The refused starts the store lists (`listRefusedStarts`), on an item or none, as queue items,
+ * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end that
+ * holds on the item included; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore

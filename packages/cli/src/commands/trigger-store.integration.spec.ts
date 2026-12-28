@@ -50,7 +50,7 @@ import {
 import { drainHost, triggerCommand } from './trigger';
 import { awaitOthersPreparation, drainReceipt, PREPARATION_WAIT } from './trigger-receipt';
 import { followStartedRun } from './workflow-run-follow';
-import { readStartBack } from '@archon/core/operations/start-read-back';
+import { answerStart } from '@archon/core/operations/start-read-back';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
 import { operatorOperationCommand } from './operator-operations';
 import { routeContext } from '../test-support/cli-route';
@@ -1232,7 +1232,7 @@ test('a start whose only binding does not read is not reported as waiting: its r
     await rewriteBinding(stateRoot, receiptId, { intent: '{' });
     const why = `Unreadable start binding 'only' of receipt '${receiptId}'`;
 
-    const read = await readStartBack(host.deps.store.getStartReceipt, receiptId, input);
+    const read = await answerStart(host.deps.store, receiptId, input);
     expect(read).toEqual({
       unreadable: { code: 'start_unreadable', receiptId, message: expect.stringContaining(why) },
     });

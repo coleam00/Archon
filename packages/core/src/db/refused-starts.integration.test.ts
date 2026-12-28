@@ -829,7 +829,8 @@ test('a start on no item is listed once per binding as its newest refusal, until
   const retry = await refuse({ retries: fourth.receiptId });
   expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
 
-  // An operator's start on no item answered its caller and is not listed.
+  // An operator's start on no item with no answer owed to its caller is not listed, and takes no
+  // binding's place.
   await refuse({ sourceInstanceId: OPERATOR_START_SOURCE_ACTOR });
   expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
 

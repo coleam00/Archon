@@ -335,6 +335,29 @@ test('a follow of a start withdrawn before it was prepared ends and says so', as
   ]);
 });
 
+test('a follow that prints the refusal of a start tells its caller, so nothing is owed any more', async () => {
+  const receipt = {
+    damagedBindings: [],
+    bindings: [{ status: 'rejected', error: "workflow 'slotted' is not in this project" }],
+  };
+  const recordAnswerOwed = mock(async () => undefined);
+  const host = {
+    deps: { store: { getStartReceipt: async () => receipt, recordAnswerOwed } },
+  } as unknown as WorkflowHost;
+  const start: RunStarted = {
+    receiptId: 'receipt-1',
+    workflowName: 'slotted',
+    status: 'pending',
+    runId: null,
+    start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+  };
+  expect(await followStartedRun(host, start, home)).toBe(1);
+  expect(stderr.mock.calls.map((call: unknown[]) => String(call[0]))).toEqual([
+    "Error: The start was refused: workflow 'slotted' is not in this project",
+  ]);
+  expect(recordAnswerOwed.mock.calls as unknown[]).toEqual([['receipt-1', false]]);
+});
+
 const POLL_MS = 500;
 
 /** Run `body` with each poll's sleep taken at once, moving the clock on by its length. */

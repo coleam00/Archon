@@ -1,6 +1,7 @@
 /**
  * What `archon workflow run` does after the `runStart` operation recorded and drained its
- * start: follow the run's transcript to its end and exit with its result. Following only reads:
+ * start: follow the run's transcript to its end and exit with its result. Following changes
+ * neither the start nor its run (a refusal it printed is recorded as told, `recordAnswerOwed`):
  * Ctrl-C stops the follow and leaves the start queued, or its run running or paused, and says how
  * to end it.
  *
@@ -73,9 +74,9 @@ function pause(signal: AbortSignal): Promise<void> {
 
 /**
  * Where a followed start stands: queued under a request id, admitted as a run, or ended without
- * one. A start no drain has prepared has no standing yet.
+ * one, `refused` when it was refused. A start no drain has prepared has no standing yet.
  */
-type Standing = { queued: string } | { runId: string } | { ended: string };
+type Standing = { queued: string } | { runId: string } | { ended: string; refused?: true };
 
 /** Why a start whose binding does not read ends its follow: no drain prepares or runs it. */
 function unreadableEnd(receipt: StartReceiptInspection | null): { ended: string } | undefined {
@@ -113,7 +114,10 @@ async function receiptAdmission(host: Follow, receiptId: string): Promise<Standi
   if (unreadable) return unreadable;
   const binding = receipt?.bindings[0];
   if (binding?.status === 'rejected')
-    return { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` };
+    return {
+      ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}`,
+      refused: true,
+    };
   if (binding?.withdrawn) return { ended: `The start ${receiptId} was withdrawn before it ran.` };
   const disposition = binding?.disposition;
   if (disposition?.status === 'admitted') return { runId: disposition.runId };
@@ -324,6 +328,8 @@ export async function followStartedRun(
     }
     if ('ended' in standing) {
       console.error(`Error: ${standing.ended}`);
+      // The operation answered that the start waits; this is the outcome it still owed.
+      if (standing.refused) await host.deps.store.recordAnswerOwed(start.receiptId, false);
       return 1;
     }
     await onAdmitted?.(standing.runId);

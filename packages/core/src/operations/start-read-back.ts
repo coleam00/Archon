@@ -96,21 +96,42 @@ export const startUnreadableRefusalSchema = z.object({
 });
 type StartUnreadableRefusal = z.infer<typeof startUnreadableRefusalSchema>;
 
+type StartAnswer =
+  | { unreadable: StartUnreadableRefusal }
+  | { start: AttentionStart; inspected: StartReceiptInspection | null; refused?: RefusedStart };
+
+/**
+ * What an operation answers its caller about the start it wrote (`readBack`). An answer that
+ * neither refuses the start nor names its run leaves the caller owed the outcome, which is
+ * recorded so attention lists a later refusal (`recordAnswerOwed`). It is recorded without
+ * reading the start again: one refused since this read was still answered as waiting.
+ */
+export async function answerStart(
+  store: Pick<IWorkflowStore, 'getStartReceipt' | 'recordAnswerOwed'>,
+  receiptId: string,
+  written: Pick<SourceReceiptAcceptance, 'outcome'>
+): Promise<StartAnswer> {
+  const inspected = await store.getStartReceipt(receiptId);
+  const answer = readBack(inspected, receiptId, written);
+  const settled =
+    inspected === null ||
+    ('refused' in answer && answer.refused !== undefined) ||
+    startStandingOf(inspected).status === 'admitted';
+  if (!settled) await store.recordAnswerOwed(receiptId, true);
+  return answer;
+}
+
 /**
  * The start as its receipt reads now (`inspected`, null when the receipt is gone), and why it
  * was refused when it was: at the hand-off (unmatched) or in preparation or admission
  * (rejected). A start with a binding that does not read has only `unreadable`, so no caller can
  * report it as waiting.
  */
-export async function readStartBack(
-  getStartReceipt: IWorkflowStore['getStartReceipt'],
+function readBack(
+  inspected: StartReceiptInspection | null,
   receiptId: string,
   written: Pick<SourceReceiptAcceptance, 'outcome'>
-): Promise<
-  | { unreadable: StartUnreadableRefusal }
-  | { start: AttentionStart; inspected: StartReceiptInspection | null; refused?: RefusedStart }
-> {
-  const inspected = await getStartReceipt(receiptId);
+): StartAnswer {
   if (inspected === null)
     return {
       start: { receiptId, outcome: written.outcome, bindings: [], unread: 'the receipt is gone' },

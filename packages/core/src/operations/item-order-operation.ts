@@ -42,7 +42,7 @@ import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 import { targetProjectSchema } from './run-target';
 import {
-  readStartBack,
+  answerStart,
   type RefusedStart,
   startStandingOf,
   startUnreadableRefusalSchema,
@@ -323,7 +323,7 @@ const itemOrder = operation(operatorDeclarations.itemOrder, {
     if (!recorded.ok) return refuse(recorded.refusal);
     const { receiptId, acceptance } = recorded;
     await started([acceptance]);
-    const read = await readStartBack(host.deps.store.getStartReceipt, receiptId, acceptance);
+    const read = await answerStart(host.deps.store, receiptId, acceptance);
     if ('unreadable' in read) return refuse(read.unreadable);
     const refusal = refusalOfOrder(order.item.key, receiptId, read);
     if (refusal !== undefined) return refuse(refusal);

@@ -40,7 +40,7 @@ import {
   type RunTargetDeps,
   type RunTargetRefusal,
 } from './run-target';
-import { readStartBack, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
+import { answerStart, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
 
 /** What `runRestart` reads and writes, beside the run target. */
 export interface RunRestartDeps extends RunTargetDeps {
@@ -52,6 +52,7 @@ export interface RunRestartDeps extends RunTargetDeps {
         IWorkflowStore,
         | 'acceptStartReceipt'
         | 'getStartReceipt'
+        | 'recordAnswerOwed'
         | 'listStoppedItemRuns'
         | 'listRunFailures'
         | 'openRestarts'
@@ -242,7 +243,7 @@ async function restartedAs(
   alreadyRequested: boolean
 ) {
   // Every restart is written matched; a refusal is its binding's.
-  const read = await readStartBack(store.getStartReceipt, receiptId, { outcome: 'matched' });
+  const read = await answerStart(store, receiptId, { outcome: 'matched' });
   if ('unreadable' in read) return refuse(read.unreadable);
   const { start, inspected, refused } = read;
   if (refused !== undefined)
