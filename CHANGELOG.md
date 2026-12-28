@@ -7,6 +7,139 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-28
+
+A plugin marketplace, events that no longer need a restart, and an Archon that keeps working when PostgreSQL, a plugin or one project does not. Read [Upgrading to 0.21](https://archon.diy/upgrading/0-21/) first: until you run `archon event move`, no label or webhook starts work.
+
+Not tested against the real services: signing in from claude.ai through the new MCP sign-in, and a GitHub webhook that starts a run. Tell us if either fails for you.
+
+### Breaking
+
+- Event sources and bindings are files of their own in `~/.archon/events`. The file that `ARCHON_WEBHOOK_SOURCES` or `--sources` names is no longer read: run `archon event move` once. A running watcher now uses a change without a restart. (#8365)
+- A GitHub webhook makes Archon read what changed, and that read starts the work. A webhook source without `observe` no longer loads its label, new issue and settled check bindings: run `archon event source set <id> --every 180`. (#8325)
+- `archon pack bindings --apply` also adds, replaces and removes the pack's event bindings. One you removed stays removed, and a file you edited is kept, also with `--force`. The shape of its `--json` changed. (#8380)
+- A release binary runs `bun` script steps on its own Bun, so the machine needs no `bun`. A package that a step imports must be installed in the project: it is no longer downloaded while the step runs. (#7391)
+- Claude nodes need Claude Code 2.1.327 or newer. `archon doctor` and the start of a node name the version and `claude update`. (#8180, #8183)
+- An include whose id is also a node inside an included block is refused at load. It used to take that node's place without a word. (#8376)
+- A run is refused before it starts when its tier, alias or default sets an effort its model does not offer. (#8177)
+- A shell or script node that reads a run value over 128 KiB from its environment fails before it starts, and the error says how to read it from its file. Nodes that do not read it now start on Linux. (#8196, #8213)
+- `ARCHON_DOCKER=false` overrides Docker detection. Before, only `true` meant anything. (#8366)
+- While a forge plugin does not answer, a repository on a host that no working plugin serves is refused, instead of being registered a second time. (#8407)
+- For code that embeds Archon: `WorkflowDeps.githubApp` is a function, `conversations.updateConversation` is gone, and `codebases.withRegistrationLock` replaces `removeUnregisteredCheckout`. (#8415, #7895, #8374)
+
+### Security
+
+- A repository can turn telemetry off, but never on or to another host, through its env files, config or an exported `.env`. (#8340, #8353)
+- An `archon` command in a chat turn, a worktree setup or a dry run uses the operator's Archon home, not one a project's env names. (#8366)
+- A captured GitHub delivery about a label, a new issue or checks starts nothing by itself when it is sent again: only what Archon then reads on GitHub counts. (#8325)
+- Replies on GitHub threads no longer show server paths when a chat turn or command fails. The server log has the full text. (#8423, #8431)
+- Sessions of the form login end on the server after `COOKIE_MAX_AGE` and when the username or password changes. Everyone is signed out once. (#8186)
+- A remote's password is masked also when its path holds an `@`, and the log uses the same credential names as the other masks. (#8262, #8014)
+- An approved container write-back refuses when the live folder changed after the review, and asks again with the current changes. (#8015)
+- A run the server starts reads its worktree and submodules as the run's user, not as the server. (#8424)
+
+### Added
+
+- [archon.diy/plugins](https://archon.diy/plugins/) is a marketplace with official plugins, search, install counts and a warning on plugins nobody has checked. `archon plugin search` finds them from the terminal. (#7915, #8344, #8448)
+- `archon plugin list` shows available updates and prints JSON. (#8343)
+- `archon item order --url <issue>` orders an issue by its address, also over HTTP, chat and MCP. (#8316)
+- An operator can list the items in flight on a project, from the CLI, HTTP, chat and MCP. (#8273)
+- A project can be renamed to another `owner/repo` and keeps its items, runs, storage and history. `archon doctor` reports a repository that was renamed or transferred on GitHub, with the command that follows it. On a shared database, update every Archon before you rename. (#8317, #8364)
+- A block can take the agent session of the workflow that includes it and continue it. (#8164, #8165)
+- `archon home recreate-tables` recreates lost PostgreSQL tables. Archon reports a lost table and no longer starts with an empty one in its place. (#8268)
+- A chat plugin can show what a cancel could not clean up. (#8398)
+
+### Changed
+
+- Installing a plugin sends its public GitHub id with the telemetry event, so the marketplace can count installs. `archon provider add` and `archon setup` count too. Nothing is sent when telemetry is off. (#8332, #8455)
+- Reading a forge again costs no GitHub quota when nothing changed. (#8321)
+- Archon no longer writes a starter `~/.archon/config.yaml` when it reads its config. (#8295)
+- `archon workflow run` exits 0 when the run's own `cancel:` node ended it. (#8173)
+- `archon workflow get`, `wait`, `logs` and `artifacts` know a start that is still queued, and `wait` waits for it. (#8392)
+- `archon trigger withdraw` also takes a start that a hold keeps, and says what it knows about any other id. (#8434)
+- After `archon hold withdraw`, each start that was refused is named with its reason and its retry command, in `refusedStarts`. (#8432)
+- Restarting a run whose restart is queued or running answers with that restart. It used to start, and bill, the same work twice. (#8456)
+- `archon project add` refuses a `--name` that differs from the registered one, instead of dropping it. (#8142)
+- A failed `archon workflow dry-run --json` prints one document, the trace. (#8191)
+- An MCP client gets only an auth method the server advertises. A local client can register a loopback address without `application_type`. (#8297, #8335)
+- A caller that cannot be looked up is answered as a failure, HTTP 503, and no longer as not permitted. (#7732, #8021)
+
+### Fixed
+
+Server and login:
+
+- In GitHub App mode, runs that `archon serve` started had no GitHub login. (#8415)
+- A PostgreSQL restart or dropped connection no longer ends the server. (#8414, #8428)
+- A start for a connected user no longer needs the GitHub App to answer. (#8424)
+- A server in GitHub App mode no longer advises setting `GH_TOKEN`, which stopped it from starting. (#8429)
+- `archon setup`, run again, applies the settings you type, or asks before it keeps the saved ones. (#8433)
+- `archon setup` asks for the GitHub @mention by name. (#8413)
+
+Projects and git:
+
+- One project with a relative stored path no longer stops commands for every other project. (#8375)
+- Parallel first registrations of one folder, checkout or URL all return the one project. (#8158, #8189, #8275, #8338)
+- Adding a project again after its checkout was deleted waits for a complete clone, and a webhook shows a checkout only once its clone is complete. (#8374, #8393)
+- A mention reaches a project that was registered from GitHub's port 443 SSH address. (#6700, #8407)
+- A GitHub mention gets a reply when its repository cannot be cloned or synced, and a clone or fetch that fails gives git's own reason. (#8423, #8388)
+- Starts at the same moment in one repository each get their worktree. Finishing or removing one waits for another start instead of leaving it behind, and a worktree left locked is reported with the command that unlocks it. (#8306, #8342, #8352, #8359, #8368)
+- Every git call Archon makes ends within a time limit, also when a credential helper hangs. (#8242, #8252)
+- `archon` finishes a branch whose only remote is not called `origin`, or that has none. (#8274)
+- A source install starts and resumes runs in a project whose `.env` names a GitHub App key. (#8369)
+
+Runs:
+
+- Cancelling, pausing, abandoning or resetting a run finds the process that really runs it, takes its sub-runs along, and names a command that works when it refuses. (#8153, #8167, #8194, #8264, #8290, #8378, #8389)
+- A cancelled run that still reads paused shows as stopping, and an answer cannot undo the cancel. (#8363)
+- Cancelling a paused sub-run releases its scratch files and images. (#8398)
+- A run whose workflow source is gone fails with that reason, and is never offered a resume. (#8156, #8161)
+- A start that is refused, or that fails, says why everywhere, and no run stays pending or running because of it. (#8221, #8237, #8250, #8254, #8301, #8371)
+- An ended run whose commands may still be alive keeps its slot and checkout until an operator releases it. (#8278)
+- A restart keeps its resource's limit, and a queued one says what it waits for. (#8381, #8391, #8454)
+- Starts no longer fail while old workflow sources are swept. (#8303)
+- A start whose checkout git cannot read says so, instead of that it shares no history with the base branch. (#8459)
+- A resumed loop continues each session where it last completed. (#8277)
+- A run paused on a usage limit names the credential, and goes on soon after you switch it. (#8302, #8399)
+- Runs from 0.18 that list a removed provider can be resumed. (#7799)
+- A Pi shell command that never returns ends as an error, not as a stuck turn. (#6632)
+- On macOS, a finished node no longer fails with `kill() failed: EPERM`, and loses its answer, while a child process of its agent is still exiting. (#8476)
+- A failed land step no longer stops when GitHub's answer lags behind the merge, and an item's landing cut leaves the managed clone alone. (#8280, #8294)
+- A checks wait ends for a pull request from a fork, and only on events from the right repository. (#8229, #8263, #8266)
+
+Triggers and packs:
+
+- A start that waits for its host is refused once its trigger file is removed. It used to start with the removed binding. (#8154, #8163, #8300)
+- One unreadable binding no longer stops the others, or hides its receipt. (#8226, #8276)
+- `archon pack bindings` refuses the live triggers directory as `--out`, and rewrites an old trigger file that equals the pack's without `--force`. (#8326, #8019)
+- `archon event add` refuses while an old sources file is not moved, so one label cannot start work twice. (#8452)
+- `archon pack bindings --apply --dry-run` and `archon validate` refuse what the apply refuses. (#8171, #8172)
+- `archon trigger check` reports a wake job whose executable is gone. (#8181)
+- A retry an operator grants takes the start limit off the run's stop. (#8140)
+
+Attention and the console:
+
+- Attention lists a refused start, a broken binding, a lost host and an unknown outcome once, with the step that clears it. (#8155, #8175, #8176, #8188, #8228, #8260, #8401, #8416, #7751)
+- The console can end any paused run, offers Resume first when a run's error says to fix and resume, and keeps a restart's result on the page. (#8402, #8289, #8454)
+- A failed run page can be retried. (#8149)
+- A finished run reports to its conversation the same way from the server and the terminal. (#7895)
+- Text about a hold names the project an item is on. (#7801, #8151)
+
+Speed, files and output:
+
+- On PostgreSQL, starts hold the install-wide lock for less time, and reports no longer wait for it. Finding the retry of a refused start uses an index. (#8195, #8202, #8204)
+- On Windows, replacing a file that another process reads no longer fails, and runs start fewer git processes. (#8208, #8236)
+- A write that fails leaves no temporary file behind. (#8190)
+- Metadata that is not an object no longer hides later changes. (#6960, #8016)
+- `--json` and `--quiet` print no log lines. (#8379)
+- `archon workflow runs --all` and `status --all` answer from any directory. (#8282)
+- Workflow inputs named like a credential are shown again, and no longer corrupt a plugin's reply. (#8187, #8192, #8272)
+- `archon forge` answers a stop signal that arrives as it starts to wait for a rate limit. (#8453)
+- Errors from Slack, plugin installs, forge reads, attention flags and a missing default branch name the real cause. (#8174, #8178, #8298, #7711, #8022)
+- `archon workflow test` no longer fails in other projects on Archon's own examples. (#8400)
+- An include of a workflow that failed to load names the file. (#8157)
+- Run lists leave out input payloads. (#8023)
+- Ctrl-C on a queued start says that it is queued, and how to withdraw it. (#8408)
+
 ## [0.20.2] - 2026-12-19
 
 A patch for 0.20: commands work from the home directory again, scheduled runs work on Windows, and a reply cut off at the output limit can no longer pass as a node's structured output.
