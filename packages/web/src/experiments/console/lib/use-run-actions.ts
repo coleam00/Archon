@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as skill from '../skills';
 import { errorDetail } from './http';
 import { invalidate } from '../store/cache';
@@ -11,20 +11,40 @@ import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-ref
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
 export type ActionRun = Pick<Run, 'id' | 'workflow'>;
 
-const CONFIRMATION: Record<'cancel' | 'abandon', (run: ActionRun) => string> = {
-  cancel: run => `Cancel the ${run.workflow} run? It stops and cannot be resumed.`,
-  abandon: run => `Abandon the ${run.workflow} run? It is cancelled and cannot be resumed.`,
-};
+/**
+ * What abandoning the run leaves behind: its open restart, and how to drop one that waits. The
+ * server is asked at the click, since a restart made or started elsewhere changes nothing the
+ * page listens to. A failed read says so and still lets the operator abandon: it is the way out
+ * of a run nothing else can end.
+ */
+async function leftRestart(runId: string): Promise<string> {
+  let open: Run['openRestart'];
+  try {
+    open = (await skill.getRun(runId)).run.openRestart;
+  } catch (e: unknown) {
+    return ` The console could not check whether a restart of it is open; one that is keeps running. (${errorDetail(e)})`;
+  }
+  if (open === undefined) return '';
+  const restart = open.runId ?? `receipt ${open.receiptId}`;
+  return open.withdrawCommand === undefined
+    ? ` Its restart ${restart} keeps running.`
+    : ` Its restart (${restart}) still waits to start and will run. To drop it: ${open.withdrawCommand}`;
+}
 
 /**
- * Cancel and abandon end the run for good, so a stray click must not; pause, resume and restart
- * end nothing (resume undoes a pause, a restart starts a new run beside the stopped one), so
- * they need no asking.
+ * What to ask before `action`, null for one that needs no asking. Cancel and abandon end the run
+ * for good, so a stray click must not; pause, resume and restart end nothing (resume undoes a
+ * pause, a restart starts a new run beside the stopped one).
  */
-function confirmed(action: RunAction, run: ActionRun): boolean {
-  return action === 'cancel' || action === 'abandon'
-    ? globalThis.confirm(CONFIRMATION[action](run))
-    : true;
+async function questionBefore(action: RunAction, run: ActionRun): Promise<string | null> {
+  switch (action) {
+    case 'cancel':
+      return `Cancel the ${run.workflow} run? It stops and cannot be resumed.`;
+    case 'abandon':
+      return `Abandon the ${run.workflow} run? It is cancelled and cannot be resumed.${await leftRestart(run.id)}`;
+    default:
+      return null;
+  }
 }
 
 /** What the console does with a resume the server refused; null for any other failure. */
@@ -125,6 +145,14 @@ export function useRunActions(run: ActionRun): RunActions {
   const [result, setResult] = useState<ActionResult>(NO_RESULT);
   const [cancelOffersAbandon, setCancelOffersAbandon] = useState(false);
   const report = useReportResult();
+  // The question can come after a read: one about a run the operator has left is not asked.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return (): void => {
+      left.current = true;
+    };
+  }, []);
 
   // Called from `call`, never an effect: the list can drop the card before the server answers.
   // The card goes on showing a restart it made, since its start stands whatever is done to this
@@ -136,10 +164,11 @@ export function useRunActions(run: ActionRun): RunActions {
   };
 
   const call = async (action: RunAction): Promise<void> => {
-    if (!confirmed(action, run)) return;
     setBusy(action);
-    show({});
     try {
+      const question = await questionBefore(action, run);
+      if (question !== null && (left.current || !globalThis.confirm(question))) return;
+      show({});
       show(await perform(action, run.id));
     } catch (e: unknown) {
       const cancelRefusal = action === 'cancel' ? cancelRefusalOf(e) : undefined;

@@ -3506,6 +3506,7 @@ declare module 'archon:script' {
         readonly status: 'admitted' | 'queued' | 'pending';
         readonly runId: string | null;
         readonly receiptId: string;
+        readonly withdrawCommand?: string;
       };
     } | {
       readonly kind: 'refused_start';
@@ -4946,6 +4947,7 @@ declare module 'archon:script' {
           readonly status: 'admitted' | 'queued' | 'pending';
           readonly runId: string | null;
           readonly receiptId: string;
+          readonly withdrawCommand?: string;
         };
       } | {
         readonly kind: 'refused_start';

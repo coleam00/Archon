@@ -46,6 +46,7 @@
     "./attention-text": "./src/attention-text.ts",
     "./attention-brief": "./src/attention-brief.ts",
     "./trigger-commands": "./src/trigger-commands.ts",
+    "./run-failed-text": "./src/run-failed-text.ts",
     "./pause-answer": "./src/pause-answer.ts",
     "./attention-item-refs": "./src/attention-item-refs.ts",
     "./refused-start": "./src/refused-start.ts",

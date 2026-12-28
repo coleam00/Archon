@@ -28,6 +28,8 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { describeOpenRestart } from '@archon/workflows/run-failed-text';
+import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
 import { queuedStartLines, readQueuedStart } from './queued-start-text';
@@ -87,6 +89,16 @@ function cancelledLines(run: RunCancelled): string[] {
   }
 }
 
+/** The restart an abandon left alone: where it stands, and how to drop it while it waits. */
+function leftRestartLines(restart: ReportedOpenRestart): string[] {
+  const { standing, inspect } = describeOpenRestart(restart);
+  return [
+    `Its restart is ${standing}. Abandoning this run does not stop it.`,
+    `Inspect it: ${inspect}`,
+    ...(restart.withdrawCommand ? [`Withdraw it: ${restart.withdrawCommand}`] : []),
+  ];
+}
+
 function abandonedLines(run: RunAbandoned): string[] {
   return [
     ...describeAbandonOwner(run.owner),
@@ -95,6 +107,7 @@ function abandonedLines(run: RunAbandoned): string[] {
       : [`Retried the worktree release of cancelled workflow run: ${run.runId}`]),
     `Workflow: ${run.workflowName}`,
     ...describeReleasedWorktrees(run.releasedWorktrees).map(line => line.message),
+    ...(run.openRestart ? leftRestartLines(run.openRestart) : []),
     ...(run.restartCommand
       ? [`Start it again from its record, without its completed nodes, with: ${run.restartCommand}`]
       : []),

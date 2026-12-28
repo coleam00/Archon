@@ -19,6 +19,7 @@
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
+import { readOpenRestarts } from './schemas/start-acceptance';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import {
@@ -469,7 +470,7 @@ export async function runFailedItems(
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(ids, ['workflow_failed']);
-  const restarts = await store.openRestarts(ids);
+  const restarts = await readOpenRestarts(store, ids);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];
   for (const run of runs) {

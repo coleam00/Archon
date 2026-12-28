@@ -11,6 +11,7 @@ import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { readOpenRestarts } from '@archon/workflows/schemas/start-acceptance';
 import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
@@ -333,6 +334,7 @@ export function registerWorkflowRunReadRoutes(
                   })),
                 },
           adopted_by: adoptedBy,
+          open_restart: (await readOpenRestarts(store, [run.id])).get(run.id),
           usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own. It is the
           // engine fold over the stored events, not the terminal record's saved copy: a

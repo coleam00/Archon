@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { RunCancelRefusal } from '@archon/core/operations/run-operations';
+import type { RunAbandoned, RunCancelRefusal } from '@archon/core/operations/run-operations';
+import { reportOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -57,6 +58,60 @@ test('a stopping cancel warns of the sub-runs it could not cancel, as a stop doe
     store
   );
   expect(text).toContain('2 sub-run(s) could not be cancelled and may still be running');
+});
+
+test('an abandon names the restart it leaves in place of the offer of one', async () => {
+  const text = (left: Pick<RunAbandoned, 'openRestart' | 'restartCommand'>) =>
+    RUN_OPERATION_TEXT.runAbandon.text(
+      {
+        runs: [
+          {
+            runId: 'run-1',
+            workflowName: 'w',
+            cancelled: true,
+            owner: { outcome: 'stopped', pid: 1 },
+            releasedWorktrees: [],
+            cleanupWarnings: [],
+            ...left,
+          },
+        ],
+      },
+      operationTextStore({})
+    );
+  const restart = 'archon workflow restart --run run-1';
+  const none = await text({ restartCommand: restart });
+  const offer = `Start it again from its record, without its completed nodes, with: ${restart}`;
+  expect(none).toEndWith(`Abandoned workflow run: run-1\nWorkflow: w\n${offer}`);
+
+  const receiptId = 'receipt-1';
+  for (const [open, lines] of [
+    [
+      { receiptId, status: 'pending', runId: null },
+      [
+        'Its restart is recorded as receipt receipt-1 and waits for its host to prepare it. Abandoning this run does not stop it.',
+        'Inspect it: archon trigger inspect receipt-1',
+        'Withdraw it: archon trigger withdraw --request receipt-1',
+      ],
+    ],
+    [
+      { receiptId, status: 'queued', runId: 'run-2' },
+      [
+        'Its restart is queued as run-2. Abandoning this run does not stop it.',
+        'Inspect it: archon workflow get run-2',
+        'Withdraw it: archon trigger withdraw --request run-2',
+      ],
+    ],
+    [
+      { receiptId, status: 'admitted', runId: 'run-2' },
+      [
+        'Its restart is running as run-2. Abandoning this run does not stop it.',
+        'Inspect it: archon workflow get run-2',
+      ],
+    ],
+  ] as const)
+    expect(await text({ openRestart: reportOpenRestart(open) })).toBe(
+      none.replace(offer, lines.join('\n'))
+    );
 });
 
 const newRunId = QUEUED_START.request.id;

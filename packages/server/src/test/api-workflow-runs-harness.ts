@@ -466,8 +466,12 @@ export const mockListQueuedItemStarts = mock<
 export const mockListSkippedItemStarts = mock<
   typeof import('@archon/core/db/resource-starts')['listSkippedItemStarts']
 >(async () => []);
+export const mockOpenRestarts = mock<
+  typeof import('@archon/core/db/resource-starts')['openRestarts']
+>(async () => new Map());
 mock.module('@archon/core/db/resource-starts', () => ({
   ...realResourceStarts,
+  openRestarts: mockOpenRestarts,
   listQueuedItemStarts: mockListQueuedItemStarts,
   listSkippedItemStarts: mockListSkippedItemStarts,
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),

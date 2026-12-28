@@ -3645,16 +3645,24 @@ completed nodes: [`archon workflow restart --run <run-id>`](#workflow-restart) (
 sub-run gets none; its parent is the run to resume or abandon. A run started on a pull
 request's head gets none either; only a new event its binding matches starts it again.
 
+Abandoning a run does not stop a restart of it. When one is still waiting to start, or its run has
+not ended, abandon names that restart and the command that inspects it in place of the restart
+command, and, while it waits, the [`archon trigger withdraw`](#trigger) command that
+drops it.
+
 Under `--json` an abandon prints `{ "ok": true, "runs": [...] }`, one entry per run it
 abandoned, in start order: `{ "runId", "workflowName", "cancelled", "owner",
 "releasedWorktrees", "cleanupWarnings", "cascadeFailures"?, "blockedParentRunId"?,
-"restartCommand"? }`. The arrays are always present, empty when there is nothing to report.
+"openRestart"?, "restartCommand"? }`. The arrays are always present, empty when there is nothing to report.
 `cancelled` is `false` only for the cleanup retry of a run that was already cancelled.
 `owner` is `{ "outcome": "stopped", "pid" }`, or `{ "outcome": "no_owner_answered",
 "detail", "thisHost", "thisUid", "recordedOwner": { "host", "pid", "uid"? } | null,
 "lastActivityAt" }`, where `thisUid`, `recordedOwner` and `lastActivityAt` are `null` when
-nothing is known. `restartCommand` is the command above, absent for a sub-run or a run on a
-pull request's head.
+nothing is known. `openRestart` is the restart abandon left alone, `{ "receiptId", "status",
+"runId", "withdrawCommand"? }`: `status` is `pending` (its host has not prepared it, and `runId`
+is `null`), `queued` or `admitted`, and `withdrawCommand` is absent once it is `admitted`.
+`restartCommand` is the command above, absent for a sub-run, a run on a pull request's head, or
+while `openRestart` is set.
 
 A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
 `{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the

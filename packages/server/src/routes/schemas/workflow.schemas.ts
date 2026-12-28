@@ -4,6 +4,7 @@ import {
   runStopRequestSchema,
   STOP_REQUEST_METADATA_KEY,
 } from '@archon/workflows/schemas/run-stop-request';
+import { reportedOpenRestartSchema } from '@archon/workflows/schemas/start-acceptance';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
@@ -289,6 +290,10 @@ export const workflowRunDetailSchema = z
       current_item: runCurrentItemSchema.nullable().openapi({
         description:
           "The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item.",
+      }),
+      open_restart: reportedOpenRestartSchema.optional().openapi({
+        description:
+          "The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open.",
       }),
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({

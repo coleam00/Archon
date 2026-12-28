@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { installDom } from '../factory/test-dom.test-helpers';
 import { shortRunId } from '../lib/format';
 import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
+import { detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -365,4 +366,97 @@ test("a refused resume stays on its own stuck run's page", async () => {
   expect(root.querySelector('header')?.textContent).toContain(shortRunId('run-2'));
   expect(actions(root)).toEqual(['Resume', 'Abandon']);
   expect(root.textContent).not.toContain(message);
+});
+
+/** Runs `body` with `answer` serving every request and `asked` collecting refused questions. */
+async function askedWith(
+  answer: (path: string) => Response | Promise<Response>,
+  body: (asked: string[]) => Promise<void>
+): Promise<void> {
+  const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
+  const asked: string[] = [];
+  globalThis.confirm = question => {
+    asked.push(question ?? '');
+    return false;
+  };
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL): Promise<Response> => answer(String(input)),
+    { preconnect: original.fetch.preconnect }
+  );
+  try {
+    await body(asked);
+  } finally {
+    globalThis.fetch = original.fetch;
+    globalThis.confirm = original.confirm;
+  }
+}
+
+const detailWith = (open_restart: RawRun['open_restart']): Response =>
+  Response.json({
+    ...detailFixture,
+    run: { ...detailFixture.run, status: 'failed', open_restart },
+  });
+
+test("abandon asks with the run's restart as it stands at the click, whatever the page loaded", async () => {
+  const today = 'Abandon the build run? It is cancelled and cannot be resumed.';
+  const receiptId = 'receipt-1';
+  const withdraw = 'archon trigger withdraw --request';
+  // The page reads the run once, before any restart; nothing refreshes it afterwards.
+  const root = await page({ status: 'failed' }, []);
+  let answer = (): Response => detailWith(undefined);
+  await askedWith(
+    () => answer(),
+    async asked => {
+      await click(root, 'Abandon');
+      answer = () =>
+        detailWith({
+          receiptId,
+          status: 'pending',
+          runId: null,
+          withdrawCommand: `${withdraw} receipt-1`,
+        });
+      await click(root, 'Abandon');
+      answer = () =>
+        detailWith({
+          receiptId,
+          status: 'queued',
+          runId: 'run-2',
+          withdrawCommand: `${withdraw} run-2`,
+        });
+      await click(root, 'Abandon');
+      answer = () => detailWith({ receiptId, status: 'admitted', runId: 'run-2' });
+      await click(root, 'Abandon');
+      answer = () => Response.json({ error: 'database is locked' }, { status: 500 });
+      await click(root, 'Abandon');
+      expect(asked.slice(0, 4)).toEqual([
+        today,
+        `${today} Its restart (receipt receipt-1) still waits to start and will run. To drop it: ${withdraw} receipt-1`,
+        `${today} Its restart (run-2) still waits to start and will run. To drop it: ${withdraw} run-2`,
+        `${today} Its restart run-2 keeps running.`,
+      ]);
+      // A read that failed never asks as if no restart were open.
+      expect(asked[4]).toStartWith(`${today} The console could not check whether a restart`);
+      expect(asked[4]).toContain('database is locked');
+      expect(actions(root)).toEqual(['Resume', 'Abandon']);
+    }
+  );
+});
+
+test('abandon asks nothing about a run whose page was left before the server answered', async () => {
+  cacheRun({ id: 'run-2', status: 'failed' });
+  const root = await page({ status: 'failed' }, []);
+  let answered: (response: Response) => void = () => undefined;
+  await askedWith(
+    path =>
+      new Promise(resolve => {
+        if (path === '/api/workflows/runs/run-1') answered = resolve;
+      }),
+    async asked => {
+      await click(root, 'Abandon');
+      await open('run-2');
+      answered(detailWith(undefined));
+      await settle();
+      expect(asked).toEqual([]);
+    }
+  );
 });

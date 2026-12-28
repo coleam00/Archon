@@ -552,7 +552,8 @@ test('a paused run no process executes is ended from the same bar, by the abando
   );
   try {
     await press(container, 'Abandon');
-    expect(requests).toEqual(['/api/run/abandon']);
+    // It asks the server for the run's open restart first, which the confirmation names.
+    expect(requests).toEqual(['/api/workflows/runs/paused-run', '/api/run/abandon']);
   } finally {
     globalThis.fetch = send;
   }

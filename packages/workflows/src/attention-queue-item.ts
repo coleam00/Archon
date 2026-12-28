@@ -2,7 +2,7 @@
  * The attention queue item's schema: one variant per kind, each named for the API, and the
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
-import { openRestartSchema } from './schemas/start-acceptance';
+import { reportedOpenRestartSchema } from './schemas/start-acceptance';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
@@ -389,7 +389,7 @@ const runFailedItemSchema = z
      * The restart of the run that waits or runs now (`openRestarts`); absent when none does.
      * While it is set, restarting the run again answers with this one.
      */
-    openRestart: openRestartSchema.optional(),
+    openRestart: reportedOpenRestartSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
