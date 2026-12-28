@@ -101,8 +101,6 @@ export interface ReplacedReadResult {
   value: string | undefined;
   /** Transient Windows ENOENT retries while another process replaced the file. */
   missingRetries: number;
-  /** Transient Windows handle-sharing retries (EPERM, EBUSY or EACCES). */
-  handleRetries: number;
 }
 
 export interface ReadReplacedFileOptions {
@@ -130,22 +128,11 @@ async function parentDirectoryExists(path: string): Promise<boolean> {
   }
 }
 
-async function tryReadText(
-  path: string,
-  clock: Clock
-): Promise<{ value: string | undefined; handleRetries: number }> {
-  const options =
-    clock === systemClock ? undefined : { clock: { ...clock, sleepSync: () => undefined } };
+async function tryReadText(path: string): Promise<string | undefined> {
   try {
-    const { value, retries } = await retryWindowsHandles(
-      'read',
-      path,
-      () => readFile(path, 'utf8'),
-      options
-    );
-    return { value, handleRetries: retries };
+    return (await retryWindowsHandles('read', path, () => readFile(path, 'utf8'))).value;
   } catch (error) {
-    if (hasCode(error, 'ENOENT')) return { value: undefined, handleRetries: 0 };
+    if (hasCode(error, 'ENOENT')) return undefined;
     throw error;
   }
 }
@@ -176,19 +163,17 @@ export async function readReplacedFile(
 ): Promise<ReplacedReadResult> {
   const startedAt = clock.now();
   let missingRetries = 0;
-  let handleRetries = 0;
   for (;;) {
-    const attempt = await tryReadText(path, clock);
-    handleRetries += attempt.handleRetries;
-    if (attempt.value !== undefined) {
+    const value = await tryReadText(path);
+    if (value !== undefined) {
       if (missingRetries > 0) {
-        log.debug({ path, missingRetries, handleRetries }, 'file_store.windows_missing_read_retry');
+        log.debug({ path, missingRetries }, 'file_store.windows_missing_read_retry');
       }
-      return { value: attempt.value, missingRetries, handleRetries };
+      return { value, missingRetries };
     }
     const elapsedMs = clock.now() - startedAt;
     if (!(await canRetryMissingRead(path, missingRetries, elapsedMs, deadlineMs))) {
-      return { value: undefined, missingRetries, handleRetries };
+      return { value: undefined, missingRetries };
     }
     const step = missingRetryDelaysMs[missingRetries] ?? 10;
     missingRetries++;

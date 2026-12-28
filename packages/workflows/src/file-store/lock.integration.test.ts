@@ -281,12 +281,11 @@ describe('file store filesystem primitives', () => {
       import { existsSync } from 'node:fs';
       const path = join(process.argv[1], 'document');
       const done = join(process.argv[1], 'done');
-      const seen = { a: false, b: false, reads: 0, missingRetries: 0, handleRetries: 0 };
+      const seen = { a: false, b: false, reads: 0, missingRetries: 0 };
       console.log('ready');
       while (!existsSync(done)) {
-        const { value, missingRetries, handleRetries } = await readReplacedFile(path);
+        const { value, missingRetries } = await readReplacedFile(path);
         seen.missingRetries += missingRetries;
-        seen.handleRetries += handleRetries;
         if (value === undefined) throw Error('missing read');
         if (value === 'a'.repeat(8192)) seen.a = true;
         else if (value === 'b'.repeat(8192)) seen.b = true;
@@ -312,16 +311,14 @@ describe('file store filesystem primitives', () => {
             b: boolean;
             reads: number;
             missingRetries: number;
-            handleRetries: number;
           }
       )
     );
     // Every reader overlapped the replacements: it read both versions, never a partial one.
     for (const reader of seen) expect(reader).toMatchObject({ a: true, b: true });
     const missingRetries = seen.reduce((sum, reader) => sum + reader.missingRetries, 0);
-    const handleRetries = seen.reduce((sum, reader) => sum + reader.handleRetries, 0);
     console.info(
-      `rename-replace retries: ${String(retries)}, read missing retries: ${String(missingRetries)}, read handle retries: ${String(handleRetries)}`
+      `rename-replace retries: ${String(retries)}, read missing retries: ${String(missingRetries)}`
     );
   }, 60_000);
 
@@ -349,7 +346,6 @@ describe('file store filesystem primitives', () => {
     expect(await readReplacedFile(target, { clock })).toEqual({
       value: '{"ok":true}',
       missingRetries: 2,
-      handleRetries: 0,
     });
     expect(clock.now()).toBe(3);
 
@@ -374,7 +370,6 @@ describe('file store filesystem primitives', () => {
     expect(await readReplacedFile(absent, { clock: absentClock })).toEqual({
       value: undefined,
       missingRetries: 13,
-      handleRetries: 0,
     });
     expect(attempts).toBe(14);
     expect(absentClock.now()).toBe(100);
@@ -384,7 +379,7 @@ describe('file store filesystem primitives', () => {
     attempts = 0;
     expect(
       await readReplacedFile(join(root, 'no-such-dir', 'absent.json'), { clock: nestedClock })
-    ).toEqual({ value: undefined, missingRetries: 0, handleRetries: 0 });
+    ).toEqual({ value: undefined, missingRetries: 0 });
     expect(nestedClock.now()).toBe(0);
 
     const lockedClock = virtualClock();
@@ -394,7 +389,6 @@ describe('file store filesystem primitives', () => {
       expect(await readReplacedFile(absent, { clock: lockedClock })).toEqual({
         value: undefined,
         missingRetries: 0,
-        handleRetries: 0,
       });
       entered.resolve();
       await release.promise;
@@ -405,7 +399,6 @@ describe('file store filesystem primitives', () => {
     expect(await readReplacedFile(absent, { clock: concurrentClock })).toEqual({
       value: undefined,
       missingRetries: 13,
-      handleRetries: 0,
     });
     release.resolve();
     await locked;
@@ -439,7 +432,6 @@ describe('file store filesystem primitives', () => {
       expect(await readReplacedFile(absent, { clock })).toEqual({
         value: undefined,
         missingRetries: 0,
-        handleRetries: 0,
       });
       expect(calls).toBe(1);
       expect(clock.now()).toBe(0);
