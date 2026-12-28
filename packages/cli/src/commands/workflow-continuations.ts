@@ -34,10 +34,9 @@ import {
   lastPassRecorder,
   recordWakeStartFailure,
   wakeJobChange,
-  envChange,
-  envChanged,
-  watchedEnv,
-  type WatchedEnvFile,
+  inputChange,
+  watchedInputs,
+  type WatchedInput,
   type WakeWatchStop,
   type FollowedWakeJob,
 } from './wake-job';
@@ -478,10 +477,10 @@ interface WakeControl {
   moved(): boolean;
   /**
    * Whether the watch must stop for a file it follows: the wake job was removed or replaced,
-   * or an env file it loaded changed; reported and stopped as above. The
-   * job starts a new watcher on its interval, which loads the files again. A watch that
-   * follows no job is not restarted by anything, so it does not stop on an env change: it
-   * warns once per change, naming the file, and keeps the env it loaded.
+   * or an env file or plugin it loaded changed; reported and stopped as above. The
+   * job starts a new watcher on its interval, which loads them again. A watch that
+   * follows no job is not restarted by anything, so it does not stop on such a change: it
+   * warns once per change, naming the path, and keeps what it loaded.
    */
   watchedChanged(): Promise<boolean>;
 }
@@ -490,7 +489,7 @@ interface WakeControl {
 function wakeControl(
   loaded: string | undefined,
   job: FollowedWakeJob | undefined,
-  env: WatchedEnvFile[],
+  inputs: WatchedInput[],
   json: boolean
 ): { control: WakeControl; stop: () => void } {
   let stopped = false;
@@ -515,8 +514,8 @@ function wakeControl(
       moved: () => moved,
       watchedChanged: async () => {
         if (changed) return true;
-        const file = envChange(env);
-        const change = job && wakeJobChange(job, file);
+        const input = inputChange(inputs);
+        const change = job && wakeJobChange(job, input);
         if (change) {
           changed = true;
           stop();
@@ -524,17 +523,19 @@ function wakeControl(
           else console.log(`wake: ${change.stop} (${change.path}), stopping`);
           return true;
         }
-        if (file === undefined) return false;
-        // No job follows this watch to restart it. The changed file becomes the baseline
+        if (input === undefined) return false;
+        // No job follows this watch to restart it. The changed input becomes the baseline
         // before any await, so the two loops, which both check, warn once for this change, and
-        // the next change to the file warns again.
-        env[env.findIndex(entry => entry.path === file.path)] = file;
+        // its next change warns again.
+        inputs[inputs.findIndex(entry => entry.path === input.path)] = input;
         if (json) {
-          const { stop: warning, path } = envChanged(file);
+          const { stop: warning, path } = input;
           await writeJsonLine({ ok: true, action: 'wake', warning, path });
         } else
           console.log(
-            `wake: env changed (${file.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
+            input.stop === 'env_changed'
+              ? `wake: env changed (${input.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
+              : `wake: plugins changed (${input.path}); this watch keeps the ones it loaded at start, restart it to load the new ones`
           );
         return false;
       },
@@ -703,7 +704,7 @@ async function wake(
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
   const record = lastPassRecorder(job);
-  const { control, stop } = wakeControl(loaded, job, watchedEnv(values.watch === true), json);
+  const { control, stop } = wakeControl(loaded, job, watchedInputs(values.watch === true), json);
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   let ok = true;

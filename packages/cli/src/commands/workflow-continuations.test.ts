@@ -164,7 +164,7 @@ import type { EventSetSnapshot } from '@archon/core/workflows/event-set';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { workflowContinuationCommand } from './workflow-continuations';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
-import { envChange, followedWakeJob, lastPassRecorder } from './wake-job';
+import { followedWakeJob, inputChange, lastPassRecorder } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
 import {
@@ -1738,13 +1738,53 @@ test('a repo-scope env file created after the watch started is a change', async 
   try {
     // The watch's cwd had no `.archon/.env` when it started.
     const repoEnv = join(root, '.archon', '.env');
-    const env = [{ path: repoEnv, identity: undefined }];
-    expect(envChange(env)).toBeUndefined();
+    const env = [{ stop: 'env_changed' as const, path: repoEnv, identity: undefined }];
+    expect(inputChange(env)).toBeUndefined();
     await mkdir(join(root, '.archon'));
     await writeFile(repoEnv, 'CLAUDE_CODE_OAUTH_TOKEN=x\n');
-    expect(envChange(env)).toMatchObject({ path: repoEnv });
+    expect(inputChange(env)).toMatchObject({ path: repoEnv });
   } finally {
     await removeTempTree(root);
+  }
+});
+
+test("the job's watch stops when a plugin it loaded is updated, and the next one keeps running", async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-plugins-')));
+  try {
+    const definition = join(home, 'job.xml');
+    await writeFile(definition, 'job');
+    const plugin = join(home, 'plugins', 'installed', 'acme', 'repo', 'provider-claude');
+    await mkdir(plugin, { recursive: true });
+    await writeFile(join(plugin, 'receipt.json'), '{"version":"0.20.1"}');
+    // `archon update` has replaced the binary and started this watch; its plugins step ends
+    // during the first pass.
+    let passes = 0;
+    scan.mockImplementation(async () => {
+      passes++;
+      if (passes === 1) await writeFile(join(plugin, 'receipt.json'), '{"version":"0.20.2-new"}');
+      if (passes === 3) process.emit('SIGTERM');
+      return [];
+    });
+    const watch = (): Promise<number> =>
+      withHome(home, undefined, () =>
+        withoutSleeps(async () => {
+          startedByJob(definition);
+          return workflowContinuationCommand(host, [], { json: true, watch: true });
+        })
+      );
+    expect(await watch()).toBe(0);
+    expect(passes).toBe(1);
+    expect(output.at(-1)).toEqual({
+      ok: true,
+      action: 'wake',
+      stop: 'plugins_changed',
+      path: join(home, 'plugins', 'installed'),
+    });
+    // The watch the job starts next loads the new version, so it has nothing to stop for.
+    expect(await watch()).toBe(0);
+    expect(passes).toBe(3);
+  } finally {
+    await removeTempTree(home);
   }
 });
 
