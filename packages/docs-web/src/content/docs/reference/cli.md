@@ -871,7 +871,7 @@ archon workflow run --workflow archon-ship --project my-app \
 | Exit | When |
 |------|------|
 | `0` | The run completed, its own `cancel:` node ended it, or it waits for an operator. For a run its `cancel:` node ended, the last line is `Ended by the workflow at node '<id>': <reason>`; for a wait, it names the wait, as [`workflow wait`](#workflow-wait) does. |
-| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`; when start refused the run in preflight, such as for a credential or an effort its model does not offer, the refusal's message comes before it. Also a usage error, or a waiting start that was withdrawn or refused, or stopped reading, before it ran. |
+| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`; when start refused the run in preflight, such as for a credential or an effort its model does not offer, the refusal's message comes before it. Also a usage error, or a waiting start that was withdrawn, skipped or refused, or stopped reading, before it ran; the last line then says which. A refused start instead ends with its reason, what starts it again and the `archon trigger inspect` that shows it. |
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, a refusal from preparation or admission (`refused`), or a recorded start that does not read (`start_unreadable`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
@@ -883,7 +883,7 @@ Ctrl-C only stops following: it cancels and withdraws nothing. The command says 
 | A paused run | `archon workflow abandon --run <run-id>`. When a server or foreground process still executes the run, abandon refuses and names what ends it. |
 | A run already [asked to stop](#workflow-cancel) | `archon workflow get <run-id>` |
 | A start still queued | `archon trigger withdraw --request <request-id>` |
-| A start no drain has prepared yet | `archon trigger inspect <receipt-id>` |
+| A start no drain has prepared yet, or [sent back](#workflow-run) to be prepared again | `archon trigger inspect <receipt-id>` |
 
 A shell timeout likewise kills only the follower, so read [`workflow get <run-id>`](#workflow-get) for the run's real status.
 
@@ -891,7 +891,7 @@ When the completed run's end caused a start that was refused at its [start limit
 
 **Without following.** `--no-follow` returns once the start is admitted or queued and prints it. `--json` does the same and prints `{ "ok": true, "receiptId", "workflowName", "status", "runId", "start" }`: `status` is `admitted`, `queued` or `pending` (not prepared yet), and `runId` is the run once it is admitted or queued. A queued start has no run and no logs yet: the text says what it waits for, and [`workflow get <run-id>`](#workflow-get) says so until it is admitted. Follow the run with [`workflow logs <run-id> --follow`](#workflow-logs), or wait for its next end or pause with [`workflow wait <run-id>`](#workflow-wait); both first wait for a queued start to be admitted. A run started this way that pauses on a time or event wait continues only through a pass of [`workflow wake`](#workflow-wake): the install's wake job, `archon serve`, or one you run.
 
-**Queued starts.** When another run holds the run's resource slot, its checkout or its item ([one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item)), the start is queued and admitted once the holder ends; `workflow run` follows it from the queue. `--no-queue` refuses such a start instead and withdraws its queued request (exit `2`, `refused`). `archon workflow runs --item <key>` lists queued starts, and `archon trigger withdraw --request <request-id>` withdraws one; the receipt the start printed works too, also while a hold keeps it. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource) for where a resource's capacity comes from.
+**Queued starts.** When another run holds the run's resource slot, its checkout or its item ([one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item)), the start is queued and admitted once the holder ends; `workflow run` follows it from the queue. A drain can send a queued start back to be prepared again: when the worktree its branch names was promised to another start meanwhile, or when the [trigger file](/guides/workflow-triggers/) of a start a run caused changed. It then goes on under a new id. `workflow run` says so on stderr and keeps following it, and the by-id commands on the old id ([`get`](#workflow-get), [`wait`](#workflow-wait), [`logs`](#workflow-logs), [`artifacts`](#workflow-artifacts)) answer for the start as it stands now. `--no-queue` refuses such a start instead and withdraws its queued request (exit `2`, `refused`). `archon workflow runs --item <key>` lists queued starts, and `archon trigger withdraw --request <request-id>` withdraws one; the receipt the start printed works too, also while a hold keeps it. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource) for where a resource's capacity comes from.
 
 **Flags:**
 
@@ -1357,7 +1357,23 @@ A start that is still [queued](#workflow-run) has a run id but no run yet. `work
 }
 ```
 
-`slot` is the resource as [`capacity list`](#capacity) reads it, or `null` for a start on no named resource. `blocker` is what the start queued behind when it was recorded, a `run` or a `request` (another queued start), and is not updated after that; `run_status` is that run's status now. `holds` are the install, project and item holds that keep the start now. `run_holds` are the run holds on the `blocker` run and, when the resource is full, on its holders: such a run has ended, and the hold keeps its slots and checkout occupied. Each hold reads as `hold list --json` gives it. Something neither names, such as a provider's usage limit, can keep the start too. An id whose start was withdrawn or skipped is still `not_found`, with a `message` that says which.
+`slot` is the resource as [`capacity list`](#capacity) reads it, or `null` for a start on no named resource. `blocker` is what the start queued behind when it was recorded, a `run` or a `request` (another queued start), and is not updated after that; `run_status` is that run's status now. `holds` are the install, project and item holds that keep the start now. `run_holds` are the run holds on the `blocker` run and, when the resource is full, on its holders: such a run has ended, and the hold keeps its slots and checkout occupied. Each hold reads as `hold list --json` gives it. Something neither names, such as a provider's usage limit, can keep the start too. An id whose start ended without a run is still `not_found`, with a `message` that says how and `start` with its `status` (`withdrawn`, `skipped`, `refused`, `unmatched`, or `unreadable` when its record does not read) and its `receiptId`, `null` for a start no receipt made.
+
+The id of a start that was [sent back](#workflow-run) from the queue answers for what the start is now: the request it queued under next, or its run, each under its own id. While it waits to be prepared again, the command says so and exits `0`, and `--json` prints:
+
+```json
+{
+  "id": "<run-id>",
+  "status": "pending",
+  "workflow_name": "plan",
+  "codebase_id": "<project-id>",
+  "host_id": "<host-id>",
+  "receipt_id": "<receipt-id>",
+  "binding_id": "operator-start"
+}
+```
+
+A run can be `pending` too; only a start carries `receipt_id`.
 
 ```bash
 archon workflow get <run-id>
@@ -1679,7 +1695,7 @@ archon workflow artifacts <run-id> review/report.md # print one file's bytes
 archon workflow artifacts <run-id> review/report.md --json
 ```
 
-`<run-id>` accepts the same short ids as `workflow get`: a unique prefix from the project directory, or the full id from any directory. A start that is still [queued](#workflow-run) has no artifacts: the command says it is queued and exits `1`.
+`<run-id>` accepts the same short ids as `workflow get`: a unique prefix from the project directory, or the full id from any directory. A start that is still [queued](#workflow-run) has no artifacts: the command says it is queued and exits `1`. One [sent back](#workflow-run) to be prepared again reads the same way.
 
 The list is uncapped. Files under the engine's own `.archon` child are counted, not listed. `--json` returns `{ "runId", "artifactsDir", "files", "internalFiles", "unreadable" }`, where `artifactsDir` is the absolute directory and `unreadable` names directories the walk could not read. A run that wrote nothing lists no files and exits `0`. A run whose output location cannot be resolved exits `1` instead, so an empty list always means the run wrote nothing.
 
@@ -1744,7 +1760,8 @@ otherwise changes the run.
 A start that is still [queued](#workflow-run) has no transcript yet. Without `--follow`, the
 command says on stderr that it is queued and what it waits for, and exits `1`. With
 `--follow`, it says the same, waits until the start is admitted, and then follows its run. A
-start withdrawn or skipped meanwhile exits `1`.
+start that was sent back to be prepared again is treated the same way. A start withdrawn,
+skipped or refused meanwhile exits `1`.
 
 Transcripts can contain user prompts, tool inputs, and retained subprocess output. Treat
 access to the local file as access to the run's input and execution data.
@@ -1780,7 +1797,8 @@ There is no default timeout. Pass `--timeout <seconds>` when the host needs an u
 
 A start that is still [queued](#workflow-run) is waited for too: the command waits until a
 drain admits it, then waits on its run. `--timeout` covers both together. While a hold keeps
-the start, the wait lasts until the hold is withdrawn.
+the start, the wait lasts until the hold is withdrawn. A start [sent back](#workflow-run) to be
+prepared again is waited for in the same way, and the answer's `runId` is the run it becomes.
 
 `archon workflow wait --item <key>` waits on an [item](#items) instead of one run. It
 watches every run on the item that has not ended at call time, plus every run that starts
@@ -1800,8 +1818,8 @@ Exit codes describe the command, not the run:
 | Exit | Meaning |
 | --- | --- |
 | `0` | The run reported something: it finished (`completed`, `failed` or `cancelled`), awaits a response, needs attention, has an overdue tool call while still running, or lost its execution owner. The status is data on stdout. |
-| `3` | The timeout passed with the run still live, or its start still queued. The `--json` payload carries `observedStatus`, which is `queued` for such a start. |
-| `1` | The wait itself failed: unknown run id, a queued start that was withdrawn or skipped (`not_found`, with a `message` that says which), unreachable database, or output that could not be delivered. |
+| `3` | The timeout passed with the run still live, or its start still queued. The `--json` payload carries `observedStatus`, which is `queued` for such a start, or `pending` for one sent back to be prepared again. |
+| `1` | The wait itself failed: unknown run id, a start that was withdrawn, skipped or refused, or does not read (`not_found`, with the `message` and `start` that [`workflow get`](#workflow-get) gives), unreachable database, or output that could not be delivered. |
 
 Owner loss is also exit `0`: the wait obtained a typed answer, but Archon did not
 invent a terminal status or change the run. Its JSON result is `owner_lost` with the
@@ -1874,7 +1892,8 @@ When the owner cannot be checked from this host, the line adds `"ownerLiveness":
 ```
 
 For a queued start, a line with `"observedStatus": "queued"` comes first, whose `start` is the
-document [`workflow get --json`](#workflow-get) prints for it. The line above follows once
+document [`workflow get --json`](#workflow-get) prints for it; for a start sent back to be
+prepared again, both say `pending`. The line above follows once
 its run is admitted and watched.
 
 Until its first line the command prints nothing. A run that already has something to report answers on the first read and never prints the line.
@@ -3188,7 +3207,7 @@ A usage error, such as no input at all, exits `1`.
 
 ### `workflow resume`
 
-Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. A paused run [asked to stop](#workflow-cancel) resumes only once its process is gone: the resume clears the stop request, and a question nobody answered is asked again. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
+Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. A paused run [asked to stop](#workflow-cancel) resumes only once no process on this host holds it any more: the resume clears the stop request, and a question nobody answered is asked again. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
 
 ```bash
 archon workflow resume --run <run-id> [--json]
@@ -3245,7 +3264,7 @@ work in the way ends.
 | `not_permitted` | | Only the user who started the run, or an admin, may resume it. |
 | `not_resumable` | `true` | The run's status or record cannot continue. `restartCommand`, when present, starts it again from its record. |
 | `awaiting_answer` | `true` | The run is paused at an attention wait that needs an answer; [answer it](#workflow-answer). |
-| `live_owner` | `false` | A process on this host still holds the run: it executes it, or it paused or stopped the run and has not exited yet, or it is another resume of the run starting. The run was not continued; if it stays paused once that process has exited, resume it again. |
+| `live_owner` | `false` | A process on this host still holds the run: it executes it, or it paused or stopped the run and has not let go of it yet, or it is another resume of the run starting. The run was not continued; resume it again once that process no longer holds the run, unless the run has completed or been cancelled by then. The process need not exit. |
 | `owner_unreachable` | `false` | The recorded owner is on another host or user, or did not answer in time. |
 | `already_continuing` | `false` | Another process claimed the run first: the run is now `running`. |
 | `resource_busy` | `false` | The run's resource is full; `holderRunId` when a run holds it. `state` is what the run stays as: `failed`, `paused`, or `waiting`, a paused run that keeps its place as a capacity waiter and continues once the resource has room. |
@@ -3275,13 +3294,13 @@ A failed run whose checkout another run has taken since, and still holds, is ref
 **A run still marked `running`.** A process that is killed (a closed terminal, a `kill`, a crashed server) leaves its run `running`. Resume asks whether the process that executes it still answers, and acts on the answer rather than on how old the run's activity is:
 
 - **Nothing listens for it on this host**: the run resumes from its completed nodes. A run admitted through a resource keeps the slot it already holds.
-- **An owner answers** (the process may have been started on another run of the same tree): resume refuses as `live_owner`, names the owner's host and pid, and leaves the run unchanged. To resume it, wait for that process to exit or stop that process yourself, then run resume again. [`workflow cancel`](#workflow-cancel) is not that step: it ends the run as `cancelled`, and resume refuses a cancelled run.
+- **An owner answers** (the process may have been started on another run of the same tree): resume refuses as `live_owner`, names the owner's host and pid, and leaves the run unchanged. Run resume again once that process no longer answers at the run the refusal names. The process need not exit: a server stops answering for the run when its execution of the run ends, and keeps running. If the owner is stuck, stop the process the refusal names and then resume, but check first what that process is: a server may host other runs, and stopping it interrupts them too. [`workflow cancel`](#workflow-cancel) is not that step: it ends the run as `cancelled`, and resume refuses a cancelled run.
 - **The owner cannot be reached, but may still be running**: it does not answer in time, or refuses the connection while the process that opened the run's endpoint exists, as a hung process does. Resume refuses as `owner_unreachable` and leaves the run unchanged. Try again. If that does not help, check whether the pid it names is an Archon process that was already running when the run last made progress, because the system may have reused the pid. If it is, stop it and resume. If it is not, then on macOS and Linux remove the socket file the message names and resume.
 - **The recorded owner ran on another host or as another user**: this host cannot ask it, so resume refuses as `owner_unreachable` and leaves the run unchanged. Resume it from that host and user, or [`workflow abandon`](#workflow-abandon) it if its process is gone.
 
-Two resumes of the same run cannot both start it. On this host, the second meets the run's endpoint, which the first holds from before its claim until it exits, and is refused as `live_owner`. The first one admitted changes the run's execution claim and records its own process as the run's owner in the same update, so a resume on another host that reaches the claim after that update is refused as `already_continuing`. Either refusal leaves the run as the first resume made it.
+Two resumes of the same run cannot both start it. On this host, the second meets the run's endpoint, which the first holds from before its claim until its execution of the run ends, and is refused as `live_owner`. The first one admitted changes the run's execution claim and records its own process as the run's owner in the same update, so a resume on another host that reaches the claim after that update is refused as `already_continuing`. Either refusal leaves the run as the first resume made it.
 
-**A paused run whose owner has not exited yet.** A run that pauses, such as at an attention wait, is paused in the database a moment before the process that executed it releases the run and exits, so [`workflow wait`](#workflow-wait) can report the pause inside that window. A resume there is refused as `live_owner` and exits non-zero: nothing tells an owner that is exiting from one that is executing the run, so the resume does not claim it. Resume again once that process has exited.
+**A paused run whose owner has not let go of it yet.** A run that pauses, such as at an attention wait, is paused in the database a moment before the process that executed it releases the run, so [`workflow wait`](#workflow-wait) can report the pause inside that window. A resume there is refused as `live_owner` and exits non-zero: nothing tells an owner that is letting go of the run from one that is executing it, so the resume does not claim it. Resume again once that process no longer holds the run; it need not exit.
 
 ### `workflow restart`
 
@@ -4083,9 +4102,10 @@ operator operations: the same operations answer `GET /api/isolation/list`,
 `--data-file <path|->`, and covers every project registered in the install, so
 `--chat-project-id` does not apply. With `--json`, each prints `{ "ok": true, ... }` with
 the operation's result beside `ok`. `isolation list --json` prints `projects` (each with
-`codebaseId`, `repositoryUrl`, `path` and its `environments`: `id`, `branchName`,
-`workflowId`, `workflowType`, `workingPath`, `createdByPlatform`, `daysSinceActivity` and,
-when cleanup keeps it, `cleanupSkipReason`), `totalEnvironments` and `containers` (`envId`, `codebaseName`, `workingPath`, `ageDays`, `runId`, `runStatus`).
+`codebaseId`, `repositoryUrl`, `path`, a `problem` (`kind` and `message`) when its
+[stored path is relative](/reference/troubleshooting/#stored-project-path-is-relative), and its
+`environments`: `id`, `branchName`, `workflowId`, `workflowType`, `workingPath`,
+`createdByPlatform`, `daysSinceActivity` and, when cleanup keeps it, `cleanupSkipReason`), `totalEnvironments` and `containers` (`envId`, `codebaseName`, `workingPath`, `ageDays`, `runId`, `runStatus`).
 
 Also lists active container environments. `run lookup failed` means the listing's
 environment-ID lookup failed; `no run (orphan)` means no run matched that lookup
@@ -4130,7 +4150,10 @@ with uncommitted changes, unpushed commits, or a run that can still claim it) ar
 as skipped. Both exit with status `0` once the pass has run: the counts it prints, and
 `totals.failed` under `--json`, say whether anything failed. With `--days`, `totals` counts
 worktrees and containers together, and `failed` also counts a failed container removal or
-image release, and each project whose pass stopped. An input
+image release, and each project whose pass stopped. A project whose
+[stored path is relative](/reference/troubleshooting/#stored-project-path-is-relative) counts as
+one failed project in both cleanups: its worktrees and containers are left alone, and its
+`error` gives the repair. An input
 the operation refuses exits `2` with `{ ok: false, refusal: { code: "input_invalid", message } }`;
 a usage error exits `1`. After container teardown, cleanup attempts image
 release for every associated run. Image lookup/removal failures count as errors even when
@@ -4151,8 +4174,13 @@ Archon's marker and Git registration in the expected repository. Replacement
 repositories and checkouts without matching stored proof, including newly registered
 adoptions and older records, are retained for operator inspection. Reusing a registered
 checkout sets `adopted: true` while preserving its creation proof, so that checkout
-can remain eligible for cleanup. If Git removal leaves a directory behind, cleanup reports it
-and keeps the environment active; inspect that path before removing it manually.
+can remain eligible for cleanup. When Git stops partway through a removal, for example at a
+read-only directory, cleanup deletes the rest itself; only when that fails too does it report
+the environment as failed and keep it active.
+
+A directory cleanup cannot verify stays, such as the rest of a removal an older Archon version
+left unfinished. Every pass reports it as failed and names its path: check the directory, and
+if nothing in it is needed, delete it by hand. The next cleanup then clears the environment.
 
 Ordinary age-based cleanup deletes an environment's local branch only when Archon
 created that branch. It keeps pre-existing local branches and branches on legacy
@@ -4540,10 +4568,15 @@ A refusal exits `2`, and with `--json` prints `{ "ok": false, "refusal": { "code
 - `not_removable`: the removal is not Archon's to make: an environment of a platform that is
   no longer registered, or a worktree whose ownership Archon cannot prove (no creation proof,
   or not registered with the project's repository), which is kept for inspection. `--force`
-  does not override it.
-- `removal_incomplete`: Git left part of the checkout behind. The message says whether the
-  worktree and the local branch were removed; the environment stays active, and completing
-  the branch again finishes the removal.
+  does not override it. When nothing in such a worktree's directory is needed, such as the
+  rest of a removal an older Archon version left unfinished, delete the directory by hand and
+  complete the branch again.
+- `removal_incomplete`: something is left that Archon could not delete, or it could not confirm
+  that Git no longer tracks the worktree. When Git stops partway through a removal, for example
+  at a read-only directory, Archon deletes the rest itself, so this refusal means that failed
+  too. The message says whether the worktree and the local branch were removed, and names the
+  path; the environment stays active, and once nothing is left at that path, completing the
+  branch again finishes the removal.
 
 Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
 failed run that can still be resumed, or a start handed its worktree that still waits.
@@ -5102,12 +5135,25 @@ It exits 1 only when a project could not be scanned at all (`misconfigured` or `
 
 `tracker release --project <key>` lets go of a project's pass when its holder is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. `<key>` is the project as the `itemTracker` config names it. It is an operator operation: it takes its input as JSON with `--data-file <path|->` instead of the flag, and only the operator or an admin may run it. `--json` prints `{ project, outcome }`, where `outcome` is `released`, or `not_held` when no pass held the project; both exit 0. It refuses, exiting 2, as `owner_running` when the holder runs on this host and is still alive, and as `untracked_project` when the `itemTracker` config does not list the project. Over HTTP it is `POST /api/tracker/release`. It cannot check a holder on another host: release only after confirming that process is gone, since a holder still running its pass overlaps the next one and can post a comment twice or edit the status comment out of order. A pass held by a gone process on the same host needs no release: the next pass takes it over.
 
-### `chat <message>`
+### `chat [--project <id|name|key>] <message>`
 
-Send one message to the orchestrator, print its response and exit. Each invocation creates a new conversation. Multi-turn conversations and project selection through `/setproject <name>` are available in the Web UI and chat adapters. Projectless chat can answer questions; use `archon workflow run --workflow <name> --project <owner/repo>` to launch work for a registered repository from the CLI.
+Send one message to the orchestrator, print its response and exit. Each invocation creates a new conversation, so a later call never continues it; multi-turn conversations are available in the Web UI and chat adapters.
+
+The conversation acts on one registered project:
+
+- `--project` names it by id, name or key. One that names no project, or a name several share, is refused with exit code 2 before the message is sent.
+- Without it, the project is the registered one the current folder is in. A linked worktree belongs to its repository's project, and the chat uses that project's registered checkout and its workflows, not the worktree's.
+- A folder that matches several registered projects is refused with exit code 1; name one with `--project`.
+- In a folder of no registered project, the chat has none, and nothing is registered. It can still answer questions, and the reply to `/workflow run` says how to choose a project.
 
 ```bash
 archon chat "What does the orchestrator do?"
+
+# From a registered project's folder: start one of its workflows
+archon chat "/workflow run <name>"
+
+# From anywhere
+archon chat --project <id|name|key> "/workflow run <name>"
 ```
 
 Chat prints text; `--json` is not supported.
@@ -5150,7 +5196,11 @@ A CLI process that ends a run starts the starts its own completion wrote, each o
 
 `trigger list` prints each receipt with `itemKey`, the item the start named or null, and `awaitingExecution`: its starts that are admitted but whose run no executor has claimed, as `{requestId, hostId, state, executor}`, read as on [`workflow runs --item`](#workflow-runs). A start reads `unowned` only when nothing can be running it: its hand-off recorded that it started nothing, or the process it was handed to is gone from this host; run it once with `trigger execute <requestId> --host <hostId>`. A start whose admitting process died before recording its hand-off reads `unknown`, as does one whose executor is still booting; check it with `trigger inspect <requestId>` before running it. Each receipt also carries `holds`: the [holds](#hold) that keep its waiting starts (a binding not yet prepared, or a queued request), each once, empty when none does. `trigger fire` adds the same `holds` to the receipt it prints, and says on stderr that the start waits until no hold keeps it. Each receipt also carries `runLimit`: the [run limit](/reference/configuration/#run-limit) (`{ limit, live }`) while one of the receipt's queued requests waits only for it (the next drain of its host would admit it on its resource), else null. `refusedBindings` lists each binding whose preparation was refused or failed, as `{bindingId, status, error, forgeRefusal, refusal, retry, retriedBy}`, where `refusal` is the typed refusal its row recorded (`reason`, with `limit` or `fileSetting` where they apply), or null when none reads, `retry` is the [`trigger retry`](#trigger) command that starts a `rejected` one again when it recorded its start and no retry has taken it on yet (with `--grant` for one refused at its start limit, which a plain retry is refused at again), or null, and `retriedBy` is the receipt that retried it, or null. A retried refusal is offered through that receipt, as attention lists it: when the retry was refused too, its own entry carries the `retry`; a start refused at its binding's [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) is `rejected` with an `error` naming the limit, the item and the starts used.
 
-Each receipt in `trigger list` and `trigger inspect <receipt-id>` also carries `damagedBindings`: each binding of the receipt whose stored row does not read, as `{bindingId, error}`, where `error` names the receipt, the binding and the row to repair or remove. Such a binding is never prepared or run, and is left out of `bindings`; its readable siblings read, prepare and run as if it were not there. It is empty when every binding reads. A `trigger fire` whose receipt has one drains the readable bindings' hosts first and then fails naming it, and `trigger retry --binding <id>` on it says it does not read. A queued request whose binding stops reading is not admitted: the next drain of its host takes it out of the queue (its request reads `withdrawn`), puts the binding back to waiting for preparation, and fails naming it, as does every drain until it is repaired or removed; a repaired one is then prepared again. A `workflow run` that follows such a start, queued or not yet prepared, exits 1 with the error, `workflow wake` reports it on the line of the source that delivered it, and a redelivered event whose refused binding does not read fails instead of retrying it.
+Each entry in the `bindings` of a receipt that `trigger fire` or `trigger inspect <receipt-id>` prints carries `requestId`: the id of the start request the binding has now, whatever that request's status, or `null` while it has none, as before it is prepared or after a drain sent its queued start back to be prepared again.
+
+Each receipt in `trigger list` and `trigger inspect <receipt-id>` also carries `damagedBindings`: each binding of the receipt whose stored row does not read, as `{bindingId, error}`, where `error` names the receipt, the binding and the row to repair or remove. Such a binding is never prepared or run, and is left out of `bindings`; its readable siblings read, prepare and run as if it were not there. It is empty when every binding reads. A `trigger fire` whose receipt has one drains the readable bindings' hosts first and then fails naming it, and `trigger retry --binding <id>` on it says it does not read. A queued request whose binding stops reading is not admitted: the next drain of its host takes it out of the queue (its request's own `status` reads `withdrawn`, as for every start sent back to preparation), puts the binding back to waiting for preparation, and fails naming it, as does every drain until it is repaired or removed; a repaired one is then prepared again. A `workflow run` that follows such a start, queued or not yet prepared, exits 1 with the error, `workflow wake` reports it on the line of the source that delivered it, and a redelivered event whose refused binding does not read fails instead of retrying it.
+
+`trigger inspect <request-id>` names the start's receipt and binding as `receiptId` and `bindingId` (`null` for a start no receipt made), and `start` says where that start stands now: a `status` of `pending` (`preparing` when a process prepares it now), `queued` (with `requestId`), `admitted` (with `runId`), `withdrawn`, `skipped`, `refused` (with the reason in `refused`), `unmatched` or `unreadable`. The request's own `status` is `withdrawn` both when the start was withdrawn and when a drain sent it back to be prepared again under a new request; `sentBack` tells them apart, and is `null` when the start's binding does not read, which leaves it unknown.
 
 `trigger inspect <request-id>` carries `usageLimit` for a queued request: the provider [usage limit](/reference/configuration/#workflow-attention-and-continuation-settings) that holds the start now, as `{provider, resetAt, runId}`, where `runId` is the paused run that waits for it. It is read from the decision the next drain of the request's host makes, so it is null when something else holds the start first, such as a full resource or the [install hold](#hold), and null once `resetAt` has passed; the next drain then decides the start again in its queue order, and it stays queued if something else holds it. `blocker` is what admission recorded when the request was queued.
 

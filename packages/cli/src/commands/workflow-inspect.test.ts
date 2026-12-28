@@ -1443,7 +1443,8 @@ describe('workflowGetCommand', () => {
         ok: false,
         runId: id,
         error: 'not_found',
-        message: 'Its start was withdrawn, so no run exists.',
+        message: 'The start was withdrawn before it ran.',
+        start: { status: 'withdrawn', receiptId: null },
       });
     });
   });

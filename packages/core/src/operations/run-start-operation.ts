@@ -49,12 +49,8 @@ import {
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-import {
-  answerStart,
-  type RefusedStart,
-  startStandingOf,
-  startUnreadableRefusalSchema,
-} from './start-read-back';
+import { answerStart, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
+import type { RefusedStart } from '../workflows/start-state';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
   resolveRunContinuation,

@@ -5,7 +5,11 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, writeFile } from 'fs/promise
 import { tmpdir } from 'os';
 import { join } from 'path';
 import * as git from './index';
-import { runWorktreeCommand, type WorktreeCommand } from './worktree-command';
+import {
+  removalStoppedPartway,
+  runWorktreeCommand,
+  type WorktreeCommand,
+} from './worktree-command';
 
 const trackTempRoot = trackTempRoots();
 const realExec = git.execFileAsync;
@@ -165,11 +169,29 @@ describe('runWorktreeCommand', () => {
         expect(runs).toBe(1);
         expect(failure).toBeInstanceOf(git.GitFailure);
         expect((failure as Error).message).toContain('failed to delete');
+        expect(removalStoppedPartway(failure)).toBe(true);
       } finally {
         await chmod(readOnly, 0o700);
       }
     }
   );
+
+  test('a refused removal did not stop partway', async () => {
+    await writeFile(join(target, 'untracked'), 'work');
+
+    const failure = await runWorktreeCommand(repo, {
+      run: 'remove',
+      path: target,
+      force: 'none',
+    }).catch((error: unknown) => error);
+
+    expect(removalStoppedPartway(failure)).toBe(false);
+    // Git's own exit, before the repeats wrapped it.
+    const refusal = (failure as Error).cause;
+    expect(refusal).toBeInstanceOf(git.GitFailure);
+    expect(removalStoppedPartway(refusal)).toBe(false);
+    expect(existsSync(join(target, 'untracked'))).toBe(true);
+  });
 
   test("a caller's own runner is repeated on git's exit code, whatever error carries it", async () => {
     const calls: string[][] = [];

@@ -17,6 +17,7 @@ import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registr
 import * as isolationEnvDb from '../../db/isolation-environments';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
+import { assertAbsoluteDefaultCwd } from '../../utils/codebase-path';
 import {
   judgeBranchForRemoval,
   NO_MERGE_REMOTE_REASON,
@@ -104,6 +105,9 @@ export async function sweepScheduledEnvironment(
     sweep.report.skipped.push({ id: env.id, reason });
     return;
   }
+
+  // Before anything reads the project's checkout or retires a record whose worktree is missing.
+  assertAbsoluteDefaultCwd(env.codebase_default_cwd, env.codebase_name);
 
   const pathExists = await worktreeExists(toWorktreePath(env.working_path));
   if (!pathExists && (await sweepMissingPath(env, sweep))) return;

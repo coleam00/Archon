@@ -547,14 +547,20 @@ archon project rename --project <id|name> --name <name> --repository <new-owner/
 
 Older versions could store a project's `default_cwd` as a relative path. Archon refuses to
 use that project's checkout: a workflow run on it, a chat turn or `/setproject` that
-selects it, and isolation cleanup stop before using the path. The error names the project
+selects it, and the cleanup of its worktrees stop before using the path. The error names the project
 and gives a recovery command. Changing the invocation directory does not repair the
 registration.
 
 Commands that name another project are not affected, and what the project's runs left still
-shows in the attention queue. Two things wait for the repair. While the project has an active
-worktree or container, isolation listing and cleanup fail for every project. Event waits its
-runs left open are not read by observing sources, which log the repair instead.
+shows in the attention queue. `archon isolation list` still lists the project's worktrees, with
+the repair as its `Problem`. Two things wait for the repair:
+
+- Cleanup of the project's worktrees and containers. `archon isolation cleanup --days <n>` and
+  `--merged` leave them alone, report the repair as the project's error and count the project
+  as failed. The server's scheduled cleanup logs the repair as `env_cleanup_error` for each of
+  the project's worktrees. All of them still clean the other projects.
+- Event waits its runs left open. Observing sources do not read them, and log the repair
+  instead.
 
 `archon project list` marks the row with its `problem`. Holds and state still take the project,
 but `archon metrics --project` refuses it, because it reads the packs in the checkout. When the

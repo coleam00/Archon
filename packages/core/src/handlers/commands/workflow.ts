@@ -291,7 +291,11 @@ export async function startWorkflow(
               .map(name => `  - ${name}`)
               .join('\n')}`
           : ''
-      }\n\nUse ${cmd('list')} to see available workflows.`,
+      }\n\nUse ${cmd('list')} to see available workflows.${
+        conversation.codebase_id === null && surface.projectChoice !== undefined
+          ? `\n\nThis chat has no project, so no project's own workflows were searched. ${surface.projectChoice}`
+          : ''
+      }`,
     };
   }
 

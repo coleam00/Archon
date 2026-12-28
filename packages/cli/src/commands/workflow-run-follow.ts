@@ -18,7 +18,7 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { refusedStartOf } from '@archon/core/workflows/refused-drain-start';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
-import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import { startStateOf, type StartState } from '@archon/core/workflows/start-state';
 import { refusedStartReportLines, runAttentionLines } from '@archon/workflows/attention-text';
 import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
@@ -35,11 +35,13 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { formatWaitOutcome } from './workflow-inspect';
+import { endedStartText } from './run-target';
 import { followRunTranscript } from './workflow-query';
 import { printRefusedStart } from './workflow-run-output';
 import { getLog, resolveRunTranscriptPath } from './workflow-shared';
@@ -74,82 +76,46 @@ function pause(signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Where a followed start stands: queued under a request id, admitted as a run, or ended without
- * one, `refused` when `ended` gives its recorded refusal as attention does. A
- * start no drain has prepared has no standing yet.
+ * Says, as each poll reads the start, that a drain sent it back from the queue, and the id it is
+ * queued under next: the id the operator knows it by, first `queuedAs`, is then gone. On stderr:
+ * stdout carries the transcript.
  */
-type Standing = { queued: string } | { runId: string } | { ended: string; refused?: true };
-
-/** Why a start whose binding does not read ends its follow: no drain prepares or runs it. */
-function unreadableEnd(receipt: StartReceiptInspection | null): { ended: string } | undefined {
-  const damaged = receipt?.damagedBindings[0];
-  return damaged && { ended: `The start does not read: ${damaged.error}` };
+function sayReturns(queuedAs: string | null): (state: StartState) => void {
+  let known = queuedAs;
+  let last = queuedAs;
+  return state => {
+    const now = state.status === 'queued' ? state.requestId : null;
+    if (known !== null && now !== last)
+      console.error(
+        now === null
+          ? `Start ${known} was sent back from the queue to be prepared again; still following it.`
+          : `Start ${known} is queued again as ${now}.`
+      );
+    known = now ?? known;
+    last = now;
+  };
 }
 
 /**
- * Where a queued request stands: still queued, the run it admitted, or why it ended.
- * A drain withdraws the request of a binding that does not read, so the receipt says which it was.
- */
-async function queuedAdmission(
-  host: Follow,
-  receiptId: string,
-  requestId: string
-): Promise<Standing> {
-  // A queued start's request id is the id of the run it creates once admitted.
-  const request = await host.deps.store.getResourceStartRequest(requestId);
-  if (request?.status === 'admitted') return { runId: requestId };
-  if (request?.status === 'queued') return { queued: requestId };
-  return (
-    unreadableEnd(await host.deps.store.getStartReceipt(receiptId)) ?? {
-      ended: `The queued start ${requestId} was ${request?.status ?? 'removed'}.`,
-    }
-  );
-}
-
-/**
- * Where a start no drain has prepared stands: admitted, queued (its request id), refused,
- * withdrawn, unreadable, which no drain prepares, or undefined while it waits for a drain.
- */
-async function receiptAdmission(host: Follow, receiptId: string): Promise<Standing | undefined> {
-  const receipt = await host.deps.store.getStartReceipt(receiptId);
-  const unreadable = unreadableEnd(receipt);
-  if (unreadable) return unreadable;
-  const binding = receipt?.bindings[0];
-  if (binding?.status === 'rejected') {
-    const refused = refusedStartOf(receipt, binding.bindingId);
-    return refused === undefined
-      ? { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` }
-      : { ended: refusedStartReportLines(refused).join('\n  '), refused: true };
-  }
-  if (binding?.withdrawn) return { ended: `The start ${receiptId} was withdrawn before it ran.` };
-  const disposition = binding?.disposition;
-  if (disposition?.status === 'admitted') return { runId: disposition.runId };
-  if (disposition?.status === 'queued') return { queued: disposition.requestId };
-  return undefined;
-}
-
-/**
- * Wait until a start is admitted or ends: a queued start waits for a slot, and a start no drain
- * has prepared yet waits for one. When `signal` stops the wait, where the start last stood:
- * queued, or undefined when no drain had prepared it.
+ * Wait until a start is admitted or ends: it waits for a drain of its host to prepare it, then
+ * for a slot, and a drain can send it back from the queue to be prepared again under a new id.
+ * Each poll reads its receipt, which knows it whatever its id. When `signal` stops the wait, where
+ * the start last stood. An operator's start has the one binding, `OPERATOR_START_BINDING_ID`.
  */
 async function awaitStart(
   host: Follow,
   start: RunStarted,
   signal: AbortSignal
-): Promise<Standing | undefined> {
-  let standing: { queued: string } | undefined =
-    start.status === 'queued' && start.runId !== null ? { queued: start.runId } : undefined;
-  while (!signal.aborted) {
-    const read: Standing | undefined =
-      standing === undefined
-        ? await receiptAdmission(host, start.receiptId)
-        : await queuedAdmission(host, start.receiptId, standing.queued);
-    if (read !== undefined && !('queued' in read)) return read;
-    standing = read;
-    await pause(signal);
+): Promise<StartState> {
+  const say = sayReturns(start.status === 'queued' ? start.runId : null);
+  for (;;) {
+    const receipt = await host.deps.store.getStartReceipt(start.receiptId);
+    const state = startStateOf(receipt, OPERATOR_START_BINDING_ID);
+    if (state.status !== 'queued' && state.status !== 'pending') return state;
+    say(state);
+    if (!signal.aborted) await pause(signal);
+    if (signal.aborted) return state;
   }
-  return standing;
 }
 
 /**
@@ -316,28 +282,39 @@ export async function followStartedRun(
   const stop = (): void => controller.abort();
   process.on('SIGINT', stop);
   try {
-    const standing = await awaitStart(host, start, controller.signal);
-    if (standing === undefined) {
-      console.error(
-        `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
-      );
-      return INTERRUPTED_EXIT;
+    const state = await awaitStart(host, start, controller.signal);
+    switch (state.status) {
+      case 'pending':
+        console.error(
+          `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
+        );
+        return INTERRUPTED_EXIT;
+      case 'queued':
+        console.error(
+          `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand(state.requestId)}`
+        );
+        return INTERRUPTED_EXIT;
+      case 'admitted':
+        await onAdmitted?.(state.runId);
+        return await followRun(host, state.runId, cwd, controller.signal);
+      case 'refused': {
+        // A refusal is final, so the receipt still holds the one this state read.
+        const receipt = await host.deps.store.getStartReceipt(start.receiptId);
+        const refused = refusedStartOf(receipt, OPERATOR_START_BINDING_ID);
+        if (refused === undefined) {
+          console.error(`Error: ${endedStartText(state)}`);
+          return 1;
+        }
+        console.error(`Error: ${refusedStartReportLines(refused).join('\n  ')}`);
+        // The operation answered that the start waits; this is the outcome it still owed, with
+        // the reason and the way on that attention would give.
+        await host.deps.store.recordAnswerOwed(start.receiptId, false);
+        return 1;
+      }
+      default:
+        console.error(`Error: ${endedStartText(state)}`);
+        return 1;
     }
-    if ('queued' in standing) {
-      console.error(
-        `Stopped following; start ${standing.queued} is still queued. Withdraw it with: ${withdrawCommand(standing.queued)}`
-      );
-      return INTERRUPTED_EXIT;
-    }
-    if ('ended' in standing) {
-      console.error(`Error: ${standing.ended}`);
-      // The operation answered that the start waits; this is the outcome it still owed, with
-      // the reason and the way on that attention would give.
-      if (standing.refused) await host.deps.store.recordAnswerOwed(start.receiptId, false);
-      return 1;
-    }
-    await onAdmitted?.(standing.runId);
-    return await followRun(host, standing.runId, cwd, controller.signal);
   } finally {
     process.off('SIGINT', stop);
   }

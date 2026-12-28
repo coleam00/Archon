@@ -1,0 +1,139 @@
+/**
+ * Where a start stands, read from its receipt's binding: the one place that decides it, for the
+ * follow of `archon workflow run`, the by-id reads, `trigger inspect` and `trigger withdraw`.
+ *
+ * A request's own `withdrawn` does not say. An operator's withdrawal leaves it, and so does a
+ * drain that sends a queued start back to preparation (`returnQueuedStartToPreparation`): that
+ * start goes on under a new request, and only its binding knows where.
+ */
+import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';
+import type {
+  ResourceStartRequestInspection,
+  StartBindingInspection,
+  StartReceiptInspection,
+} from '@archon/workflows/resource-start-store';
+import type { BindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import {
+  OWED_START_BINDING_STATUSES,
+  readResourceStartOrigin,
+  type ResourceStartRunMetadata,
+} from '@archon/workflows/schemas/resource-start';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { isPreparationStageFailure } from './preparation-refusal';
+
+/** Why a written start was refused: its recorded refusal, in words and as data. */
+export interface RefusedStart {
+  reason: string;
+  refusal?: BindingRefusal;
+}
+
+export type StartState =
+  /** A drain of its host still has to prepare it; `preparing` when a process does so now. */
+  | ({ status: 'pending'; preparing: boolean } & ResourceStartRunMetadata)
+  | { status: 'queued'; requestId: string }
+  | { status: 'admitted'; runId: string }
+  | { status: 'withdrawn' }
+  | { status: 'skipped' }
+  | { status: 'refused'; refused: RefusedStart }
+  | { status: 'unmatched'; reason: string | null }
+  /** Its record is damaged or gone, so nothing runs it and where it stood is not known. */
+  | { status: 'unreadable'; error: string };
+
+/** Why `rejected`, or the hand-off of `receipt` when no binding was, was refused. */
+export function refusedStart(
+  receipt: Pick<StartReceiptInspection, 'reason'>,
+  rejected: Pick<StartBindingInspection, 'refusal' | 'error'> | undefined
+): RefusedStart {
+  const { refusal, error = null } = rejected ?? {};
+  // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
+  // refusal in preparation stores only the stage there, and the typed refusal says it with
+  // what failed (`problem`).
+  const detail = error === null || isPreparationStageFailure(error) ? undefined : error;
+  if (refusal === undefined)
+    return { reason: detail ?? receipt.reason ?? 'no reason was recorded' };
+  const text = bindingRefusalText(refusal);
+  const reason = [
+    detail === undefined ? text : `${text} (${detail})`,
+    ...refusalFixLines(refusal),
+  ].join('; ');
+  return { reason, refusal };
+}
+
+/** Where the start binding `bindingId` of `receipt` made stands; a null receipt is gone. */
+export function startStateOf(
+  receipt: StartReceiptInspection | null,
+  bindingId: string
+): StartState {
+  if (receipt === null) return { status: 'unreadable', error: 'the receipt is gone' };
+  const damaged = receipt.damagedBindings.find(binding => binding.bindingId === bindingId);
+  if (damaged) return { status: 'unreadable', error: damaged.error };
+  const binding = receipt.bindings.find(candidate => candidate.bindingId === bindingId);
+  if (!binding)
+    return { status: 'unreadable', error: `receipt ${receipt.id} has no binding ${bindingId}` };
+  const { status, disposition } = binding;
+  if (OWED_START_BINDING_STATUSES.includes(status))
+    return {
+      status: 'pending',
+      receiptId: receipt.id,
+      bindingId,
+      preparing: status === 'preparing',
+    };
+  if (binding.withdrawn) return { status: 'withdrawn' };
+  if (status === 'rejected') return { status: 'refused', refused: refusedStart(receipt, binding) };
+  if (status === 'unmatched')
+    return { status: 'unmatched', reason: binding.error ?? receipt.reason };
+  switch (disposition?.status) {
+    case 'admitted':
+      return { status: 'admitted', runId: disposition.runId };
+    case 'queued':
+      return { status: 'queued', requestId: disposition.requestId };
+    case 'skipped':
+      return { status: 'skipped' };
+    case undefined:
+      return {
+        status: 'unreadable',
+        error: 'it was prepared, but its start request does not read',
+      };
+  }
+}
+
+/** What became of the start a request id names, as `trigger inspect` prints it too. */
+export type RequestedStart = {
+  /** Where the start stands now. */
+  start: StartState;
+  /**
+   * Whether a drain sent this request back to preparation, so the start went on without it; null
+   * when its binding does not read, which leaves that unknown.
+   */
+  sentBack: boolean | null;
+} & StartOrigin;
+
+/** The receipt and binding that made a start; both null for one no receipt made. */
+type StartOrigin = ResourceStartRunMetadata | { receiptId: null; bindingId: null };
+
+/**
+ * What became of the start `request` recorded. Only `withdrawn` needs the receipt (see the top
+ * of this file); any other status is the start's own. The origin is read from the stored launch,
+ * which a request that was sent back keeps when its receipt columns are cleared.
+ */
+export async function startOfRequest(
+  getStartReceipt: IWorkflowStore['getStartReceipt'],
+  request: Pick<ResourceStartRequestInspection, 'id' | 'status' | 'launch'>
+): Promise<RequestedStart> {
+  const { id, status } = request;
+  const origin: StartOrigin = readResourceStartOrigin(request.launch.run.metadata) ?? {
+    receiptId: null,
+    bindingId: null,
+  };
+  const own = (start: StartState): RequestedStart => ({ ...origin, start, sentBack: false });
+  if (status === 'queued') return own({ status, requestId: id });
+  if (status === 'admitted') return own({ status, runId: id });
+  if (status === 'skipped' || origin.receiptId === null) return own({ status });
+  const receipt = await getStartReceipt(origin.receiptId);
+  const binding = receipt?.bindings.find(({ bindingId }) => bindingId === origin.bindingId);
+  return {
+    ...origin,
+    start: startStateOf(receipt, origin.bindingId),
+    sentBack: binding === undefined ? null : binding.requestId !== id,
+  };
+}
