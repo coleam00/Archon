@@ -1,7 +1,7 @@
 /**
- * Refused starts listed on their own item, or, when they name no item, a hand start or a
- * restart by itself (`STANDS_ALONE`) and any other start per binding (`newerBindingStart`):
- * binding starts a fire, a schedule, a webhook or a label made, refused with a stored reason
+ * Refused starts listed on their own item, or, when they name no item, a hand start by
+ * itself and any other start but a restart per binding (`newerBindingStart`): binding starts a
+ * fire, a schedule, a webhook or a label made, refused with a stored reason
  * (`refusal`, see `bindingRefusalSchema`); a linked start refused at its limit, which belongs
  * to its own item rather than to the run that caused it; and a linked start refused before
  * launch, which the stop on its causing run shows too, and which is listed here naming that
@@ -96,19 +96,13 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL`;
 
 /**
- * The sources whose starts on no item share one binding without being starts of one thing: an
- * operator's start, and a restart. Each refusal of theirs is listed by itself, and only while its
- * caller is owed the answer (`answer_owed`): one refused while its caller waited was told.
- */
-const STANDS_ALONE: readonly string[] = [RESTART_SOURCE_ACTOR, OPERATOR_START_SOURCE_ACTOR];
-
-/**
  * The refusals attention may list. A refusal a retry receipt retries is listed as that retry,
  * and a refused restart a later restart of the same run replaces is listed as that restart:
  * each takes the refusal it replaces off the causing run's stop as it is accepted
- * (`dropRetriedRefusal`, `dropRestartRefusals`). An operator's start or restart with no item is
- * here only while its caller is owed the answer (`STANDS_ALONE`). Which refusals of another
- * binding on no item are listed is `listStoredRefusedStarts`'s (`newerBindingStart`).
+ * (`dropRetriedRefusal`, `dropRestartRefusals`). On no item, a restart is not listed, and
+ * an operator's start only while its caller is owed the answer (`answer_owed`): one refused while
+ * its caller waited was told. Which refusals of another binding on no item are listed is
+ * `listStoredRefusedStarts`'s (`newerBindingStart`).
  */
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
         -- A retried refusal is listed as its retry, not beside it.
@@ -121,8 +115,8 @@ export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
                          AND later.source_actor = r.source_actor
                          AND later.received_at > r.received_at))
         AND (COALESCE(b.item_key, r.item_key) IS NOT NULL
-          OR r.source_instance_id NOT IN (${STANDS_ALONE.map(source => `'${source}'`).join(', ')})
-          OR r.answer_owed = TRUE)
+          OR r.source_instance_id NOT IN ('${RESTART_SOURCE_ACTOR}', '${OPERATOR_START_SOURCE_ACTOR}')
+          OR (r.source_instance_id = '${OPERATOR_START_SOURCE_ACTOR}' AND r.answer_owed = TRUE))
       ORDER BY b.updated_at, b.binding_id`;
 
 interface RefusedStartRow {
@@ -146,10 +140,10 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   for (const row of rows) {
     // A refusal on no item has no item to stand on, so it is listed per binding: only the
     // binding's newest refusal, and only while nothing newer started it (`newerBindingStart`).
-    // A hand start or restart has no such binding: each the query returns is listed.
+    // Operators' starts share one binding without being starts of one thing: each stands alone.
     if (
       row.item_key === null &&
-      !STANDS_ALONE.includes(row.source_instance_id ?? '') &&
+      row.source_instance_id !== OPERATOR_START_SOURCE_ACTOR &&
       (newest.get(bindingOf(row)) !== row || (await newerBindingStart(query, row)))
     )
       continue;

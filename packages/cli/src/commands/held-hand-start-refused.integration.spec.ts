@@ -2,7 +2,7 @@
 /**
  * A hand start on no item that waited under a hold and was refused once it was lifted is listed
  * in attention, since its caller was told only that it waits; one refused while its caller waited
- * is not. Real SQLite; every command runs in this process.
+ * or followed it is not. Real SQLite; every command but the follower runs in this process.
  */
 import { expect, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -72,6 +72,27 @@ test('a held hand start another process refuses in its drain is listed', async (
   await fixture.attempt(route.trigger, ['trigger', 'drain', '--host', start?.host_id ?? '']);
   expect(await listed(fixture)).toEqual([[start?.id, 'workflow_unknown']]);
   expect(await fixture.cli(route.attention, ATTENTION)).toContain(retryOf(start?.id ?? ''));
+});
+
+test('a followed run that waited and is refused prints the reason and the retry, and is not listed', async () => {
+  const fixture = await makeFixture(track, 'held-followed');
+  await fixture.cli(route.hold, ['hold', 'set', '--install']);
+  const following = fixture.spawnCli(runOf('quick'));
+  const waiting = () =>
+    fixture.rows<{ id: string }>(
+      'SELECT id FROM remote_agent_start_receipts WHERE answer_owed = TRUE'
+    );
+  // The follow begins once the operation has answered that the start waits.
+  const deadline = Date.now() + 15_000;
+  while (waiting().length === 0 && Date.now() < deadline) await Bun.sleep(50);
+  const [start] = waiting();
+  rmSync(workflowFile(fixture));
+  await fixture.attempt(route.hold, ['hold', 'withdraw', '--install']);
+  const followed = await following;
+  expect(followed.exitCode).toBe(1);
+  expect(followed.stderr).toContain("workflow 'quick' is not in this project");
+  expect(followed.stderr).toContain(retryOf(start?.id ?? ''));
+  expect(await listed(fixture)).toEqual([]);
 });
 
 test('a hand start refused while its caller waits is not listed', async () => {

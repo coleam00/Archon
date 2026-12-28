@@ -16,9 +16,10 @@ import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { refusedStartOf } from '@archon/core/workflows/refused-drain-start';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
-import { runAttentionLines } from '@archon/workflows/attention-text';
+import { refusedStartReportLines, runAttentionLines } from '@archon/workflows/attention-text';
 import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
@@ -74,7 +75,8 @@ function pause(signal: AbortSignal): Promise<void> {
 
 /**
  * Where a followed start stands: queued under a request id, admitted as a run, or ended without
- * one, `refused` when it was refused. A start no drain has prepared has no standing yet.
+ * one, `refused` when `ended` gives its recorded refusal as attention does. A
+ * start no drain has prepared has no standing yet.
  */
 type Standing = { queued: string } | { runId: string } | { ended: string; refused?: true };
 
@@ -113,11 +115,12 @@ async function receiptAdmission(host: Follow, receiptId: string): Promise<Standi
   const unreadable = unreadableEnd(receipt);
   if (unreadable) return unreadable;
   const binding = receipt?.bindings[0];
-  if (binding?.status === 'rejected')
-    return {
-      ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}`,
-      refused: true,
-    };
+  if (binding?.status === 'rejected') {
+    const refused = refusedStartOf(receipt, binding.bindingId);
+    return refused === undefined
+      ? { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` }
+      : { ended: refusedStartReportLines(refused).join('\n  '), refused: true };
+  }
   if (binding?.withdrawn) return { ended: `The start ${receiptId} was withdrawn before it ran.` };
   const disposition = binding?.disposition;
   if (disposition?.status === 'admitted') return { runId: disposition.runId };
@@ -328,7 +331,8 @@ export async function followStartedRun(
     }
     if ('ended' in standing) {
       console.error(`Error: ${standing.ended}`);
-      // The operation answered that the start waits; this is the outcome it still owed.
+      // The operation answered that the start waits; this is the outcome it still owed, with
+      // the reason and the way on that attention would give.
       if (standing.refused) await host.deps.store.recordAnswerOwed(start.receiptId, false);
       return 1;
     }

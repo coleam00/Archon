@@ -354,7 +354,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_start_receipts`** - Source delivery receipts
   - Records source instance, delivery ID, content digest, timestamps, and matching outcome
   - Nullable `item_key` is the key the start named (`trigger fire --item`, or inherited from the firing run), recorded before the item's project is known
-  - `answer_owed` is true when the start's caller was answered before the start settled (it waits, is queued, or did not read) and has not been shown a refusal since; attention then lists a later refusal of a hand start or restart that names no item. Null on every other receipt, and on one an older binary wrote, which no upgrade fills in
+  - `answer_owed` is true when the start's caller was answered before the start settled (it waits, is queued, or did not read) and has not been shown a refusal since; attention then lists a later refusal of a hand start that names no item. Null on every other receipt, and on one an older binary wrote, which no upgrade fills in
   - Deduplicates deliveries by `(source_instance_id, delivery_id)` when the source supplies a delivery ID; `delivery_id` is nullable, and the unique constraint does not deduplicate receipts without one
 
 - **`remote_agent_items`** - The durable thing runs are about

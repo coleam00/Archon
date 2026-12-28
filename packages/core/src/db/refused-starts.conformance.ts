@@ -3,7 +3,7 @@
  * the SQLite and PostgreSQL integration tests. Each refusal writer records the runs the
  * refusal saw; work it did not see moves the item on, by run identity and execution claim,
  * never by clock. A timestamp is set only to pin the clock a case is about. Then which refused
- * hand starts and restarts on no item are listed (`listStoredRefusedStarts`), by what their
+ * hand starts on no item are listed (`listStoredRefusedStarts`), by what their
  * caller was answered (`answerStart`).
  */
 import { expect, test } from 'bun:test';
@@ -14,8 +14,6 @@ import {
   OPERATOR_START_BINDING_ID,
   OPERATOR_START_SOURCE_ACTOR,
   RESOURCE_START_METADATA_KEY,
-  RESTART_BINDING_ID,
-  RESTART_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
   RUN_FAILED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
@@ -476,24 +474,6 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       expect(await listedReceipts(harness)).toEqual([]);
     }));
 
-  test('a restart of a run on no item refused after its caller was answered is listed until the run is restarted', () =>
-    withHarness(async harness => {
-      const { id: restartOf } = await harness.store.createWorkflowRun({
-        workflow_name: 'plan',
-        user_message: '',
-        codebase_id: CONFORMANCE_CODEBASE_ID,
-      });
-      await harness.store.cancelWorkflowRun(restartOf);
-      const restart = await handStart(harness, { restartOf, second: 1 });
-      await answered(harness, restart);
-      await refuseStart(harness, restart);
-      expect(await harness.store.listRefusedStarts()).toEqual([
-        expect.objectContaining({ receiptId: restart, restartOf, itemKey: null }),
-      ]);
-      await handStart(harness, { restartOf, second: 2 });
-      expect(await listedReceipts(harness)).toEqual([]);
-    }));
-
   test('an answer leaves its caller owed the outcome unless it refuses the start or names its run', () =>
     withHarness(async harness => {
       const { launch } = resourceStartFixtures(
@@ -550,33 +530,27 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       ).toEqual({ state: 'moved_on', runId: firstRun });
     }));
 
-  /** An operator's start on no item, or its retry, or a restart of `restartOf`; its receipt. */
+  /** An operator's start on no item, or its retry; its receipt. */
   async function handStart(
     harness: Harness,
-    { retries, restartOf, second }: { retries?: string; restartOf?: string; second?: number } = {}
+    { retries }: { retries?: string } = {}
   ): Promise<string> {
     const id = randomUUID();
-    const [source, bindingId] =
-      restartOf === undefined
-        ? [OPERATOR_START_SOURCE_ACTOR, OPERATOR_START_BINDING_ID]
-        : [RESTART_SOURCE_ACTOR, RESTART_BINDING_ID];
     await harness.store.acceptStartReceipt({
       receipt: {
         id,
-        sourceInstanceId: source,
-        deliveryId: retries === undefined ? null : `${retries}:${bindingId}`,
+        sourceInstanceId: OPERATOR_START_SOURCE_ACTOR,
+        deliveryId: retries === undefined ? null : `${retries}:${OPERATOR_START_BINDING_ID}`,
         contentDigest: retries ?? id,
-        receivedAt: new Date(
-          second === undefined ? Date.now() : Date.UTC(2026, 0, 1, 0, 0, second)
-        ).toISOString(),
+        receivedAt: new Date().toISOString(),
         occurredAt: null,
-        sourceActor: { source, id: restartOf ?? id },
+        sourceActor: { source: OPERATOR_START_SOURCE_ACTOR, id },
         ...(retries === undefined ? {} : { retries }),
       },
       outcome: 'matched',
       bindings: [
         {
-          bindingId,
+          bindingId: OPERATOR_START_BINDING_ID,
           bindingRevision: null,
           hostId: 'host',
           runAsUserId: 'operator',
@@ -591,9 +565,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
 
   /** Preparation refuses the start `receiptId` records: its workflow is gone. */
   async function refuseStart(harness: Harness, receiptId: string): Promise<void> {
-    const receipt = await harness.store.getStartReceipt(receiptId);
-    const bindingId = receipt?.bindings[0]?.bindingId ?? '';
-    const identity = { receiptId, bindingId, ownerId: 'owner' };
+    const identity = { receiptId, bindingId: OPERATOR_START_BINDING_ID, ownerId: 'owner' };
     await harness.store.claimStartBindingPreparation(identity);
     await harness.store.failStartBindingPreparation({
       ...identity,
