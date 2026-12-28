@@ -51,6 +51,7 @@ import {
   drainResourceStartHost,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowEngine, WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
@@ -1309,12 +1310,12 @@ if (sub === 'resolve') {
     );
   });
 
-  // What git returned reaches the run record `workflow get` reads, for an exit and a timeout.
+  // What git returned, for an exit and a timeout, is shown with any credential in it masked.
   test.each([
     ['a non-zero exit', ['exited with code 128', 'does not appear to be a git repository']],
     ['a timeout', ['timed out after 10s']],
   ] as const)(
-    "a landing branch read that fails with %s records git's evidence on the failed launch",
+    "a landing branch read that fails with %s shows git's evidence in attention, with no credential",
     async (mode, evidence) => {
       const { deliver, engine } = await fixture(false, { kind: 'worktree' });
       expect((await deliver('landed', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
@@ -1329,13 +1330,16 @@ if (sub === 'resolve') {
         fromRun: null,
       });
       const project = join(root, 'project');
+      // Git repeats the remote's path on stderr, so its evidence quotes this value.
+      const secret = 'planted-landing-8493';
+      registerSecret(secret);
       await execFileAsync('git', [
         '-C',
         project,
         'remote',
         'set-url',
         'origin',
-        join(root, 'gone'),
+        join(root, secret),
       ]);
       // A killed read, as `execFileAsync` reports one; the 10 s limit itself is not waited out.
       const real = git.execFileAsync;
@@ -1351,29 +1355,28 @@ if (sub === 'resolve') {
           });
           throw new git.GitFailure('timeout', killed.message, killed);
         });
+      let result: Awaited<ReturnType<typeof startAdmittedResourceStart>>;
       try {
-        await expect(
-          startAdmittedResourceStart({
-            requestId,
-            hostId: HOST_ID,
-            host: { ...createSqlWorkflowHost(), engine },
-            createDelivery: async (run, conversationId) => ({
-              platform: new HeadlessPlatform(),
-              conversationId,
-              run,
-            }),
-          })
-        ).rejects.toThrow();
+        result = await startAdmittedResourceStart({
+          requestId,
+          hostId: HOST_ID,
+          host: { ...createSqlWorkflowHost(), engine },
+          createDelivery: async (run, conversationId) => ({
+            platform: new HeadlessPlatform(),
+            conversationId,
+            run,
+          }),
+        });
       } finally {
         read.mockRestore();
       }
+      if (result.success) throw new Error('Expected the landing refusal');
       expect(engine.submitted).toHaveLength(0);
-      const run = await getWorkflowRun(requestId);
-      expect(run).toMatchObject({
-        status: 'failed',
-        metadata: { stop_reason: { reason: 'launch_failed' } },
-      });
-      for (const text of evidence) expect(String(run?.metadata.error)).toContain(text);
+      expect((await getWorkflowRun(requestId))?.status).toBe('failed');
+      for (const text of evidence) expect(result.error).toContain(text);
+      expect(result.error).not.toContain(secret);
+      // Attention says exactly this message, so neither holds the planted value.
+      await expectRefusalShown(requestId, result.error);
     }
   );
 

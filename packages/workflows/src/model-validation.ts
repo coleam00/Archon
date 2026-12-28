@@ -22,6 +22,7 @@ import {
 
 import tierDefaults from './defaults/tier-defaults.json';
 import { effortNotOfferedMessage, type EffortNotOfferedIssue } from './effort-binding';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import { EFFORT_LEVELS } from './schemas/dag-node';
 import type { EffortLevel } from './schemas/dag-node';
 import {
@@ -147,7 +148,7 @@ function runModelPresetValidationMessage(issue: RunModelPresetValidationIssue): 
 }
 
 /** A strict execution-input preset failed a provider-owned semantic invariant. */
-export class RunModelPresetValidationError extends Error {
+export class RunModelPresetValidationError extends RunPreflightRefusedError {
   constructor(readonly issue: RunModelPresetValidationIssue) {
     super(runModelPresetValidationMessage(issue));
     this.name = 'RunModelPresetValidationError';

@@ -87,7 +87,7 @@ export const runStopReasonSchema = z.object({
   reason: runExitReasonSchema,
   signal: runStopSignalSchema.optional(),
   /**
-   * Set when run start refused the run in preflight (`isRunPreflightRefusal`). Absent on every
+   * Set when run start refused the run in preflight (`RunPreflightRefusedError`). Absent on every
    * other failure, and on a refusal recorded before this field existed.
    */
   preflight_refusal: z.literal(true).optional(),
@@ -96,7 +96,7 @@ export type RunStopReason = z.infer<typeof runStopReasonSchema>;
 
 /**
  * A preflight refusal's own message, from the run's recorded stop reason and error; undefined
- * for any other failure. It can quote a provider's error, with credential values redacted.
+ * for any other failure. It can quote a provider's or git's error, with credential values redacted.
  */
 export function preflightRefusalText(
   stop: RunStopReason | undefined,

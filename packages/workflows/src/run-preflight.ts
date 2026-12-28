@@ -24,6 +24,7 @@ import {
   readRunAiConfigurationSnapshot,
   restoreRunAiConfigurationDefaults,
 } from './run-ai-configuration';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration';
 import type { NodeCredential } from './schemas/node-execution';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
@@ -46,7 +47,6 @@ import {
   createRunModelBindingsMetadata,
   readRunModelBindingsMetadata,
   resolveRunModelOverrides,
-  RunModelPresetValidationError,
 } from './model-validation';
 import type {
   ResolvedAiProfile,
@@ -494,19 +494,13 @@ export function collectRunCredentialRequirements(
   return [...requirements.values()];
 }
 
-export class WorkflowCredentialPreflightError extends Error {
+export class WorkflowCredentialPreflightError extends RunPreflightRefusedError {
   constructor(requirement: RunCredentialRequirement, reason: string) {
     super(
       `Credential preflight failed for provider '${requirement.provider}'${requirement.vendor ? ` (vendor '${requirement.vendor}')` : ''}: ${reason}`
     );
     this.name = 'WorkflowCredentialPreflightError';
   }
-}
-
-/** A start refused for the operator to fix (a credential, a model's effort), not a host fault. */
-export function isRunPreflightRefusal(error: unknown): boolean {
-  const refusals = [WorkflowCredentialPreflightError, RunModelPresetValidationError];
-  return refusals.some(refusal => error instanceof refusal);
 }
 
 /**
