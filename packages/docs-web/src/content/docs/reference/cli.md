@@ -242,7 +242,7 @@ A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, mess
 | `store_absent` | The SQLite database does not exist yet |
 | `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed; or it is inside an entry the backup copies, such as `bindings/`, with or without `--inside-home` |
 | `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
-| `input_invalid` | `--to` is missing, empty or relative |
+| `input_invalid` | `--to` is empty or relative |
 
 ### `home backups`
 
@@ -312,7 +312,7 @@ the store open comes last, and it changes neither `archon.db` nor its write-ahea
 | `runs_live` | The store records runs as live or waiting on a hold; `runs` names each with its state, `live` or `waiting`. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |
 | `store_in_use` | A process has the store open that no server, waker or run record names, such as a server whose record did not write or a command still running: stop it |
 | `store_unreadable` | The home's database does not open, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
-| `input_invalid` | `--backup` is missing, empty or relative |
+| `input_invalid` | `--backup` is empty or relative |
 
 ### `home compact`
 
@@ -2216,7 +2216,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 | `unknown_ruling` | Withdraw: no ruling has the id. A withdrawal's own record is not a ruling either. |
 | `already_withdrawn` | Withdraw: the ruling was already withdrawn. |
 | `not_permitted` | Only the operator or an admin may record or withdraw a ruling. |
-| `input_invalid` | The input is not a project, an item and non-blank text, or not a ruling id. |
+| `input_invalid` | A value is malformed, such as blank text. |
 
 ### `item end`
 
@@ -2289,7 +2289,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 | `unknown_item` | The project has no item under the key. |
 | `item_active` | Something on the item is still active or waiting; `blocker` names the first found: a step on the item, or a run below one of its steps, that is pending, running or paused (`{ kind: "run", runId, status }`), a queued start of a step (`{ kind: "queued_start", requestId }`), an open ask (`{ kind: "open_ask", ref }`), or an open wait (`{ kind: "open_wait", runId }`). A trigger start not yet prepared refuses nothing. Let what it names end, or cancel, abandon, withdraw or answer it, then end the item. |
 | `not_permitted` | Only the operator or an admin may end an item. |
-| `input_invalid` | The input is not a project, an item and a non-blank reason. |
+| `input_invalid` | A value is malformed, such as a blank reason. |
 
 ### `link`
 
@@ -2654,7 +2654,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `unknown_item` | `priority-withdraw`: the project has no item under the key. A withdrawal never creates one. |
 | `not_permitted` | Only the operator or an admin may set a title or a priority. |
-| `input_invalid` | The input is not a project and an item key, or the title is blank or longer than 300 characters. |
+| `input_invalid` | A value is malformed, such as a title that is blank or longer than 300 characters. |
 
 ### `landing`
 
@@ -2731,7 +2731,7 @@ A refusal exits `2` and records nothing. Under `--json` it prints
 
 | `code` | Meaning |
 | --- | --- |
-| `input_invalid` | The branch is not a valid branch name, or the input is not a project, an item and a branch. |
+| `input_invalid` | The branch is not a valid branch name, or another value is malformed. |
 | `unknown_project` | No project matches `--project`. |
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `unknown_start_point` | `--from` names no commit in the project. Nothing was created or recorded. |
@@ -2799,7 +2799,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `config_invalid` | The file does not read, or is not a run config; the message names the path and the key. |
 | `not_permitted` | Only the operator or an admin may change the config items run on. |
-| `input_invalid` | The input is not a project, an optional item and an absolute path. |
+| `input_invalid` | A value is malformed, such as a relative `config` path in `--data-file` JSON. |
 
 ### `item change-record`
 
@@ -3018,8 +3018,8 @@ on `code`, never on `message`:
 | `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, or `--recommended` with no recommendation |
 | `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together, an empty `ref`, or a key the operation does not take (a misspelt `text` is refused, not dropped) |
 
-Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
-flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
+Exit `1` is a [usage error](#operator-operation-input) (`{ ok: false, error }`), such as a flag
+left out, both `--data-file` and an answer flag, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
 `--verbose`, and `--as` on `workflow answer`, `workflow withdraw`, `workflow claim` and
 `workflow release`; `--chat-project-id` is
@@ -3182,9 +3182,9 @@ message:
 | `no_owner_answered` | No live owner answers for the run on this host, at its own endpoint or at the endpoint of the run its process was started for, so nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it. |
 | `owner_unreachable` | The recorded owner runs on another host or as another user; pause it from there. |
 | `some_refused` | With `--all`: `requested` lists the runs whose pause was requested, `refused` each other with its refusal. |
-| `input_invalid` | The input names neither one run nor one item. |
+| `input_invalid` | The input names both a run and an item, or a value is malformed. |
 
-A usage error, such as no input at all, exits `1`.
+A [usage error](#operator-operation-input), such as a flag left out, exits `1`.
 
 ### `workflow resume`
 
@@ -3260,9 +3260,9 @@ work in the way ends.
 | `source_unavailable` | `true` | The run's stored workflow source (its store entry or its link to it) is gone; the message names which. The resume failed the run with stop reason `source_unavailable` (a paused run too, whether or not it still has a checkout), or found it failed and dropped its scheduled resume. A run that already failed with that stop reason, whatever made its source unusable, is refused from its record and nothing is written. `restartCommand`, when present, starts it again. |
 | `not_continuable_here` | `true` | The surface cannot continue the run (`reason`), such as the server for a container run; the message names where it can be resumed. |
 | `some_refused` | | With `--all`: `resumed` lists the runs resumed, `refused` each other with its refusal. |
-| `input_invalid` | | The input names neither one run nor one item. |
+| `input_invalid` | | The input names both a run and an item, or a value is malformed. |
 
-A usage error, such as no input at all, exits `1`.
+A [usage error](#operator-operation-input), such as a flag left out, exits `1`.
 
 A run that failed before its checkout was prepared, such as a trigger start whose worktree could not be created, has nothing to resume, and resume refuses it as `not_resumable`. The refusal prints the command that starts it again: `archon workflow restart --run <run-id>`. [`workflow restart`](#workflow-restart) takes the workflow, message, inputs, definitions source, item and checkout hand-off from the run's record, so the line holds nothing a shell would need quoted, and starts the new run in the background.
 
@@ -3386,9 +3386,9 @@ message.
 | `no_start_user` | Neither the caller nor the run names a user to start as. Set `ARCHON_USER_ID`. |
 | `refused` | The restart was written, and its preparation or admission refused it. `receiptId` is the refused restart's, `reason` says why, with what failed for a refusal in preparation (such as a workflow its definitions no longer hold), and `refusal` carries it as the start recorded it, that detail as `problem`. Attention shows it on the run's `stopped` entry, which then offers the restart again (`restartable`); when no stop shows it (a run on an item listed as `run_failed`, or one a later step moved past), as a `refused_start` with `restartOf`. A refused restart of a run on no item is not listed in attention; this response and `archon trigger inspect <receipt-id>` show it. Fix the cause and restart again. |
 | `start_unreadable` | The restart was written as `receiptId`, but its stored binding does not read, so nothing runs it. Repair what the message names instead of restarting again: the next drain of its host then prepares it. |
-| `input_invalid` | The input names neither one run nor one item. |
+| `input_invalid` | The input names both a run and an item, or a value is malformed. |
 
-A usage error, such as no input at all, exits `1`.
+A [usage error](#operator-operation-input), such as a flag left out, exits `1`.
 
 ### `workflow cancel`
 
@@ -3495,9 +3495,9 @@ hint read the same field.
 | `no_owner_answered` | No process executes the run, and none that executes a sub-run must stay; `next` is `abandon`. |
 | `not_stopped` | The owner, or the run's container, could not be stopped or confirmed, the run's sub-runs could not be read, or no process executes the run while a sub-run's process must stay (the message names that sub-run and what ends it). `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent otherwise. |
 | `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
-| `input_invalid` | The input names neither one run nor one item. |
+| `input_invalid` | The input names both a run and an item, or a value is malformed. |
 
-A usage error, such as no input at all, exits `1`.
+A [usage error](#operator-operation-input), such as a flag left out, exits `1`.
 
 A cancel, or an [abandon](#workflow-abandon), ends the run and decides nothing about its
 item: when the cancelled run is a top-level step and still the item's last, nothing moves
@@ -3648,9 +3648,9 @@ message. The codes are cancel's for the same states:
 | `not_running` | The run is completed, or cancelled with no worktree left to release (its isolation record says destroyed and the checkout is gone), or it changed while abandon recorded it. |
 | `not_stopped` | A process that executes the run or an unfinished sub-run must stay, cannot be asked, or could not be stopped. The message names the run and what ends it. |
 | `some_refused` | With `--all`: `abandoned` lists the runs abandoned, `refused` each other with its refusal. |
-| `input_invalid` | The input names neither one run nor one item. |
+| `input_invalid` | The input names both a run and an item, or a value is malformed. |
 
-A usage error, such as no input at all, exits `1`.
+A [usage error](#operator-operation-input), such as a flag left out, exits `1`.
 
 Abandon also attempts to remove the worktree Archon created for this run, and for each
 cancelled `workflow:` sub-run. Owner warnings retain affected checkouts for inspection;
@@ -3764,9 +3764,9 @@ message.
 | `nothing_stalled` | The run has no stalled tool or background work to end. |
 | `unreadable_attention` | The run's record of its stalls cannot be read. |
 | `stalls_changed` | The request named `stalls` the run no longer has exactly. Review them and confirm again. |
-| `input_invalid` | The input names neither one run nor one item, or its `stalls` are malformed. |
+| `input_invalid` | The input names both a run and an item, or a value is malformed, such as its `stalls`. |
 
-A usage error, such as a positional run id, exits `1`.
+A [usage error](#operator-operation-input), such as a flag left out or a positional run id, exits `1`.
 
 ### `workflow release-container`
 
@@ -3981,7 +3981,7 @@ A refusal exits `2` and deletes nothing. Under `--json` it prints
 
 | `code` | Meaning |
 | --- | --- |
-| `input_invalid` | The input names neither one scope nor every scope, or both. |
+| `input_invalid` | The input names both one scope and every scope, or a value is malformed. |
 | `not_permitted` | While conversations are private: the caller is not signed in, or asked for every scope. |
 | `unknown_scope` | While conversations are private: no conversation the caller may reach has the scope's id. |
 
@@ -4132,7 +4132,7 @@ as skipped. Both exit with status `0` once the pass has run: the counts it print
 worktrees and containers together, and `failed` also counts a failed container removal or
 image release, and each project whose pass stopped. An input
 the operation refuses exits `2` with `{ ok: false, refusal: { code: "input_invalid", message } }`;
-a usage error exits `1`. After container teardown, cleanup attempts image
+a [usage error](#operator-operation-input) exits `1`. After container teardown, cleanup attempts image
 release for every associated run. Image lookup/removal failures count as errors even when
 the container was successfully removed.
 
@@ -4883,7 +4883,7 @@ archon project remove --project <project-id> --force --json   # { "ok": true, "r
 | `workspace_retained` | The registration is gone but the managed clone could not be removed from disk; the message names the path |
 | `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, or neither, both `url` and `path`, or a relative `path` in `--data-file` input |
 
-Exit `1` is a usage error (`{ ok: false, error }`), such as a positional or both `--data-file` and an input flag, or a failure of Archon's own. Rename, move and removal read the database directly, so an install with `store: files` refuses `project rename`, `project move` and `project remove` with exit `1` and keeps the project.
+Exit `1` is a [usage error](#operator-operation-input) (`{ ok: false, error }`), such as a flag left out, a positional or both `--data-file` and an input flag, or a failure of Archon's own. Rename, move and removal read the database directly, so an install with `store: files` refuses `project rename`, `project move` and `project remove` with exit `1` and keeps the project.
 
 ### state
 
@@ -5146,7 +5146,7 @@ The retry is a new receipt whose `retries` names the refused one, which keeps it
 
 `trigger retry --ref stopped:<run-id>` finishes a hand-off that trigger files that did not read left incomplete: the files a completed run's [stop](/guides/workflow-triggers/#when-nothing-follows-a-run) lists in `handOffIncomplete` because they did not read when it completed or when its asks settled, by the ref attention lists the stop under; `--data-file` takes `{ "ref": "<ref>" }`. Once a listed file reads, it evaluates the run's end, or for an asks-settled file the asks the run left once they settled, against that file as it reads now, exactly as the hand-off would have, writes the receipts the hand-off would have written, keyed by the run, and starts what they bind through the same preparation and admission. Only the listed files are read. A binding added to a listed file since the run ended starts too. The result is `{ ref, runId, files }`: each listed file with its `status`, `handed_on` with the `starts` it made (each binding's status, and the reason of one it refused, which is then an ordinary refused start that `--receipt` retries), `replay` when it was already handed on, by a concurrent retry or the settlement of the run's asks, `still_unread` with its current `reason` and `fix`, or `waits_for_asks` while the asks it binds are open (their settlement hands the set on to it and takes it off the stop). Each file it hands on leaves `handOffIncomplete`, so it runs once per run and file. It is refused as `not_handed_on`, listing the files, when none could be handed on, and nothing starts; as `not_incomplete` when the stop lists no file; as `unknown_ref` for a ref that names no stopped run; and as `end_unreadable` when the run's recorded workflow, which the run's end is read through, can no longer be read.
 
-`trigger withdraw --request <id> [--binding <binding-id>]` withdraws a start that has not run. The id is a queued start's request, or the receipt that `workflow run` prints and `workflow status` lists for a held start. A start nobody has prepared yet, as one a hold keeps, is dropped and does not run once the hold goes. A queued one leaves its queue, so it no longer holds the starts queued behind it, and the workflow source its launch captured is removed. `--binding` names one start of a receipt that has several to withdraw (`binding_required` lists them); `--data-file` takes `{ "request": "<id>", "binding": "<binding-id>" }`. An id that names no receipt and no request is refused as `unknown_start`, a start a process is preparing as `preparing`, and one past withdrawal as `not_queued`, saying where it stands. For a queued start it prints whether the source was released; a request whose stored launch does not read is withdrawn all the same and reported as `unreadable_launch`, and a source it could not remove is reported as `left` with why, and the command exits 1. `trigger recover-preparation --receipt <receipt-id> --binding <binding-id> --owner <owner-id> --yes` puts a binding stuck in preparation back to pending, so its host's next drain (`trigger drain --host <host-id>`) prepares it. Run it only after confirming that the owner `trigger inspect` records has stopped: `--yes` is that confirmation and is required, and nothing is reset unless the binding is still preparing under `--owner` (`owner_changed` otherwise). Both are operator operations, admin only: `POST /api/trigger/withdraw` and `POST /api/trigger/recover-preparation` are the same operations over HTTP, and chat offers them as tools.
+`trigger withdraw --request <id> [--binding <binding-id>]` withdraws a start that has not run. The id is a queued start's request, or the receipt that `workflow run` prints and `workflow status` lists for a held start. A start nobody has prepared yet, as one a hold keeps, is dropped and does not run once the hold goes. A queued one leaves its queue, so it no longer holds the starts queued behind it, and the workflow source its launch captured is removed. `--binding` names one start of a receipt that has several to withdraw (`binding_required` lists them); `--data-file` takes `{ "request": "<id>", "binding": "<binding-id>" }`. An id that names no receipt and no request is refused as `unknown_start`, a start a process is preparing as `preparing`, and one past withdrawal as `not_queued`, saying where it stands. For a queued start it prints whether the source was released; a request whose stored launch does not read is withdrawn all the same and reported as `unreadable_launch`, and a source it could not remove is reported as `left` with why, and the command exits 1. `trigger recover-preparation --receipt <receipt-id> --binding <binding-id> --owner <owner-id> --yes` puts a binding stuck in preparation back to pending, so its host's next drain (`trigger drain --host <host-id>`) prepares it. Run it only after confirming that the owner `trigger inspect` records has stopped: `--yes` is that confirmation, a call without it is a [usage error](#operator-operation-input), and nothing is reset unless the binding is still preparing under `--owner` (`owner_changed` otherwise). Both are operator operations, admin only: `POST /api/trigger/withdraw` and `POST /api/trigger/recover-preparation` are the same operations over HTTP, and chat offers them as tools.
 
 `trigger add <file>` places one trigger file in `ARCHON_HOME/triggers/` under its own name, replacing a file of that name, and prints `{"added": <path>}`. It copies the file under a `.tmp` name, which the engine does not read, and renames it into place, so a run that completes meanwhile never reads part of it. It refuses a name that does not end in `.json`, because the engine would never read it, and does not check the file's contents; run `trigger check` after it.
 
@@ -5311,7 +5311,7 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, refusedStarts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, setByOther, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `refusedStarts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (a `set` or `withdraw` with neither `--project` nor `--install`, or with both, an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold set`, `hold withdraw` and `hold allow` with no flags are a usage error instead: each exits 1 and prints what is missing followed by the command's usage. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (a `set` or `withdraw` with neither `--project` nor `--install`, or with both, an `--item` without `--project` on either, an item key over 200 characters, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold allow` without `--project`, and `hold set` or `hold withdraw` with no flags, are a [usage error](#operator-operation-input) instead, exit 1. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
 
 Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey, project }`, `{ scope: "item", item, project }` or `{ scope: "run", runId }`, where `project` is the registered project the key belongs to now, as `{ id, name }`, or null when none has it. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
 
@@ -5535,6 +5535,24 @@ These flags apply to every command, except `--chat-project-id`, which the `workf
 ### Operator operation input
 
 An operator operation's command (those whose help lists `--data-file`) takes its input either as flags or as JSON with `--data-file <path|->`, from a file or, for `-`, from stdin, never both. The JSON needs no shell quoting. Its keys are the operation's camelCase input names, and each input flag is its key's kebab-case spelling: `baseBranch` is `--base-branch`. A key in its flag spelling is not accepted: it is refused `input_invalid`, exit 2, with a message naming the input key it means.
+
+A command that does not do what was asked says which of two things happened:
+
+| Exit | With `--json` | Meaning |
+| --- | --- | --- |
+| `1` | `{ "ok": false, "error": "<message>" }` | A usage error: the command line cannot be read as the operation's input, and nothing ran. A failure of Archon's own exits `1` too |
+| `2` | `{ "ok": false, "refusal": { "code", "message", ... } }` | The operation refused the call; `code` says why, `input_invalid` for a value its input does not allow |
+
+Without `--json` the message goes to stderr. The usage errors are:
+
+- A flag the call needs is left out, or the rest of a choice it began: `workflow resume --item <key>` without `--project`. The message names the missing flags and ends with the command's usage line, and it comes before any refusal of a malformed value in the same call. A few commands check a choice between flags in the operation instead, such as `project set --project <name>` with nothing to set, and refuse it as `input_invalid`; with no flags at all they are a usage error too.
+- Input flags and `--data-file` together.
+- A file that cannot be read, a `--data-file` that is not JSON, or a document flag's file that is not YAML or JSON.
+- A `key=value` flag without `=`, or with a key given twice.
+- An integer flag that is not a whole number.
+- A flag or a positional the command does not take.
+
+`--data-file` JSON has keys, not flags, so a key missing from it is refused as `input_invalid`, exit `2`.
 
 ### Logs
 

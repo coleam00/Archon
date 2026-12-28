@@ -413,7 +413,10 @@ test('trigger preparation recovery requires confirmation and the recorded owner 
 
   // Without --yes nothing is reset.
   const unconfirmed = await runPrinted(host, printed.replace(' --yes', ''));
-  expect(unconfirmed.printed).toMatchObject({ ok: false, refusal: { code: 'input_invalid' } });
+  expect(unconfirmed).toMatchObject({
+    exitCode: 1,
+    printed: { ok: false, error: expect.stringContaining('Missing --yes.') },
+  });
   // A different owner than the one recorded resets nothing either.
   const stale = await runPrinted(host, printed.replace('--owner owner', '--owner someone-else'));
   expect(stale.printed).toMatchObject({ ok: false, refusal: { code: 'owner_changed' } });

@@ -83,19 +83,35 @@ function inputFlags(cli: CliAddress): { key: string; input: CliInputFlag }[] {
   );
 }
 
-/** The flags a call of `cli`'s operation must give unless it passes `--data-file`. */
-export function requiredFlagSpecs(cli: CliAddress): string[] {
-  return inputFlags(cli)
-    .filter(({ input }) => input.required)
-    .map(({ key, input }) => inputFlagSpec(key, input));
+/**
+ * The sentence naming the flags a call left out, from the ways `parseOperationInput` found to
+ * complete its input: `Missing --run <run-id>, or --project <project> and --item <key>.` Flags
+ * are in declaration order; a key no flag carries is named as itself. Undefined for no ways.
+ */
+export function missingFlags(
+  cli: CliAddress,
+  ways: readonly (readonly string[])[]
+): string | undefined {
+  if (ways.length === 0) return undefined;
+  const flags = inputFlags(cli);
+  const named = ways.map(keys =>
+    [
+      ...flags
+        .filter(({ key }) => keys.includes(key))
+        .map(({ key, input }) => inputFlagSpec(key, input)),
+      ...keys.filter(key => cli.input[key] === undefined),
+    ].join(' and ')
+  );
+  return `Missing ${named.join(', or ')}.`;
 }
 
 /**
  * The command line of `cli`'s operation, as usage and help show it: its command, its mode
  * flag, then its input flags in declaration order (a pairs flag's `files` flag after it), bare when the call must give it (marked
  * `required`) or it selects the operation (`selectedBy`), else in brackets, a repeatable one
- * marked `...`; then its switches, the operation flags and `--json`. The list is flat: inputs that go
- * together (`--run`, or `--project` with `--item`) are named by the schema's `input_invalid`.
+ * marked `...`; then its switches, the operation flags and `--json`. The list is flat: which
+ * inputs go together (`--run`, or `--project` with `--item`) is what `missingFlags` tells a
+ * call that leaves one out.
  */
 export function operationSpec(cli: CliAddress): string {
   const repeatable = (input: CliInputFlag): boolean =>

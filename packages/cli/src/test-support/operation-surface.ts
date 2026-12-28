@@ -5,14 +5,19 @@
  * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
  * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
  * command's flags cannot spell (a key it does not take, a value no flag carries, such as a
- * fraction for a whole-number flag, no flag selecting the operation, or an empty input the
- * operation refuses, since the CLI answers no flags with its usage) goes in as `--data-file`,
- * after the operation's mode flag.
+ * fraction for a whole-number flag, no flag selecting the operation, or an input the CLI
+ * answers with its usage: one that leaves a key out, or an empty one the operation refuses)
+ * goes in as `--data-file`, after the operation's mode flag.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CliAddress, OperationTable, ResultOf } from '@archon/core/operations/operation';
+import {
+  parseOperationInput,
+  type CliAddress,
+  type OperationTable,
+  type ResultOf,
+} from '@archon/core/operations/operation';
 import type {
   OperationSurface,
   SurfaceOutcome,
@@ -95,11 +100,11 @@ export function cliSurface<T extends OperationTable>(
     input: Record<string, unknown>,
     as?: string
   ): Promise<SurfaceOutcome> => {
-    const { cli, input: schema } = table[name];
-    let argv =
-      Object.keys(input).length === 0 && !schema.safeParse({}).success
-        ? undefined
-        : spelled(cli, input);
+    const { cli } = table[name];
+    const parsed = parseOperationInput(table[name], input);
+    const answeredWithUsage =
+      !parsed.ok && (parsed.missing.length > 0 || Object.keys(input).length === 0);
+    let argv = answeredWithUsage ? undefined : spelled(cli, input);
     if (argv === undefined) {
       const file = join(
         track(await mkdtemp(join(tmpdir(), 'archon-operation-cli-'))),
