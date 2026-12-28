@@ -5,10 +5,12 @@
  * address, and how DCR clients are removed: when unused for the idle period, and the oldest
  * never-used ones above the cap. Served by a real Better Auth instance with buildAuth's own
  * options and a memory adapter in place of PostgreSQL, as in
- * mcp-oauth-tokens.conformance.test.ts. The CIMD transport is replaced by a fixture map, so no
+ * mcp-oauth-tokens.conformance.test.ts. Also what the server log says when a client is refused
+ * (./mcp-oauth-refusals). The CIMD transport is replaced by a fixture map, so no
  * request leaves the process; mcp-oauth-cimd-transport.test.ts covers the real transport.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
+import { captureOutput } from '@archon/paths/test-utils';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { AuthInstance } from './instance';
 
@@ -444,6 +446,222 @@ describe('registration is limited per client address', () => {
     }
     await expectLimited(await register(DCR_BODY, proxy, from('198.51.100.209')));
     expect((await register(DCR_BODY, proxy, from('198.51.100.210'))).status).toBe(201);
+  });
+});
+
+describe('a refused client leaves one log line', () => {
+  /** Runs `act` and returns what it logged: the raw text, and the entries of the two events. */
+  async function logged(act: () => Promise<unknown>) {
+    const captured = captureOutput();
+    try {
+      await act();
+    } finally {
+      captured.restore();
+    }
+    const entries = captured
+      .text(['log'])
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as Record<string, unknown>);
+    const named = (msg: string) => entries.filter(entry => entry.msg === msg);
+    return {
+      text: captured.text(),
+      refused: named('mcp_oauth.client_refused'),
+      fetchFailed: named('mcp_oauth.client_metadata_fetch_failed'),
+    };
+  }
+
+  const CALLBACK = 'https://client.example/callback';
+
+  test('a refused metadata document: the client id, the OAuth error and its description', async () => {
+    const clientId = 'https://client.example/logged-mismatch.json';
+    serveDocument(clientId, { client_id: 'https://client.example/other.json' });
+    const { refused, fetchFailed } = await logged(() => authorize(clientId, CALLBACK));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      level: 40,
+      endpoint: 'authorize',
+      clientId,
+      status: 400,
+      error: 'invalid_client',
+      description: expect.stringContaining('client_id'),
+    });
+    expect(fetchFailed).toEqual([]);
+  });
+
+  test('a failed document fetch also logs the cause, which the client is not told', async () => {
+    const clientId = 'https://private.example/c.json';
+    const cause = 'metadata hostname must resolve only to public-routable addresses';
+    documents.set(clientId, () => {
+      throw new TypeError(cause);
+    });
+    const { refused, fetchFailed } = await logged(async () =>
+      expectRefused(await authorize(clientId, CALLBACK))
+    );
+    expect(fetchFailed).toHaveLength(1);
+    expect(fetchFailed[0]).toMatchObject({ url: clientId, reason: cause });
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      clientId,
+      error: 'invalid_client',
+      description: 'Failed to fetch metadata document (network error or redirect blocked)',
+    });
+  });
+
+  test.each([
+    [
+      'Archon',
+      { token_endpoint_auth_method: 'client_secret_jwt' },
+      'invalid_client_metadata',
+      'token_endpoint_auth_method must be one of',
+    ],
+    [
+      'the provider',
+      { redirect_uris: ['http://dcr.example/callback'] },
+      'invalid_redirect_uri',
+      'redirect',
+    ],
+  ])('a registration %s refuses: the name and address', async (_, fields, error, description) => {
+    const clientAddress = freshPeer();
+    const { refused } = await logged(() => register({ ...DCR_BODY, ...fields }, clientAddress));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      endpoint: 'register',
+      clientName: DCR_BODY.client_name,
+      clientAddress,
+      status: 400,
+      error,
+      description: expect.stringContaining(description),
+    });
+  });
+
+  test('a rate-limited registration is logged as the client is answered, without its body', async () => {
+    const clientAddress = freshPeer();
+    for (let i = 0; i < 5; i++) await register(DCR_BODY, clientAddress);
+    const { refused } = await logged(() => register(DCR_BODY, clientAddress));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      clientAddress,
+      status: 429,
+      error: 'temporarily_unavailable',
+      description: expect.stringContaining('Try again in'),
+    });
+    expect(refused[0]).not.toHaveProperty('clientName');
+  });
+
+  const REQUEST = { response_type: 'code', client_id: 'gone', redirect_uri: CALLBACK };
+  test.each<[string, string, RequestInit, number]>([
+    ['a redirect', `?${new URLSearchParams(REQUEST)}`, {}, 302],
+    [
+      'a JSON redirect',
+      `?${new URLSearchParams(REQUEST)}`,
+      { headers: { Accept: 'application/json' } },
+      200,
+    ],
+    ['a redirect of a form POST', '', { method: 'POST', body: new URLSearchParams(REQUEST) }, 302],
+  ])('an unknown client refused with %s', async (_, query, init, status) => {
+    const { refused } = await logged(() => fetch_(`${ISSUER}/oauth2/authorize${query}`, init));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      endpoint: 'authorize',
+      clientId: 'gone',
+      status,
+      error: 'invalid_client',
+      description: 'client not found',
+    });
+  });
+
+  test('a refusal sent to the client in the URL fragment', async () => {
+    const { client_id } = (await (await register()).json()) as { client_id: string };
+    const query = new URLSearchParams({
+      response_type: 'code',
+      response_mode: 'fragment',
+      client_id,
+      redirect_uri: 'https://dcr.example/callback',
+      prompt: 'no-such-prompt',
+    });
+    const { refused } = await logged(async () => {
+      const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`);
+      expect(res.headers.get('location')).toStartWith('https://dcr.example/callback#');
+    });
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ clientId: client_id, error: 'invalid_request' });
+  });
+
+  test('a caller cannot forge one by adding an error to a request that is let through', async () => {
+    const clientId = 'https://client.example/forged.json';
+    serveDocument(clientId);
+    const query = new URLSearchParams({
+      ...REQUEST,
+      client_id: clientId,
+      scope: 'operator:read',
+      code_challenge: (await pkce()).challenge,
+      code_challenge_method: 'S256',
+      error: 'fake',
+      error_description: 'x',
+    });
+    const { refused } = await logged(async () => {
+      const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`);
+      expect(res.headers.get('location')).toMatch(/^\/login\?.*error=fake/);
+    });
+    expect(refused).toEqual([]);
+  });
+
+  test('an ordinary failed sign-in logs neither event', async () => {
+    const { refused, fetchFailed } = await logged(async () => {
+      const res = await fetch_(`${ISSUER}/sign-in/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'nobody@example.test', password: 'long-enough-password' }),
+      });
+      expect(res.status).toBe(401);
+    });
+    expect([...refused, ...fetchFailed]).toEqual([]);
+  });
+
+  test('no secret, state, challenge or credential header is logged', async () => {
+    let issued = '';
+    let registered = '';
+    const accepted = await logged(async () => {
+      const res = await register({ ...DCR_BODY, token_endpoint_auth_method: 'client_secret_post' });
+      const client = (await res.json()) as { client_id: string; client_secret: string };
+      issued = client.client_secret;
+      registered = client.client_id;
+    });
+    expect(issued.length).toBeGreaterThan(8);
+    expect(accepted.text).not.toContain(issued);
+    expect(accepted.refused).toEqual([]);
+
+    const sent = 'distinctive-credential';
+    const headers = { Authorization: `Bearer ${sent}-header`, Cookie: `session=${sent}-cookie` };
+    const query = new URLSearchParams({
+      ...REQUEST,
+      state: `${sent}-state`,
+      code_challenge: `${sent}-challenge`,
+      code_challenge_method: 'S256',
+      client_secret: `${sent}-secret`,
+    });
+    const mismatched = 'https://client.example/secret-mismatch.json';
+    serveDocument(mismatched, { client_id: 'https://client.example/other.json' });
+    const { text, refused } = await logged(async () => {
+      await register(
+        { ...DCR_BODY, client_secret: `${sent}-secret`, redirect_uris: ['http://dcr.example/cb'] },
+        freshPeer(),
+        headers
+      );
+      await fetch_(`${ISSUER}/oauth2/authorize?${query}`, { headers });
+      query.set('client_id', mismatched);
+      await fetch_(`${ISSUER}/oauth2/authorize?${query}`, { headers });
+      // This refusal's redirect repeats `state` in its fragment, which the logger does not mask.
+      query.set('client_id', registered);
+      query.set('redirect_uri', 'https://dcr.example/callback');
+      query.set('response_mode', 'fragment');
+      query.set('prompt', 'no-such-prompt');
+      const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`, { headers });
+      expect(res.headers.get('location')).toContain(`${sent}-state`);
+    });
+    expect(refused).toHaveLength(4);
+    expect(text).not.toContain(sent);
   });
 });
 

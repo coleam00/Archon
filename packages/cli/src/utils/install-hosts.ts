@@ -3,7 +3,8 @@
  * install's trigger host, its adopted ids and every host its trigger files have named, plus the
  * `--host` of a `trigger execute` process at its run end). A host known only from the store
  * belongs to another machine and is left to its drain. A run end, each `workflow wake` pass,
- * `archon update` and a hold withdrawal or allow all drain through here.
+ * `archon update` and a hold withdrawal or allow all drain through here. `trigger drain` and
+ * wake observation, which name their hosts themselves, drain through `drainHosts`.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
@@ -25,30 +26,26 @@ export interface InstallHostsDrain {
   failures: { hostId?: string; error: unknown }[];
 }
 
+type DispatchStart = (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
+
 /**
- * Drain every host `installHosts` names, one after another, handing each admitted start
- * to `dispatch`. Admission is the store's, so capacity is checked there and nowhere else.
- * One host's failure does not keep the others from draining; every failure is returned.
+ * Drain each of `hostIds`, one after another, handing each admitted start to `dispatch`.
+ * Admission is the store's, so capacity is checked there and nowhere else. One host's failure
+ * does not keep the others from draining; every failure, and every refused start, is returned.
  */
-export async function drainInstallHosts(
+export async function drainHosts(
   host: WorkflowHost,
-  options: {
-    executorHost?: string;
-    dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
-  }
+  hostIds: string[],
+  dispatch: DispatchStart
 ): Promise<InstallHostsDrain> {
-  const { hostIds, failures: fileFailures } = await installHosts(
-    host.deps.store,
-    options.executorHost
-  );
   const refusedStarts: RefusedStartFields[] = [];
-  const failures: InstallHostsDrain['failures'] = fileFailures.map(error => ({ error }));
+  const failures: InstallHostsDrain['failures'] = [];
   for (const hostId of hostIds) {
     try {
       await drainResourceStartHost({
         ...host,
         hostId,
-        startAdmitted: requestId => options.dispatch(requestId, hostId),
+        startAdmitted: requestId => dispatch(requestId, hostId),
         startRefused: start => void refusedStarts.push(start),
         // A resident process (a wake watch) updated under it leaves a failed preparation
         // pending for a process on the installed engine.
@@ -59,6 +56,22 @@ export async function drainInstallHosts(
     }
   }
   return { hostIds, refusedStarts, failures };
+}
+
+/** Drain every host `installHosts` names; a trigger file that did not read is a failure too. */
+export async function drainInstallHosts(
+  host: WorkflowHost,
+  options: { executorHost?: string; dispatch: DispatchStart }
+): Promise<InstallHostsDrain> {
+  const { hostIds, failures: fileFailures } = await installHosts(
+    host.deps.store,
+    options.executorHost
+  );
+  const drained = await drainHosts(host, hostIds, options.dispatch);
+  return {
+    ...drained,
+    failures: [...fileFailures.map(error => ({ error })), ...drained.failures],
+  };
 }
 
 /**

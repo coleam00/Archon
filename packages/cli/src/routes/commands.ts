@@ -313,7 +313,8 @@ export async function runTrigger({
         subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined,
     }
   );
-  // `trigger check` returns its status after printing its report; the other actions throw.
+  // `trigger check` and `trigger drain` return their status after printing their report; the
+  // other actions throw.
   return status ?? 0;
 }
 
@@ -388,20 +389,26 @@ export async function runHelp({ positionals }: CliRouteContext): Promise<number>
 }
 
 export async function runChat({
+  values,
   positionals,
   json,
   cwd,
   forgeTrustedEnv,
 }: CliRouteContext): Promise<number> {
   const chatMessage = positionals.slice(1).join(' ');
-  if (json) return await fail(json, 'Chat does not support --json. Use archon chat <message>.');
-  if (!chatMessage) return await fail(json, 'Usage: archon chat <message>');
+  if (json)
+    return await fail(
+      json,
+      'Chat does not support --json. Use archon chat [--project <id|name|key>] <message>.'
+    );
+  if (!chatMessage)
+    return await fail(json, 'Usage: archon chat [--project <id|name|key>] <message>');
   const [{ chatCommand }, { cliChatOperatorDeps }] = await loadRoute(
     () => Promise.all([import('../commands/chat'), import('../commands/operator-operations')]),
     { database: true }
   );
   const { host, operatorDeps } = await cliChatOperatorDeps(cwd, forgeTrustedEnv);
-  return chatCommand(chatMessage, host, operatorDeps, cwd);
+  return chatCommand(chatMessage, host, operatorDeps, cwd, values.project as string | undefined);
 }
 
 export async function runSetup({

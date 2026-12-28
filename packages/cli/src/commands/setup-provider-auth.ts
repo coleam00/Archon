@@ -9,6 +9,7 @@ import { homedir } from 'os';
 import { execSync } from 'child_process';
 import { execFileAsync } from '@archon/git';
 import { loadGlobalConfig } from '@archon/core/config/config-loader';
+import type { GlobalConfig } from '@archon/core/config';
 import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 import { parsePiModelRef } from '@archon/providers/pi/model-ref';
@@ -275,16 +276,22 @@ export async function collectPiConfig(): Promise<{
   };
 }
 
-/**
- * The Pi model saved in `~/.archon/config.yaml`, read through the config loader runs use,
- * so it is the value a run would see. A file the loader refuses stops setup: the model
- * write would refuse it too. This runs after the selected provider plugins are installed
- * and registered, so the loader checks the same provider settings the write does.
- */
+/** The Pi model saved in `~/.archon/config.yaml`. */
 async function readSavedPiModel(): Promise<string | undefined> {
+  const model = (await loadInstallConfigOrStop()).assistants?.pi?.model;
+  return typeof model === 'string' ? model.trim() : undefined;
+}
+
+/**
+ * `~/.archon/config.yaml` read through the config loader runs use, so its values are the
+ * ones a run would see. A file the loader refuses stops setup: setup writes the default
+ * assistant and models to it, and those writes would refuse it too. Call it after the
+ * selected provider plugins are installed and registered, so the loader checks the same
+ * provider settings the write does.
+ */
+export async function loadInstallConfigOrStop(): Promise<GlobalConfig> {
   try {
-    const model = (await loadGlobalConfig(true)).assistants?.pi?.model;
-    return typeof model === 'string' ? model.trim() : undefined;
+    return await loadGlobalConfig(true);
   } catch (error) {
     // The loader's errors name the file and the bad setting.
     cancel(

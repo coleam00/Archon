@@ -23,6 +23,7 @@ import * as sessionDb from '../db/sessions';
 import { SessionNotFoundError } from '../db/sessions';
 import { ConversationNotFoundError } from '../types';
 import { getLog } from './cleanup/log';
+import { cleanupFailureMessage } from './cleanup/unverified-checkout';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
 import { sweepRemoteTips } from './cleanup/run-lock';
@@ -165,9 +166,10 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
       try {
         await sweepScheduledEnvironment(env, sweep);
       } catch (error) {
-        const err = error as Error;
-        report.errors.push({ id: env.id, error: err.message });
-        getLog().error({ err: error, envId: env.id }, 'env_cleanup_error');
+        // The scheduler drops the report, so the log line is what an operator reads.
+        const reason = await cleanupFailureMessage(env, env.codebase_default_cwd, error as Error);
+        getLog().error({ err: error, envId: env.id, reason }, 'env_cleanup_error');
+        report.errors.push({ id: env.id, error: reason });
         // Continue to next environment - don't crash the cleanup cycle
       }
     }

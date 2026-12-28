@@ -33,9 +33,12 @@ import {
   mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
+  mockChooseRemote,
+  mockExecFileAsync,
   mockIsBranchMerged,
   mockIsPatchEquivalent,
   mockLocalBranchExists,
+  mockIsWorktreeRegistered,
   mockGetLastCommitDate,
   mockIsRevCoveredBy,
   mockCountCommitsNotReachedBy,
@@ -360,6 +363,24 @@ describe('runScheduledCleanup', () => {
     expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'age-based' }));
   });
 
+  test('logs and reports what to do about a directory Git no longer tracks', async () => {
+    const env = makeEnvironmentWithCodebase();
+    scheduledSweepFinds(env);
+    const failure = new Error('ownership check failed');
+    mockDestroy.mockRejectedValueOnce(failure);
+    mockIsWorktreeRegistered.mockResolvedValue(false);
+    mockLogger.error.mockClear();
+
+    const report = await runScheduledCleanup();
+
+    const reason = `ownership check failed. Archon keeps the directory at ${env.working_path} because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and the next cleanup clears the environment.`;
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      { err: failure, envId: env.id, reason },
+      'env_cleanup_error'
+    );
+    expect(report.errors).toEqual([{ id: env.id, error: reason }]);
+  });
+
   test('scheduled cleanup without configured platform policies fails and deletes nothing', async () => {
     clearPlatformPolicies();
     scheduledSweepFinds(
@@ -384,6 +405,47 @@ describe('runScheduledCleanup', () => {
     expect(report.errors).toEqual([{ id: 'env-error', error: 'destroy failed' }]);
     expect(report.removed).toEqual(['env-pr-1 (path missing)']);
   });
+
+  for (const stored of ['code/broken', '.']) {
+    for (const worktree of ['present', 'missing']) {
+      test(`a project stored at '${stored}' is reported with its repair and only the next one is cleaned (worktree ${worktree})`, async () => {
+        const broken = makeEnvironmentWithCodebase({
+          id: 'env-broken',
+          codebase_name: 'broken',
+          codebase_default_cwd: stored,
+          working_path: '/workspace/worktrees/broken',
+          created_at: daysAgo(30),
+        });
+        scheduledSweepFinds(broken, sweptWorktreeEnv('healthy', { created_at: daysAgo(30) }));
+        mockWorktreeExists.mockResolvedValue(worktree === 'present');
+
+        const report = await runScheduledCleanup();
+
+        expect(report.errors).toEqual([
+          {
+            id: 'env-broken',
+            error: expect.stringContaining('archon project move --project broken'),
+          },
+        ]);
+        expect(report.removed).toEqual([
+          `env-healthy (${worktree === 'present' ? 'stale' : 'path missing'})`,
+        ]);
+        expect(mockMarkDestroyed.mock.calls.map(([env]) => env.id)).toEqual(['env-healthy']);
+        expect(mockDestroy).toHaveBeenCalledTimes(1);
+        const readers = [
+          mockLoadRepoConfig,
+          mockChooseRemote,
+          mockExecFileAsync,
+          mockLocalBranchExists,
+          mockIsBranchMerged,
+          mockIsWorktreeRegistered,
+          mockDestroy,
+        ];
+        for (const reader of readers)
+          expect(JSON.stringify(reader.mock.calls)).not.toContain(JSON.stringify(stored));
+      });
+    }
+  }
 
   test('deletes old sessions during scheduled cleanup', async () => {
     mockDeleteOldSessions.mockResolvedValue(5);

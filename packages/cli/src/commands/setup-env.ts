@@ -22,7 +22,7 @@ import {
   getRepoArchonEnvPath as pathsGetRepoArchonEnvPath,
 } from '@archon/paths';
 import { archonEnvFiles } from '@archon/paths/env-loader';
-import type { GitHubConfig, SetupConfig, SlackConfig } from './setup-shared';
+import type { GitHubConfig, SetupConfig, SetupTarget, SlackConfig } from './setup-shared';
 import { platformNames, SETUP_PLATFORMS } from './setup-platform-selection';
 import { PI_BACKENDS, piBackendEnvVar } from './setup-provider-auth';
 
@@ -362,6 +362,42 @@ export function otherScopeEnvPath(scope: 'home' | 'project', repoPath: string): 
   const { user, repo } = archonEnvFiles(repoPath);
   if (repo === undefined) return undefined;
   return scope === 'home' ? repo : user;
+}
+
+/** One place Archon's env comes from. */
+interface EnvLayer {
+  /** How the place is named to the operator; an env file is named by its path. */
+  place: string;
+  env: Readonly<Record<string, string | undefined>>;
+}
+
+/**
+ * The places Archon's env comes from, in the order `loadArchonEnv` applies them: a later one
+ * wins. `written` stands for the content of the file setup writes, so a caller can ask about
+ * content that is not on disk yet.
+ */
+export function envLayers(
+  {
+    scope,
+    repoPath,
+    targetEnvPath,
+    inheritedEnv,
+  }: Pick<SetupTarget, 'scope' | 'repoPath' | 'targetEnvPath' | 'inheritedEnv'>,
+  written: Readonly<Record<string, string>> = readEnvFile(targetEnvPath)
+): EnvLayer[] {
+  const target: EnvLayer = { place: targetEnvPath, env: written };
+  const otherPath = otherScopeEnvPath(scope, repoPath);
+  const other: EnvLayer[] =
+    otherPath === undefined ? [] : [{ place: otherPath, env: readEnvFile(otherPath) }];
+  return [
+    { place: 'your shell environment', env: inheritedEnv },
+    ...(scope === 'project' ? [...other, target] : [target, ...other]),
+  ];
+}
+
+/** The env Archon ends up with once `layers` are applied; a blank value overrides too. */
+export function effectiveEnv(layers: readonly EnvLayer[]): NodeJS.ProcessEnv {
+  return Object.fromEntries(layers.flatMap(({ env }) => Object.entries(env)));
 }
 
 /**

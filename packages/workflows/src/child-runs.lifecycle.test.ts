@@ -785,6 +785,7 @@ nodes:
       working_path: cwd,
       metadata: { ai_configuration: launch.aiConfigurationSnapshot },
     });
+    await store.failWorkflowRun(parent.id, 'interrupted');
     deps.loadConfig = mock(async () => ({
       assistant: 'claude',
       assistants: { claude: { model: 'opus' }, codex: { model: 'changed' } },
@@ -848,6 +849,7 @@ nodes:
       working_path: cwd,
       metadata: { ai_configuration: parentPrepared.aiConfigurationSnapshot },
     });
+    await store.failWorkflowRun(parent.id, 'interrupted');
     deps.loadConfig = mock(async () => ({
       assistant: 'codex',
       assistants: { claude: {}, codex: { model: 'child-model' } },

@@ -3,8 +3,9 @@
  * exactly what its owner selects, and turns what stops it into a typed refusal that carries
  * what was already removed.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { chmod, mkdir, mkdtemp, rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -24,6 +25,7 @@ import type {
   RunEventRetentionBatch,
   RunFilesRetention,
 } from '@archon/workflows/store';
+import { otherStoreHistory } from '../config/store-selection';
 import { invokeOperation } from './operation';
 import { operatorOperations } from './operator-operations';
 import type { RunCleanupDeps } from './run-cleanup-operations';
@@ -322,6 +324,30 @@ test('runRemoveOrphanFiles refuses other_store_history with yes and removes noth
     ok: true,
     result: { applied: false },
   });
+});
+
+test('a file store whose head is being replaced on Windows still counts as other history', async () => {
+  const head = join(getFileStoreRoot(), 'head.json');
+  await mkdir(getFileStoreRoot(), { recursive: true });
+  await writeFile(head, '{}');
+  const platform = process.platform;
+  const real = fsPromises.readFile;
+  let gaps = 1;
+  const read = spyOn(fsPromises, 'readFile').mockImplementation(((
+    path: Parameters<typeof real>[0],
+    options?: Parameters<typeof real>[1]
+  ) =>
+    String(path) === head && gaps-- > 0
+      ? Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+      : real(path, options as never)) as typeof real);
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try {
+    expect(await otherStoreHistory('sqlite')).toBe(`a file store (${getFileStoreRoot()})`);
+    expect(gaps).toBeLessThan(1);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+    read.mockRestore();
+  }
 });
 
 test('runRetireFiles lists what it would free, and removes the same with yes, keeping rows', async () => {

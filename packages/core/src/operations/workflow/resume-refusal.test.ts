@@ -43,10 +43,12 @@ test('a hold refuses a resume until it is withdrawn, and a wake pass tries again
 });
 
 test('a held endpoint is not proof the run continues; only a claim lost to a running row is', () => {
-  // The holder may be an owner that paused the run and has not exited yet (#7638).
+  // The holder may be an owner that paused the run and has not let go of it yet (#7638).
   const collision = resumeRefusalOf(new RunLiveOwnerAlreadyOwnedError('run-1', '/run.sock'));
   expect(collision?.kind).toBe('live_owner');
   expect(collision?.message).toContain('Run run-1 was not continued');
+  expect(collision?.message).toContain('once that process no longer holds the run');
+  expect(collision?.message).toContain('need not exit');
   expect(resumeRefusalOf(new WorkflowNotResumableError('run-1', 'running'))?.kind).toBe(
     'already_continuing'
   );

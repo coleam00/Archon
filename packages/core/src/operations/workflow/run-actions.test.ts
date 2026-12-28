@@ -359,6 +359,7 @@ describe('resumeWorkflow on a running run', () => {
       const error = await refusal(run.id);
       expect(error.refusal.kind).toBe('live_owner');
       expect(error.message).toContain(`host ${thisOwner.host}, pid 4242`);
+      expect(error.message).toContain(`no longer answers at run ${run.id}`);
     } finally {
       await owner.close();
     }
@@ -411,7 +412,7 @@ describe('resumeWorkflow on a running run', () => {
           .mockResolvedValueOnce(runningRun({ id: rootRunId }));
         const error = await refusal(run.id);
         expect(error.refusal.kind).toBe('live_owner');
-        expect(error.message).toContain(liveRunId);
+        expect(error.message).toContain(`no longer answers at run ${liveRunId}`);
       } finally {
         await liveOwner.close();
       }
