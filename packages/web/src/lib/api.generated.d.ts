@@ -12561,6 +12561,7 @@ export interface components {
         status: 'admitted' | 'queued' | 'pending';
         runId: string | null;
         receiptId: string;
+        withdrawCommand?: string;
       };
     };
     /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding. */
@@ -14743,6 +14744,13 @@ export interface components {
         cleanupWarnings: string[];
         cascadeFailures?: number;
         blockedParentRunId?: string;
+        openRestart?: {
+          /** @enum {string} */
+          status: 'admitted' | 'queued' | 'pending';
+          runId: string | null;
+          receiptId: string;
+          withdrawCommand?: string;
+        };
         restartCommand?: string;
       }[];
     };
@@ -14853,6 +14861,13 @@ export interface components {
             cleanupWarnings: string[];
             cascadeFailures?: number;
             blockedParentRunId?: string;
+            openRestart?: {
+              /** @enum {string} */
+              status: 'admitted' | 'queued' | 'pending';
+              runId: string | null;
+              receiptId: string;
+              withdrawCommand?: string;
+            };
             restartCommand?: string;
           }[];
           refused: {
@@ -22860,6 +22875,14 @@ export interface components {
         /** @description Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed. */
         adopted_by: string[];
         current_item: components['schemas']['RunCurrentItem'];
+        /** @description The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open. */
+        open_restart?: {
+          /** @enum {string} */
+          status: 'admitted' | 'queued' | 'pending';
+          runId: string | null;
+          receiptId: string;
+          withdrawCommand?: string;
+        };
         usage: {
           totals: {
             usd: number | null;

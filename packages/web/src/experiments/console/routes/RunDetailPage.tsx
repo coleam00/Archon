@@ -646,7 +646,7 @@ export function RunDetailPage(): ReactElement {
           <RunActionBar key={run.id} run={run} />
         ) : (
           <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
-            <StuckRunActions key={stuck.runId} stuck={stuck} />
+            <StuckRunActions key={stuck.runId} stuck={stuck} openRestart={run.openRestart} />
           </div>
         )}
       </section>

@@ -9,11 +9,22 @@ import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
-export type ActionRun = Pick<Run, 'id' | 'workflow'>;
+export type ActionRun = Pick<Run, 'id' | 'workflow' | 'openRestart'>;
+
+/** What abandoning a run leaves behind: its open restart, and how to drop one that waits. */
+function leftRestart({ openRestart }: ActionRun): string {
+  if (openRestart === undefined) return '';
+  const { runId, receiptId, withdrawCommand } = openRestart;
+  const restart = runId ?? `receipt ${receiptId}`;
+  return withdrawCommand === undefined
+    ? ` Its restart ${restart} keeps running.`
+    : ` Its restart (${restart}) still waits to start and will run. To drop it: ${withdrawCommand}`;
+}
 
 const CONFIRMATION: Record<'cancel' | 'abandon', (run: ActionRun) => string> = {
   cancel: run => `Cancel the ${run.workflow} run? It stops and cannot be resumed.`,
-  abandon: run => `Abandon the ${run.workflow} run? It is cancelled and cannot be resumed.`,
+  abandon: run =>
+    `Abandon the ${run.workflow} run? It is cancelled and cannot be resumed.${leftRestart(run)}`,
 };
 
 /**

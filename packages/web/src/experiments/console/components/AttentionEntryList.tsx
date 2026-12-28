@@ -107,6 +107,7 @@ function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
         <StuckRunActions
           stuck={{ runId, workflow, resumable: entry.resumable && !restarting }}
           restartable={entry.restart === 'record' && !restarting}
+          openRestart={entry.openRestart}
         />
       </div>
     </>

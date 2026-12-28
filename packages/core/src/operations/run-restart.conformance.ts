@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RunActionForbiddenError } from './run-authorization';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import type { RunAbandoned } from './run-operations';
 import type { RunRestarted, RunRestartRefusal } from './run-restart-operation';
 
 const PROBE = (name: string) => `name: ${name}
@@ -301,6 +302,47 @@ export function runRestartConformance(host: ConformanceHost): void {
       const last = await call('runRestart', { run: failed.runId });
       expect(last).toEqual(restarted(failed.runId, failed.workflow));
       await admitted(last);
+    });
+
+    /** Abandon failed run `runId`, and the one entry its result holds. */
+    const abandonedOf = async (runId: string) => {
+      const outcome = await call('runAbandon', { run: runId });
+      const [run] = outcome.ok ? (outcome.result as { runs: RunAbandoned[] }).runs : [];
+      if (run === undefined) throw new Error(`The abandon was refused: ${JSON.stringify(outcome)}`);
+      return run;
+    };
+
+    test('abandoning a failed run whose restart is queued names it and the command that withdraws it', async () => {
+      const failed = await failedRun();
+      const holder = await holdSlot(failed, 1);
+      const { newRunId, receiptId } = restartOf(await call('runRestart', { run: failed.runId }));
+      const run = await abandonedOf(failed.runId);
+      expect(run.openRestart).toEqual({
+        receiptId,
+        status: 'queued',
+        runId: newRunId,
+        withdrawCommand: `archon trigger withdraw --request ${String(newRunId)}`,
+      });
+      // A restart would only answer with the open one, so it is not offered.
+      expect(run).not.toHaveProperty('restartCommand');
+      expect(await statusOf(failed.runId)).toBe('cancelled');
+      expect(await queuedOn(failed.workflow)).toEqual([newRunId ?? '']);
+
+      const request = run.openRestart?.withdrawCommand?.split(' ').at(-1) ?? '';
+      expect(await call('triggerWithdraw', { request })).toMatchObject({ ok: true });
+      expect(await queuedOn(failed.workflow)).toEqual([]);
+      await host.store.cancelWorkflowRun(holder);
+    });
+
+    test('abandoning a failed run whose restart is running names that run and leaves it running', async () => {
+      const failed = await failedRun();
+      const outcome = await call('runRestart', { run: failed.runId });
+      const { newRunId, receiptId } = restartOf(outcome);
+      await host.store.claimPendingWorkflowRun(newRunId ?? '');
+      const run = await abandonedOf(failed.runId);
+      expect(run.openRestart).toEqual({ receiptId, status: 'admitted', runId: newRunId });
+      expect(run).not.toHaveProperty('restartCommand');
+      expect((await admitted(outcome)).run?.status).toBe('running');
     });
 
     test('retrying a refused restart while a later one is open starts nothing', async () => {
