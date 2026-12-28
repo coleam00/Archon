@@ -306,7 +306,7 @@ The chat assistant can run shell commands, including `archon`. On an install tha
 
 The operator's own chat, `archon chat`, and every chat on a single-user install get no credential, so the assistant's shell acts as the operator.
 
-The assistant's operation tools always run as the message's sender, on every install. On a single-user install, a Slack or Telegram user who is a member is therefore refused the admin-only tools, and an assistant with operation tools is not taught to register, move or remove a project for them; it says that needs an admin. The operator makes that user an admin with `archon user role <user-id> admin`.
+The assistant's operation tools always run as the message's sender, on every install. On a single-user install, a chat or GitHub user who is a member is therefore refused the admin-only tools, and an assistant with operation tools is not taught to register, move or remove a project for them; it says that needs an admin. The operator makes that user an admin with `archon user role <user-id> admin`.
 
 The credential governs the assistant's own `archon` calls; it is not a sandbox. The assistant has [full shell access](#permission-model) as the install's OS user, so a command that drops the variable or opens the database file directly still has the install's power. Do not give a chat assistant to users you would not trust with that shell.
 
