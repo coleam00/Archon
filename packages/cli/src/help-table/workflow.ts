@@ -103,7 +103,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'wait',
       spec: 'workflow wait <run-id> | --item <key>',
       description:
-        'Block until the run ends or needs attention\nWith --item: until any live run on the item does; names the run',
+        'Block until the run ends or needs attention\nWith --item: until a run on the item, live or waiting to start, does; names the run',
     },
     // Written here, not derived: the command's list, count and stream modes are not
     // operations; its operations' flags show in its Options blocks.

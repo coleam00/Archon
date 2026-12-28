@@ -1,10 +1,11 @@
 /**
  * How the CLI describes one start that waits: a run id whose run does not exist yet, queued, or
- * sent back from the queue to be prepared again (`pendingStartLines`). `workflow
- * restart`, `workflow run` and the by-id reads (`run-target`) all read it here, so they say the
- * same. What holds the resource and which holds stand are read now; the blocker the request recorded when
- * it queued is never refreshed, so it is only what the start queued behind. The text names what
- * it finds and never concludes that nothing keeps the start: only admission decides that.
+ * sent back from the queue to be prepared again (`pendingStartLines`), or a start that was never
+ * queued and so has no run id (`describeUnqueuedStart`). `workflow restart`, `workflow run`, the
+ * by-id reads (`run-target`) and `workflow wait --item` all read it here, so they say the same.
+ * What holds the resource and which holds stand are read now; the blocker the request recorded
+ * when it queued is never refreshed, so it is only what the start queued behind. The text names
+ * what it finds and never concludes that nothing keeps the start: only admission decides that.
  */
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
@@ -123,16 +124,23 @@ export function queuedStartJson({ request, slot, holds, runHolds }: QueuedStart)
   };
 }
 
-/** A start a drain sent back from the queue, which waits to be prepared again. */
-function pendingStartLines({ request, start }: ReturnedStart): string[] {
+/** What a start waiting for preparation waits for, and the commands that read and withdraw it. */
+function preparationLines(start: ReturnedStart['start'], host: string): string[] {
   const { receiptId, bindingId, preparing } = start;
   return [
-    `Workflow run ${named(request.id, request.launch.run.workflow_name)} was sent back from the queue to be prepared again and has not started.`,
     preparing
       ? 'A process is preparing it now.'
-      : `A drain of host ${request.hostId} prepares it once no hold keeps it.`,
+      : `A drain of ${host} prepares it once no hold keeps it.`,
     `Read where it stands: archon trigger inspect ${receiptId}`,
     `Withdraw this start: ${withdrawCommand(receiptId, bindingId)}`,
+  ];
+}
+
+/** A start a drain sent back from the queue, which waits to be prepared again. */
+function pendingStartLines({ request, start }: ReturnedStart): string[] {
+  return [
+    `Workflow run ${named(request.id, request.launch.run.workflow_name)} was sent back from the queue to be prepared again and has not started.`,
+    ...preparationLines(start, `host ${request.hostId}`),
   ];
 }
 
@@ -158,4 +166,22 @@ export async function describeWaitingStart(
     return { lines: pendingStartLines(target), json: pendingStartJson(target) };
   const queued = await readQueuedStart(store, target.request);
   return { lines: queuedStartLines(queued), json: queuedStartJson(queued) };
+}
+
+/** A start with no run id, as text names it. */
+export const unqueuedStartName = (workflow: string | null, receiptId: string | null): string =>
+  `the start of ${workflow ?? 'an unreadable workflow'} (receipt ${receiptId ?? 'unknown'})`;
+
+/** A start that waits to be prepared and was never queued, in words and as `--json` prints it. */
+export function describeUnqueuedStart(workflow: string | null, start: ReturnedStart['start']) {
+  return {
+    lines: preparationLines(start, 'its host'),
+    json: {
+      id: null,
+      status: 'pending' as const,
+      workflow_name: workflow,
+      receipt_id: start.receiptId,
+      binding_id: start.bindingId,
+    },
+  };
 }
