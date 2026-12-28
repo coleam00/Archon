@@ -7,6 +7,7 @@ import { RunActionBar } from './RunActionBar';
 import { PendingInputList } from './PendingInputList';
 import { NO_ITEM_ASKS } from './ItemAsksSection';
 import { toRun } from '../primitives/run';
+import { detailFixture } from '../primitives/run.test-fixtures';
 
 function buttonClick(node: ReactNode, label: string): (() => void) | undefined {
   let click: (() => void) | undefined;
@@ -69,19 +70,20 @@ test('the Resume action on a provider-limit card dispatches one resume request',
   const requests: { path: string; method: string | undefined }[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
-      requests.push({
-        path:
-          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
-        method: init?.method,
-      });
-      return Response.json({ success: true });
+      const path =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      requests.push({ path, method: init?.method });
+      return Response.json(path === '/api/run/resume' ? { runs: [] } : detailFixture);
     },
     { preconnect: originalFetch.preconnect }
   );
   try {
     click?.();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(requests).toEqual([{ path: '/api/run/resume', method: 'POST' }]);
+    expect(requests).toEqual([
+      { path: '/api/workflows/runs/needs-resume', method: 'GET' },
+      { path: '/api/run/resume', method: 'POST' },
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }

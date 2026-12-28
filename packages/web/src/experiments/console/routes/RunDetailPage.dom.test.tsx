@@ -347,13 +347,21 @@ test("a refused resume stays on its own stuck run's page", async () => {
   cacheRun({ id: 'run-2' });
   const root = await page({}, [stuck({}), stuck({ runId: 'run-2' })]);
   const message = 'Run run-1 cannot be resumed now.';
+  const runningRun1 = {
+    ...detailFixture,
+    run: { ...detailFixture.run, id: 'run-1', status: 'running' },
+  };
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
-    // Only the resume is answered: a failed read of the list would hide that the runs are stuck.
-    (input: RequestInfo | URL): Promise<Response> =>
-      String(input).endsWith('/resume')
-        ? Promise.resolve(Response.json({ error: message }, { status: 409 }))
-        : new Promise(() => undefined),
+    // Only the resume and the read before it are answered: a failed read of the list would hide
+    // that the runs are stuck.
+    (input: RequestInfo | URL): Promise<Response> => {
+      const path = String(input);
+      if (path.endsWith('/resume'))
+        return Promise.resolve(Response.json({ error: message }, { status: 409 }));
+      if (path === '/api/workflows/runs/run-1') return Promise.resolve(Response.json(runningRun1));
+      return new Promise(() => undefined);
+    },
     { preconnect: originalFetch.preconnect }
   );
   try {
@@ -440,6 +448,73 @@ test("abandon asks with the run's restart as it stands at the click, whatever th
       expect(actions(root)).toEqual(['Resume', 'Abandon']);
     }
   );
+});
+
+test('Resume on a page read before the restart was made starts nothing, and the page then names it', async () => {
+  const root = await page({ status: 'failed' }, []);
+  expect(actions(root)).toEqual(['Resume', 'Abandon']);
+  const paths: string[] = [];
+  await askedWith(
+    path => {
+      paths.push(path);
+      return detailWith({ receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' });
+    },
+    async () => {
+      await click(root, 'Resume');
+      await settle();
+    }
+  );
+  expect(paths).toContain('/api/workflows/runs/run-1');
+  expect(paths).not.toContain('/api/run/resume');
+  expect(root.textContent).toContain('Not resumed: its restart (run-2) is open');
+  expect(root.textContent).toContain('Its restart, run-2, is under way.');
+  expect(actions(root)).toEqual(['Abandon']);
+});
+
+test('Resume starts nothing when the console cannot check for an open restart', async () => {
+  const root = await page({ status: 'failed' }, []);
+  const paths: string[] = [];
+  await askedWith(
+    path => {
+      paths.push(path);
+      return Response.json({ error: 'database is locked' }, { status: 500 });
+    },
+    () => click(root, 'Resume')
+  );
+  expect(paths).toContain('/api/workflows/runs/run-1');
+  expect(paths).not.toContain('/api/run/resume');
+  expect(root.textContent).toContain('Not resumed: the console could not check');
+  expect(root.textContent).toContain('database is locked');
+});
+
+test("a failed run's page offers Resume again by itself once its restart is no longer open", async () => {
+  // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
+  const beats: (() => void)[] = [];
+  const original = globalThis.setInterval;
+  globalThis.setInterval = Object.assign((handler: () => void, ms?: number) => {
+    if (ms === 30000) beats.push(handler);
+    return original(() => undefined, 2 ** 30);
+  }, original) as typeof setInterval;
+  try {
+    const root = await page(
+      {
+        status: 'failed',
+        open_restart: { receiptId: 'receipt-1', status: 'admitted', runId: 'run-2' },
+      },
+      []
+    );
+    expect(actions(root)).toEqual(['Abandon']);
+    await askedWith(
+      () => detailWith(undefined),
+      async () => {
+        await act(async () => beats.forEach(beat => beat()));
+        await settle();
+      }
+    );
+    expect(actions(root)).toEqual(['Resume', 'Abandon']);
+  } finally {
+    globalThis.setInterval = original;
+  }
 });
 
 test('abandon asks nothing about a run whose page was left before the server answered', async () => {

@@ -1005,6 +1005,7 @@ test('a stopped card with resumeAfterFix offers Resume before Restart, and Resum
   const resumed: unknown[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/workflows/runs/run-9') return Response.json(detailFixture);
       if (String(input) !== '/api/run/resume') return new Promise<Response>(() => {});
       resumed.push(JSON.parse(String(init?.body)));
       return Response.json({ runs: [{ runId: 'run-9', workflowName: 'stage-build' }] });
