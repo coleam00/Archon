@@ -1,3 +1,4 @@
+import { formatFailureMessage } from '../../../deps';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { safeSendMessage } from '../../../platform-messages';
 import { finishNodeExecution } from '../../../node-execution';
@@ -105,7 +106,11 @@ export async function executeLoopGroupNode(
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `Loop-group node '${node.id}' failed: ${err.message}`,
+      formatFailureMessage(
+        ctx.platform,
+        `Loop-group node '${node.id}' failed: ${err.message}`,
+        `Loop-group node '${node.id}' failed.`
+      ),
       { workflowId: ctx.workflowRun.id, nodeName: node.id }
     );
   }

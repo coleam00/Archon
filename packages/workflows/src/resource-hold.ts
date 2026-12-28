@@ -6,7 +6,13 @@
  * A waiting start records what it waits for on its row (`START_WAIT_METADATA_KEY`).
  */
 import { createLogger } from '@archon/paths';
-import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './deps';
+import {
+  isPublicThreadSurface,
+  publicFailureLine,
+  spellRunCommand,
+  type IWorkflowPlatform,
+  type WorkflowDeps,
+} from './deps';
 import {
   checkoutInUseMessage,
   formatRunCommand,
@@ -248,8 +254,10 @@ export async function refuseStart(
         platform,
         conversationId,
         // The refusal goes on its own line: its text ends in its own punctuation.
-        `❌ **Workflow refusal not recorded**: cancelling run ${runId} failed (${reasonOf(writeError.cause)}), so it may still be pending and another process could start it.\n` +
-          `Refused because: ${error}\n` +
+        (isPublicThreadSurface(platform)
+          ? `${publicFailureLine(`Workflow refusal not recorded: cancelling run ${runId} failed, so it may still be pending and another process could start it.`)}\n`
+          : `❌ **Workflow refusal not recorded**: cancelling run ${runId} failed (${reasonOf(writeError.cause)}), so it may still be pending and another process could start it.\n` +
+            `Refused because: ${error}\n`) +
           `• Inspect it: \`${formatRunCommand(platform, 'get', runId)}\`\n` +
           `• Discard it: \`${spellRunCommand(platform, 'abandon', runId)}\``
       );

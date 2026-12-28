@@ -129,6 +129,7 @@ function refusalReply(workflowName: string, refusal: RunStartRefusal): ReplyText
         message: `${refusal.message} ${inspect(refusal.receiptId)}`,
         publicMessage:
           `${publicFailureLine(`Workflow **${workflowName}** could not be found or loaded.`)} ` +
+          "A start reads workflows from the project's base branch as fetched, with the checkout's uncommitted files on top, so a workflow committed only on another branch is not seen: land it on the base branch, or leave it uncommitted while you try it. The project's workflow list (on the CLI: `archon workflow list`) reads the checkout as it is. " +
           inspect(refusal.receiptId),
       };
     case 'start_unreadable':

@@ -1,12 +1,7 @@
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import { mkdir } from 'fs/promises';
-import {
-  isPublicThreadSurface,
-  publicFailureLine,
-  type IWorkflowPlatform,
-  type WorkflowDeps,
-} from './deps';
+import { formatFailureMessage, type IWorkflowPlatform, type WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { sendCriticalMessage } from './platform-messages';
 import { type RunPhase } from './executor-shared';
@@ -284,9 +279,11 @@ export async function prepareRunPaths(
       { err, artifactsDir, stateDir, workflowRunId: workflowRun.id },
       'workflow.artifacts_dir_create_failed'
     );
-    const shown = isPublicThreadSurface(platform)
-      ? publicFailureLine('Could not create artifacts directory.')
-      : `❌ **Workflow failed**: Could not create artifacts directory \`${artifactsDir}\`: ${err.message}`;
+    const shown = formatFailureMessage(
+      platform,
+      `**Workflow failed**: Could not create artifacts directory \`${artifactsDir}\`: ${err.message}`,
+      'Could not create artifacts directory.'
+    );
     await sendCriticalMessage(platform, conversationId, shown);
     await requireTerminalStatusWrite(
       deps.store.failWorkflowRun(

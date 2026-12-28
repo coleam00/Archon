@@ -144,10 +144,12 @@ async function validateFileScripts(
     context.configuredEnvNames
   );
   if (validation.errors.length > 0) {
+    const error = validation.errors.join(' ');
     return {
       error: {
         workflowName: workflow.name,
-        error: validation.errors.join(' '),
+        error,
+        publicError: error,
         errorType: 'validation_error',
       },
     };
@@ -171,6 +173,7 @@ async function readTargetSources(
         error: {
           workflowName: workflow.name,
           error: resolved.message,
+          publicError: resolved.message,
           errorType: 'validation_error',
           problems: [problem],
         },
@@ -180,7 +183,14 @@ async function readTargetSources(
       const error = packagedScriptNotFound(target.slot.value);
       // A flat name not found here is reported by `archon validate` and by the run.
       if (error === undefined) continue;
-      return { error: { workflowName: workflow.name, error, errorType: 'validation_error' } };
+      return {
+        error: {
+          workflowName: workflow.name,
+          error,
+          publicError: error,
+          errorType: 'validation_error',
+        },
+      };
     }
     const { script } = resolved;
     try {

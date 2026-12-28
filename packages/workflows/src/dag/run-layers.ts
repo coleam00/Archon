@@ -1,3 +1,4 @@
+import { formatFailureMessage } from '../deps';
 /**
  * The layer walker: runs a DAG's (or subgraph's) topological layers, deciding per node
  * whether it is replayed from a prior pass, skipped, or dispatched, and folding each
@@ -571,7 +572,11 @@ async function recordPreExecutionFailure(
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Node '${node.id}' failed before execution: ${err.message}`,
+    formatFailureMessage(
+      ctx.platform,
+      `Node '${node.id}' failed before execution: ${err.message}`,
+      `Node '${node.id}' failed before execution.`
+    ),
     { workflowId: workflowRunId, nodeName: node.id }
   );
   return {

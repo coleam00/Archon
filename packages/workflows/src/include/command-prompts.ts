@@ -106,10 +106,12 @@ function materializeCommandAgent(
   const compiled = compileBlockCommand(node, source.name, scope);
   if (compiled.error !== undefined) {
     const content = scope.commandContents.get(source.name);
+    const isReadError = isIncludeCommandReadError(content);
     throw new IncludeExpansionError(
       compiled.error,
-      isIncludeCommandReadError(content) ? 'read_error' : 'validation_error',
-      { cause: isIncludeCommandReadError(content) ? content.cause : undefined }
+      isReadError ? 'read_error' : 'validation_error',
+      { cause: isReadError ? content.cause : undefined },
+      isReadError ? null : compiled.error
     );
   }
   // The node's own `with:` map has no home on the inline variant, so it moves to the

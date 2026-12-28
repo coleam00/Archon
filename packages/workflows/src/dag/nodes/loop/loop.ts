@@ -1,3 +1,4 @@
+import { formatFailureMessage } from '../../../deps';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { exhaustLoop } from '../../loop-completion';
 import { requireProvider } from '@archon/provider-contract';
@@ -264,7 +265,11 @@ async function runSettledLoopIteration(
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `Loop node '${node.id}' failed: ${message}`,
+      formatFailureMessage(
+        ctx.platform,
+        `Loop node '${node.id}' failed: ${message}`,
+        `Loop node '${node.id}' failed.`
+      ),
       run.msgContext
     );
     return failed;

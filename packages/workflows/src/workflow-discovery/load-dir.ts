@@ -121,7 +121,13 @@ function collisionError(
   dropped: ParsedWorkflowFile,
   error: string
 ): WorkflowLoadError {
-  return { filename, workflowName: dropped.workflow.name, error, errorType: 'validation_error' };
+  return {
+    filename,
+    workflowName: dropped.workflow.name,
+    error,
+    publicError: error,
+    errorType: 'validation_error',
+  };
 }
 
 /** A scope directory's flat workflows and its packaged workflows, merged. */
@@ -236,10 +242,12 @@ async function loadDirEntry(
   }
   const packDirReader = findPackDirReference(result.workflow.nodes);
   if (packDirReader !== undefined) {
+    const error = `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/[<group>/]<workflow>/<workflow>.yaml); move the workflow into one.`;
     into.errors.push({
       filename: entry,
       workflowName: result.workflow.name,
-      error: `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/[<group>/]<workflow>/<workflow>.yaml); move the workflow into one.`,
+      error,
+      publicError: error,
       errorType: 'validation_error',
     });
     return;

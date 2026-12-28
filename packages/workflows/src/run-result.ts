@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
-import type { IWorkflowPlatform, WorkflowDeps } from './deps';
+import { formatFailureMessage, type IWorkflowPlatform, type WorkflowDeps } from './deps';
 import { jsonValueSchema, type JsonValue } from './output-ref';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { RunPhase } from './executor-shared';
@@ -765,7 +765,15 @@ async function failItemInputs(
 ): Promise<RunPhase<WorkflowRun>> {
   getLog().error({ err, workflowRunId: workflowRun.id }, 'workflow.result_inputs_failed');
   const reason = `Unable to read the earlier runs its item inputs name: ${err.message}`;
-  await sendCriticalMessage(platform, conversationId, `❌ **Workflow failed**: ${reason}`);
+  await sendCriticalMessage(
+    platform,
+    conversationId,
+    formatFailureMessage(
+      platform,
+      `**Workflow failed**: ${reason}`,
+      'Unable to read the earlier runs its item inputs name.'
+    )
+  );
   await requireTerminalStatusWrite(deps.store.failWorkflowRun(workflowRun.id, reason), {
     workflowRunId: workflowRun.id,
     site: 'workflow.result_inputs_failure_record_failed',

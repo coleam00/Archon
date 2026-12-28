@@ -208,13 +208,14 @@ export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
  * Continuation never selects a released container run, so that one is resumed by hand.
  */
 export function sourceReleaseNotice(
-  surface: WorkflowCommandSurface,
+  surface: WorkflowCommandSurface & Partial<Pick<IWorkflowPlatform, 'capabilities'>>,
   runId: string,
   release: { path?: string; nodeId?: string; container: boolean }
 ): string {
+  const showPath = release.path !== undefined && !isPublicThreadSurface(surface);
   return (
     `⏸️ Run paused, not failed: this host could not read its frozen source${
-      release.path !== undefined ? ` at ${release.path}` : ''
+      showPath ? ` at ${release.path}` : ''
     }${release.nodeId !== undefined ? ` for node '${release.nodeId}'` : ''}. ${
       release.container
         ? 'A container run is not continued automatically; resume it by hand.'

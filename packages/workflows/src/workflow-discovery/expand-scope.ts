@@ -79,12 +79,14 @@ export async function expandScope(
       ? []
       : emptyCommandProblems(expanded.nodes, commandContents);
     if (problems.length > 0) {
+      const error = problems
+        .map(({ nodeId, field, message }) => `Node '${nodeId}' field '${field}': ${message}`)
+        .join('; ');
       errors.push({
         filename,
         workflowName: file.workflow.name,
-        error: problems
-          .map(({ nodeId, field, message }) => `Node '${nodeId}' field '${field}': ${message}`)
-          .join('; '),
+        error,
+        publicError: error,
         errorType: 'validation_error',
         problems,
       });
@@ -120,14 +122,16 @@ function reportDuplicateNames(
     if (filenames.length <= 1) continue;
     duplicateNames.add(name);
     for (const filename of filenames) {
+      const error = `Duplicate workflow name '${name}' — also declared in ${filenames
+        .filter(f => f !== filename)
+        .join(
+          ', '
+        )}. Workflow names must be unique; same-name files do not override each other (overrides are by filename).`;
       errors.push({
         filename,
         workflowName: name,
-        error: `Duplicate workflow name '${name}' — also declared in ${filenames
-          .filter(f => f !== filename)
-          .join(
-            ', '
-          )}. Workflow names must be unique; same-name files do not override each other (overrides are by filename).`,
+        error,
+        publicError: error,
         errorType: 'validation_error',
       });
     }

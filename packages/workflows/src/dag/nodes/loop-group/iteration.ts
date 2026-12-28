@@ -1,3 +1,4 @@
+import { formatFailureMessage } from '../../../deps';
 import { loopBodyAdmission } from '../../../interaction-admission';
 import {
   checkLoopCompletion,
@@ -325,7 +326,16 @@ async function failedBody(
     { nodeId: node.id, iteration: i, failedCount: failedBodyNodes.length },
     'loop_group_node.body_node_failed'
   );
-  await safeSendMessage(ctx.platform, ctx.conversationId, errorMsg, run.msgContext);
+  await safeSendMessage(
+    ctx.platform,
+    ctx.conversationId,
+    formatFailureMessage(
+      ctx.platform,
+      errorMsg,
+      `Loop-group node '${node.id}' failed at iteration ${String(i)}.`
+    ),
+    run.msgContext
+  );
   return {
     state: 'failed',
     output: state.lastOutput,

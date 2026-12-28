@@ -7,7 +7,7 @@ import { restoreWrite } from '@archon/paths/writable-tree';
 import { join } from 'path';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { releaseUnreadableRunSource } from './source-release';
-import { sourceReleaseNotice } from './deps';
+import { formatFailureMessage, sourceReleaseNotice } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import { type RunPhase } from './executor-shared';
@@ -546,7 +546,15 @@ interface SourceRun {
 async function failRunOnSource(run: SourceRun, message: string): Promise<RunPhase<never>> {
   const { deps, platform, conversationId, workflowRun } = run;
   getLog().error({ workflowRunId: workflowRun.id, message }, 'workflow.source_unavailable');
-  await sendCriticalMessage(platform, conversationId, `❌ **Workflow failed**: ${message}`);
+  await sendCriticalMessage(
+    platform,
+    conversationId,
+    formatFailureMessage(
+      platform,
+      `**Workflow failed**: ${message}`,
+      'Workflow failed: its frozen source is unavailable.'
+    )
+  );
   await requireTerminalStatusWrite(
     deps.store.failWorkflowRun(workflowRun.id, message, { exitReason: 'source_unavailable' }),
     {

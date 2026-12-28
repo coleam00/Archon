@@ -310,11 +310,13 @@ function missingTargetError(
         ? missing
         : `${missing}; it may be declared in an unreadable source (${unreadable.filename}: ${unreadable.error})`;
   const publicError =
-    unreadable?.publicError === undefined
-      ? undefined
-      : named !== undefined
-        ? `include target '${name}' failed to load: ${unreadable.publicError}`
-        : `${missing}; it may be declared in an unreadable source (${unreadable.publicError})`;
+    unreadable === undefined
+      ? missing
+      : unreadable.publicError === undefined
+        ? null
+        : named !== undefined
+          ? `include target '${name}' failed to load: ${unreadable.publicError}`
+          : `${missing}; it may be declared in an unreadable source (${unreadable.publicError})`;
   return new IncludeExpansionError(
     message,
     unreadable?.errorType,
@@ -401,7 +403,7 @@ function expandTarget(
         `Node '${node.id}': ${e.message}`,
         e.errorType,
         { cause: e },
-        e.publicError === undefined ? undefined : `Node '${node.id}': ${e.publicError}`
+        e.publicError === undefined ? null : `Node '${node.id}': ${e.publicError}`
       );
     }
     throw e;

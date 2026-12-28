@@ -1,3 +1,4 @@
+import { formatFailureMessage } from '../../../deps';
 import { MissingCliCommandError, scriptInvocation } from '../../../script-invocation';
 import { subprocessCredentialValues } from '../../../subprocess';
 import { finishNodeExecution } from '../../../node-execution';
@@ -278,7 +279,12 @@ async function recordScriptConfigFailure(
   execution: NodeExecutionRecord,
   errorMsg: string
 ): Promise<NodeExecutionResult> {
-  await safeSendMessage(ctx.platform, ctx.conversationId, errorMsg, execMessageContext(ctx, node));
+  await safeSendMessage(
+    ctx.platform,
+    ctx.conversationId,
+    formatFailureMessage(ctx.platform, errorMsg, `Script node '${node.id}' failed.`),
+    execMessageContext(ctx, node)
+  );
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
     finishNodeExecution(

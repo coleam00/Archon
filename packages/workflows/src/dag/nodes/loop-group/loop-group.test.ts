@@ -1224,4 +1224,60 @@ describe('executeDagWorkflow -- loop_group node', () => {
     expect(iter2Failed?.data?.iteration).toBe(2);
     expect(iter2Failed?.data?.error).toContain('Simulated provider failure');
   });
+
+  it('redacts loop-group body-node failure details on public threads', async () => {
+    mockSendQueryDag.mockImplementation(async function* () {
+      throw new Error('cat: /private/var/folders/secret/missing.txt: No such file');
+    });
+
+    const sent: string[] = [];
+    const platform = {
+      ...createMockPlatform(),
+      capabilities: { messagePersistence: 'core', publicThreads: true } as const,
+      sendMessage: mock(async (_convId: string, msg: string) => {
+        sent.push(msg);
+      }),
+    };
+    const store = createMockStore();
+    const mockDeps = createMockDeps(store);
+    const workflowRun = makeWorkflowRun('lg-public-fail');
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform,
+        conversationId: 'conv-lg-public-fail',
+        cwd: testDir,
+        workflow: {
+          name: 'lg-public-fail',
+          nodes: [
+            {
+              id: 'fixer',
+              kind: 'loop_group',
+              loop_group: {
+                until_bash: 'false',
+                max_iterations: 2,
+                fresh_context: false,
+                nodes: [
+                  {
+                    id: 'work',
+                    kind: 'agent',
+                    source: { kind: 'inline', prompt: 'run work' },
+                    depends_on: [],
+                  },
+                ],
+              },
+              depends_on: [],
+            },
+          ],
+        },
+        workflowRun,
+      })
+    );
+
+    const failureMsg = sent.find(m => m.includes("Loop-group node 'fixer' failed at iteration 1"));
+    expect(failureMsg).toBeDefined();
+    expect(failureMsg).not.toContain('/private/var/folders/secret/missing.txt');
+    expect(failureMsg).toContain('The server log has the details.');
+  });
 });

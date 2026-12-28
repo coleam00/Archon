@@ -6,12 +6,7 @@ import type { OwnRun } from './own-run';
 import type { ChildIsolationResolver } from './child-isolation';
 import type { executeDagWorkflow } from './dag-executor';
 import { containerPauseHandoff, readPublishedContainerPause } from './dag/pause';
-import {
-  isPublicThreadSurface,
-  publicFailureLine,
-  type IWorkflowPlatform,
-  type WorkflowDeps,
-} from './deps';
+import { formatFailureMessage, type IWorkflowPlatform, type WorkflowDeps } from './deps';
 import { spellRunCommand } from './deps';
 import { getWorkflowEventEmitter } from './event-emitter';
 import { logWorkflowError } from './logger';
@@ -350,9 +345,11 @@ async function reportRunFailure(
     );
   }
 
-  const shown = isPublicThreadSurface(platform)
-    ? publicFailureLine('Workflow failed.')
-    : `❌ **Workflow failed**: ${err.message}`;
+  const shown = formatFailureMessage(
+    platform,
+    `**Workflow failed**: ${err.message}`,
+    'Workflow failed.'
+  );
   const delivered = await sendCriticalMessage(platform, conversationId, shown);
   if (!delivered) {
     getLog().error(

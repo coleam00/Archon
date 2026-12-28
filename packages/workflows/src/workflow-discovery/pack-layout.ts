@@ -286,9 +286,11 @@ async function readPackWorkflowFolder(
 
 /** A packaged workflow folder must hold exactly one YAML file; `found` is how many it holds. */
 export function yamlCountError(folderLabel: string, found: number): WorkflowLoadError {
+  const error = `Packaged workflow '${folderLabel}' must contain exactly one .yaml or .yml file (found ${found}).`;
   return {
     filename: folderLabel,
-    error: `Packaged workflow '${folderLabel}' must contain exactly one .yaml or .yml file (found ${found}).`,
+    error,
+    publicError: error,
     errorType: 'validation_error',
   };
 }

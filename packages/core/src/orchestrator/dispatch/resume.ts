@@ -1,6 +1,7 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { checkoutGoneAdvice } from '@archon/workflows/store';
 import { type RefusalOf, invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
 import { publicFailureLine, replyText } from '../../utils/public-message';
@@ -67,18 +68,6 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
   );
 }
 
-function formatPublicCheckoutRestartAdvice(run: WorkflowRun, restartCommand: string): string {
-  if (run.parent_run_id !== null) {
-    const abandonParent = spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.parent_run_id);
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with \`${abandonParent}\`, then start it again with \`${restartCommand}\` (if the parent is a sub-run too, do this with the top run).`;
-  }
-  if (run.status === 'failed') {
-    return `If the checkout is gone, start the run again with \`${restartCommand}\`.`;
-  }
-  const abandonRun = spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id);
-  return `If the checkout is gone, end it with \`${abandonRun}\`, then start it again with \`${restartCommand}\`.`;
-}
-
 function formatPublicResumeRefusal(
   run: WorkflowRun,
   workflowName: string,
@@ -86,52 +75,39 @@ function formatPublicResumeRefusal(
 ): string {
   const runId = run.id;
   switch (refusal.code) {
+    // Owner messages that carry no server path or private host detail are shown verbatim.
     case 'checkout_released':
-      return publicFailureLine(
-        (refusal.gone
-          ? `Run \`${runId}\` cannot resume: the worktree it runs in was removed.`
-          : `Run \`${runId}\` cannot resume: the worktree it runs in is being removed. Resuming again can work if the removal fails and leaves its checkout in place.`) +
-          ` ${formatPublicCheckoutRestartAdvice(run, refusal.restartCommand)}`
-      );
+    case 'checkout_held':
+    case 'resource_busy':
+    case 'run_limit_full':
+    case 'already_continuing':
+    case 'awaiting_answer':
+    case 'outcome_unknown':
+    case 'run_files_retired':
+      return refusal.message;
     case 'checkout_missing':
       return publicFailureLine(
-        `Run \`${runId}\` cannot resume: its working path no longer exists. ${formatPublicCheckoutRestartAdvice(run, refusal.restartCommand)}`
+        `Run ${runId} cannot resume: its working path no longer exists. It stays ${run.status}. ` +
+          checkoutGoneAdvice(runId, run.status, run.parent_run_id)
       );
-    case 'awaiting_answer':
-      return `Run \`${runId}\` of **${workflowName}** is paused and waiting for an answer before it can continue.`;
-    case 'already_continuing':
-      return `Run \`${runId}\` of **${workflowName}** is already being continued by another process.`;
+    case 'item_held':
+      return `Run \`${runId}\` of **${workflowName}** cannot resume yet: run \`${refusal.holderRunId}\` holds its item.`;
     case 'live_owner':
       return `Run \`${runId}\` of **${workflowName}** is still held by another process. If it stays paused once that process exits, resume it again.`;
     case 'owner_unreachable':
       return `Run \`${runId}\` of **${workflowName}** cannot resume right now: its host could not be reached.`;
-    case 'run_limit_full':
-      return `Run \`${runId}\` of **${workflowName}** cannot resume right now: the run limit is full.`;
-    case 'resource_busy': {
-      const holder = refusal.holderRunId
-        ? `run \`${refusal.holderRunId}\` currently holds its resource`
-        : 'its resource is busy';
-      if (refusal.state === 'waiting') {
-        return `Run \`${runId}\` of **${workflowName}** is waiting (${holder}) and will continue automatically once capacity frees.`;
-      }
-      const statusLabel = refusal.state ?? 'stopped';
-      return `Run \`${runId}\` of **${workflowName}** stays ${statusLabel} (${holder}); retry the resume once the blocker clears.`;
-    }
-    case 'item_held':
-    case 'checkout_held':
-      return refusal.holderRunId
-        ? `Run \`${runId}\` of **${workflowName}** cannot resume yet: run \`${refusal.holderRunId}\` holds it.`
-        : publicFailureLine(`Run \`${runId}\` of **${workflowName}** cannot resume right now.`);
-    case 'outcome_unknown':
-      return publicFailureLine(
-        `Run \`${runId}\` of **${workflowName}** stopped with an unknown outcome; resume it manually to continue.`
-      );
     case 'held':
       return `Run \`${runId}\` of **${workflowName}** is held and stays failed; resume it once no hold keeps it: withdraw the hold (\`holdWithdraw\`) or allow the project (\`holdAllow\`).`;
     case 'not_continuable_here':
       return `Run \`${runId}\` of **${workflowName}** cannot resume from this server. Resume it on the host that runs it (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`;
-    case 'run_files_retired':
-      return `Run \`${runId}\` of **${workflowName}** cannot resume: its stored run files were retired.`;
+    case 'source_unavailable':
+      return 'restartCommand' in refusal && refusal.restartCommand !== undefined
+        ? publicFailureLine(
+            `Run \`${runId}\` of **${workflowName}** cannot resume: its frozen source is unavailable. To start it again, run \`${refusal.restartCommand}\`.`
+          )
+        : publicFailureLine(
+            `Run \`${runId}\` of **${workflowName}** cannot resume: its frozen source is unavailable.`
+          );
     default:
       return 'restartCommand' in refusal && refusal.restartCommand !== undefined
         ? publicFailureLine(

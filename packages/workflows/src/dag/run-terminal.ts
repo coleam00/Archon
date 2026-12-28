@@ -40,7 +40,7 @@ import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
-import { formatFailureMessage } from '../deps';
+import { formatFailureMessage, isPublicThreadSurface } from '../deps';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
 import { randomUUID } from 'node:crypto';
@@ -640,12 +640,11 @@ async function sendRetentionWarning(
   path: string,
   why: string
 ): Promise<void> {
-  await safeSendMessage(
-    ctx.platform,
-    ctx.conversationId,
-    `⚠️ Kept worktree ${path}: ${why}. It stays listed by \`archon isolation list\`.`,
-    { workflowId: ctx.workflowRun.id }
-  );
+  const detail = isPublicThreadSurface(ctx.platform)
+    ? '; the server log has the details'
+    : ` ${path}: ${why}`;
+  const msg = `⚠️ Kept worktree${detail}. It stays listed by \`archon isolation list\`.`;
+  await safeSendMessage(ctx.platform, ctx.conversationId, msg, { workflowId: ctx.workflowRun.id });
 }
 
 /**

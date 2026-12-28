@@ -57,6 +57,13 @@ describe('expandWorkflowIncludes — namespacing', () => {
     expect(errors[0]?.publicError).toBeUndefined();
   });
 
+  test('sets publicError for a genuinely missing include target with no load error', () => {
+    const parent = wf('parent', [{ id: 'sub', include: 'missing-child' }]);
+    const { errors } = expandWorkflowIncludes(mapOf(parent));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.publicError).toBe("Node 'sub': include target 'missing-child' not found");
+  });
+
   test('inlines the block as flattened, namespaced nodes with no include remaining', () => {
     const parent = wf('parent', [
       { id: 'setup', bash: 'echo setup' },

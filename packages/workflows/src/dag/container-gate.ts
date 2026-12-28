@@ -29,7 +29,7 @@ import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
 import { isTerminalRunStatus } from '../schemas/run-status';
-import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
+import { isPublicThreadSurface, spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
 /**
  * Emit + persist a container-lifecycle event (fire-and-forget DB write), so the
@@ -124,9 +124,9 @@ export async function reportContainerSuspension(
     await safeSendMessage(
       platform,
       conversationId,
-      `⚠️ Run paused, but its isolation container could not be stopped: ${
-        err instanceof Error ? err.message : String(err)
-      }. It keeps running until resume/teardown reclaims it.`,
+      isPublicThreadSurface(platform)
+        ? '⚠️ Run paused, but its isolation container could not be stopped. The server log has the details. It keeps running until resume/teardown reclaims it.'
+        : `⚠️ Run paused, but its isolation container could not be stopped: ${err instanceof Error ? err.message : String(err)}. It keeps running until resume/teardown reclaims it.`,
       { workflowId: runId }
     );
   }

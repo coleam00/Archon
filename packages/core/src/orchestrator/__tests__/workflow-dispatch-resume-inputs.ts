@@ -220,7 +220,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     );
     const waitingText = String(waitingPlatform.sendMessage.mock.calls.at(-1)?.[1]);
     expect(waitingText).toContain('holder-1');
-    expect(waitingText).toContain('continue automatically');
+    expect(waitingText).toContain('a continuation host continues it once capacity frees');
 
     const failedPlatform = makePlatform();
     Object.assign(failedPlatform, {
@@ -233,8 +233,8 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     );
     const failedText = String(failedPlatform.sendMessage.mock.calls.at(-1)?.[1]);
     expect(failedText).toContain('holder-1');
-    expect(failedText).toContain('stays failed');
-    expect(failedText).not.toContain('continue automatically');
+    expect(failedText).toContain('cannot resume while');
+    expect(failedText).not.toContain('a continuation host continues it');
   });
 
   test('chat resume: a start on a chat platform resumes its paused run through runResume instead of launching', async () => {
