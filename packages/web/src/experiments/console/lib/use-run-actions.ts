@@ -6,6 +6,7 @@ import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
 import { useReportResult } from './action-results';
 import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
+import { restartName, restartReplacing } from './open-restart';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
@@ -25,10 +26,32 @@ async function leftRestart(runId: string): Promise<string> {
     return ` The console could not check whether a restart of it is open; one that is keeps running. (${errorDetail(e)})`;
   }
   if (open === undefined) return '';
-  const restart = open.runId ?? `receipt ${open.receiptId}`;
+  const restart = restartName(open);
   return open.withdrawCommand === undefined
     ? ` Its restart ${restart} keeps running.`
     : ` Its restart (${restart}) still waits to start and will run. To drop it: ${open.withdrawCommand}`;
+}
+
+/**
+ * Throws when a restart of the failed run is open, since resuming it too would do, and pay for,
+ * the work twice. Read at the click for the reason `leftRestart` gives. A failed read refuses as
+ * well: unlike an abandon, a resume can wait until the console knows.
+ */
+async function refuseBesideRestart(runId: string): Promise<void> {
+  let run: Run;
+  try {
+    run = (await skill.getRun(runId)).run;
+  } catch (e: unknown) {
+    throw new Error(
+      `Not resumed: the console could not check whether a restart of it is open. (${errorDetail(e)})`,
+      { cause: e }
+    );
+  }
+  const open = restartReplacing(run);
+  if (open !== undefined)
+    throw new Error(
+      `Not resumed: its restart (${restartName(open)}) was open, and both would have done the work.`
+    );
 }
 
 /**
@@ -89,7 +112,10 @@ const NO_RESULT: ActionResult = {
   restarted: null,
 };
 
-/** Sends `action` to the server and returns what there is to show for it. */
+/**
+ * Sends `action` to the server and returns what there is to show for it. A resume checks for an
+ * open restart first, and sends nothing when there is one.
+ */
 async function perform(action: RunAction, runId: string): Promise<Partial<ActionResult>> {
   switch (action) {
     case 'cancel':
@@ -101,6 +127,7 @@ async function perform(action: RunAction, runId: string): Promise<Partial<Action
           : 'Pause requested; the run pauses when its running nodes finish.',
       };
     case 'resume':
+      await refuseBesideRestart(runId);
       return { notice: await skill.resumeRun(runId) };
     case 'restart':
       return { restarted: await skill.restartRun(runId) };
@@ -136,9 +163,10 @@ export function offeredEndings(
 
 /**
  * Cancel, pause, resume, restart and abandon for one run, with the state a surface shows around them.
- * Every surface that offers one of these goes through here, so each asks before ending a
- * run and reports a refusal the same way. The result also goes to the card's keeper
- * (`CardResults`), if there is one: the action may close the card that shows it.
+ * Every surface that offers one of these goes through here, so each asks before ending a run,
+ * checks for an open restart before resuming one, and reports a refusal the same way. The
+ * result also goes to the card's keeper (`CardResults`), if there is one: the action may close
+ * the card that shows it.
  */
 export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);

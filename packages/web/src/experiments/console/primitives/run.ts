@@ -146,7 +146,8 @@ export interface Run {
   currentItem?: DetailRun['current_item'];
   /**
    * The run's restart that waits or runs now, which an abandon leaves alone, as of this read of
-   * the run detail: on a list row its absence says nothing.
+   * the run detail: on a list row its absence says nothing. While a failed run has one, the
+   * console offers and sends no resume of that run (`restartReplacing`).
    */
   openRestart?: DetailRun['open_restart'];
   /** The run this one continues or supersedes; null for a run that began fresh. */
