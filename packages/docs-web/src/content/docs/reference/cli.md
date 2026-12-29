@@ -5773,7 +5773,9 @@ archon pack bindings sdlc-reference --repo github.com/acme/widgets
 archon pack bindings sdlc-reference --repo github.com/acme/widgets --host build-host-1 \
   --run-as 2a568f73-e217-40ca-b17d-a784d19fd43a --cwd /srv/archon/widgets --out /srv/archon/bindings
 
-# Register a pack's rules, its timers included, then fire one by name
+# In a checkout of acme/widgets: register the project, then the pack's rules, its timers
+# included, and fire one by name
+archon project add --path .
 archon pack bindings <pack> --repo github.com/acme/widgets --apply --schedule
 archon trigger fire --rule <pack>/<rule> --project acme/widgets
 ```

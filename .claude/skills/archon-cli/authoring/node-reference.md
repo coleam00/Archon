@@ -132,8 +132,9 @@ A workflow that another run should start, such as a follow-up round, gets a rule
 `schedule` under `bindings:` in the pack's `.pack/pack.yaml`. Nothing starts it on a clock.
 A node of the pack starts it by name, with `archon trigger fire --rule <rule>` or, from
 `archon:script`, `trigger.fire({ rule: '<rule>' }, inputs, { deliveryId })`; an operator
-adds the pack and project: `--rule <pack>/<rule> --project <project>`. Never look up the
-file `pack bindings` wrote. The rule must be registered (`archon pack bindings <pack>
+adds the pack and project: `--rule <pack>/<rule> --project <project>`, a project
+`archon project list` shows (`archon project add --path <checkout>` registers one). Never
+look up the file `pack bindings` wrote. The rule must be registered (`archon pack bindings <pack>
 --repo <host>/<owner>/<name> --apply`, and `--schedule` for a timer), and the start goes
 through the same admission, capacity and overlap rules as a scheduled one. For a binding
 file no pack wrote, pass its path with `--binding <file>`.
