@@ -255,10 +255,10 @@ async function triggerFire(
 }
 
 /**
- * Drains one host and prints one JSON document: each start it refused, and the cause of its
- * failure when a later drain can still clear one. Either makes it exit 1. Starting work is all
- * this command does, and no later drain prepares or names a refused start, so it is reported
- * here with what starts it again.
+ * Drains one host and prints one JSON document: each run it started, each start it refused, and
+ * the cause of its failure when a later drain can still clear one. Either of the last two makes
+ * it exit 1. Starting work is all this command does, and no later drain prepares or names a
+ * refused start, so it is reported here with what starts it again.
  */
 async function triggerDrain(
   host: WorkflowHost,
@@ -272,9 +272,8 @@ async function triggerDrain(
     process.stderr.write(
       `Holds are set (${describeHolds(holds)}); the drain starts only what no hold keeps. See archon hold list.\n`
     );
-  const { refusedStarts, failures } = queuedStartDrainOf(
-    await drainHosts(host, [options.host], dispatch)
-  );
+  const drained = await drainHosts(host, [options.host], dispatch);
+  const { refusedStarts, failures } = queuedStartDrainOf(drained);
   for (const { lines } of refusedStarts)
     process.stderr.write(`Draining host ${options.host}: ${lines.join('\n  ')}\n`);
   // One host fails at most once. Worded as the cause the drain records for attention.
@@ -286,6 +285,7 @@ async function triggerDrain(
     hostId: options.host,
     drained: error === undefined,
     holds,
+    startedRuns: drained.startedRuns,
     refusedStarts,
     ...(error === undefined ? {} : { error }),
   });

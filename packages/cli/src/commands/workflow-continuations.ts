@@ -29,7 +29,7 @@ import {
   type QueuedStartDrain,
   queuedStartDrainOf,
 } from '@archon/core/operations/queued-start-drain';
-import { drainHosts, drainInstallHosts } from '../utils/install-hosts';
+import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
 import { startRetentionLoop } from './wake-retention';
 import {
@@ -165,42 +165,43 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
   return { runId, kind: outcome.kind, ...deferral };
 }
 
+/** What a pass's drain did, for its one result: each run it started, and each failure's text. */
+interface PassDrain {
+  startedRuns: readonly StartedRun[];
+  errors: readonly string[];
+}
+
+/** A pass result's drain fields; `drainErrors` is present only when a drain failed. */
+function drainFields({ startedRuns, errors }: PassDrain): object {
+  return { startedRuns, ...(errors.length === 0 ? {} : { drainErrors: errors }) };
+}
+
+/** Started, not finished: each run goes on in its own process. */
+function printStartedRuns(action: string, startedRuns: readonly StartedRun[]): void {
+  for (const { runId, hostId } of startedRuns)
+    console.log(`${action}: started run ${runId} on host ${hostId}`);
+}
+
+function printDrain({ startedRuns, errors }: PassDrain): void {
+  printStartedRuns('wake', startedRuns);
+  for (const error of errors) console.error(`wake: ${error}`);
+}
+
 /** A pass succeeds when every continuation did and every install host drained. */
-function passSucceeded(outcomes: SettledOutcome[], drainErrors: readonly string[]): boolean {
-  return outcomes.every(successful) && drainErrors.length === 0;
-}
-
-/** The pass result's `drainErrors`, present only when a drain failed. */
-function drainFields(drainErrors: readonly string[]): { drainErrors?: readonly string[] } {
-  return drainErrors.length === 0 ? {} : { drainErrors };
-}
-
-function printDrainErrors(action: string, drainErrors: readonly string[]): void {
-  for (const error of drainErrors) console.error(`${action}: ${error}`);
-}
-
 async function report(
-  action: string,
   outcomes: SettledOutcome[],
-  json: boolean,
-  drainErrors: readonly string[] = []
+  drain: PassDrain,
+  json: boolean
 ): Promise<boolean> {
-  const ok = passSucceeded(outcomes, drainErrors);
+  const ok = outcomes.every(successful) && drain.errors.length === 0;
   const accepted = outcomes.filter(outcome => outcome.kind === 'accepted').length;
-  if (json)
-    await writeJsonLine({
-      ok,
-      action,
-      accepted,
-      outcomes,
-      ...drainFields(drainErrors),
-    });
+  if (json) await writeJsonLine({ ok, action: 'wake', accepted, outcomes, ...drainFields(drain) });
   else {
     console.log(
-      `${action}: ${String(accepted)} continuation(s) accepted${ok ? '' : '; errors reported'}`
+      `wake: ${String(accepted)} continuation(s) accepted${ok ? '' : '; errors reported'}`
     );
     for (const outcome of outcomes) console.log(describeOutcome(outcome));
-    printDrainErrors(action, drainErrors);
+    printDrain(drain);
   }
   return ok;
 }
@@ -431,7 +432,8 @@ async function reportObserved(
  * closed when its receipt is recorded, so a later pass never observes it again: a host
  * whose drain fails stays owed and is drained again on this loop's next pass. One whose
  * drain only refused starts is not owed: another drain does nothing for them, so each is
- * reported with what starts it again, and the pass is not ok.
+ * reported with what starts it again, and the pass is not ok. Each run a drain started is
+ * reported too, whatever else the drain did.
  *
  * `owed` only makes this quick. The host is one `installHosts` names, so any later wake pass or
  * run end on this install drains it, also after a restart. But a wake pass awaits the runs it
@@ -448,26 +450,31 @@ async function drainOwed(
 ): Promise<boolean> {
   let ok = true;
   for (const hostId of [...owed]) {
-    const { refusedStarts, failures } = queuedStartDrainOf(
-      await drainHosts(host, [hostId], observation.dispatch)
-    );
+    const drained = await drainHosts(host, [hostId], observation.dispatch);
+    const { startedRuns } = drained;
+    const { refusedStarts, failures } = queuedStartDrainOf(drained);
     if (failures.length === 0) owed.delete(hostId);
-    if (failures.length === 0 && refusedStarts.length === 0) continue;
-    ok = false;
+    const drainOk = failures.length === 0 && refusedStarts.length === 0;
+    if (drainOk && startedRuns.length === 0) continue;
+    ok = drainOk && ok;
     errors.push(
       ...refusedStarts.map(({ lines }) => lines.join('; ')),
       ...failures.map(({ error }) => `${drainFailed(hostId)}: ${error}`)
     );
-    await reportOwedDrain(hostId, refusedStarts, failures[0], json);
+    await reportOwedDrain(hostId, startedRuns, refusedStarts, failures[0], json);
   }
   return ok;
 }
 
 const drainFailed = (hostId: string): string => `host '${hostId}' drain failed`;
 
-/** Each start an owed host's drain refused, then its failure: only that names another drain. */
+/**
+ * Each run an owed host's drain started, each start it refused, then its failure: only that
+ * names another drain. A drain that only started runs is ok.
+ */
 async function reportOwedDrain(
   hostId: string,
+  startedRuns: readonly StartedRun[],
   refusedStarts: QueuedStartDrain['refusedStarts'],
   failure: QueuedStartDrain['failures'][number] | undefined,
   json: boolean
@@ -475,9 +482,17 @@ async function reportOwedDrain(
   const hint = `The next wake pass on this install drains it again; archon trigger drain --host ${hostId} does it now.`;
   if (json) {
     const failed = failure && { error: `${drainFailed(hostId)}: ${failure.error}`, hint };
-    await writeJsonLine({ ok: false, action: 'observe', drain: hostId, refusedStarts, ...failed });
+    await writeJsonLine({
+      ok: failure === undefined && refusedStarts.length === 0,
+      action: 'observe',
+      drain: hostId,
+      startedRuns,
+      refusedStarts,
+      ...failed,
+    });
     return;
   }
+  printStartedRuns('observe', startedRuns);
   for (const { lines } of refusedStarts) console.error(`observe: ${lines.join('\n  ')}`);
   if (failure)
     console.error(`observe: ${drainFailed(hostId)}. ${hint}\n  The cause: ${failure.error}`);
@@ -629,42 +644,37 @@ async function observeLoop(
 }
 
 /**
- * Drain every host this install serves (`drainInstallHosts`), returning each failure as
- * redacted text for the pass's one result.
+ * Drain every host this install serves (`drainInstallHosts`), returning each run it started and
+ * each failure as redacted text for the pass's one result.
  */
-async function drainPass(host: WorkflowHost): Promise<string[]> {
-  let failures: { hostId?: string; error: unknown }[];
-  try {
-    ({ failures } = await drainInstallHosts(host, {
-      // Loaded only when a start is admitted, so a pass that admits nothing pays nothing.
-      dispatch: async (requestId, hostId) =>
-        (await import('../utils/spawn-admitted')).spawnAdmitted(host, requestId, hostId),
-    }));
-  } catch (error) {
-    failures = [{ error }];
-  }
-  return failures.map(
-    failure =>
-      `${failure.hostId === undefined ? '' : `draining host ${failure.hostId}: `}${drainFailureReasons([failure.error])}`
-  );
+async function drainPass(host: WorkflowHost): Promise<PassDrain> {
+  const { startedRuns, failures } = await drainInstallHosts(host, {
+    // Loaded only when a start is admitted, so a pass that admits nothing pays nothing.
+    dispatch: async (requestId, hostId) =>
+      (await import('../utils/spawn-admitted')).spawnAdmitted(host, requestId, hostId),
+    // It rejects only before it drains the first host, so nothing started.
+  }).catch((error: unknown) => ({ startedRuns: [], failures: [{ hostId: undefined, error }] }));
+  return {
+    startedRuns,
+    errors: failures.map(
+      ({ hostId, error }) =>
+        `${hostId === undefined ? '' : `draining host ${hostId}: `}${drainFailureReasons([error])}`
+    ),
+  };
 }
 
-/** A pass whose continuation scan threw: one failed result, with the pass's drain errors. */
-async function reportPassError(
-  error: unknown,
-  drainErrors: readonly string[],
-  json: boolean
-): Promise<void> {
+/** A pass that threw: one failed result, with the runs its drain started and the drain's errors. */
+async function reportPassError(error: unknown, drain: PassDrain, json: boolean): Promise<void> {
   if (json)
     await writeJsonLine({
       ok: false,
       action: 'wake',
       error: errorMessage(error),
-      ...drainFields(drainErrors),
+      ...drainFields(drain),
     });
   else {
     console.error(`wake: ${errorMessage(error)}`);
-    printDrainErrors('wake', drainErrors);
+    printDrain(drain);
   }
 }
 
@@ -683,7 +693,7 @@ async function wakePass(
 ): Promise<boolean> {
   // Deferred cleanup runs only after the pass is reported, as `admit` requires.
   const cleanups: (() => Promise<void>)[] = [];
-  let drainErrors: string[] | undefined;
+  let drain: PassDrain | undefined;
   try {
     const outcomes = await wakeDueWorkflowContinuations(
       host.deps.store,
@@ -692,21 +702,21 @@ async function wakePass(
     );
     // Drained once admission was attempted, before settlement is awaited: a resumed run
     // may take half an hour, and a queued start must not wait for it to finish.
-    drainErrors = await drainPass(host);
-    errors.push(...drainErrors);
+    drain = await drainPass(host);
+    errors.push(...drain.errors);
     const settled = await Promise.all(outcomes.map(settle));
-    const ok = await report('wake', settled, json, drainErrors);
+    const ok = await report(settled, drain, json);
     if (!ok && errors.length === 0)
       errors.push('a continuation failed; archon workflow runs shows which');
     return ok;
   } catch (error) {
     // A scan that threw has not drained yet; a settlement or report that threw already has.
-    if (drainErrors === undefined) {
-      drainErrors = await drainPass(host);
-      errors.push(...drainErrors);
+    if (drain === undefined) {
+      drain = await drainPass(host);
+      errors.push(...drain.errors);
     }
     errors.push(errorMessage(error));
-    await reportPassError(error, drainErrors, json);
+    await reportPassError(error, drain, json);
     return false;
   } finally {
     await Promise.all(cleanups.map(cleanup => cleanup()));

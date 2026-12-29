@@ -307,8 +307,15 @@ test('a wake admits a start left pending on a host only an observing event bindi
   expect(waiting).toContain('waits to be prepared on host build-host');
   expect(waiting).toContain("at the next run end on this install or the wake watcher's next pass");
 
-  await fixture.cli(route.wake, ['workflow', 'wake', '--json']);
-  expect(queuedStarts()).toEqual([{ requestId: expect.any(String), hostId: 'build-host' }]);
+  const wake = JSON.parse(await fixture.cli(route.wake, ['workflow', 'wake', '--json']));
+  const [start, ...others] = queuedStarts();
+  expect(start).toEqual({ requestId: expect.any(String), hostId: 'build-host' });
+  expect(others).toEqual([]);
+  expect(wake).toMatchObject({
+    ok: true,
+    accepted: 0,
+    startedRuns: [{ runId: start?.requestId, hostId: 'build-host' }],
+  });
   await fixture.settle();
   completedRuns(fixture, 1);
 });

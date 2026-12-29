@@ -198,7 +198,13 @@ test('a fire under the hold is listed as held and starts exactly once after the 
   const [heldDrain] = await jsonLines(() =>
     triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch })
   );
-  expect(heldDrain).toEqual({ hostId: 'host', drained: true, holds: [hold], refusedStarts: [] });
+  expect(heldDrain).toEqual({
+    hostId: 'host',
+    drained: true,
+    holds: [hold],
+    startedRuns: [],
+    refusedStarts: [],
+  });
   expect(dispatched).toEqual([]);
 
   const withdrawn = await holdOp(host, 'holdWithdraw', { install: true });

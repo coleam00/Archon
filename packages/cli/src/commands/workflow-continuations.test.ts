@@ -87,6 +87,10 @@ mock.module('@archon/core/workflows/resource-start-host', () => ({
   ...realResourceStartHost,
   drainResourceStartHost: drain,
 }));
+const spawnAdmitted = mock<typeof import('../utils/spawn-admitted').spawnAdmitted>(
+  async () => null
+);
+mock.module('../utils/spawn-admitted', () => ({ spawnAdmitted }));
 const getStartReceipt = mock(async (id: string) => ({
   // The second binding was recorded as unmatched: no host, nothing started.
   bindings: id === 'woken' ? [{ hostId: 'build-host' }, { hostId: null }] : [],
@@ -222,12 +226,77 @@ beforeEach(() => {
   // Every pass drains the install's trigger host, which this stub store cannot serve; the test
   // of a real drain sets it.
   drain.mockResolvedValue(undefined);
+  spawnAdmitted.mockReset();
+  spawnAdmitted.mockResolvedValue(null);
 });
 
-test('empty wake succeeds', async () => {
+test('empty wake succeeds and reports no started run', async () => {
   expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
-  expect(output[0]).toMatchObject({ ok: true, accepted: 0 });
+  expect(output).toEqual([
+    { ok: true, action: 'wake', accepted: 0, outcomes: [], startedRuns: [] },
+  ]);
   expect(scan).toHaveBeenCalledTimes(1);
+  const { stdout } = await captureCommand({}, () => workflowContinuationCommand(host, [], {}));
+  expect(stdout).toBe('wake: 0 continuation(s) accepted\n');
+});
+
+/** Each drain of `hostId` admits these starts, one after another, as the store's drain does. */
+function admitOn(hostId: string, ...requestIds: string[]): void {
+  drain.mockImplementation(async drained => {
+    if (drained.hostId !== hostId) return;
+    for (const requestId of requestIds) await drained.startAdmitted(requestId);
+  });
+}
+
+test('a pass names each run its drain started, apart from the continuations', async () => {
+  admitOn(INSTALL_HOST, 'run-b');
+  const { status, stdout } = await captureCommand({}, () =>
+    workflowContinuationCommand(host, [], {})
+  );
+  expect(status).toBe(0);
+  expect(stdout).toBe(
+    'wake: 0 continuation(s) accepted\nwake: started run run-b on host install-host\n'
+  );
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+  expect(output).toEqual([
+    {
+      ok: true,
+      action: 'wake',
+      accepted: 0,
+      outcomes: [],
+      startedRuns: [{ runId: 'run-b', hostId: INSTALL_HOST }],
+    },
+  ]);
+});
+
+test('a start whose hand-off failed is a drain error, not a started run', async () => {
+  admitOn(INSTALL_HOST, 'run-b', 'run-c');
+  spawnAdmitted.mockResolvedValueOnce({ pid: 1 }).mockRejectedValueOnce(new Error('no executor'));
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(1);
+  expect(output).toEqual([
+    {
+      ok: false,
+      action: 'wake',
+      accepted: 0,
+      outcomes: [],
+      startedRuns: [{ runId: 'run-b', hostId: INSTALL_HOST }],
+      drainErrors: ['draining host install-host: no executor'],
+    },
+  ]);
+});
+
+test('a pass whose scan throws still names the run its drain started', async () => {
+  admitOn(INSTALL_HOST, 'run-b');
+  scan.mockRejectedValueOnce(new Error('database unavailable'));
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(1);
+  expect(output).toEqual([
+    {
+      ok: false,
+      action: 'wake',
+      error: 'database unavailable',
+      startedRuns: [{ runId: 'run-b', hostId: INSTALL_HOST }],
+    },
+  ]);
 });
 
 test('reports refusal, deferral and settlement failures instead of admission-only success', async () => {
@@ -1068,8 +1137,8 @@ test('watch continues after a failed pass and exits 0 when stopped: the failure 
     expect(await workflowContinuationCommand(host, [], { json: true, watch: true })).toBe(0);
     expect(scan).toHaveBeenCalledTimes(2);
     expect(output).toEqual([
-      { ok: false, action: 'wake', error: 'database unavailable' },
-      { ok: true, action: 'wake', accepted: 0, outcomes: [] },
+      { ok: false, action: 'wake', error: 'database unavailable', startedRuns: [] },
+      { ok: true, action: 'wake', accepted: 0, outcomes: [], startedRuns: [] },
     ]);
   });
 });
@@ -1225,7 +1294,7 @@ test('a failed accepted report still drains cleanup and fails the wake', async (
   });
   expect(await workflowContinuationCommand(host, [], { json: true })).toBe(1);
   expect(cleanup).toHaveBeenCalledTimes(1);
-  expect(output).toEqual([{ ok: false, action: 'wake', error: 'stdout closed' }]);
+  expect(output).toEqual([{ ok: false, action: 'wake', error: 'stdout closed', startedRuns: [] }]);
 });
 
 function observing(
@@ -1300,9 +1369,7 @@ function observation(receipts: string[]) {
 
 test('watch says what it observes, and starts what an observed wait admitted on its host', async () => {
   const observed = observation(['woken', 'unmatched']);
-  drain.mockImplementation(async drained => {
-    await drained.startAdmitted('request-1');
-  });
+  admitOn('build-host', 'request-1');
   scan.mockImplementationOnce(async () => {
     process.emit('SIGTERM');
     return [];
@@ -1337,6 +1404,26 @@ test('watch says what it observes, and starts what an observed wait admitted on 
   });
   expect(observedDrains()).toEqual(['build-host']);
   expect(observed.dispatch).toHaveBeenCalledWith('request-1', 'build-host');
+  expect(drainLines()).toEqual([
+    {
+      ok: true,
+      action: 'observe',
+      drain: 'build-host',
+      startedRuns: [{ runId: 'request-1', hostId: 'build-host' }],
+      refusedStarts: [],
+    },
+  ]);
+});
+
+test('a one-shot wake names the run its observation started as text, and exits 0', async () => {
+  admitOn('build-host', 'request-1');
+  const observed = observation(['woken']);
+  const { status, stdout } = await captureCommand({}, () =>
+    workflowContinuationCommand(host, [], {}, async () => observed.value)
+  );
+  expect(status).toBe(0);
+  expect(stdout).toContain('observe: started run request-1 on host build-host\n');
+  expect(stdout).not.toContain('wake: started run');
 });
 
 test('a wake reports an observed start whose binding does not read, and still drains the others', async () => {
@@ -1393,6 +1480,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
       ok: false,
       action: 'observe',
       drain: 'build-host',
+      startedRuns: [],
       refusedStarts: [],
       error: "host 'build-host' drain failed: database unavailable",
       hint: 'The next wake pass on this install drains it again; archon trigger drain --host build-host does it now.',
@@ -1516,6 +1604,7 @@ test('a start an observed host refused is reported with its retry, and its host 
       ok: false,
       action: 'observe',
       drain: 'build-host',
+      startedRuns: [],
       refusedStarts: [
         expect.objectContaining({
           receiptId: 'woken',
