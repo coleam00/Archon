@@ -87,8 +87,7 @@ interface IsolationRequestBase {
 
   /**
    * The landing branch of the item a fresh run is on, which outranks `baseOverride` as the
-   * base of the cut. An Archon-managed clone's own checkout is only fetched for it, never
-   * reset onto it: the branch belongs to one item, not to the clone.
+   * base of the cut.
    */
   landing?: BranchName;
 
@@ -222,8 +221,8 @@ export type WorktreeCreationEnvironment = WorktreeEnvironment<
   /** Transient reporting base; absent when the original base of a reused branch is unknown. */
   resolvedBaseBranch?: string;
   /**
-   * What the operator should know about the usable worktree: configured files it goes
-   * without, and what it still needs from them. The run started in it reports each one as a
+   * What the operator should know about the usable worktree: work the clone it was cut from
+   * still holds, configured files it goes without, and what it still needs from them. The run started in it reports each one as a
    * start notice.
    */
   warnings?: string[];

@@ -21,6 +21,7 @@ import {
 } from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
+import { checkHolds } from './doctor-holds';
 import { checkFolderProject } from './doctor-folder-project';
 import { checkMovedRepositories } from './doctor-moved-repositories';
 import { checkConnectedProviders } from './doctor-connected-providers';
@@ -89,6 +90,7 @@ async function defaultChecks(env: NodeJS.ProcessEnv, json: boolean): Promise<Doc
     'github-app': () => checkGitHubApp(env),
     'assistant-login': async () => checkAssistantLogin(env, (await discovery).selection),
     database: () => checkDatabase(),
+    holds: () => checkHolds(),
     'folder-project': () => checkFolderProject(),
     'project-repositories': () => checkMovedRepositories(),
     'ai-credentials': () => checkConnectedProviders(),

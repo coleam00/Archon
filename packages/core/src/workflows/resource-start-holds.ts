@@ -5,7 +5,7 @@
  * removes each condition it finds met, before it starts anything.
  */
 import { createLogger } from '@archon/paths';
-import { INSTALL_HOLD_ID, type Hold, type Holds } from '@archon/workflows/schemas/hold';
+import { INSTALL_HOLD_ID, isMetCondition, type Holds } from '@archon/workflows/schemas/hold';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { ResourceStartHost } from './resource-start-host';
 
@@ -28,8 +28,7 @@ export async function passHolds(host: ResourceStartHost): Promise<Holds | null> 
 
 /** `read` without the conditions that are met, which this removes for good. Nothing else ends one. */
 async function withoutMetHolds(host: ResourceStartHost, read: Holds): Promise<Holds> {
-  const isMet = (hold: Hold): boolean => hold.until?.read.answer === 'met';
-  if (!read.holds.some(isMet)) return read;
+  if (!read.holds.some(isMetCondition)) return read;
   const lifted = (await host.deps.store.liftMetHolds()).map(hold => hold.id);
   if (lifted.length > 0)
     log.info({ hostId: host.hostId, holdIds: lifted }, 'resource_start.conditions_met');

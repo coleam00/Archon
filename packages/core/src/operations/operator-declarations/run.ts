@@ -1,6 +1,5 @@
 /** The `run` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-import { START_RESETS_CLONE } from './deletes';
 import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
 
 /** The confirmation every run cleanup takes: without it, a cleanup only lists. */
@@ -15,7 +14,7 @@ export const runDeclarations = declareOperations({
     action: 'start',
     permission: 'identified',
     readOnly: false,
-    deletes: START_RESETS_CLONE,
+    deletes: null,
     cli: {
       command: ['workflow', 'run'],
       input: {
@@ -317,7 +316,7 @@ export const runDeclarations = declareOperations({
     action: 'restart',
     permission: 'runStarter',
     readOnly: false,
-    deletes: START_RESETS_CLONE,
+    deletes: null,
     cli: {
       command: ['workflow', 'restart'],
       input: {
