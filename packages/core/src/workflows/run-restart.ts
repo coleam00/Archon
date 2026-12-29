@@ -19,10 +19,10 @@ import {
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
+import type { RunDefinitions } from '@archon/workflows/schemas/run-definitions';
 import {
   readSubrunMetadata,
   readWorkflowSourceState,
-  type RunDefinitions,
 } from '@archon/workflows/schemas/run-metadata';
 import { refusedForBaseChange } from '@archon/workflows/schemas/run-terminal-reason';
 import {

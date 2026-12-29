@@ -22,7 +22,6 @@ import {
   isScheduledWorkflowResume,
   isWorkflowWaitContext,
   readRunStopReason,
-  readWorkflowSourceState,
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
@@ -59,6 +58,7 @@ import {
   unqueuedStartName,
 } from './queued-start-text';
 import { capacityWaitLines, type CapacityWait } from './capacity-wait-text';
+import { printDefinitions } from './workflow-definitions-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
@@ -73,35 +73,6 @@ import {
   printLoopRounds,
   printVerboseNodes,
 } from './workflow-node-summaries';
-
-/**
- * Where a run's definitions came from, when it read them from the base branch: the commit,
- * the commit its code started at when that differs (a continued or reused checkout), and
- * every file taken from a checkout, so a forgotten local edit shows.
- */
-function printDefinitions(run: Pick<WorkflowRun, 'metadata' | 'checkout_baseline'>): void {
-  const state = readWorkflowSourceState(run.metadata);
-  const definitions = state.kind === 'recorded' ? state.record.definitions : undefined;
-  if (definitions?.from !== 'base') return;
-  const code = run.checkout_baseline?.kind === 'git' ? run.checkout_baseline.commit : null;
-  const differs =
-    code && code !== definitions.commit ? `; code starts at ${code.slice(0, 12)}` : '';
-  console.log(
-    `  Definitions: ${definitions.remote === undefined ? '' : `${definitions.remote}/`}${definitions.branch} at ${definitions.commit.slice(0, 12)}${differs}`
-  );
-  printFiles(`Local files from ${definitions.checkout}`, definitions.local_files);
-  if (definitions.run_files)
-    printFiles(
-      `Files from the parent run's checkout ${definitions.run_files.checkout}`,
-      definitions.run_files.files
-    );
-}
-
-function printFiles(title: string, files: readonly { change: string; path: string }[]): void {
-  if (files.length === 0) return;
-  console.log(`  ${title}:`);
-  for (const file of files) console.log(`    ${file.change} ${file.path}`);
-}
 
 function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
   for (const notice of notices) {

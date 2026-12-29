@@ -13039,6 +13039,7 @@ export interface components {
           path: string;
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
         };
         checkoutHeld?: {
           runId: string;
@@ -13114,6 +13115,7 @@ export interface components {
         path: string;
         /** @enum {string} */
         origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        settingsFile?: string;
       };
       checkoutHeld?: {
         runId: string;
@@ -13870,6 +13872,7 @@ export interface components {
                   path: string;
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  settingsFile?: string;
                 };
                 checkoutHeld?: {
                   runId: string;
@@ -14072,6 +14075,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -14668,6 +14672,7 @@ export interface components {
                   path: string;
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  settingsFile?: string;
                 };
                 checkoutHeld?: {
                   runId: string;
@@ -14800,6 +14805,7 @@ export interface components {
                         path: string;
                         /** @enum {string} */
                         origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                        settingsFile?: string;
                       };
                       checkoutHeld?: {
                         runId: string;
@@ -14957,6 +14963,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -16489,6 +16496,7 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                settingsFile?: string;
               };
               checkoutHeld?: {
                 runId: string;
@@ -16699,6 +16707,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -16792,6 +16801,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -16950,6 +16960,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -17853,6 +17864,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -18026,6 +18038,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -19248,6 +19261,7 @@ export interface components {
           path: string;
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
         };
         checkoutHeld?: {
           runId: string;
@@ -20450,6 +20464,7 @@ export interface components {
           path: string;
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
         };
         checkoutHeld?: {
           runId: string;
@@ -20914,6 +20929,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -21287,6 +21303,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -22034,6 +22051,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -23005,6 +23023,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -25991,6 +26010,7 @@ export interface components {
       }[];
       settingsFile: {
         path: string;
+        read: boolean;
         problems: string[];
       };
       arrows: (

@@ -87,6 +87,7 @@ export {
   sourcePackFolder,
   type SourcePackFolder,
 } from './workflow-source/source-pack';
+export { PACK_SETTINGS_DIR } from './pack-key';
 export { captureWorkflowSource } from './workflow-source/capture';
 export {
   assertWithdrawable,
@@ -94,7 +95,7 @@ export {
   unreferencedEntries,
   withdrawUnreferencedEntries,
 } from './workflow-source/store';
-export { projectSourceDirs } from './workflow-source/tree';
+export { PROJECT_CONFIG_FILE, projectDefinitionPaths } from './workflow-source/tree';
 export {
   changedPaths,
   commitView,
@@ -108,14 +109,20 @@ export {
 } from './workflow-source/definition-views';
 export {
   assertWorkflowSourceIntegrity,
+  baseRefName,
+  frozenPackSettingsSource,
   loadWorkflowSource,
+  preparedPackSettings,
   preparedSourceConfigRoot,
+  recordedPackSettings,
   recordedSourceGone,
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
+  runPackSettings,
   runProjectConfigRoot,
   resolveRecordedRunSource,
   resolveRunSourceCapture,
   RunFilesRetiredError,
+  type FrozenPackSettings,
 } from './workflow-source/load';

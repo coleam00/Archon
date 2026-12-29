@@ -3367,14 +3367,44 @@ pack's file. When that file is missing and one under another key for a pack of t
 exists, such as `review-kit.yaml` beside a run that reads `acme.review-kit.yaml`,
 `archon validate workflows` warns, and a fresh run names both files in its startup message
 and in a `workflow_notice`. The run still starts without the project's values, unless a
-`required` setting is left unset; then the refusal names both files too. The file is read from the run's own checkout
-(its worktree, for an isolated run) when the run starts. An isolated run sees the file only if
-it is committed or listed under
-[`worktree.copyFiles`](/reference/configuration/#worktree-file-copying-worktreecopyfiles).
+`required` setting is left unset; then the refusal names both files too.
+
 An unknown key, a value of the wrong type, or any top-level key other than `settings:` refuses
-the run at that point, before any node runs, naming the file and the key; for an isolated run
-that is after its worktree was created. A `required` setting must be set there, given a default
+the run when it starts, before any node runs, naming the file, the side it was read from and the
+key; for an isolated run that is after its worktree was created. A `required` setting must be set there, given a default
 by a workflow `inputs:` entry of the same name, or passed with `--input`.
+
+**Where settings are read.** A run that gets a worktree reads `.archon/packs/` from the
+project's **base branch as fetched when the start is prepared, with the files uncommitted in the
+launch checkout on top**, as it reads its [other
+definitions](/reference/configuration/#where-a-run-reads-archonconfigyaml). It never reads them
+from the change it works on:
+
+- A setting that lands on the base branch is used by the next run on any open change, without
+  merging it into the change or pulling it into your checkout. For an item with a landing branch,
+  that branch is the base.
+- A change that edits the settings file runs under the base branch's values until it has landed.
+- An uncommitted, untracked or gitignored settings file in the launch checkout counts, so you can
+  try a value before you commit it. A settings file that is uncommitted there and also changed on
+  the base branch refuses the start until you settle it.
+- This holds also when the workflows come from an explicit source (`workflow try --source`, a
+  binding's `launch.discoveryCwd`): settings belong to the project, not to the source. Such a start
+  needs a base branch it can read, too.
+- A `workflow:` child of such a run takes the settings its parent started with. A run that edits
+  the settings file does not change the rules its children run under. A child of an in-place run
+  reads the settings file in its own working directory instead: with `isolation: worktree`, that is
+  the committed file in the child's worktree.
+
+An in-place run and a folder project read the settings file in their working directory. The run
+records the commit and the uncommitted files its settings came from in
+`metadata.workflow_source.pack_settings`, and `archon workflow get` prints them.
+
+**A file a setting names does not follow this rule.** A `file: true` value is kept as written, and
+the run opens the path in its own checkout, so a change can edit the text of a file its settings
+name. A pack that gates on such text must read it from the base branch itself, for example with
+`git show`. When a setting on the base branch names a file the change's checkout lacks, the run is
+refused, naming the setting, the side it came from and the path: merge the base branch into the
+change, or name the file by an absolute path.
 
 Run [`archon validate workflows`](/reference/cli/#validate-workflows-name) to check project
 pack settings before starting a run. It reports invalid values, undeclared names and missing
@@ -3714,18 +3744,16 @@ run's GitHub credential, about the repository the run acts on:
 
 - When the run's inputs, with its pack settings and input defaults merged in as the run
   starts with them, set both inputs `repository` names, the check judges that repository
-  alone. The settings are read where the run reads its other configuration at start: an
-  adopted run's worktree or branch, a sub-run's parent checkout, or else the project's
-  checkout. The run then starts with both inputs set to the values judged, so a worktree
-  created after the check whose settings name another repository does not move the run. The
+  alone. The settings are [the ones the run starts with](#pack-settings). The run then starts
+  with both inputs set to the values judged. The
   checkout's remotes are not read, so a capable mirror cannot start a run whose repository
   fails.
 - When they set neither, or the pack declares no `repository`, the check asks for each remote
   of the project's checkout, and the run starts when one remote passes. A mirror no plugin
   claims, or one the credential cannot read, does not refuse a run its canonical remote serves.
-  The check does not prove the run acts on a checked remote: when a worktree created after the
-  check names a repository in its own pack settings, the run reads that repository there,
-  unchecked.
+  The check does not prove the run acts on a checked remote: a sub-run that gets its own worktree
+  from a parent that runs in place reads its settings again there, and a repository they name is
+  not checked.
 - When they set only one, the run is refused with `no_forge_repository`.
 
 A repository passes when its plugin advertises every listed capability, its credential

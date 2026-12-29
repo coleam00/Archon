@@ -23,9 +23,17 @@ import {
   liveSourceRoots,
   type InstalledPacksRoot,
 } from './roots';
-import { copyListing, isDirectory, listTree, projectSourceDirs, type TreeListing } from './tree';
+import {
+  copyListing,
+  isDirectory,
+  listTree,
+  PROJECT_CONFIG_FILE,
+  projectSourceDirs,
+  type TreeListing,
+} from './tree';
 import { loadablePackFolder, sourcePackFiles } from './source-pack';
 import { getLog } from './log';
+import { PACK_SETTINGS_DIR } from '../pack-key';
 import { packLookupGaps } from '../pack-files';
 import { readScopePacks } from '../workflow-discovery/pack-layout';
 import { liveFiles } from '../workflow-discovery/files';
@@ -89,6 +97,12 @@ export async function captureWorkflowSource(opts: {
    * the run reads the project config it started with and the digest covers it.
    */
   includeProjectConfig?: boolean;
+  /**
+   * The project root whose `.archon/packs` to freeze as the run's pack settings, under
+   * `project/.archon/packs`. Not always `sourceRoot`: settings belong to the project, not to
+   * an explicit workflow source.
+   */
+  packSettingsRoot?: string;
 }): Promise<WorkflowSourceCapture> {
   const {
     sourceRoot,
@@ -106,6 +120,11 @@ export async function captureWorkflowSource(opts: {
   const jobs = await mutableScopeJobs(sourceRoot, commandFolder, new Set(gaps.keys()));
   const installed = await installedCapture(installedFrom);
   jobs.push(...installed.jobs);
+  if (opts.packSettingsRoot !== undefined) {
+    const from = join(opts.packSettingsRoot, PACK_SETTINGS_DIR);
+    if (await isDirectory(from))
+      jobs.push({ dest: join(PROJECT_SCOPE_DIR, PACK_SETTINGS_DIR), from, scope: 'project' });
+  }
 
   const staging = `${captureRoot}.partial`;
   await rm(staging, { recursive: true, force: true });
@@ -135,9 +154,6 @@ export async function captureWorkflowSource(opts: {
     throw error;
   }
 }
-
-/** The project config, relative to a project root. */
-const PROJECT_CONFIG_FILE = join('.archon', 'config.yaml');
 
 async function isFile(path: string): Promise<boolean> {
   try {
