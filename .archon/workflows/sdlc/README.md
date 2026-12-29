@@ -417,7 +417,8 @@ With `--apply` (and no `--only`), one command also registers the pack's run-ende
 asks-settled and fire-only files and its event bindings, removes those the pack dropped, and
 reschedules or unschedules its installed timers; `--schedule` also installs the timers it added, and
 `--dry-run` prints the plan without changing anything. Run it again after every pack
-update: it keeps the label and labellers you set, and any file you edited. See
+update: it keeps the label and labellers you set and any file you edited, and a binding you
+turned off stays off. See
 [Apply a pack's bindings](https://archon.diy/reference/cli/#apply-a-packs-bindings).
 
 Registering a file starts runs, so ask first:
@@ -452,7 +453,8 @@ Registering a file starts runs, so ask first:
   [What a delivery starts](https://archon.diy/guides/workflow-triggers/#what-a-delivery-starts).
 - **A run-ended or asks-settled binding** is a whole file: `archon trigger add <file>`
   (or `pack bindings --apply`) registers it, `archon trigger remove <binding-id>` turns
-  it off, and `archon trigger check` lists the registered ones with any problem.
+  it off, also for later applies, and `archon trigger check` lists the registered ones with
+  any problem.
 
 **Something has to continue a run after it is answered.** A run that paused for an
 answer continues only when a continuation host picks it up. A running `archon serve`

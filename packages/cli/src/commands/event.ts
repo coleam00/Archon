@@ -29,6 +29,7 @@ import { isRecord } from '@archon/paths/record';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { writeStdout } from '../utils/stdout';
 import { moveEventSources, unmovedFiles } from './event-move';
+import { recordByHand } from './pack-apply-standing';
 import {
   bindingFiles,
   type Document,
@@ -233,6 +234,7 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
     file,
     registeredDocument(held?.value, given, sourceInstanceId, settings)
   );
+  await recordByHand(path);
   return {
     result: {
       bindingId,
