@@ -3706,7 +3706,8 @@ and the selected root's checkout even if the root's owner stopped.
 Conversation reset also retains a silent sub-run's checkout, even if another run with
 matching host, PID, and user metadata stops: those fields cannot identify a process
 incarnation. Retention follows the checkout ID; a separate checkout can still release
-after its owner stops.
+after its owner stops. A sub-run without a checkout of its own counts for the checkout it
+works in, under abandon and reset alike, even when it was cancelled before the reset.
 
 Only a checkout this run created is removed. Adopted, reused, inherited, and legacy
 checkouts without that creation proof stay in place, with a reason. The project's own
@@ -3734,6 +3735,7 @@ The step depends on the reasons, and the warning names it: the first row that ap
 | A sub-run was silent, or was held, or its owner was on another host or user; or a run has no recorded owner | Abandoning again keeps the checkout again. Inspect the enclosing execution and make sure it has ended; stop it only if you intend to stop its whole scope. Withdraw a hold first. Then run [`isolation complete --branch <branch>`](#isolation-complete), which the warning prints with the branch. It removes the checkout and its local branch, and refuses while the checkout holds work not saved elsewhere or a run can still claim it. |
 | The top-level run is held | Stop what still runs (`lsof` on the checkout finds what holds output), withdraw the hold, then abandon the run again. |
 | The top-level run's owner is on another host or user | Stop that owner, then abandon the run again from its host and user. |
+| Another top-level run in the same checkout has its owner on another host or user | Stop that owner, then abandon the run the warning names. |
 
 When no active isolation record matches the checkout, the warning names no branch: inspect the
 directory and `archon isolation list` before you remove it by hand. Only the operator or an
