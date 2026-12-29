@@ -290,8 +290,7 @@ export async function selectSetupProviders(
  */
 export async function collectAIConfig(
   options: Pick<SetupOptions, 'providers' | 'repoPath' | 'inheritedEnv'>,
-  install: (ids: readonly string[]) => Promise<void> = ids =>
-    installSetupProviders(ids, options.repoPath),
+  install: (ids: readonly string[]) => Promise<void> = ids => installSetupProviders(ids),
   diagnose: (id: string) => Promise<CheckResult[]> = diagnoseWithSelectedModels(options.repoPath)
 ): Promise<SetupConfig['ai']> {
   const selectedProviders = await selectSetupProviders(options.providers, install);
