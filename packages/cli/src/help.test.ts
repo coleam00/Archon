@@ -1218,7 +1218,7 @@ Options:
   --spawn                    setup: Open the setup wizard in a new terminal window
   --quiet, -q                Log warnings and errors only (the default except for serve)
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
-  --json                     Print JSON, on a command whose usage shows [--json]; its own help says what it holds
+  --json                     Print JSON, on a command whose usage shows [--json]
   --events                   workflow status|get: With --json --verbose: raw event rows instead of node summaries
   --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     workflow status: Only active runs reported unreachable: their recorded owner on this host does not answer

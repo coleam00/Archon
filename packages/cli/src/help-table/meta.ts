@@ -9,7 +9,7 @@ export const metaHelp: HelpGroup = {
       spec: 'validate workflows [name] [--json]',
       description: 'Validate workflow definitions and their references',
       prints:
-        'each workflow with its problems, then the totals;\nwith --json, { results, summary }',
+        'each workflow with its problems, then the totals;\nwith --json, { results, summary }, and with --workflow-source also its source',
       scopedFlags: [
         {
           spec: '--workflow-source <dir>',
@@ -25,7 +25,7 @@ export const metaHelp: HelpGroup = {
       spec: 'validate commands [name] [--json]',
       description: 'Validate one command file, or every command file and script',
       prints:
-        'each command and script with its problems, then the totals;\nwith --json, { results, summary }',
+        'each command and script with its problems, then the totals, or with a name that command alone;\nwith --json, { results, scripts, summary }, or with a name { commandName, valid, issues }',
     },
     {
       kind: 'command',

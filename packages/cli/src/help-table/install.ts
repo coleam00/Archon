@@ -42,7 +42,7 @@ export const installHelp: HelpGroup = {
       description: 'Start the web UI server (binary installs download server and UI on first run)',
       prints: "the server's log, until it stops; a binary install prints each download first",
       deletes:
-        'on its cleanup schedule, also with --no-wake: worktrees that are merged or stale, old chat\nsessions, and the files and streamed provider events of runs that ended more than\nretention.days ago, whose rows stay',
+        "on its cleanup schedule, also with --no-wake: worktrees that are merged or stale, and ended\nruns' worktrees whose commits are all on the remote, each with its local branch when that is\nmerged or Archon created it; old chat sessions; and the files and streamed provider events of\nruns that ended more than retention.days ago, whose rows stay",
     },
     ...attachmentHelp('skill'),
     ...attachmentHelp('provider'),
