@@ -181,7 +181,7 @@ export async function makeFixture(
     return result.stdout.toString().trim();
   };
   git('init', '-q', '--initial-branch=main');
-  Bun.spawnSync(['git', 'init', '-q', '--bare', origin]);
+  Bun.spawnSync(['git', 'init', '-q', '--bare', '--initial-branch=main', origin]);
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
   git('remote', 'add', 'origin', origin);
