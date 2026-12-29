@@ -1,10 +1,11 @@
 /**
  * How a host pass meets the holds (`keepingHolds`): whether the install hold keeps the whole
  * pass, and whether a hold keeps one binding's start before it is claimed. Admission decides
- * again under its lock; these reads only save a pass work it would throw away.
+ * again under its lock; these reads only save a pass work it would throw away. A pass also
+ * removes each condition it finds met, before it starts anything.
  */
 import { createLogger } from '@archon/paths';
-import { INSTALL_HOLD_ID, type Holds } from '@archon/workflows/schemas/hold';
+import { INSTALL_HOLD_ID, type Hold, type Holds } from '@archon/workflows/schemas/hold';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { ResourceStartHost } from './resource-start-host';
 
@@ -17,12 +18,22 @@ const log = createLogger('resource-start-host');
  * own (`skipHeldBinding`, `resourceStartOccupancy`).
  */
 export async function passHolds(host: ResourceStartHost): Promise<Holds | null> {
-  const holds = await host.deps.store.listHolds();
+  const holds = await withoutMetHolds(host, await host.deps.store.listHolds());
   const install = holds.holds.find(hold => hold.id === INSTALL_HOLD_ID);
   if (install === undefined || holds.allows.length > 0) return holds;
   // Debug, not info: a server takes a pass every few seconds for as long as the hold lasts.
   log.debug({ hostId: host.hostId, setAt: install.setAt }, 'resource_start.held');
   return null;
+}
+
+/** `read` without the conditions that are met, which this removes for good. Nothing else ends one. */
+async function withoutMetHolds(host: ResourceStartHost, read: Holds): Promise<Holds> {
+  const isMet = (hold: Hold): boolean => hold.until?.read.answer === 'met';
+  if (!read.holds.some(isMet)) return read;
+  const lifted = (await host.deps.store.liftMetHolds()).map(hold => hold.id);
+  if (lifted.length > 0)
+    log.info({ hostId: host.hostId, holdIds: lifted }, 'resource_start.conditions_met');
+  return { ...read, holds: read.holds.filter(hold => !lifted.includes(hold.id)) };
 }
 
 /**

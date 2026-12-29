@@ -1,7 +1,7 @@
 /**
  * A run of a workflow that declares `resource:` takes a slot on it before it is claimed,
  * however the run was started. A start waits here for its slot, and at its claim for its item
- * and its checkout (`waitForTurn`). While a hold keeps it, a hand start waits for the withdrawal at
+ * and its checkout (`waitForTurn`). While a hold keeps it, a hand start waits for the hold to go at
  * whichever of the two comes first, and while the run limit is full, for a run to end.
  * A waiting start records what it waits for on its row (`START_WAIT_METADATA_KEY`).
  */
@@ -111,7 +111,7 @@ export async function checkoutHold(
 export function heldByHolds(holds: readonly Hold[]): StartHold {
   const by = describeHolds(holds);
   return {
-    waiting: `${by}. The run starts when ${holds.length === 1 ? 'it is' : 'they are'} withdrawn.`,
+    waiting: `${by}. The run starts when ${holds.length === 1 ? 'it is' : 'they are'} withdrawn${holds.some(hold => hold.until !== null) ? ', or what it waits for has happened' : ''}.`,
     refusal: `The start is held by ${by}; it does not wait.`,
     // Stored on the run row: a start only the install hold keeps records what older binaries read.
     wait: { kind: holds.every(hold => hold.target.scope === 'install') ? 'install_hold' : 'hold' },

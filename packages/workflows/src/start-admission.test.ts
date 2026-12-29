@@ -54,6 +54,7 @@ test('a start held by every step reports them in the one order, each in turn', (
         setAt: '2026-12-08T00:00:00.000Z',
         reason: null,
         setId: 'set-1',
+        until: null,
       },
     ],
     resource: { slot, launch: start, hostId: 'host', itemId: 'item' },

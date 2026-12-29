@@ -9,7 +9,7 @@ sidebar:
   order: 3
 ---
 
-`archon --help` lists every command and flag, and `archon <command> --help` shows one command's slice, with the exit codes it uses above 0 and 1 and what each means. This page covers what the help text cannot: behavior, output shapes and the rules that decide where a command runs.
+`archon --help` lists every command and flag, and `archon <command> --help` shows one command's slice, with the exit codes it uses above 0 and 1 and what each means. For a command that runs an [operator operation](/reference/security/#who-can-use-each-operator-operation), it also shows who may use it, what it deletes, every refusal code with its meaning, and the fields of its result; where a command has several modes, each section names its mode. This page covers what the help text cannot: behavior, output shapes and the rules that decide where a command runs.
 
 ## Before you start
 
@@ -5417,7 +5417,7 @@ Every edit is checked with the source's plugin first; a refused one names the fi
 
 ### `hold`
 
-Hold new work on the install, one project or one item, let a project or item through a broader hold, and withdraw either. A hold is a row in the install's database, so every process that uses that database sees it, and it stays set through restarts until someone withdraws it. Nothing withdraws it on a timer.
+Hold new work on the install, one project or one item, let a project or item through a broader hold, and withdraw either. A hold is a row in the install's database, so every process that uses that database sees it, and it stays set through restarts. Nothing withdraws it on a timer.
 
 ```bash
 archon hold set --install                         # no new run starts on the install
@@ -5439,13 +5439,13 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--run <run-id>` | `withdraw` only: the [run hold](#run-holds) on an ended run, by its full id |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
-| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
+| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, untilItem?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, refusedStarts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, setByOther, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `refusedStarts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (more than one of `--project`, `--install` and `--run`, an `--item` with `--install` or `--run`, an item key over 200 characters, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. A call that names no scope, or an `--item` without its `--project`, is a [usage error](#operator-operation-input) instead, exit 1. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold or allow of its own, or with `--set-id`, its hold is not that set), and `input_invalid` (more than one of `--project`, `--install` and `--run`, an `--item` with `--install` or `--run`, an item key over 200 characters, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. A call that names no scope, or an `--item` without its `--project`, is a [usage error](#operator-operation-input) instead, exit 1. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
 
-Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey, project }`, `{ scope: "item", item, project }` or `{ scope: "run", runId }`, where `project` is the registered project the key belongs to now, as `{ id, name }`, or null when none has it. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
+Each hold is `{ id, target, setBy, setAt, reason, setId, until }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey, project }`, `{ scope: "item", item, project }` or `{ scope: "run", runId }`, where `project` is the registered project the key belongs to now, as `{ id, name }`, or null when none has it. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
 
 #### Run holds
 
@@ -5483,7 +5483,7 @@ the start that waited for the slot or checkout starts. A run hold takes no `hold
 `hold allow`. An Archon version older than run holds does not read them: its admission can
 free the held run's slots, though not its checkout.
 
-**Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until both are withdrawn or excepted.
+**Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until neither does.
 
 **Allows.** `hold allow --project <p>` or `--project <p> --item <k>` excepts that scope from every broader hold that keeps it now: each allow is `{ target, setBy, setAt, reason, excepts }`, one per hold it excepts. It ends with the hold it excepts: withdrawing that hold removes it, and a hold set later, the install hold set again included, covers the scope again. An allow is refused (`not_held`) when no broader hold keeps the scope, and `--project` is required, since nothing is broader than the install. A scope is held or allowed, not both: `allow` on a held scope is refused (`held`), and `set` on an allowed scope is refused (`allowed`); withdraw it first.
 

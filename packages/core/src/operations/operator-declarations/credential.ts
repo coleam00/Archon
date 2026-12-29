@@ -15,6 +15,7 @@ export const credentialDeclarations = declareOperations({
     // A default reaches every run in its scope, whoever starts it.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         vendor: {

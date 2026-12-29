@@ -244,13 +244,19 @@ const DEFINITION_FREE_ENTRIES = [
 ];
 
 /**
- * Invocations that select no operation: the help forms, an option error, and an unrelated
- * two-word command. Routing them reads declarations only, so none loads an implementation.
+ * Invocations that select no operation: the help of the index, of a group and of a command
+ * outside the operator table, an option error, a usage error on an operator command, and an
+ * unrelated two-word command. Routing them reads declarations only, so none loads an
+ * implementation. The help of one operator command is the one help form that does: it prints
+ * what the table says of the operation.
  */
 const NO_OPERATION_INVOCATIONS = [
   ['--help'],
   ['help', 'workflow'],
   ['workflow', '--help'],
+  ['isolation', '--help'],
+  ['workflow', 'get', '--help'],
+  ['workflow', 'abandon', '--days', '3'],
   ['version', '--json=oops'],
   ['trigger', 'list'],
 ];
