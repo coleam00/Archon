@@ -471,6 +471,19 @@ Release binaries ship without Claude, Codex and Pi and load them only from what 
 
 The default provider comes from explicit configuration (`assistant` in project config or `defaultAssistant` in global config), then `DEFAULT_AI_ASSISTANT`, then the only registered provider. With multiple providers and no configured default, a run needing one fails before creating a worktree. A workflow can select its provider explicitly.
 
+### `docs`
+
+Read the documentation of the installed version, without a network.
+
+```bash
+archon docs                          # what to read when, and the folder holding the files
+archon docs <page>                   # one page as Markdown: a slug, a link inside a page or an archon.diy URL
+archon docs <page>#<heading>         # one section of it
+archon docs examples/<pack>[/<file>] # a workflow pack this Archon carries
+```
+
+`archon docs` writes every page and example pack to `ARCHON_HOME/cache/docs/<version>-<digest>/` for an agent to open and grep, and removes the folder of any other version. When it cannot write there, it says so and pages still print. `archon plugin copy <pack>` copies an example pack into a project.
+
 ### `plugin`
 
 Add and manage plugins published on GitHub. A plugin is `owner/repo[/path]`, the directory holding its `archon-plugin.json`; a version is a tag. Forge plugins, provider plugins, chat plugins, and workflow packs install through this command.
@@ -484,6 +497,7 @@ archon plugin add owner/repo[/path]@<tag>                       # workflow pack:
 archon plugin update <id>[@<tag>]
 archon plugin remove <id>
 archon plugin copy <id>                                             # workflow pack into ./.archon/workflows/
+archon plugin copy <bundled-pack>                                   # one this Archon carries, by its name
 archon plugin list [--updates] [--json]
 archon plugin check <folder|owner/repo[/path][@<tag>]> [--json]    # for publishers: would `add` take it?
 ```
@@ -524,7 +538,7 @@ A chat plugin records its validated descriptor after an initialization-only hand
 
 A workflow pack installs complete at one commit. The command fetches the tag, or the default branch head, with `git fetch --depth 1` into a private repository, reads the plugin directory of that commit, and refuses the pack if that directory holds a symlink, a submodule, a path that escapes it or a file name containing `\` or `:`, if an entrypoint is missing, if the manifest declares a `skill` whose folder holds no `SKILL.md`, or if another installed pack has the same owner and `name`. Git's credential setup applies to the fetch, but the manifest is first read unauthenticated from `raw.githubusercontent.com`, so a private repository cannot be installed. The tree is written to `ARCHON_HOME/plugins/packs/<id>/<commit>/` and then the receipt to `ARCHON_HOME/plugins/installed/<id>/receipt.json`, so a reader sees either the previous complete install or the new one. With a readable receipt, `update` replaces the tree and prints the old and new commit; `remove` deletes the receipt and that tree. When repairing an unreadable receipt, `update` prints only the newly installed commit and cannot identify old trees at other commits. Inspect `ARCHON_HOME/plugins/packs/<id>/` and remove old trees manually only after confirming they are unused. Nothing updates in the background. A pack that ships an agent skill gets one more line naming it and the command that adds it to a project, `archon skill add --pack <id>`; installing the pack writes nothing into a project. Installed entrypoints run as `owner/plugin:entrypoint`; see [Installed workflow packs](/guides/global-workflows/#installed-workflow-packs) for the pack layout and how runs resolve them.
 
-`copy` writes the installed tree to `.archon/workflows/<name>/` at the root of the repository you run it in (or `--cwd`); in a folder project, the directory itself. It refuses when that directory exists. The copy is an ordinary project workflow pack from then on: you own and edit it, and `update` or `remove` do not touch it.
+`copy` writes the installed tree, or the bundled pack as this version ships it, to `.archon/workflows/<name>/` at the root of the repository you run it in (or `--cwd`); in a folder project, the directory itself. It refuses when that directory exists. The copy is an ordinary project workflow pack from then on: you own and edit it, and `update` or `remove` do not touch it.
 
 ### `skill add [path]`
 

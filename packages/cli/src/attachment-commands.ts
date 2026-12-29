@@ -54,8 +54,9 @@ export const attachmentCommands = {
       description: 'Delete the files an installed plugin wrote',
     },
     copy: {
-      args: '<id>',
-      description: "Copy an installed workflow pack into this project's .archon/workflows/",
+      args: '<id|bundled-pack>',
+      description:
+        "Copy an installed or bundled workflow pack into this project's .archon/workflows/",
     },
     list: {
       args: '',

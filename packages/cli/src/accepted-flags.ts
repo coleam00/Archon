@@ -29,6 +29,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   auth: [],
   chat: ['project'],
   continue: [],
+  docs: [],
   doctor: [],
   event: [],
   'event add': ['source', 'label', 'labellers'],

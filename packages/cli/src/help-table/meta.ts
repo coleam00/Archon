@@ -3,6 +3,12 @@ import type { HelpGroup } from './types';
 export const metaHelp: HelpGroup = {
   entries: [
     {
+      command: 'docs',
+      spec: 'docs [<page>[#<heading>]]',
+      description:
+        "Read this version's documentation offline: what to read when and the folder holding\nevery page and example pack, or one page as Markdown",
+    },
+    {
       command: 'validate',
       subcommand: 'workflows',
       spec: 'validate workflows [name]',

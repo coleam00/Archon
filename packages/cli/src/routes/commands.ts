@@ -89,7 +89,7 @@ export async function runPlugin({
   const { pluginCommand } = await loadRoute(() => import('../commands/plugin'), {
     providers: false,
   });
-  const { getArchonVersion } = await loadRoute(() => import('../commands/version'), {
+  const { getArchonVersion } = await loadRoute(() => import('../utils/archon-version'), {
     providers: false,
   });
   const env = {

@@ -1,5 +1,5 @@
-/** `archon plugin remove | copy | list`: operations on plugins already installed. */
-import { cp, mkdir, rm } from 'node:fs/promises';
+/** `archon plugin remove | copy | list`: operations on plugins already installed, and copies of bundled packs. */
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isBinaryReceipt } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
@@ -52,18 +52,45 @@ export async function copyPlugin(ref: PluginRef, env: PluginEnvironment): Promis
   if (receipt.manifest.kind !== 'workflow-pack') {
     throw new Error(`${ref.id} is a ${receipt.manifest.kind} plugin; only workflow packs copy`);
   }
-  const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
-  const project = await resolveDiscoveryCwd(env.projectDir);
-  const target = join(project, '.archon', 'workflows', receipt.manifest.name);
-  if (await pathExists(target)) {
-    throw new Error(`${target} already exists. Move or delete it, then retry.`);
-  }
+  const target = await projectPackTarget(env, receipt.manifest.name);
   await mkdir(dirname(target), { recursive: true });
   await cp(packTreePath(env.pluginsDir, receipt.id, receipt.commit), target, { recursive: true });
   console.log(`Copied ${ref.id} (commit ${receipt.commit}) to ${target}`);
   console.log(
     '  Its workflows are now project workflows under their own names. `archon plugin update` does not change this copy.'
   );
+}
+
+/** Makes an ordinary project copy of a pack this build bundles. */
+export async function copyBundledPack(name: string, env: PluginEnvironment): Promise<void> {
+  const { readBundledPacks } = await import('@archon/workflows/bundled-scope');
+  const packs = await readBundledPacks();
+  const files = packs.get(name);
+  if (files === undefined) {
+    throw new Error(
+      `${name} is not a bundled pack (bundled: ${[...packs.keys()].join(', ') || 'none'}). An installed plugin is named by its id, owner/repo[/path].`
+    );
+  }
+  const target = await projectPackTarget(env, name);
+  for (const [path, content] of files) {
+    await mkdir(dirname(join(target, path)), { recursive: true });
+    await writeFile(join(target, path), content);
+  }
+  console.log(`Copied the bundled ${name} pack (Archon ${env.archonVersion}) to ${target}`);
+  console.log(
+    '  Its workflows are now project workflows under their own names. An Archon update does not change this copy.'
+  );
+}
+
+/** Where a copied pack lands in the project; an existing folder is never overwritten. */
+async function projectPackTarget(env: PluginEnvironment, name: string): Promise<string> {
+  const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
+  const project = await resolveDiscoveryCwd(env.projectDir);
+  const target = join(project, '.archon', 'workflows', name);
+  if (await pathExists(target)) {
+    throw new Error(`${target} already exists. Move or delete it, then retry.`);
+  }
+  return target;
 }
 
 /** A plugin the config runs from a command, or why it cannot be used. */

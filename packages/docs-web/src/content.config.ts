@@ -22,6 +22,12 @@ export const collections = {
     schema: docsSchema({
       extend: z.object({
         /**
+         * When to read this page. Required: `archon docs` prints it as the page's line in the
+         * index an agent chooses from.
+         */
+        description: z.string(),
+
+        /**
          * Primary content category — determines which sidebar section
          * and directory this doc belongs to.
          *
