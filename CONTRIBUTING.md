@@ -83,8 +83,7 @@ Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
 `core-tests`, and `script-tests`.
 The generated group checks the Pi vendor map, the capability matrix,
-provider and chat contract schemas, API types, and the SDLC pack's generated
-workflow output types. Tests default to 20 seconds on every
+provider and chat contract schemas, and API types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
 drift, incomplete `mock.module()` factories (see "`mock.module()` merges over the real module"
 in the DX quirks guide), pack portability, the workflow persistence boundary, SDK type
