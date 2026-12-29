@@ -94,7 +94,7 @@ export async function copyWorktreeFile(
     return { kind: 'copied' };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    // The caller gets only the code, so log the full error
+    // The caller gets only the code, so log the full error.
     getLog().error(
       {
         source: entry.source,

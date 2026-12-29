@@ -704,9 +704,10 @@ async function syncWorkspaceBeforeCreate(
 
 /**
  * Copy the files the operator listed under `worktree.copyFiles`, returning the
- * destinations copied and a warning for each copy that failed or was refused. A copy of a file the repository does not ignore shows as
- * untracked; the caller records it so merged cleanup does not count it as work while
- * it stays unchanged (`recordUntrackedCopies` in `@archon/git`).
+ * destinations copied and a warning for each copy that failed or was refused. A copy of
+ * a file the repository does not ignore shows as untracked; the caller records it so
+ * merged cleanup does not count it as work while it stays unchanged
+ * (`recordUntrackedCopies` in `@archon/git`).
  *
  * `.archon` used to be copied unconditionally, because it was the only way a
  * workflow's own commands and scripts could be seen from inside the worktree it
