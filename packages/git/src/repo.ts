@@ -205,7 +205,12 @@ export async function syncWorkspace(
 
   const checkout =
     mode === 'fetch-only'
-      ? await classifyCheckout(workspacePath, branchToSync, remote)
+      ? await classifyCheckout(
+          workspacePath,
+          branchToSync,
+          remote,
+          await readsAsModified(workspacePath)
+        )
       : await fastForwardCheckout(workspacePath, branchToSync, remote);
   const { previousHead, newHead } = checkout;
 
@@ -231,7 +236,12 @@ async function fastForwardCheckout(
   branch: BranchName,
   remote: string
 ): Promise<CheckoutPosition> {
-  const position = await classifyCheckout(workspacePath, branch, remote);
+  const position = await classifyCheckout(
+    workspacePath,
+    branch,
+    remote,
+    await hasTrackedModifications(workspacePath)
+  );
   if (position.state !== 'behind') return position;
   if ((await getCurrentBranchStrict(workspacePath)) !== branch) return position;
 
@@ -345,6 +355,7 @@ async function hasTrackedModifications(workspacePath: RepoPath): Promise<boolean
   return readsAsModified(workspacePath);
 }
 
+/** One reading of whether tracked files differ from HEAD, true also while git moves them. */
 async function readsAsModified(workspacePath: RepoPath): Promise<boolean> {
   const { stdout } = await execFileAsync(
     'git',
@@ -425,11 +436,14 @@ export async function mergeBase(
  * The checkout's state against the remote branch, with its HEAD as eight hex digits, read
  * once. A dirty checkout's HEAD may be unborn, so it reads as '' there rather than failing.
  * The remote branch is read first: one that is missing throws whatever the checkout's state.
+ * `modified` is the caller's reading of the tracked files: one that acts on the state passes
+ * the settled `hasTrackedModifications`, and one that only fetches need not wait for it.
  */
 async function classifyCheckout(
   workspacePath: RepoPath,
   branch: BranchName,
-  remote: string
+  remote: string,
+  modified: boolean
 ): Promise<CheckoutPosition> {
   const at = (state: WorkspaceSyncState, head: string): CheckoutPosition => ({
     state,
@@ -437,7 +451,7 @@ async function classifyCheckout(
     newHead: head,
   });
   const remoteSha = await readSha(workspacePath, `${remote}/${branch}`);
-  if (await hasTrackedModifications(workspacePath)) {
+  if (modified) {
     return at('dirty', await readShortSha(workspacePath, 'HEAD'));
   }
 

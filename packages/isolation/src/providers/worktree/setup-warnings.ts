@@ -71,14 +71,15 @@ function localWorkWarning(work: LocalWork): string | undefined {
       ? []
       : [
           commits === 1
-            ? '1 commit that is on no remote branch'
-            : `${String(commits)} commits that are on no remote branch`,
+            ? '1 commit on no remote branch'
+            : `${String(commits)} commits on no remote branch`,
         ]),
     ...(uncommitted ? ['uncommitted changes to tracked files'] : []),
   ].join(' and ');
   return (
-    `The clone Archon keeps of this project holds ${held} (${where}). This start left that work there. ` +
-    `${uncommitted ? 'Commit and push' : 'Push'} it to share it.`
+    `The clone Archon keeps of this project still holds ${held} (${where}). ` +
+    '`archon project list` shows where the clone is. ' +
+    `${uncommitted ? 'Commit and push' : 'Push'} the work to share it.`
   );
 }
 

@@ -548,8 +548,7 @@ async function refExists(repoPath: RepoPath, ref: string): Promise<boolean> {
 
 /**
  * Count commits reachable from `revs` (a worktree's `HEAD`, a branch ref) that none of
- * `tips` reaches. A tip this clone lacks covers nothing, and `--remotes` stands for every
- * remote-tracking branch. Throws when git cannot answer,
+ * `tips` reaches. A tip this clone lacks covers nothing. Throws when git cannot answer,
  * an unknown rev included, so a caller deciding whether deletion loses work never reads
  * an error as zero.
  */
@@ -583,11 +582,19 @@ export async function countCommitsNotReachedBy(
   }
 }
 
-/** Count the commits on HEAD that are on no remote branch, as last fetched. Throws as above. */
+/**
+ * Count the commits on HEAD that are on no remote branch, as last fetched. Throws when git
+ * cannot answer. Git before 2.42 refuses `--remotes` over stdin, so it is an argument here.
+ */
 export async function countCommitsOnNoRemoteBranch(
   workingPath: RepoPath | WorktreePath
 ): Promise<number> {
-  return countCommitsNotReachedBy(workingPath, ['HEAD'], ['--remotes']);
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-C', workingPath, 'rev-list', '--count', 'HEAD', '--not', '--remotes'],
+    { timeout: 10000 }
+  );
+  return parseInt(stdout.trim(), 10);
 }
 
 /**
