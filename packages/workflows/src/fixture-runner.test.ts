@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -1034,6 +1035,18 @@ describe('runFixtures', () => {
     );
   });
 
+  it('says a workflow step has no text to check, not that its text lacks the fragment', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml:
+        'name: test-wf\ndescription: test\nnodes:\n  - id: child\n    workflow: other-wf\n',
+      body: 'fixture:\n  resolved-text-contains:\n    child: "hello"\nchild: "hello"',
+    });
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+    expect(report.results.map(r => r.failureReason)).toEqual([
+      "node 'child' is a 'workflow' step with no text to check",
+    ]);
+  });
+
   it('checks resolved text on a wait node that pauses the fixture', async () => {
     const { cwd } = writeTempProject({
       workflowYaml:
@@ -1449,6 +1462,51 @@ describe('runFixtures', () => {
       }
     }
   );
+
+  it('names what a fixtures folder holds that is no fixture, once, and only for the target', async () => {
+    const cwd = makeTempProject();
+    writeWorkflowDirs(cwd, ['one/plan', 'two/ship', 'three/misnamed']);
+    const dir = (path: string) => join(cwd, '.archon', 'workflows', path);
+    // Two workflows beside one folder: the ignored file still belongs to the folder.
+    writeFileSync(join(dir('one/plan'), 'also-wf.yaml'), stubWorkflowYaml('also-wf'));
+    writeFileSync(join(dir('one/plan/fixtures'), 'b.yaml'), STUB_FIXTURE);
+    writeFileSync(join(dir('one/plan/fixtures'), '.DS_Store'), '');
+    mkdirSync(join(dir('one/plan/fixtures'), 'more'));
+    writeFileSync(join(dir('one/plan/fixtures/more'), 'c.stubs.yaml'), STUB_FIXTURE);
+    writeFileSync(join(dir('two/ship/fixtures'), 'other.yaml'), STUB_FIXTURE);
+    renameSync(
+      join(dir('three/misnamed/fixtures'), 'misnamed.stubs.yaml'),
+      join(dir('three/misnamed/fixtures'), 'misnamed.yaml')
+    );
+    const workflows = [
+      ...workflowsOnDisk(cwd, ['plan-wf', 'also-wf'], 'one/plan'),
+      ...workflowsOnDisk(cwd, ['ship-wf'], 'two/ship'),
+      ...workflowsOnDisk(cwd, ['misnamed-wf'], 'three/misnamed'),
+    ];
+
+    const all = await runFixtures({ workflows, cwd });
+    expect(all).toMatchObject({ passed: 3, failed: 0 });
+    expect(all.ignored).toEqual([
+      'one/plan/fixtures/b.yaml',
+      'one/plan/fixtures/more/',
+      'three/misnamed/fixtures/misnamed.yaml',
+      'two/ship/fixtures/other.yaml',
+    ]);
+
+    const one = await runFixtures({ workflows, cwd, target: 'one' });
+    expect(formatFixtureReport(one)).toEndWith(
+      `
+    Authored outcome: none
+Ignored, because a fixture's name ends in .stubs.yaml:
+  one/plan/fixtures/b.yaml
+  one/plan/fixtures/more/
+
+2 passed, 0 failed`
+    );
+    await expect(runFixtures({ workflows, cwd, target: 'misnamed-wf' })).rejects.toThrow(
+      /^No fixtures found for 'misnamed-wf'\. Name a workflow with fixtures \(also-wf, plan-wf, ship-wf\),.*\nIgnored, .*\n {2}three\/misnamed\/fixtures\/misnamed\.yaml$/
+    );
+  });
 
   it('reports fixtures in label order, not filesystem order', async () => {
     const cwd = makeTempProject();

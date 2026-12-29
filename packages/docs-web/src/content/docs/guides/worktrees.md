@@ -1,75 +1,245 @@
 ---
-title: Run work in parallel with worktrees
-description: How Archon gives each repository run its own git worktree, and how to inspect, provision and clean up worktrees.
+title: Where a run works
+description: Read this when runs could touch the same files, several runs write into one folder, a run needs local files or a setup step, a run used an old workflow, or worktrees pile up.
 category: guides
-area: workflows
+area: isolation
 audience: [user]
 status: current
 sidebar:
-  order: 2
+  order: 4
 ---
 
-A run against a repository works in its own git worktree by default: a separate checkout of the same repository on its own branch. Two runs can edit `auth.ts` at the same time without seeing each other's changes, and a run's ordinary edits stay in its worktree instead of your checkout. If you don't like the result, close the pull request.
+A run on a repository works in its own git worktree: a separate checkout on its own branch. Several runs can change the same file without seeing each other, and your own checkout stays as it is.
 
-A worktree separates checkouts. It is not an execution or security sandbox: commands a run executes can still affect files outside it. For an isolated execution environment on a folder project, see [Container isolation](/guides/container-isolation/).
+A start never throws away work in a project's checkout. If you work in a clone that Archon made (a project added by address), the clone no longer follows its base branch until you push or remove that work. Each new worktree says so in a [notice](/getting-started/operate/).
 
-## A run ends on its own branch
+A worktree separates files and nothing else. It is not a sandbox: a run can reach everything your user can. Runs also share the machine's ports, so two runs that start a server on port 3000 collide. Give each its own port.
 
-A run that changes its checkout must end with its worktree on the run's own branch. When it ends on another branch or a detached HEAD, as when a node ran `git checkout -b work`, the run fails with stop reason `checkout_off_branch`. Its error names the branch it should be on and the one it is on, and nothing it would hand on starts. Nothing is moved: put the work on the run's branch, switch the worktree back to it, then resume the run. A workflow with `mutates_checkout: false` is not checked, nor is a run on a copy of another run's checkout, a run on a pull request's head, or a run in place or in a container. A checkout that cannot be read at the end does not fail the run.
+## Choose the checkout
 
-## Choose how a run is isolated
-
-| Command | Behavior |
+| Start with | The run works in |
 |---|---|
-| `archon workflow run --workflow <name> --project <project> --message "..."` | New worktree on a generated branch |
-| `archon workflow run --workflow <name> --project <project> --branch fix/login --message "..."` | Reuses a healthy Archon registration for the branch, otherwise creates or reuses a worktree at the configured target path |
-| `archon workflow run --workflow <name> --project <project> --no-worktree --message "..."` | Runs in the project's registered checkout |
+| Nothing | A new worktree on a generated branch, cut from the base branch as fetched now |
+| `--branch fix/login` | The worktree of that branch. It is reused if it exists, and the branch is never reset |
+| `--no-worktree` | The project's registered checkout, which may not be the folder you are in. Only for work that changes no files |
 
-Use `--branch` with a descriptive name for work that changes code; it makes worktrees and pull requests easy to identify. Use `--no-worktree` only for read-only work. A workflow can pin the choice with `worktree.enabled` in its YAML. Don't start two runs on the same branch at once: one branch maps to one worktree.
+A workflow can fix the choice with `worktree: { enabled: true }` or `{ enabled: false }`; the opposite flag is then an error. [Start a run](/guides/start-a-run/) covers the base branch and continuing another run's work.
 
-A new worktree branches from the base, chosen as in [base branch precedence](/reference/cli/#base-branch-precedence), and Archon fetches that base from the remote first. A repository with no remote also gets worktrees: Archon fetches nothing and branches from a local branch, the configured base or else the branch you have checked out, and the run records which base it used. It needs at least one commit, and with nothing configured on a detached HEAD it refuses rather than guess. A repository with several remotes and no `origin` needs `worktree.remote`.
+Worktrees are in `~/.archon/workspaces/<owner>/<repo>/worktrees/`. To have them inside the repository, set `worktree.path: .worktrees` in `.archon/config.yaml` and add the folder to `.gitignore`.
 
-By default, worktrees live under `~/.archon/workspaces/<owner>/<repo>/worktrees/`. Set `worktree.path` in the repository's config for a repo-local location such as `.worktrees`, and add it to `.gitignore`.
+**A run must end on the branch it started on.** If a node switched to another branch, the run fails with `checkout_off_branch`. Move the work to the run's branch, switch the worktree back to it, and resume.
 
-With `--branch`, Archon first reuses a healthy active task worktree registered in Archon for that project and branch, even at another path. Without that registration, worktree creation can still reuse a usable checkout at the configured target path. Both reuse paths verify the checkout is on the requested branch. A different branch or detached HEAD causes a refusal that names the requested branch, actual branch, and checkout path; Archon leaves the checkout unchanged. If no healthy active task registration was reused and another path holds the branch, creation fails with `branch_checked_out`, naming the holder, whether or not it is registered in Archon. Check whether a live Archon run still needs that checkout before freeing the branch. Once it is safe, preserve its changes, then detach it with `git -C <holder-path> switch --detach` or remove it before retrying. Archon leaves that checkout untouched. [Exact-branch continuation](/reference/cli/#continuing-an-existing-estate), such as `--adopt`, can reuse a Git-registered holder at another path.
+If another checkout holds the branch you asked for, the run fails with `branch_checked_out` and names it. Check that no run needs that checkout, save its changes, then run `git -C <path> switch --detach`.
 
-A workflow can also start a child run with its own worktree by writing `isolation: worktree` on a `workflow:` node; see [Launching a separate governed run](/reference/workflow-language/#launching-a-separate-governed-run-with-workflow). Those branches have generated names such as `archon/task-3f9a1c2b-...-child-0`. A paused or failed child run resumes in its original worktree, so leave child worktrees alone until the whole run has finished.
+## Which files a run reads
 
-### Ports on the host
+This is the most common surprise. A run's **workflows, commands, scripts and `.archon/config.yaml`** come from two layers:
 
-Runs on the host share the machine's port space. A worktree separates checkouts only: it gives a run no network of its own, and Archon reserves no port for a run. A workflow that starts a server on a fixed port, such as a dev server on 3000, collides with a parallel run doing the same. The second server fails with `EADDRINUSE`, reported as that tool's own error.
+1. The base branch, as fetched when the run starts.
+2. On top, the uncommitted files in the project's registered checkout, including untracked and ignored ones.
 
-If a workflow starts a server, do one of these:
+So:
 
-- Use a distinct port per run. Pass the port to the command that starts the server, so parallel runs never pick the same one.
-- Run such work one at a time.
-- Use [container isolation](/guides/container-isolation/), which runs a folder project in its own container, so its ports don't meet the host's or another run's. Repo projects can't run in a container yet; repo worktrees in containers come with the isolation contract ([issue 4640](https://github.com/coleam00/Archon/issues/4640)).
+- A workflow you edited and did not commit is used.
+- **A workflow you committed on your own branch is not used** until it reaches the base branch. The start is refused if the workflow exists nowhere else, and otherwise you get the base branch's version.
+- With no remote, the base is the branch you have checked out, unless `worktree.baseBranch` names another. What you committed there is used.
+- A file that is uncommitted here and has also changed on the base branch refuses the start. Bring your checkout up to date, or drop your change.
+- The project's **code** comes from the base branch only. Your uncommitted code is not in the worktree.
+- A run copies its workflow files when it starts. Later edits reach only new runs, not a resumed one.
 
-## Provision new worktrees
+These runs read their files as they are on disk instead: one with `--no-worktree`, one in a folder project, and `archon workflow try --source <dir>`. Use `try` to run a workflow from a branch that is not merged.
 
-Prepare dependencies and generated files before agents start, in the repository's `.archon/config.yaml`:
+`archon validate workflows` and `archon workflow test` read the folder you are in as it is, so they can pass on a file that a run would not use. `archon workflow dry-run` reads the two layers, with the uncommitted files of the folder you are in. It does not find a workflow that is committed only on your branch.
+
+`archon workflow get <run-id>` prints the commit and the local files a run took its workflow from.
+
+## Give a new worktree what git does not have
+
+A new worktree holds only tracked files. An `.env`, installed packages and caches are missing, and nothing warns about it. Set them up in the repository's `.archon/config.yaml`:
 
 ```yaml
 worktree:
-  copyFiles: ['.env']
-  linkFiles: ['.serena/cache']  # shared by every worktree through a symlink
+  copyFiles:
+    - .env
+    - data/fixtures/
+  linkFiles:
+    - .cache/models
   postCreate:
     - bun install --frozen-lockfile
-  postCreateTimeout: 300000     # per command, in milliseconds
 ```
 
-Commands run in order in the new checkout, after submodules and copied files. A command that exits nonzero, times out or cannot start stops worktree creation, and the error reports the exit code or timeout with the command's output. Both a healthy Archon-registered worktree and a usable existing checkout at the configured target path are reused without running setup again. Setup should provision the checkout, not leave a server running. Copied `.env` files are not loaded automatically. A large git-ignored cache can be linked instead of copied, but every worktree then writes the same directory; see [linked files](/reference/configuration/#worktree-linked-files-worktreelinkfiles) for the trade-off and the ignore-pattern rule. See [Configuration](/reference/configuration/) for every `worktree` option.
+**`copyFiles`** copies each listed file or folder from the registered checkout.
 
-## Inspect and clean up
+- Nothing is copied unless you list it. An entry that does not exist is skipped without a word; one that cannot be copied is named in a [notice](/getting-started/operate/) on the run, and the run goes on.
+- List the real `.env`, not `.env.example`. The example is tracked, so the worktree has it already.
+- List only files that git ignores **on the base branch**. An ignore rule you have not committed is not in the worktree, so the copied `.env` shows up as a new file that an agent may commit. So does a copy of a tracked file.
+- A copied `.env` is a file in the worktree. Archon does not load it into the run.
+- Workflows, commands and scripts need no copy; see above.
+
+**`linkFiles`** makes a symlink, so every worktree shares one folder. Use it for a large cache.
+
+- All runs write to the same folder at the same time. Link only what tolerates that.
+- Ignore the path without a trailing slash: `.cache/models`, not `.cache/models/`. Git sees the link as a file. The rule must be on the base branch: Archon removes a link that git does not ignore.
+- A path that already exists in the worktree is not linked. The run goes on without a missing link and names it, with the reason, in a notice.
+- On Windows the worktree is not created. Use `copyFiles`.
+
+**`postCreate`** runs commands in the new worktree, in order, after the copies and links. One that fails stops the start and shows its output.
+
+- Each has 5 minutes. `postCreateTimeout` changes that, in milliseconds.
+- There is no terminal, so a command cannot ask anything.
+- `.env` is not loaded. Source it in the command if you need it.
+- With a GitHub App, git has no credential here. Put a step that needs GitHub in a `bash:` node.
+- Do not leave a server running.
+- A reused worktree is not set up again.
+
+**Submodules** are fetched in each new worktree, and one that cannot be fetched stops the start. `initSubmodules: false` skips them.
+
+`copyFiles`, `postCreate` and `initSubmodules` work only in the repository's file. `linkFiles` can also be in `~/.archon/config.yaml`, for every project; a project's own list replaces that one.
+
+## A folder with several repositories
+
+A platform is often one folder with many repositories in it. Register the folder as a folder project:
 
 ```bash
-archon isolation list                         # active worktrees and containers
-archon isolation cleanup --days 7             # remove eligible environments inactive 7+ days
-archon isolation cleanup --days 14            # ... 14+ days
-archon isolation cleanup --merged             # remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
-archon isolation complete --branch fix/login  # remove a branch's worktree and local branch; retain its remote branch
+archon project add --path ~/platform --folder --name platform
+archon workflow run --workflow map-services --project platform --message "How do the services call each other?"
 ```
 
-Cleanup keeps running, pending and paused runs, and worktrees with uncommitted changes (merged cleanup does not count an untouched [`copyFiles`](/reference/configuration/#worktree-file-copying-worktreecopyfiles) copy as a change). Failed runs remain protected until merged or stale cleanup settles their outcome. An open PR on the branch or a local commit keeps a worktree from merged cleanup, as does a PR lookup that fails; otherwise merged cleanup accepts base ancestry, patch equivalence, or one merged PR head covering every existing local tip (`--include-closed` also accepts covering closed PRs); stale cleanup requires inactivity past the stale window and keeps commits that exist on no remote. `--merged` and `archon isolation complete` never delete remote branches, including with `--force`, and print a note when the branch is still on the remote, because registration ownership cannot be proved after local cleanup. Enable GitHub's **Automatically delete head branches** setting for merged pull requests, or follow [manual remote branch recovery](/reference/cli/#recovering-remote-branch-cleanup). A run launched without `--branch` removes the worktree it created on its own generated branch when it completes, if the worktree is clean and Archon confirms every commit is reachable from a ref the remote advertises (a pull request's head ref counts), keeping the local and remote branch. Otherwise the worktree stays, the run's output names the path and what removing it would lose, and its terminal record keeps the reason; `--merged` removes it later once those checks hold, keeping the remote branch. A workflow launched from the Web UI gets the same per-run worktree and the same removal. A worktree created for `--branch` stays when the run ends; `--merged` or `archon isolation complete` removes it. A worktree that belongs to a chat conversation, an issue or a pull request rather than to one run also stays; `--merged`, or `archon isolation cleanup --days <n>` once it is stale, removes it. A workflow with `worktree.enabled: false` creates no worktree.
+A run then works **in the folder itself**, live, and sees every repository. Archon creates no worktree, branch or pull request there, and refuses `--branch` and `--from`. The agent does that work inside each repository, so the prompt must say so: which repository, which branch, whether to open a pull request.
 
-Without a server, schedule merged cleanup with [`archon isolation cleanup schedule install`](/reference/cli/#isolation-cleanup-schedule). A failed run keeps its worktree for `archon workflow resume --run <run-id>` until merged or stale cleanup removes it under the rules above. Cleanup reports the removed failed run and its settlement reason, leaving its status unchanged. After removal, resume fails because the working path no longer exists; start it again from its record with [`archon workflow restart --run <run-id>`](/reference/cli/#workflow-restart), which runs it in a new worktree. To discard it sooner, use `archon workflow abandon --run <run-id>`, which attempts worktree removal while keeping the branch. See [Cleanup rules](/reference/cli/#isolation-cleanup) for details. When abandon cannot account for the owner of a run that may use the checkout, it keeps it and names [the step that removes it](/reference/cli/#removing-a-checkout-abandon-kept).
+The same works for a folder without git. To keep a run away from the live files until you agree, use [container isolation](/guides/container-isolation/).
+
+For work on one service, register that repository as its own project as well. Its runs get worktrees as usual.
+
+## Several runs in one folder
+
+Runs that must write where people and other programs look, such as `papers/` or `customers/`, can work in the project's folder side by side. Put this at the top of the workflow:
+
+```yaml
+worktree: { enabled: false }
+mutates_checkout: false
+```
+
+The second line is a [promise that nothing checks](/reference/workflow-language/#runs-that-share-a-folder). Such a run never commits or switches branch, and its scripts let only one run write a file at a time. Archon does not find a script that breaks this. Choose a way for each file:
+
+| The file | Way |
+|---|---|
+| Belongs to one run | A name of its own |
+| Must be made once, by whichever run is first | Create only when it is not there |
+| Collects entries from many runs | Append |
+| One of several that a run writes over a few nodes | A lease on a state document |
+| Is read, changed and written back | `resource:` on a `workflow:` child |
+
+**A name of its own.** Put the run's id in it:
+
+```yaml
+- id: save
+  bash: mkdir -p papers && echo "text" > "papers/$WORKFLOW_ID.md"
+```
+
+**Create only when it is not there.** With `wx` the write fails when the file exists, and so does the node of the second run:
+
+```yaml
+- id: save
+  runtime: bun
+  script: |
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    mkdirSync('customers', { recursive: true });
+    writeFileSync('customers/acme.yaml', 'name: Acme\n', { flag: 'wx' });
+```
+
+**Append.** Use one `appendFileSync` call per entry, and never read the file and write it back. An editor that saves the whole file can still drop a line:
+
+```yaml
+- id: note
+  runtime: bun
+  script: |
+    import { appendFileSync, mkdirSync } from 'node:fs';
+    import { runId } from 'archon:script';
+    mkdirSync('notes', { recursive: true });
+    appendFileSync('notes/lessons.md', `- lesson of ${runId()}\n`);
+```
+
+**A lease on a state document.** The run that has the lease writes the files, and another run's `take` fails:
+
+```yaml
+- id: take
+  runtime: bun
+  script: |
+    import { emit, refuse, state } from 'archon:script';
+    const { revision } = state.get('clients/acme');
+    const lease = state.put('clients/acme', 'writing', { ifRevision: revision, lease: 'take' });
+    if (!lease.ok) refuse(`Another run writes for this client: ${lease.conflict}`);
+    else emit({ taken: true });
+- id: write
+  depends_on: [take]
+  bash: mkdir -p clients/acme && echo "offer" > clients/acme/offer.md
+- id: give-back
+  depends_on: [write]
+  runtime: bun
+  script: |
+    import { refuse, state } from 'archon:script';
+    const { revision } = state.get('clients/acme');
+    const done = state.put('clients/acme', 'written', { ifRevision: revision, held: true, lease: 'release' });
+    if (!done.ok) refuse(`Not saved: ${done.conflict}`);
+```
+
+A lease does not stop a writer that ignores it. A failed run keeps its lease until you resume it and it completes, or you abandon it. See [hand out work](/reference/state/#hand-out-work).
+
+**`resource:` on a `workflow:` child.** When reading and writing must be one step, put both in a workflow of their own that holds a resource. Runs that need it wait for each other:
+
+```yaml
+name: add-row
+description: Add one row to the overview
+worktree: { enabled: false }
+mutates_checkout: false
+resource: overview
+inputs: { row: { required: true } }
+nodes:
+  - id: rewrite
+    runtime: bun
+    script: |
+      import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+      import { input } from 'archon:script';
+      const old = existsSync('overview.csv') ? readFileSync('overview.csv', 'utf8') : '';
+      writeFileSync('overview.csv', `${old}${input('row')}\n`);
+```
+
+The workflow that needs a row calls it:
+
+```yaml
+- id: row
+  workflow: add-row
+  with: { row: $WORKFLOW_ID }
+```
+
+- **Call it with `workflow:`, not `include:`.** An include [drops the `resource:`](/guides/composition/#include-a-workflow), and two runs can then lose a row.
+- It orders only the runs that take the same resource, and only while the resource [admits one run at a time](/guides/starts/#limit-how-many-run-at-once), which is the default.
+
+## What is cleaned up
+
+| Worktree of | What happens |
+|---|---|
+| A completed run on its own generated branch | Removed at the end if it is clean and every commit is on the remote. Otherwise it stays, and the run says why |
+| A failed run | Stays, so that you can resume |
+| `--branch`, a chat or an issue | Stays until cleanup |
+
+A running server also cleans up on a schedule: merged worktrees, and those unused for 14 days. Without a server, `archon isolation cleanup schedule install` does the merged part. Do not install it beside a server.
+
+By hand:
+
+```bash
+archon isolation list
+archon isolation cleanup --merged             # what a merged pull request or git shows is safe
+archon isolation cleanup --days 14            # unused for 14 days or more
+archon isolation complete --branch fix/login  # one branch, with its local branch
+```
+
+- **Both cleanups remove at once, without a preview.** They keep changed and new files, commits that exist nowhere else, and a checkout that a live or paused run needs. Files that git ignores go with the worktree. `--merged` also keeps a branch with an open pull request.
+- On GitHub, `--merged` needs the `gh` command. Without it, or when the lookup fails, it keeps everything.
+- Cleanup can remove a failed run's worktree. That run can no longer be resumed; `archon workflow restart --run <run-id>` starts it again in a new one.
+- **`isolation complete --force` can delete the only copy of your commits**, because it skips the checks.
+- **`archon workflow abandon --run <run-id>` deletes the uncommitted files in the run's worktree.** It keeps branches that have commits.
+- Do not commit in a worktree while cleanup runs.
+- Remote branches are never deleted. Turn on "Automatically delete head branches" in the GitHub repository.
+- When a project's folder is gone, its records stay, because the disk may only be unmounted. `--merged --release-gone` removes them, **and everything left in that project's worktrees, uncommitted files included**.

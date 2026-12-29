@@ -3,6 +3,7 @@
  * the error and setup guidance when it resolves to nothing, and the alias-name rule that
  * keeps a custom alias from taking a tier's name.
  */
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { NoDefaultProviderError } from '@archon/provider-contract';
 import {
   TIER_NAMES,
@@ -73,7 +74,7 @@ export class TierResolutionError extends Error {
 /** The console page whose Model Tiers section sets tiers. */
 export const TIER_SETTINGS_PATH = '/console/settings';
 export const TIER_DOCS_URL =
-  'https://archon.diy/getting-started/ai-assistants/#named-credentials-and-ai-settings';
+  'https://archon.diy/getting-started/credentials/#named-credentials-and-ai-settings';
 
 /**
  * Where an operator sets a tier: the console Settings page, the CLI, or
@@ -115,7 +116,8 @@ export function resolveTierWithFallback(
 ): { preset: ModelAliasPreset; matchedTier: TierName } {
   const found = findTierPreset(profile, tier);
   if (found) return found;
-  if (profile.defaultProvider === undefined) throw new NoDefaultProviderError();
+  if (profile.defaultProvider === undefined)
+    throw new NoDefaultProviderError(getArchonConfigPath());
   throw new TierResolutionError(tierResolutionMessage(tier, profile.defaultProvider));
 }
 
