@@ -179,6 +179,9 @@ export function oauthClientEndpoint(path: string): OAuthClientEndpoint | null {
  * against from the request, because web login leaves its baseURL unset so a browser on
  * localhost still signs in. Without this, a TLS proxy forwarding plain http, or a client-chosen
  * Host, would put an issuer and addresses on the wire that do not reach this server.
+ *
+ * A sign-in or sign-up that resumes a client's authorization is not moved, since Better Auth
+ * would then refuse a browser on localhost; `archonMcpOAuthPlugin` (./instance) gives it the issuer.
  */
 export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Request {
   if (oauth.kind === 'off') return request;
