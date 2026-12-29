@@ -11,6 +11,7 @@ import type { StartReceiptInspection } from '@archon/workflows/resource-start-st
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { refusedStart, startStateOf, type RefusedStart } from '../workflows/start-state';
 import type { AttentionStart } from './attention-operations';
+import type { DeclaredRefusal } from './operation';
 
 /** Where each readable binding of a start stands, as its receipt reads now. */
 function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
@@ -75,17 +76,30 @@ export function startStandingOf(inspected: StartReceiptInspection | null): Start
   return { status: 'pending', runId: null };
 }
 
-/**
- * The start was written, and a binding of its receipt does not read, so nothing runs it until
- * that binding is repaired; `receiptId` is the start's. It is not refused: starting it again
- * would make a second start beside the repaired one.
- */
+/** Not a refused start: starting it again would make a second one beside the repaired one. */
 export const startUnreadableRefusalSchema = z.object({
   code: z.literal('start_unreadable'),
   message: z.string(),
   receiptId: z.string(),
 });
 type StartUnreadableRefusal = z.infer<typeof startUnreadableRefusalSchema>;
+
+export const startUnreadableRefusals = {
+  start_unreadable: {
+    kind: 'conflict',
+    meaning:
+      'The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.',
+  },
+} as const satisfies Record<StartUnreadableRefusal['code'], DeclaredRefusal>;
+
+/** For an operation that answers `refused` when the start it wrote is refused. */
+export const startRefusedRefusals = {
+  refused: {
+    kind: 'conflict',
+    meaning:
+      'The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.',
+  },
+} as const satisfies Record<'refused', DeclaredRefusal>;
 
 type StartAnswer =
   | { unreadable: StartUnreadableRefusal }
