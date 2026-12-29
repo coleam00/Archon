@@ -470,7 +470,7 @@ function warnOverriddenClaudeCredential(ai: SetupConfig['ai'], target: SetupTarg
   if (projectFile && inTheWay.some(({ places }) => places.includes(projectFile))) {
     advice.push(`${projectFile} applies only in that project.`);
   }
-  log.warning([`${headline}${saved}`, ...blocks, advice.join(' ')].join('\n'));
+  log.warning([`${headline}${saved}`, ...blocks, ...advice].join('\n'));
 }
 
 function configuredProviderNames(ai: SetupConfig['ai']): string[] {
