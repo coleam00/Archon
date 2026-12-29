@@ -302,7 +302,7 @@ export async function startWorkflow(
     if (loadError) {
       return {
         success: false,
-        message: `Workflow \`${workflowName}\` failed to load: ${loadError.error}\n\nFix the YAML file and try again.`,
+        message: `Workflow \`${workflowName}\` failed to load: ${loadError.error}\n\nFix the problem and try again.`,
       };
     }
     getLog().warn(
