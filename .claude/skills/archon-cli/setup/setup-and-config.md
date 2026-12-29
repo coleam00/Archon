@@ -12,7 +12,7 @@ want to work on unless setting up globally.
 
 ```bash
 archon --version      # CLI present?
-archon doctor         # installed providers, default provider, database, adapters
+archon doctor         # installed providers, default provider, database, holds, adapters
 ```
 
 If `doctor` is green, the install works: skip to the skills and the forge plugin if the

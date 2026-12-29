@@ -21,6 +21,7 @@ import {
 } from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
+import { checkHolds } from './doctor-holds';
 import { checkFolderProject } from './doctor-folder-project';
 import { checkMovedRepositories } from './doctor-moved-repositories';
 import { checkConnectedProviders } from './doctor-connected-providers';
@@ -63,6 +64,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkGitHubApp(env),
     checkAssistantLogin(env, workflows.selection),
     checkDatabase(),
+    checkHolds(),
     checkFolderProject(),
     checkMovedRepositories(),
     checkConnectedProviders(),

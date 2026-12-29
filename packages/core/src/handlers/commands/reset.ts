@@ -9,13 +9,6 @@ import type { CommandReply, Conversation } from '../../types';
 import * as db from '../../db/conversations';
 import * as sessionDb from '../../db/sessions';
 import { safeDeactivateSession } from '../../state/session-transitions';
-import {
-  failureReply,
-  formatPublicFailure,
-  joinReplies,
-  publicFailureLine,
-  type ReplyText,
-} from '../../utils/public-message';
 import { getLog } from './log';
 
 /**
@@ -50,14 +43,10 @@ export async function handleResetCommand(
         { err, conversationId: conversation.id, reason: error.reason },
         'cmd.reset_refused'
       );
-      return {
-        success: false,
-        message: error.message,
-        publicMessage: formatPublicFailure(error, 'Reset refused; no run was changed.'),
-      };
+      return { success: false, message: error.message };
     }
     getLog().error({ err, conversationId: conversation.id }, 'cmd.reset_abandon_failed');
-    return { success: false, ...failureReply(err, 'Could not reset conversation') };
+    return { success: false, message: `Could not reset conversation: ${err.message}` };
   }
   const session = await clearActiveSession(conversation.id);
   const bindingError = await clearWorkspaceBinding(conversation.id);
@@ -109,35 +98,32 @@ function resetResult(
   session: { hadActiveSession: boolean; error: Error | null },
   bindingError: Error | null
 ): CommandReply {
-  const parts: ReplyText[] = [
+  const parts = [
     session.error !== null
-      ? failureReply(session.error, 'Could not clear the AI session')
-      : { message: session.hadActiveSession ? 'Session cleared.' : 'No active session.' },
+      ? `Could not clear the AI session: ${session.error.message}`
+      : session.hadActiveSession
+        ? 'Session cleared.'
+        : 'No active session.',
     bindingError === null
-      ? { message: 'Cleared workspace binding (worktree + isolation env).' }
-      : failureReply(bindingError, 'Could not clear the workspace binding'),
+      ? 'Cleared workspace binding (worktree + isolation env).'
+      : `Could not clear the workspace binding: ${bindingError.message}`,
   ];
-  if (cleanupWarnings?.length) {
-    parts.push({
-      message: cleanupWarnings.map(warning => `⚠️ ${warning}`).join(' '),
-      publicMessage: publicFailureLine('Some cleanup after the abandoned runs did not finish.'),
-    });
-  }
-  if (abandoned > 0) parts.push({ message: `Abandoned ${String(abandoned)} resumable run(s).` });
+  for (const warning of cleanupWarnings ?? []) parts.push(`⚠️ ${warning}`);
+  if (abandoned > 0) parts.push(`Abandoned ${String(abandoned)} resumable run(s).`);
   parts.push(...describeReleasedWorktrees(releasedWorktrees));
   if (blockedParentRunId !== null) {
-    parts.push({
-      message: `⚠️ Parent run ${blockedParentRunId} was blocked on an abandoned sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`,
-    });
+    parts.push(
+      `⚠️ Parent run ${blockedParentRunId} was blocked on an abandoned sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`
+    );
   }
 
   const resetComplete =
     session.error === null && bindingError === null && blockedParentRunId === null;
-  parts.push({
-    message: resetComplete
+  parts.push(
+    resetComplete
       ? 'Project attachment preserved — next message starts fresh.'
-      : 'Project attachment preserved. Reset is incomplete — retry /reset before sending the next message.',
-  });
+      : 'Project attachment preserved. Reset is incomplete — retry /reset before sending the next message.'
+  );
 
-  return { success: resetComplete, ...joinReplies(parts) };
+  return { success: resetComplete, message: parts.join(' ') };
 }

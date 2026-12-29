@@ -931,7 +931,7 @@ describe('base branch and remote', () => {
   });
 
   test.each([
-    ['resets a managed clone', '/test/.archon/workspaces/owner/repo/source', 'reset'],
+    ['fast-forwards a managed clone', '/test/.archon/workspaces/owner/repo/source', 'fast-forward'],
     [
       'only fetches a checkout that only shares the workspaces prefix',
       '/test/.archon/workspaces-old/owner/repo/source',
