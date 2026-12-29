@@ -490,8 +490,8 @@ type RunFailedItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
 
 /**
  * A stalled run, or an item no run holds that is not an ask: a stopped item, a failed run that
- * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
- * answer form fits it.
+ * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or work
+ * that waits for a waker while none passes. No answer form fits it.
  */
 type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'ask' }> | StalledItem;
 

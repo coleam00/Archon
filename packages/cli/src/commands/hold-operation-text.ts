@@ -7,6 +7,7 @@ import type { holdOperationEntries } from '@archon/core/operations/hold-operatio
 import {
   describeAwaited,
   describeHold,
+  describeHoldRead,
   describeHolds,
   describeHoldScope,
   withdrawHoldCommand,
@@ -124,7 +125,7 @@ export const HOLD_OPERATION_TEXT: {
         // The set id is what `hold withdraw --set-id` takes to withdraw only this set.
         ...holds.map(
           hold =>
-            `Held: ${describeHold(hold)}${hold.until === null ? '' : `, read at ${hold.until.read.at}`}${hold.setId === null ? '' : `, set ${hold.setId}`}`
+            `Held: ${describeHoldRead(hold)}${hold.setId === null ? '' : `, set ${hold.setId}`}`
         ),
         ...allows.map(allow => `Allowed: ${allowLine(allow)}`),
       ].join('\n'),

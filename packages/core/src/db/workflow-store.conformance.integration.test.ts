@@ -18,6 +18,7 @@ import { describeItemRunConfigConformance } from './item-run-configs.conformance
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
+import { describeAwaitedPullRequestConformance } from './awaited-pull-requests.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import { describeLinkedStartConformance } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
@@ -97,6 +98,7 @@ describeItemRunConfigConformance(makeHarness);
 describeItemChangeConformance(makeHarness);
 describeItemPriorityConformance(makeHarness);
 describeHoldConformance(makeHarness);
+describeAwaitedPullRequestConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
 describeSqlAttentionClaimConformance(makeHarness);
@@ -254,6 +256,9 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
     event => `archon_attention_remote_agent_workflow_runs_${event}`
   );
   for (const trigger of attentionTriggers) await db.query(`DROP TRIGGER ${trigger}`);
+  // SQLite, unlike PostgreSQL, refuses to drop a column an index reads.
+  await db.query('DROP INDEX idx_workflow_runs_ended_failed');
+  await db.query('DROP INDEX idx_workflow_runs_ended_named');
   await db.query('ALTER TABLE remote_agent_workflow_runs DROP COLUMN active_phase_started_at');
   await db.query(
     "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ('legacy-clock', 'test', 'legacy-clock')"

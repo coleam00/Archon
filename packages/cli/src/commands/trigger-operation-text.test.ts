@@ -71,7 +71,7 @@ test('a receipt retry words each binding where its receipt says it stands, a pre
     "The start of stage-b (binding waits) waits for host 'install' to prepare it on its next drain.",
     'The start of stage-b (binding hostless) waits to be prepared, but its binding names no host.',
     'The start of stage-b (binding busy) is being prepared.',
-    "The start of stage-b (binding broke) failed in preparation: the checkout is gone. Its host's next drain prepares it again.",
+    "The start of stage-b (binding broke) did not begin: the checkout is gone. Its host's next drain prepares it again.",
     'The start of stage-b (binding refused) was refused: the resource is held; once its cause is fixed: archon trigger retry --receipt r2 --binding refused.',
     'The start of stage-b (binding final) was refused: the inputs do not match.',
     'The start of its workflow (binding nothing) was not started: no binding matched.',

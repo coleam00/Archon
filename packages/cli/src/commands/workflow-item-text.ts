@@ -5,7 +5,7 @@
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
-import { describeHolds } from '@archon/workflows/schemas/hold';
+import { describeHoldRead, describeHolds } from '@archon/workflows/schemas/hold';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import type { ItemReadLink } from '@archon/workflows/schemas/item-link';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
@@ -349,7 +349,7 @@ function waitLines(read: WindowItem): string[] {
   if (read.waits.length === 0) return ['  none'];
   return read.waits.map(
     wait =>
-      `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
+      `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}${wait.sinceCommit === null ? '' : `, green at ${wait.sinceCommit} or newer`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
   );
 }
 
@@ -423,7 +423,8 @@ function itemFactLines(read: WindowItem): string[] {
     lines.push(`Lands on: ${read.landing.branch} (${landingSourceText(read.landing)})`);
   if (read.runConfig !== null) lines.push(`Run config: ${runConfigText(read.runConfig)}`);
   if (read.priority !== null) lines.push(`Priority: ${prioritySourceText(read.priority)}`);
-  if (read.holds.length > 0) lines.push(`Held: new starts wait for ${describeHolds(read.holds)}`);
+  if (read.holds.length > 0)
+    lines.push(`Held: new starts wait for ${read.holds.map(describeHoldRead).join('; ')}`);
   for (const report of read.degraded)
     if (report.reason === 'landing_unresolved') lines.push(`Lands on: unknown. ${report.message}`);
     else if (report.reason === 'run_config_unreadable')

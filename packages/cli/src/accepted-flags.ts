@@ -20,38 +20,72 @@ type Flags = readonly CliFlag[];
 /** Every gated workflow command that resolves a run or project reads the chat project scope. */
 const CHAT = CHAT_PROJECT_ID_ARG;
 
+/** The flags the `state` commands read besides `--json`. */
+const STATE_FLAGS = [
+  'if-revision',
+  'limit',
+  'prefix',
+  'project',
+  'install',
+  'raw',
+  'values',
+  'lease',
+  'release-lease',
+  'held',
+] as const satisfies Flags;
+
 /**
  * The non-global flags each command mode reads, by path: the words after `archon`. An operator
  * operation's flags are its declaration's (`operationFlags`), not listed here.
+ *
+ * A path lists `json` when a command it serves prints JSON, with or without the flag; the guard
+ * refuses `--json` everywhere else. A bare word such as `trigger` lists it when a command under
+ * it does, so a missing or mistyped subcommand is still named, in JSON.
  */
 export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
-  ai: ['scope', 'effort', 'name', 'token'],
+  ai: ['json'],
+  // `ai alias` and `ai tier` are each one command in help, so the bare words list every flag
+  // their subcommands read.
+  'ai alias': ['scope', 'effort', 'json'],
+  'ai alias list': ['json'],
+  'ai alias set': ['scope', 'effort'],
+  'ai alias unset': ['scope'],
+  'ai capacity': ['json'],
+  'ai default': ['scope'],
+  'ai key': ['name'],
+  'ai login': ['name', 'token'],
+  'ai logout': ['name'],
+  'ai tier': ['scope', 'effort', 'json'],
+  'ai tier list': ['json'],
+  'ai tier set': ['scope', 'effort'],
+  'ai tier unset': ['scope'],
   auth: [],
   chat: ['project'],
-  continue: [],
-  doctor: [],
-  event: [],
-  'event add': ['source', 'label', 'labellers'],
-  'event move': ['from', 'dry-run'],
-  'event remove': ['source'],
-  'event set': ['source', 'label', 'labellers', 'no-label', 'no-labellers'],
-  'event source': [],
-  'event source set': ['every', 'no-observe', 'config'],
-  forge: ['data', 'data-file'],
+  continue: ['json'],
+  docs: [],
+  doctor: ['json'],
+  event: ['json'],
+  'event add': ['source', 'label', 'labellers', 'json'],
+  'event move': ['from', 'dry-run', 'json'],
+  'event remove': ['source', 'json'],
+  'event set': ['source', 'label', 'labellers', 'no-label', 'no-labellers', 'json'],
+  'event source': ['json'],
+  'event source set': ['every', 'no-observe', 'config', 'json'],
+  forge: ['data', 'data-file', 'json'],
   help: [],
-  home: [],
+  home: ['json'],
   // remove and status take no flag of their own; run is the installed job's own argv.
-  'home backup-schedule': [],
-  'home backup-schedule install': ['to', 'keep', 'interval', 'inside-home'],
-  'home backup-schedule run': ['to', 'keep', 'inside-home', 'schedule-id'],
-  isolation: [],
+  'home backup-schedule': ['json'],
+  'home backup-schedule install': ['to', 'keep', 'interval', 'inside-home', 'json'],
+  'home backup-schedule run': ['to', 'keep', 'inside-home', 'schedule-id', 'json'],
+  isolation: ['json'],
   // Bare, it prints the usage of the two cleanups, which their mode flags select.
-  'isolation cleanup': [],
+  'isolation cleanup': ['json'],
   // remove and status take no flag of their own; only install reads --interval.
-  'isolation cleanup schedule': [],
-  'isolation cleanup schedule install': ['interval'],
-  metrics: ['since', 'until', 'subject', 'compare', 'by-model', 'by-dimension', 'project'],
-  pack: [],
+  'isolation cleanup schedule': ['json'],
+  'isolation cleanup schedule install': ['interval', 'json'],
+  metrics: ['since', 'until', 'subject', 'compare', 'by-model', 'by-dimension', 'project', 'json'],
+  pack: ['json'],
   'pack bindings': [
     'repo',
     'host',
@@ -66,36 +100,31 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'apply',
     'schedule',
     'dry-run',
+    'json',
   ],
-  'pack graph': ['workflow-source'],
-  plugin: [],
-  'plugin list': ['updates'],
-  'plugin search': ['kind'],
-  project: [],
+  'pack graph': ['workflow-source', 'json'],
+  plugin: ['json'],
+  'plugin add': [],
+  'plugin check': ['json'],
+  'plugin copy': [],
+  'plugin list': ['updates', 'json'],
+  'plugin remove': [],
+  'plugin search': ['kind', 'json'],
+  'plugin update': [],
+  project: ['json'],
   provider: [],
-  script: ['out', 'check'],
+  script: ['out', 'check', 'json'],
   serve: ['port', 'download-only', 'no-wake'],
   setup: ['scope', 'force', 'providers', 'spawn'],
   skill: [],
   'skill add': ['pack'],
   'skill export': ['out'],
-  state: [
-    'if-revision',
-    'limit',
-    'prefix',
-    'project',
-    'install',
-    'raw',
-    'values',
-    'lease',
-    'release-lease',
-    'held',
-  ],
+  state: [...STATE_FLAGS, 'json'],
   telemetry: [],
-  tracker: [],
-  trigger: [],
-  'trigger check': ['require-bindings'],
-  'trigger drain': ['host'],
+  tracker: ['json'],
+  trigger: ['json'],
+  'trigger check': ['require-bindings', 'json'],
+  'trigger drain': ['host', 'json'],
   'trigger execute': ['host'],
   'trigger fire': [
     'binding',
@@ -107,17 +136,26 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'item',
     'no-item',
     'priority',
+    'json',
   ],
-  'trigger list': ['limit'],
+  'trigger list': ['limit', 'json'],
   // An installed timer's job still spells the binding file `--config`.
-  'trigger schedule': ['binding', 'config'],
-  update: ['dry-run', 'ref', 'backup-dir', 'workflow-source', 'wait-minutes', 'database-backed-up'],
+  'trigger schedule': ['binding', 'config', 'json'],
+  update: [
+    'dry-run',
+    'ref',
+    'backup-dir',
+    'workflow-source',
+    'wait-minutes',
+    'database-backed-up',
+    'json',
+  ],
   user: ['move'],
-  validate: [],
-  'validate workflows': ['workflow-source'],
+  validate: ['json'],
+  'validate workflows': ['workflow-source', 'json'],
   version: [],
-  workflow: [],
-  'workflow artifacts': [CHAT],
+  workflow: ['json'],
+  'workflow artifacts': [CHAT, 'json'],
   'workflow dry-run': [
     'message',
     'input',
@@ -128,6 +166,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'stubs-init',
     'default-stubs',
     'exec-code',
+    'json',
   ],
   'workflow attention': [
     CHAT,
@@ -141,27 +180,38 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'protocol',
     'notices',
     'after',
+    'json',
   ],
   'workflow event': [CHAT, 'run-id', 'type', 'data'],
-  'workflow get': [CHAT, 'events', 'throughput'],
-  'workflow items': [CHAT, 'limit', 'since', 'until', 'after'],
-  'workflow list': ['full'],
+  'workflow get': [CHAT, 'events', 'throughput', 'json'],
+  'workflow items': [CHAT, 'limit', 'since', 'until', 'after', 'json'],
+  'workflow list': ['full', 'json'],
   'workflow logs': [CHAT, 'follow', 'format'],
-  'workflow notice': ['label'],
-  'workflow result': [CHAT, 'project-of'],
-  'workflow runs': [CHAT, 'all', 'status', 'limit', 'open', 'item', 'item-of', 'throughput'],
-  'workflow status': [CHAT, 'events', 'all', 'lost'],
-  'workflow test': [],
+  'workflow notice': ['label', 'json'],
+  'workflow result': [CHAT, 'project-of', 'json'],
+  'workflow runs': [
+    CHAT,
+    'all',
+    'status',
+    'limit',
+    'open',
+    'item',
+    'item-of',
+    'throughput',
+    'json',
+  ],
+  'workflow status': [CHAT, 'events', 'all', 'lost', 'json'],
+  'workflow test': ['json'],
   // And every flag of the `runStart` operation it calls (`COMMAND_OPERATIONS`).
-  'workflow try': ['source'],
-  'workflow types': ['out', 'check'],
-  'workflow wait': [CHAT, 'item', 'timeout'],
+  'workflow try': ['source', 'json'],
+  'workflow types': ['out', 'check', 'json'],
+  'workflow wait': [CHAT, 'item', 'timeout', 'json'],
   // The installed wake job runs `workflow wake --watch --json`; an earlier version's adds
   // `--sources <file>`, which reads nothing.
-  'workflow wake': ['watch', 'sources'],
+  'workflow wake': ['watch', 'sources', 'json'],
   // remove and status take no flag of their own; only install reads --interval.
-  'workflow wake schedule': [],
-  'workflow wake schedule install': ['interval'],
+  'workflow wake schedule': ['json'],
+  'workflow wake schedule install': ['interval', 'json'],
 };
 
 /**
@@ -170,12 +220,14 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
  * reads the scope flags but no list shape (`--sort`, `--count-by`) and no window
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
  * (`cliContinueRun`), which continues the run its id names and reads no other flag.
+ * `state get --raw` prints the text alone, so it has no JSON.
  */
 const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>> = {
   'workflow attention': {
     selectedBy: 'watch',
-    flags: [CHAT, 'project', 'all', 'label', 'watch', 'protocol', 'notices', 'after'],
+    flags: [CHAT, 'project', 'all', 'label', 'watch', 'protocol', 'notices', 'after', 'json'],
   },
+  'state get': { selectedBy: 'raw', flags: STATE_FLAGS },
   'workflow run': { selectedBy: 'internal-resume-run', flags: ['internal-resume-run'] },
 };
 
@@ -260,7 +312,8 @@ export function modeOf(
       flags: new Set([...GLOBAL_FLAGS, ...flagMode.flags]),
     };
   if (cli !== undefined) {
-    const flags = new Set([...GLOBAL_FLAGS, ...operationFlags(cli)]);
+    // Every operation prints its result or its refusal as JSON, as its usage says (`operationSpec`).
+    const flags = new Set([...GLOBAL_FLAGS, 'json', ...operationFlags(cli)]);
     return { kind: 'operation', path: cli.command.join(' '), cli, flags };
   }
   for (let depth = Math.min(positionals.length, 4); depth > 0; depth--) {
@@ -300,4 +353,10 @@ export const DID_YOU_MEAN: Partial<Record<CliFlag, Flags>> = {
   inputs: ['input', 'input-file'],
   'input-file': ['inputs'],
   'base-branch': ['base'],
+};
+
+/** Why a command path refuses `--json`, where it has more to say than that it has no JSON output. */
+export const NO_JSON_REASONS: Readonly<Record<string, string>> = {
+  'workflow logs':
+    'It already prints JSON, one document per line; --format text prints it as text.',
 };

@@ -1,4 +1,4 @@
-export { GitFailure, RemoteUnreadableError } from './errors';
+export { CheckoutNotMovedError, GitFailure, RemoteUnreadableError } from './errors';
 export type { GitFailureKind } from './errors';
 // Types
 export type {
@@ -56,8 +56,8 @@ export {
   getCurrentBranch,
   getCurrentBranchStrict,
   localBranchExists,
-  countCommitsAhead,
   countCommitsNotReachedBy,
+  countCommitsOnNoRemoteBranch,
   hasUncommittedChanges,
   readRemovalWork,
   removalWorkReason,
@@ -87,6 +87,7 @@ export {
   getDefaultRemote,
   listChildRepos,
   syncWorkspace,
+  readLocalWork,
   fetchBranch,
   mergeBase,
   cloneRepository,
@@ -94,7 +95,7 @@ export {
   syncRepository,
 } from './repo';
 export { addSafeDirectory, removeSafeDirectory } from './safe-directory';
-export type { CloneCredentials, CloneRepositoryOptions, RemoteChoice } from './repo';
+export type { CloneCredentials, CloneRepositoryOptions, LocalWork, RemoteChoice } from './repo';
 export { trustRegisteredPath } from './registration-trust';
 
 export {

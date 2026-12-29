@@ -370,37 +370,6 @@ describe('git utilities', () => {
     });
   });
 
-  describe('countCommitsAhead', () => {
-    test('returns commit count when ahead of origin', async () => {
-      execSpy.mockResolvedValue(output('3\n'));
-
-      expect(
-        await git.countCommitsAhead('/workspace/repo' as Git.RepoPath, 'main' as Git.BranchName)
-      ).toBe(3);
-      expect(execSpy).toHaveBeenCalledWith(
-        'git',
-        ['-C', '/workspace/repo', 'rev-list', '--count', 'origin/main..HEAD'],
-        { timeout: 10000 }
-      );
-    });
-
-    test('returns 0 for NaN stdout (malformed git output)', async () => {
-      execSpy.mockResolvedValue(output('not-a-number\n'));
-
-      expect(
-        await git.countCommitsAhead('/workspace/repo' as Git.RepoPath, 'main' as Git.BranchName)
-      ).toBe(0);
-    });
-
-    test('returns 0 on any error (origin branch missing, ENOENT, etc.)', async () => {
-      execSpy.mockRejectedValue(new Error("fatal: unknown revision 'origin/main..HEAD'"));
-
-      expect(
-        await git.countCommitsAhead('/workspace/repo' as Git.RepoPath, 'main' as Git.BranchName)
-      ).toBe(0);
-    });
-  });
-
   describe('isAncestorOf', () => {
     test('returns true when ref is ancestor of HEAD (exit 0)', async () => {
       execSpy.mockResolvedValue(output());

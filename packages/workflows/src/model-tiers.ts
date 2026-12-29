@@ -60,10 +60,8 @@ export const ALIAS_NAME_RULE = `An alias name is ${ALIAS_PREFIX_RULE}, not a tie
 
 /**
  * A tier resolved to nothing — no configured preset, no built-in default. This
- * is authored configuration guidance, not a runtime fault: consumers that
- * format errors for users (core's classifyAndFormatError) deliver instances
- * verbatim so the CLI command, console panel, and docs pointers survive. The
- * message is shown as is, also on public threads: name no server path in it.
+ * is authored configuration guidance, not a runtime fault: the message names
+ * the CLI command, console panel, and docs page that fix it.
  */
 export class TierResolutionError extends Error {
   constructor(message: string) {

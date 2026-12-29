@@ -27,7 +27,7 @@ const OPS = [
   'repo.label.ensure',
   'pr.view',
   'pr.create',
-  'pr.edit-body',
+  'pr.edit',
   'pr.ready',
   'pr.draft',
   'pr.close',
@@ -38,6 +38,7 @@ const OPS = [
   'pr.threads',
   'pr.thread.reply',
   'pr.thread.resolve',
+  'pr.review.submit',
   'workitem.edit-body',
   'workitem.comments',
   'checks.commit',
@@ -54,7 +55,10 @@ if (command === 'metadata') {
       version: '1.0.0',
       forge: 'test',
       hosts: ['forge.example'],
-      capabilities: mode === 'no-any-state' ? OPS : [...OPS, 'pr.view:any-state'],
+      capabilities:
+        mode === 'no-field-capabilities'
+          ? OPS
+          : [...OPS, 'pr.view:any-state', 'checks.commit:since'],
       mutationConditions: mode === 'no-conditions' ? undefined : { 'pr.merge': ['head'] },
       token_env: [],
     })
@@ -82,6 +86,10 @@ else {
     body?: string;
     marker?: string;
     title?: string;
+    commit?: string;
+    key?: string;
+    summary?: string;
+    comments?: { path: string; line: number }[];
     labels?: string[];
     name?: string;
     color?: string;
@@ -124,6 +132,7 @@ else {
   // line, and every receipt reports the digest of the body it stored.
   const stored =
     mode === 'normalizing' ? (input.body ?? '').replace(/[ \t]+$/gm, '') : (input.body ?? '');
+  const textDigests = { titleDigest: digest(input.title ?? ''), bodyDigest: digest(stored) };
   const comment = {
     ref,
     id: '900',
@@ -235,7 +244,7 @@ else {
         workitem: { ...subject, ref: { ...ref, number: ref.number + 1 }, kind: 'issue' },
         bodyDigest: digest(stored),
       });
-    return answer(ref, { pr: { ...pr, number: ref.number + 1 }, bodyDigest: digest(stored) });
+    return answer(ref, { pr: { ...pr, number: ref.number + 1 }, ...textDigests });
   };
 
   const mergeValue = (): Record<string, unknown> => ({
@@ -245,7 +254,7 @@ else {
     enforcedConditions: mode === 'unenforced' ? [] : ['head'],
     landed: { commit: 'landed', tree: 'tree', parents: ['base', 'head'] },
   });
-  const editReply = (): unknown => answer(ref, { pr, bodyDigest: digest(stored) });
+  const editReply = (): unknown => answer(ref, { pr, ...textDigests });
   const readHandlers = {
     'checks.commit': commitChecks,
     'pr.merge-state': () => mergeState(mode === 'mismatch' ? ref.number + 1 : ref.number),
@@ -413,12 +422,24 @@ else {
     }),
     'pr.thread.reply': () => answer(ref, { thread: input.thread, comment }),
     'pr.thread.resolve': () => answer(ref, { thread: input.thread, resolved: true }),
+    'pr.review.submit': () =>
+      answer(ref, {
+        review: {
+          ref,
+          id: '901',
+          url: `${pr.url}#review-901`,
+          commit: input.commit,
+          key: input.key,
+          bodyDigest: digest(input.summary ?? ''),
+        },
+        comments: input.comments?.map(({ path, line }) => ({ path, line, placed: 'inline' })),
+      }),
     'workitem.edit-body': () =>
       answer(ref, {
         workitem: { ...subject, kind: 'issue' },
         bodyDigest: digest(stored),
       }),
-    'pr.edit-body': editReply,
+    'pr.edit': editReply,
     resolve: editReply,
     'checks.state': editReply,
     'workitem.view': editReply,
@@ -512,9 +533,7 @@ else {
     );
   } else if (mode === 'wrong-target') {
     process.stdout.write(
-      JSON.stringify(
-        answer(ref, { pr: { ...pr, number: ref.number + 1 }, bodyDigest: digest(stored) })
-      )
+      JSON.stringify(answer(ref, { pr: { ...pr, number: ref.number + 1 }, ...textDigests }))
     );
   } else if (mode === 'mismatch') {
     process.stdout.write(

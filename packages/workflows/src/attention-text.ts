@@ -10,6 +10,7 @@
 import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
+import { noWakerLines } from './no-waker-item';
 import { resumeAfterFixLine, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
@@ -28,7 +29,7 @@ import {
 } from './deps';
 import { pauseAnswerLines } from './pause-answer';
 import { waitAboutText } from './schemas/item-wait';
-import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
+import { fileSettingFix, fileSettingReason } from './file-setting-text';
 import {
   checkoutRelease,
   type BindingRefusal,
@@ -53,7 +54,9 @@ import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from '@archon/paths/shell-word';
+import { drainFailedLines } from './drain-failed-text';
 import {
+  drainCommand,
   recoverPreparationCommand,
   retryCommand,
   retryLine,
@@ -271,20 +274,6 @@ export function refusalFixLines({
   if (reason === 'no_default_provider') return ['set one: archon ai default <provider>'];
   if (reason === 'no_provider_installed') return [`install one: ${PROVIDER_INSTALL_COMMAND}`];
   return fileSetting === undefined ? [] : [fileSettingFix(fileSetting)];
-}
-
-/**
- * A supplied value beats the project file and validate never sees it, so only the binding
- * that supplies it can change it; any other origin the project file overrides.
- */
-function fileSettingFix({ setting, origin }: FileSettingRefusal): string {
-  return origin === 'supplied'
-    ? `restore the file, or change the value the binding supplies for '${setting}' in its inputs`
-    : `restore the file, or set '${setting}' to an existing file under 'settings:' in the project's .archon/packs/ file; archon validate workflows checks it`;
-}
-
-function fileSettingReason(file: FileSettingRefusal): string {
-  return `pack file setting '${file.setting}' names ${file.path}, which does not exist or is not a file (value from ${PACK_SETTING_ORIGIN_TEXT[file.origin]})`;
 }
 
 /** How a stopped item's run ended: a run that settled asks may have no outcome. */
@@ -771,7 +760,7 @@ function preparationLostLines(item: ItemOf<'preparation_lost'>): string[] {
   return [
     `the start of ${workflow ?? 'its workflow'}${on} (binding ${bindingId}) is still preparing, and the process preparing it is gone${unread === undefined ? '' : `; its binding does not read, so repair it first: ${unread}`}`,
     `return it to pending: ${recoverPreparationCommand({ receipt: receiptId, binding: bindingId, owner: ownerId })}`,
-    `then prepare it: archon trigger drain --host ${hostId ?? '<host-id>'}`,
+    `then prepare it: ${drainCommand(hostId ?? '<host-id>')}`,
     `show the receipt: archon trigger inspect ${receiptId}`,
   ];
 }
@@ -790,7 +779,7 @@ function unreadableStartLines(item: ItemOf<'unreadable_start'>): string[] {
     ...(failed
       ? [`the drain of host ${hostId} has failed since ${failed.failedAt}: ${failed.cause}`]
       : []),
-    `withdraw it: ${withdrawCommand(requestId)}${failed ? `, then drain it again: archon trigger drain --host ${hostId}` : ''}`,
+    `withdraw it: ${withdrawCommand(requestId)}${failed ? `, then drain it again: ${drainCommand(hostId)}` : ''}`,
   ];
 }
 
@@ -800,18 +789,7 @@ function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
   const behind = blockerRunId === null ? '' : `; it was queued behind run ${blockerRunId}`;
   return [
     `a start queued on ${resource} waits on host ${hostId}, which this install does not drain${behind}`,
-    `admit it: archon trigger drain --host ${hostId}; or withdraw it: ${withdrawCommand(requestId)}`,
-  ];
-}
-
-/** A host whose last drain failed: since when, why (and what fixes it), what waits, and the drain to run after. */
-function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): string[] {
-  const documents = starts.flatMap(s => (s.kind === 'damaged_receipt' ? [s.document] : []));
-  const waiting = starts.length - documents.length;
-  return [
-    `the drain of host ${host.hostId} has failed since ${host.failedAt}: ${host.cause}`,
-    ...documents.map(path => `receipt document ${path} does not read; repair or remove it`),
-    `${waiting === 0 ? '' : `${waiting === 1 ? '1 start waits' : `${String(waiting)} starts wait`} on it for the next drain or wake pass; `}once what the cause names is fixed, drain it again: ${drainWith}`,
+    `admit it: ${drainCommand(hostId)}; or withdraw it: ${withdrawCommand(requestId)}`,
   ];
 }
 
@@ -822,18 +800,5 @@ function usageLimitedStartLines(item: ItemOf<'usage_limited_start'>): string[] {
     `${workflow} queued on ${resource} (host ${hostId}) waits for the ${usageLimitName(item)}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
     ...limitCredentialLines(item.credential, 'the next drain retries it'),
     `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
-  ];
-}
-
-/** The due continuations no waker resumes: each run, and the commands that start a waker. */
-function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): string[] {
-  const count = item.continuations.length;
-  return [
-    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due, and no waker on this install passes:`,
-    ...item.continuations.map(
-      ({ runId, workflow, project }) =>
-        `  ${runId}  ${workflow}  ${project?.name ?? '(no project)'}`
-    ),
-    `start a waker: ${item.wakeWith.join(', or ')}`,
   ];
 }

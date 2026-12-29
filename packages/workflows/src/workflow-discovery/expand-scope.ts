@@ -58,7 +58,8 @@ export async function expandScope(
     rawByName,
     commandContents,
     [...scopeErrors, ...context.allErrors, ...errors],
-    namedScripts
+    namedScripts,
+    context.admittedRun
   );
   // Re-key expansion errors from workflow name to the includer's real filename.
   errors.push(

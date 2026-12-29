@@ -200,7 +200,7 @@ nodes:
       ok: true,
       answered: 'run',
       runId: paused.id,
-      // A CLI process wakes no runs, so the answer names who does.
+      // No waker has recorded a pass in this home, so the answer says how to go on.
       continuation: {
         kind: 'not_scheduled',
         wakeWith: expect.arrayContaining(['archon workflow wake schedule install']),

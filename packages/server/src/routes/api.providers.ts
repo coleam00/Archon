@@ -19,6 +19,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import { errorSchema } from './schemas/common.schemas';
 import {
   providerListResponseSchema,
@@ -44,6 +45,8 @@ const getProvidersRoute = createRoute({
 const checkCredentialRoute = createRoute({
   method: 'post',
   path: '/api/providers/{id}/credential-check',
+  // No rule of its own: it writes nothing, but can start the provider process.
+  ...whoMayUse('anyone'),
   tags: ['System'],
   summary: "Check an agent's own login on this machine",
   description:

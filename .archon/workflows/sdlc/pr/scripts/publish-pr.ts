@@ -163,7 +163,13 @@ async function preparedSection(artifacts: string): Promise<string> {
   return escaped;
 }
 
-async function applyDescription(pr: PrRecord, section: string): Promise<void> {
+/** The pull request this run published, and the commit it pushed to its head. */
+interface Published {
+  readonly pr: PrRecord;
+  readonly pushed: string;
+}
+
+async function applyDescription({ pr, pushed }: Published, section: string): Promise<void> {
   const ref = { repo: pr.repo, number: pr.number };
   const live = viewPr(ref).body;
   const body = await withDescriptionSection(live, section);
@@ -171,7 +177,8 @@ async function applyDescription(pr: PrRecord, section: string): Promise<void> {
     console.error(`publish-pr: ${pr.url}'s description section is already current.`);
     return;
   }
-  editPrBody(ref, body);
+  // The section describes the pushed commit, which the forge's reads may not show yet.
+  editPrBody(ref, pushed, body);
 }
 
 function recordPublishedPr(claimPath: string, pr: PrRecord, required: boolean): void {
@@ -186,7 +193,7 @@ function recordPublishedPr(claimPath: string, pr: PrRecord, required: boolean): 
   }
 }
 
-function publish(hasDescription: boolean): PrRecord {
+function publish(hasDescription: boolean): Published {
   const repo = JSON.parse(input('repo')) as Repo;
   const headRepo = JSON.parse(input('head_repo')) as Repo;
   const existing = nullableJson(input('existing')) as number | null;
@@ -214,13 +221,13 @@ function publish(hasDescription: boolean): PrRecord {
     if (prHeadRepo === null) {
       throw new Error(`pull request ${String(existing)}'s head repository is gone; nothing is pushed`);
     }
-    pushHead({ repo, head_repo: prHeadRepo, head: view.pr.head });
+    const pushed = pushHead({ repo, head_repo: prHeadRepo, head: view.pr.head });
     // The run continues a named pull request: its draft state belongs to its author,
     // and its description changes only by the section publish() applies when allowed.
     // The record names the pull request; its `head_revision` is the read before the
-    // push, and no reader takes the pushed commit from it.
+    // push, so the pushed commit is returned beside it.
     recordPublishedPr(join(artifacts, PR_CREATE_RECORD), view.pr, hasDescription);
-    return view.pr;
+    return { pr: view.pr, pushed };
   }
 
   const head = branch || input('head');
@@ -230,7 +237,7 @@ function publish(hasDescription: boolean): PrRecord {
   if (open) {
     console.error(`publish-pr: ${open.pr.url} already has this head, so no pull request was opened.`);
     recordPublishedPr(join(artifacts, PR_CREATE_RECORD), open.pr, hasDescription);
-    return open.pr;
+    return { pr: open.pr, pushed: headRevision };
   }
 
   const body = record(nullableJson(input('body')));
@@ -275,7 +282,7 @@ function publish(hasDescription: boolean): PrRecord {
       }
     );
     recordPublishedPr(claimPath, pr, true);
-    return pr;
+    return { pr, pushed: headRevision };
   } catch (error) {
     // A forge refusal is definite: no write was sent, so the claim would only block
     // a retry. Every other failure may have left a pull request behind.
@@ -291,11 +298,12 @@ function publish(hasDescription: boolean): PrRecord {
 // description and never the round's commits.
 async function publishWithDescription(): Promise<PrRecord> {
   const declared = declaredSection() !== undefined;
-  const pr = publish(declared);
+  const published = publish(declared);
+  const { pr } = published;
   if (!declared) return pr;
   try {
     // The edit does not move the head, so the head-verified record stays the output.
-    await applyDescription(pr, await preparedSection(artifactsDir()));
+    await applyDescription(published, await preparedSection(artifactsDir()));
   } catch (error) {
     throw new Error(
       `pushed and published ${pr.url}, but did not write its description section: ${error instanceof Error ? error.message : String(error)}`,

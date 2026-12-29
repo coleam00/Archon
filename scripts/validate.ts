@@ -1,5 +1,6 @@
 import { formatDuration } from '@archon/paths/duration';
 import { resolve } from 'node:path';
+import { withScratchArchonHome } from './scratch-home';
 
 type Command = readonly [string, ...string[]];
 export type CheckCommands = readonly [Command, ...Command[]];
@@ -167,11 +168,16 @@ interface CheckResult {
   skipped: boolean;
 }
 
-export async function runCheckCommands(commands: CheckCommands, cwd: string): Promise<number> {
+export async function runCheckCommands(
+  commands: CheckCommands,
+  cwd: string,
+  env: NodeJS.ProcessEnv
+): Promise<number> {
   for (const command of commands) {
     console.log(`$ ${command.join(' ')}\n`);
     const child = Bun.spawn([...command], {
       cwd,
+      env,
       stdin: 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
@@ -185,8 +191,10 @@ export async function runCheckCommands(commands: CheckCommands, cwd: string): Pr
   return 0;
 }
 
-async function main(): Promise<number> {
-  const checks = selectChecks(parseOnly(Bun.argv.slice(2)));
+async function runChecks(
+  checks: readonly ValidateCheck[],
+  env: NodeJS.ProcessEnv
+): Promise<number> {
   const onWindows = process.platform === 'win32';
   const results: CheckResult[] = [];
   const startedAt = Date.now();
@@ -200,7 +208,7 @@ async function main(): Promise<number> {
 
     console.log(`\n=== ${check.id} — ${check.label} ===`);
     const checkStartedAt = Date.now();
-    const exitCode = await runCheckCommands(check.commands, REPO_ROOT);
+    const exitCode = await runCheckCommands(check.commands, REPO_ROOT, env);
     const milliseconds = Date.now() - checkStartedAt;
 
     if (exitCode !== 0) {
@@ -227,7 +235,8 @@ async function main(): Promise<number> {
 
 if (import.meta.main) {
   try {
-    process.exit(await main());
+    const checks = selectChecks(parseOnly(Bun.argv.slice(2)));
+    process.exit(await withScratchArchonHome(env => runChecks(checks, env)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

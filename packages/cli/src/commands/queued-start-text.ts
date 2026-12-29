@@ -160,8 +160,9 @@ export function queuedStartJson({ request, slot, holds, runHolds }: QueuedStart)
 
 /** What a start waiting for preparation waits for, and the commands that read and withdraw it. */
 function preparationLines(start: ReturnedStart['start'], host: string): string[] {
-  const { receiptId, bindingId, preparing } = start;
+  const { receiptId, bindingId, preparing, problem } = start;
   return [
+    ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
     preparing
       ? 'A process is preparing it now.'
       : `A drain of ${host} prepares it once no hold keeps it.`,
@@ -188,6 +189,7 @@ function pendingStartJson({ request, start }: ReturnedStart) {
     host_id: request.hostId,
     receipt_id: start.receiptId,
     binding_id: start.bindingId,
+    problem: start.problem,
   };
 }
 
@@ -216,6 +218,7 @@ export function describeUnqueuedStart(workflow: string | null, start: ReturnedSt
       workflow_name: workflow,
       receipt_id: start.receiptId,
       binding_id: start.bindingId,
+      problem: start.problem,
     },
   };
 }

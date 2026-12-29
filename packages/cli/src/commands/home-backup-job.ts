@@ -36,7 +36,7 @@ import type { PlainExit } from '../utils/exit-codes';
 export const USAGE =
   'Usage: archon home backup-schedule install --to <absolute dir> --keep <n> [--interval <seconds>] [--inside-home] [--json]\n' +
   '       archon home backup-schedule <remove|status> [--json]\n' +
-  '       archon home backup-schedule run --to <absolute dir> --keep <n> --schedule-id <id> [--inside-home]   (the command the schedule runs)';
+  '       archon home backup-schedule run --to <absolute dir> --keep <n> --schedule-id <id> [--inside-home] [--json]   (the command the schedule runs)';
 
 /**
  * What the job is told on every run: where it backs up to, how many backups it keeps, and the

@@ -346,6 +346,8 @@ const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
   warmPackDiscovery: mockWarmPackDiscovery,
 }));
+// Its own suite and the attention route suite cover it; it reaches the mocked core's stores.
+mock.module('./request-origin', () => ({ guardRequestOrigin: (): void => undefined }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
 const mockRegisterGithubWebhookRoute = mock(
   (_app: unknown, _github: MockGitHubAdapter): void => undefined
@@ -386,9 +388,16 @@ mock.module('./services/web-push', () => ({
     throw new Error('No subscription expected during boot');
   },
 }));
-// Its store holds no queued start: boot reads it only to choose the install's trigger host.
+// Its store holds no queued start, which boot reads to choose the install's trigger host, and
+// no awaited pull request, which a tick reads.
+const mockDuePullRequests = mock(async () => []);
 const workflowHost = {
-  deps: { store: { listQueuedStartsOffHosts: async () => [] } },
+  deps: {
+    store: {
+      listQueuedStartsOffHosts: async () => [],
+      duePullRequests: mockDuePullRequests,
+    },
+  },
 } as unknown as import('@archon/core/workflows/host-store').WorkflowHost;
 mock.module('@archon/core/workflows/sql-host', () => ({
   createSqlWorkflowHost: () => workflowHost,
@@ -1067,6 +1076,9 @@ describe('server platform composition', () => {
         const [options] = mockStartContinuationScheduler.mock.calls[0] ?? [];
         expect(options?.onTick).toBeDefined();
         expect(options?.wake?.host).toBe(wakes ? workflowHost : undefined);
+        mockDuePullRequests.mockClear();
+        options?.onTick?.();
+        expect(mockDuePullRequests).toHaveBeenCalledTimes(1);
       } finally {
         serveSpy.mockRestore();
       }

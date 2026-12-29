@@ -54,7 +54,7 @@ function awaitedText(wait: Exclude<ItemWaitsOn, { on: 'attention' }>): string {
     case 'hold':
       return wait.until === null
         ? `the hold on ${describeHoldScope(wait.target)} (${wait.id})`
-        : `${describeAwaited(wait.until)}: ${wait.until.read.why} (hold ${wait.id} on ${describeHoldScope(wait.target)})`;
+        : `${describeAwaited(wait.until)}: ${wait.until.read.why}, read ${minute(wait.until.read.at)} (hold ${wait.id} on ${describeHoldScope(wait.target)})`;
     case 'time':
       return `${minute(wait.until)}, when run ${wait.runId} continues`;
     case 'signal':

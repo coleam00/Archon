@@ -160,7 +160,7 @@ async function sharedFiles(packRoot: string, directory: string): Promise<string[
 
 /** Only the indexed packs are inspected. Fixtures, prose and unrelated directories never
  * enter the bundle merely because they live beside a workflow; prose enters only as a
- * command or a `.shared/` document. A named missing pack fails. */
+ * command, a `.shared/` document or the pack's own documents. A named missing pack fails. */
 export async function collectBundleSources(
   workflowsRoot: string,
   packs: readonly string[]
@@ -201,6 +201,7 @@ async function collectPack(workflowsRoot: string, pack: string, add: AddSource):
     throw new Error(`Indexed bundle pack "${pack}" directory not found: ${packRoot}`);
   const scope: PackScope = { workflowsRoot, pack, packRoot, add };
   await collectDeclaration(scope);
+  await collectPackDocuments(scope);
   const listing = await readPackWorkflowFolders(liveFiles, packRoot, pack);
   if ('error' in listing) throw loadErrorToError(listing.error);
   const ownScripts = new Map<string, ReadonlySet<string>>();
@@ -327,6 +328,21 @@ async function collectDeclaration({ pack, packRoot, add }: PackScope): Promise<v
     sourcePath: path,
     relativePath: `workflows/${pack}/${PACK_DECLARATION_PATH}`,
   });
+}
+
+/** Markdown directly in the pack root documents the pack, so a reader and a copy of the
+ * bundled pack have its README. */
+async function collectPackDocuments({ pack, packRoot, add }: PackScope): Promise<void> {
+  for (const entry of await readdir(packRoot, { withFileTypes: true })) {
+    if (!entry.isFile() || extname(entry.name) !== '.md') continue;
+    add({
+      kind: 'pack-file',
+      pack,
+      packPath: entry.name,
+      sourcePath: join(packRoot, entry.name),
+      relativePath: `workflows/${pack}/${entry.name}`,
+    });
+  }
 }
 
 async function collectWorkflow(

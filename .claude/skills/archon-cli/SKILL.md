@@ -33,6 +33,7 @@ Route by intent:
 | Set up Archon or change config | `setup/setup-and-config.md` |
 | Update Archon to a new release | `setup/setup-and-config.md`, "Update Archon" |
 | Author or change a workflow | `authoring/authoring-workflows.md` (then `node-reference.md` and `variables.md` in the same folder) |
+| Know something about Archon these files do not cover | `archon docs`: this version's documentation and example packs, offline |
 | Improve a node prompt or a run message | `authoring/prompting-mistakes.md` |
 
 - When the intent is clear ("build me a workflow for X", "run archon-ship on issue
@@ -132,6 +133,7 @@ Route by intent:
   takes `answer --ref`.
 - `workflow status` and `workflow runs` set `scopeFallback: true` in JSON when an
   unregistered project produced an install-wide result.
-- Prefer `--json` whenever you will parse output.
+- Prefer `--json` whenever you will parse output. Only a command whose usage shows
+  `[--json]` takes it; any other refuses it and does nothing.
 - `archon --help` is authoritative. If a flag this skill names is rejected, trust the
   CLI's help and tell the user about the drift.

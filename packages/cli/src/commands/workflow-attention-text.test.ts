@@ -714,7 +714,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
 });
 
 test('a missing file setting points the fix at whoever owns the value', () => {
-  const refused = (origin: 'supplied' | 'project') =>
+  const refused = (origin: 'supplied' | 'project', settingsFile?: string) =>
     refusedStartLines([
       {
         receiptId: 'r-1',
@@ -722,12 +722,17 @@ test('a missing file setting points the fix at whoever owns the value', () => {
         workflow: 'chain-build',
         reason: 'file_setting_missing',
         refusedAt: '2026-11-25T00:00:00.000Z',
-        fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin },
+        fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin, settingsFile },
       },
     ]).join('\n');
   // A supplied value beats the project file, so editing that file would not clear it.
   expect(refused('supplied')).not.toContain('.archon/packs');
   expect(refused('project')).toContain('.archon/packs');
+  expect(refused('project')).not.toContain('base branch');
+  // Read from the base: an edit committed only in the checkout would not reach the start.
+  const fromBase = refused('project', '.archon/packs/chain.yaml (on origin/dev at abc)');
+  expect(fromBase).toContain('(value from .archon/packs/chain.yaml (on origin/dev at abc))');
+  expect(fromBase).toContain('on the base branch, add the file');
 });
 
 test('a stall names its node, how long it was quiet, each open call and how to end it', () => {

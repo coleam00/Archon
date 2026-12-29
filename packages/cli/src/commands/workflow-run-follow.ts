@@ -41,6 +41,7 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
+import { followWakeEnv } from '../utils/follow-wake';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { capacityWaitLines, readCapacityWaitNow } from './capacity-wait-text';
@@ -100,6 +101,21 @@ function sayReturns(queuedAs: string | null): (state: StartState) => void {
 }
 
 /**
+ * Says, once for each reason, that a fault stopped the start's preparation while this command
+ * follows it: a drain tries it again, so the follow goes on. On stderr, as `sayReturns`.
+ */
+function sayProblems(): (state: StartState) => void {
+  let said: string | null = null;
+  return state => {
+    if (state.status !== 'pending' || state.problem === null || state.problem === said) return;
+    said = state.problem;
+    console.error(
+      `The start did not begin; still following it until a drain of its host prepares it again. The cause: ${state.problem}`
+    );
+  };
+}
+
+/**
  * Wait until a start is admitted or ends: it waits for a drain of its host to prepare it, then
  * for a slot, and a drain can send it back from the queue to be prepared again under a new id.
  * Each poll reads its receipt, which knows it whatever its id. When `signal` stops the wait, where
@@ -111,11 +127,13 @@ async function awaitStart(
   signal: AbortSignal
 ): Promise<StartState> {
   const say = sayReturns(start.status === 'queued' ? start.runId : null);
+  const sayProblem = sayProblems();
   for (;;) {
     const receipt = await host.deps.store.getStartReceipt(start.receiptId);
     const state = startStateOf(receipt, OPERATOR_START_BINDING_ID);
     if (state.status !== 'queued' && state.status !== 'pending') return state;
     say(state);
+    sayProblem(state);
     if (!signal.aborted) await pause(signal);
     if (signal.aborted) return state;
   }
@@ -207,7 +225,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
     await spawnDetachedCli(
       [...archonCliInvocation(), 'workflow', 'wake'],
       cwd,
-      detachedChildEnv(false),
+      { ...detachedChildEnv(false), ...followWakeEnv },
       join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
     );
     return false;

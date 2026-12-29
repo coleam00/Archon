@@ -15,10 +15,17 @@
  *   tree that workflow discovery reads (`plugin-pack.ts`).
  */
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
+import { fail } from '../routes/context';
 import { parsePluginRef } from './plugin-source';
 import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
-import { copyPlugin, listPlugins, removePlugin, type ListOptions } from './plugin-installed';
+import {
+  copyBundledPack,
+  copyPlugin,
+  listPlugins,
+  removePlugin,
+  type ListOptions,
+} from './plugin-installed';
 import { checkPlugin } from './plugin-check';
 import { searchPlugins, type SearchOptions } from './plugin-search';
 import { reportInstalled } from './plugin-telemetry';
@@ -35,8 +42,7 @@ export async function pluginCommand(
 ): Promise<PlainExit> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {
-      console.error(USAGE);
-      return 1;
+      return await fail(options.json, USAGE);
     }
     // Exact arity: an ignored extra argument would install something the
     // operator did not ask for, or silently drop a second plugin.
@@ -50,10 +56,14 @@ export async function pluginCommand(
     }
     const [target] = args;
     if (!target || args.length !== 1 || subcommand === 'list') {
-      console.error(USAGE);
-      return 1;
+      return await fail(options.json, USAGE);
     }
     if (subcommand === 'check') return await checkPlugin(target, env, options);
+    // A bundled pack's name is one path segment, which no plugin id is.
+    if (subcommand === 'copy' && !target.includes('/')) {
+      await withPluginMutationLock(env.pluginsDir, () => copyBundledPack(target, env));
+      return 0;
+    }
     const ref = parsePluginRef(target);
     switch (subcommand) {
       case 'remove':

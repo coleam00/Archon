@@ -31,7 +31,7 @@ import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
 import { conformanceSubject, itemOrderConformance } from './item-order.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
-import { holdConformance } from './hold-operations.conformance';
+import { conformancePullRequest, holdConformance } from './hold-operations.conformance';
 import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
 import { itemListConformance } from './item-list-operations.conformance';
@@ -54,6 +54,7 @@ import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
 import { runStartConformance } from './run-start.conformance';
+import { runListEndedConformance } from './run-list-ended.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
@@ -128,6 +129,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runResumeConformance,
   runRestartConformance,
   runStartConformance,
+  runListEndedConformance,
   runCleanupConformance,
   runEndTurnConformance,
   nodeSessionConformance,
@@ -368,9 +370,8 @@ export function runOperatorConformance(
           await store.resumeWorkflowRun(run.id);
           return { ok: true };
         },
-        // Nothing continues the signalled run here; the result says a wake pass will.
-        continueSignaledWait: async (_ref, runId) => ({ runId, kind: 'scheduled' }),
         hostWaking,
+        drainsHost: hostId => hostId === CONFORMANCE_HOST_ID,
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({
@@ -382,6 +383,7 @@ export function runOperatorConformance(
         },
         capacity: { store },
         events: { bundled: {}, codebases: records.codebases },
+        endedRuns: { store },
         runCleanup: { store },
         triggerRepairs: { store },
         itemConfig: { store },
@@ -391,7 +393,12 @@ export function runOperatorConformance(
         itemRecords: { store },
         landings: { store },
         links: { store },
-        holds: { store, codebases: records.codebases },
+        // No fixture depends on a forge: its pull requests stand as their URL says.
+        holds: {
+          store,
+          codebases: records.codebases,
+          readPullRequest: async url => conformancePullRequest(url),
+        },
         credentials: { store: namedCredentials, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',

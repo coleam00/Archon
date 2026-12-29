@@ -1,10 +1,11 @@
 /**
  * The host's attention observer. Some attention items open with no write and no deadline:
  * a run whose owner process is gone (`owner_lost`, including a start nobody executes), the
- * install's `no_waker` while no waker passes, and trigger files that do not read. Only a
- * probe finds them. One process per host probes them, at {@link ATTENTION_OBSERVER_CADENCE_MS},
- * and advances the attention sequence when what it finds changes, so every waiter in every
- * process wakes on the sequence as it does for a write, and none re-reads the list on a timer.
+ * install's `no_waker` (work that waits for a waker while none passes), and trigger files that
+ * do not read. Only a probe finds them. One process per host probes them, at
+ * {@link ATTENTION_OBSERVER_CADENCE_MS}, and advances the attention sequence when what it finds
+ * changes, so every waiter in every process wakes on the sequence as it does for a write, and
+ * none re-reads the list on a timer.
  *
  * Which process probes is a lease per host (`db/attention-observers.ts`). Every process
  * contends while it has an attention waiter: the process's attention watcher holds the

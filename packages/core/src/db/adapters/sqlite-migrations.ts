@@ -214,6 +214,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_since_commit_column_failed',
+    apply: addItemWaitSinceCommitColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
@@ -261,6 +267,8 @@ const sqliteMigrations: readonly Migration[] = [
   },
   // Required: the attention listing reads the column.
   { kind: 'required', scope: 'schema', apply: addAnswerOwedColumn },
+  // Required: every admission reads the column.
+  { kind: 'required', scope: 'schema', apply: addAwaitedPullRequestColumn },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
   // Last: its triggers name the columns earlier steps may have added.
   {
@@ -799,11 +807,22 @@ function addTurnCredentialColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_operator_tokens ADD COLUMN expires_at TEXT');
 }
 
-// The outcome a run completed with (#5660); see migrations/000_combined.sql.
+// The outcome a run completed with (#5660), and the indexes that read it; see migrations/000_combined.sql.
 function addCompletedOutcomeColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('completed_outcome')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN completed_outcome TEXT');
   }
+  // The ended-run list (`endedRunsSql`): the runs that failed and those that completed with a
+  // named outcome, each by when it ended. SQLite uses them only while that query spells the
+  // expression and the predicate the same way. Here, after every column they read.
+  const endedAt =
+    'COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END)';
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed ON remote_agent_workflow_runs(${endedAt}, codebase_id) WHERE (status = 'failed' OR (status = 'completed' AND outcome = 'failed'))`
+  );
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_named ON remote_agent_workflow_runs(${endedAt}, completed_outcome, codebase_id) WHERE status = 'completed' AND outcome IS NULL AND completed_outcome IS NOT NULL`
+  );
 }
 
 // When run-file retention removed a run's files; see migrations/000_combined.sql.
@@ -850,6 +869,16 @@ function addInstallHoldSetIdColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_hold_allows ADD COLUMN excepts_install_set_id TEXT');
 }
 
+// The pull request a condition waits for; see migrations/000_combined.sql.
+function addAwaitedPullRequestColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_until_holds').has('pull_request'))
+    db.run('ALTER TABLE remote_agent_until_holds ADD COLUMN pull_request TEXT');
+  db.run(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_pull_request
+       ON remote_agent_until_holds(item_id, pull_request) WHERE pull_request IS NOT NULL`
+  );
+}
+
 // writer_via: the surface a state write outside a run came through; older rows came
 // through the CLI. lease_*: a run's lease as of the revision; older rows have none.
 function addStateRevisionColumns(db: Database): void {
@@ -883,6 +912,12 @@ function addItemWaitAboutKindColumn(db: Database): void {
     db.run(
       "ALTER TABLE remote_agent_item_waits ADD COLUMN about_kind TEXT NOT NULL DEFAULT 'commit'"
     );
+}
+
+// The commit a branch wait counts from; see migrations/000_combined.sql.
+function addItemWaitSinceCommitColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('since_commit'))
+    db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN since_commit TEXT');
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran

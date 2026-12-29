@@ -18,6 +18,7 @@ import {
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
+import { cliPullRequestReader } from './command-host';
 import { engineChangedSinceLoad } from './engine-fingerprint';
 
 /**
@@ -125,7 +126,11 @@ export async function installUpdateHoldDeps(
   ]);
   const host = await createCliWorkflowHost({ forgeTrustedEnv });
   return {
-    holds: { store: host.deps.store, codebases: host.records.codebases },
+    holds: {
+      store: host.deps.store,
+      codebases: host.records.codebases,
+      readPullRequest: cliPullRequestReader(forgeTrustedEnv),
+    },
     drainQueuedStarts: async () =>
       queuedStartDrainOf(
         await drainInstallHosts(host, {

@@ -417,7 +417,13 @@ test('an item hold set while a start is prepared refuses it at admission, under 
     async input => {
       const deps = {
         userOf: async () => null,
-        holds: { store: host.deps.store, codebases: host.records.codebases },
+        holds: {
+          store: host.deps.store,
+          codebases: host.records.codebases,
+          readPullRequest: async (): Promise<never> => {
+            throw new Error('not read');
+          },
+        },
         drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       };
       const set = await invokeOperation(
