@@ -1108,6 +1108,11 @@ describe('CLI help output', () => {
     expect(help.notes).toEqual([]);
   });
 
+  // The template shows required fields only, so the notes carry the rule for the two optional ones.
+  it('says in forge pr.edit --help that an edit names a title, a body or both', () => {
+    expect(renderHelp('forge', 'pr.edit')).toContain('Name a title, a body or both.');
+  });
+
   it('prints the subject kind as a choice in forge workitem.label.add --help', () => {
     const templates = exampleTemplates(
       renderHelpFor(['forge', 'workitem.label.add']),
