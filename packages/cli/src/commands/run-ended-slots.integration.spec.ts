@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * A run's end admits the work its slot held back, a wake pass admits a start an earlier one
- * left on an event binding's host, a start limit ends a loop of run-ended
+ * left on an event binding's host and names what the runs it resumed started, a start limit ends a loop of run-ended
  * starts, and `trigger check` reports the bindings that cannot work: real SQLite, every
  * command and every start it hands off run in this process.
  */
@@ -318,6 +318,77 @@ test('a wake admits a start left pending on a host only an observing event bindi
   });
   await fixture.settle();
   completedRuns(fixture, 1);
+});
+
+// Pauses at a wait, then holds the pool slot until the test writes `release`.
+const WAITS = `name: waits
+description: Wait, then hold the pool slot until released.
+resource: pool
+mutates_checkout: false
+returns: { node: report, outcome: outcome }
+nodes:
+  - id: pause
+    wait: { duration_ms: 1500 }
+  - id: hold
+    depends_on: [pause]
+    bash: touch held-started; while [ ! -f release ]; do sleep 0.1; done
+  - id: report
+    depends_on: [hold]
+    bash: |
+      echo '{"outcome": "done"}'
+    output_format:
+      type: object
+      properties:
+        outcome: { type: string, enum: [done] }
+      required: [outcome]
+`;
+
+const NEXT = `name: next
+description: Follow the run that waited.
+mutates_checkout: false
+nodes:
+  - id: work
+    bash: echo next
+`;
+
+test('a wake names what a run it resumed started when it ended: the start queued behind it and the one it caused', async () => {
+  const fixture = await makeFixture(track, 'wake-run-end');
+  const workflows = join(fixture.projectRoot, '.archon', 'workflows');
+  writeFileSync(join(workflows, 'waits.yaml'), WAITS);
+  // The caused start takes no pool slot, so the end starts it beside the queued one.
+  writeFileSync(join(workflows, 'next.yaml'), NEXT);
+  fixture.bind(
+    'after-waits',
+    { runEnded: { workflowName: 'waits', outcome: 'done' } },
+    { workflowName: 'next' }
+  );
+  const config = fixture.fireConfig('quick', 'quick', 'pool', 1, HOST, true);
+  await fixture.cli(route.run, [...runOf('waits'), '--item', 'issue-1']);
+  await fixture.settle();
+  await Bun.sleep(1_500);
+
+  const wake = fixture.cli(route.wake, ['workflow', 'wake', '--json']);
+  const started = join(fixture.projectRoot, 'held-started');
+  for (let waited = 0; waited < 30_000 && !existsSync(started); waited += 25) await Bun.sleep(25);
+  try {
+    expect(existsSync(started)).toBe(true);
+    expect(await fixture.during(route.trigger, ['trigger', 'fire', '--binding', config])).toBe(0);
+    expect(queuedStarts()).toEqual([]);
+  } finally {
+    writeFileSync(join(fixture.projectRoot, 'release'), '');
+  }
+  // The fire's own output lands in the wake's; the pass's result is the last line.
+  const result = JSON.parse((await wake).trim().split('\n').at(-1) ?? '');
+  const handedOff = queuedStarts();
+  expect(handedOff).toHaveLength(2);
+  expect(result).toMatchObject({
+    ok: true,
+    accepted: 1,
+    outcomes: [{ status: 'completed' }],
+    startedRuns: handedOff.map(({ requestId, hostId }) => ({ runId: requestId, hostId })),
+  });
+  await fixture.settle();
+  completedRuns(fixture, 3);
 });
 
 describe('a start limit', () => {

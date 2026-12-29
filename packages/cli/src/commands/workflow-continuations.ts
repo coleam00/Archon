@@ -165,8 +165,9 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
   return { runId, kind: outcome.kind, ...deferral };
 }
 
-/** What a pass's drain did, for its one result: each run it started, and each failure's text. */
+/** What a pass's drain and its run ends started, and each failure of the drain, as text. */
 interface PassDrain {
+  /** Read when the pass is reported: a run that ends inside the pass still adds what it starts. */
   startedRuns: readonly StartedRun[];
   errors: readonly string[];
 }
@@ -243,7 +244,9 @@ export async function cliWorkflowContinuationCommand(
   onFailure?: (reason: string) => void
 ): Promise<number> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const host = await createCliWorkflowHost({ forgeTrustedEnv });
+  const started: StartedRun[] = [];
+  const onRunEndStarts = (runs: readonly StartedRun[]): void => void started.push(...runs);
+  const host = await createCliWorkflowHost({ forgeTrustedEnv, onRunEndStarts });
   return workflowContinuationCommand(
     host,
     args,
@@ -261,7 +264,8 @@ export async function cliWorkflowContinuationCommand(
         ...(sources === '' ? {} : { sources }),
       });
     },
-    onFailure
+    onFailure,
+    started
   );
 }
 
@@ -271,11 +275,13 @@ export async function workflowContinuationCommand(
   values: Values,
   observation?: () => Promise<WakeObservation>,
   /** Told the error that fails the command, so a watch's exit record can name it. */
-  onFailure?: (reason: string) => void
+  onFailure?: (reason: string) => void,
+  /** The runs started and not yet reported, which `host`'s run ends add to; each pass empties it. */
+  started: StartedRun[] = []
 ): Promise<number> {
   const json = values.json === true;
   try {
-    return await wake(host, args, values, json, await observation?.());
+    return await wake(host, args, values, json, started, await observation?.());
   } catch (error) {
     onFailure?.(errorMessage(error));
     if (values.watch === true) await recordWakeStartFailure(errorMessage(error));
@@ -644,18 +650,19 @@ async function observeLoop(
 }
 
 /**
- * Drain every host this install serves (`drainInstallHosts`), returning each run it started and
- * each failure as redacted text for the pass's one result.
+ * Drain every host this install serves (`drainInstallHosts`), adding each run it started to
+ * `started` and returning each failure as redacted text for the pass's one result.
  */
-async function drainPass(host: WorkflowHost): Promise<PassDrain> {
+async function drainPass(host: WorkflowHost, started: StartedRun[]): Promise<PassDrain> {
   const { startedRuns, failures } = await drainInstallHosts(host, {
     // Loaded only when a start is admitted, so a pass that admits nothing pays nothing.
     dispatch: async (requestId, hostId) =>
       (await import('../utils/spawn-admitted')).spawnAdmitted(host, requestId, hostId),
     // It rejects only before it drains the first host, so nothing started.
   }).catch((error: unknown) => ({ startedRuns: [], failures: [{ hostId: undefined, error }] }));
+  started.push(...startedRuns);
   return {
-    startedRuns,
+    startedRuns: started,
     errors: failures.map(
       ({ hostId, error }) =>
         `${hostId === undefined ? '' : `draining host ${hostId}: `}${drainFailureReasons([error])}`
@@ -663,7 +670,7 @@ async function drainPass(host: WorkflowHost): Promise<PassDrain> {
   };
 }
 
-/** A pass that threw: one failed result, with the runs its drain started and the drain's errors. */
+/** A pass that threw: one failed result, with the runs it started and the drain's errors. */
 async function reportPassError(error: unknown, drain: PassDrain, json: boolean): Promise<void> {
   if (json)
     await writeJsonLine({
@@ -689,7 +696,8 @@ async function reportPassError(error: unknown, drain: PassDrain, json: boolean):
 async function wakePass(
   host: WorkflowHost,
   json: boolean,
-  errors: string[] = []
+  started: StartedRun[],
+  errors: string[]
 ): Promise<boolean> {
   // Deferred cleanup runs only after the pass is reported, as `admit` requires.
   const cleanups: (() => Promise<void>)[] = [];
@@ -702,7 +710,7 @@ async function wakePass(
     );
     // Drained once admission was attempted, before settlement is awaited: a resumed run
     // may take half an hour, and a queued start must not wait for it to finish.
-    drain = await drainPass(host);
+    drain = await drainPass(host, started);
     errors.push(...drain.errors);
     const settled = await Promise.all(outcomes.map(settle));
     const ok = await report(settled, drain, json);
@@ -712,13 +720,14 @@ async function wakePass(
   } catch (error) {
     // A scan that threw has not drained yet; a settlement or report that threw already has.
     if (drain === undefined) {
-      drain = await drainPass(host);
+      drain = await drainPass(host, started);
       errors.push(...drain.errors);
     }
     errors.push(errorMessage(error));
     await reportPassError(error, drain, json);
     return false;
   } finally {
+    started.length = 0;
     await Promise.all(cleanups.map(cleanup => cleanup()));
   }
 }
@@ -728,6 +737,7 @@ async function wake(
   args: string[],
   values: Values,
   json: boolean,
+  started: StartedRun[],
   observation?: WakeObservation
 ): Promise<number> {
   if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
@@ -749,7 +759,7 @@ async function wake(
       // another pass on the old engine.
       if ((await control.engineMoved()) || (await control.watchedChanged())) break;
       const errors: string[] = [];
-      const passOk = await wakePass(host, json, errors);
+      const passOk = await wakePass(host, json, started, errors);
       await record('wake', passOk, errors);
       // A wake no job started records its passes apart, so attention can tell one passes.
       if (job === undefined)

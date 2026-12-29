@@ -566,7 +566,7 @@ function startedHere(
   operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
-    const failures = await startWrittenStarts(host, written);
+    const { failures } = await startWrittenStarts(host, written);
     if (failures.length > 0)
       createLogger(`cli.${operation}`).info(
         {
