@@ -13286,7 +13286,7 @@ export interface components {
       resetAt: string;
       heldBy: string;
     };
-    /** @description Continuations that are due while no waker runs on this install. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
+    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, event `rules` nothing reads and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
     AttentionQueueNoWakerItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13321,6 +13321,31 @@ export interface components {
           name: string;
         } | null;
       }[];
+      rules: {
+        sourceInstanceId: string;
+        bindingId: string;
+        file: string;
+      }[];
+      starts: (
+        | {
+            /** @enum {string} */
+            kind: 'trigger';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued';
+            requestId: string;
+            resource: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'damaged_receipt';
+            document: string;
+          }
+      )[];
       lastPass: string | null;
       wakeWith: string[];
     };

@@ -33,8 +33,8 @@ export type AttentionWatchLevel = z.infer<typeof attentionWatchLevelSchema>;
  * - `look`: an item nothing can describe; a usage-limit wait, which the operator may end
  *   sooner by changing the credential or the limit; a stalled stream, whose turn only the
  *   operator ends; a run that failed, completed with a
- *   failed outcome, or lost its owner; due continuations no waker resumes; and a stream
- *   that lost coverage or ended.
+ *   failed outcome, or lost its owner; work that waits for a waker while none passes; and a
+ *   stream that lost coverage or ended.
  * - `nothing`: everything else, a run its executor is stopping among them, and the close of an item (`resolved`, `unmatched`),
  *   which leaves nothing to do.
  *
