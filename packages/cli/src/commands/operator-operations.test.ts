@@ -12,6 +12,11 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
 import { kebab } from '@archon/core/operations/operation-names';
+import {
+  parseOperationInput,
+  type AnyOperation,
+  type CliInputFlag,
+} from '@archon/core/operations/operation';
 import { type CliOperations, operationSpec, operationUsage } from '../routes/operator-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
@@ -236,6 +241,93 @@ test('a choice names the flags that complete the half given, and refuses both ha
     status: 2,
     printed: { ok: false, refusal: { code: 'input_invalid' } },
   });
+});
+
+test('every choice of an operator command names the flags left out, and refuses both sides', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-choice-cli-')));
+  // No input here reaches an operation, so its deps are never read.
+  const deps = {} as OperationCommandDeps<typeof operatorOperations>;
+  const call = async (name: keyof typeof operatorOperations, flags: Record<string, unknown>) => {
+    const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
+      runOperationCommand(operatorOperations, deps, name, flags, true)
+    );
+    return { status, printed: JSON.parse(stdout) as unknown };
+  };
+
+  const leftOut = [
+    ['projectSet', { project: 'p' }, '--base-branch <name>, or --clear-base-branch'],
+    ['projectAdd', { name: 'x' }, '--path <path>'],
+    ['projectAdd', {}, '--url <url>, or --path <path>'],
+    ['holdSet', { reason: 'x' }, '--project <id|name|key>, or --install'],
+    ['holdSet', { item: 'k' }, '--project <id|name|key>'],
+    ['holdWithdraw', { 'set-id': 's' }, '--project <id|name|key>, or --install, or --run <run-id>'],
+    ['attentionLabel', { ref: 'r' }, '--set <k=v>, or --unset <k>'],
+    ['attentionLabel', { set: ['a=b'], unset: ['c'] }, '--ref <ref>'],
+    ['credentialUse', { vendor: 'x' }, '--name <name>, or --clear'],
+    ['credentialUse', { clear: true }, '--vendor <vendor>'],
+  ] as const;
+  for (const [name, flags, missing] of leftOut)
+    expect(await call(name, flags)).toEqual({
+      status: 1,
+      printed: {
+        ok: false,
+        error: `Missing ${missing}.\n${operationUsage(operatorOperations[name].cli)}`,
+      },
+    });
+
+  const bothSides = [
+    ['projectSet', { project: 'p', 'base-branch': 'b', 'clear-base-branch': true }],
+    ['projectAdd', { url: 'https://example.com/a/b', path: '/x' }],
+    ['holdSet', { project: 'p', install: true }],
+    ['holdWithdraw', { project: 'p', run: 'r' }],
+    ['attentionLabel', { ref: 'r', set: ['a=b'], unset: ['a'] }],
+    ['credentialUse', { vendor: 'x', name: 'n', clear: true }],
+  ] as const;
+  for (const [name, flags] of bothSides)
+    expect(await call(name, flags)).toMatchObject({
+      status: 2,
+      printed: { ok: false, refusal: { code: 'input_invalid' } },
+    });
+});
+
+/** A value of each flag kind. One its field's format refuses is a malformed value, not a flag left out. */
+const SAMPLE: Record<CliInputFlag['kind'], unknown> = {
+  string: 'x',
+  path: '/x',
+  integer: 1,
+  boolean: true,
+  strings: ['x'],
+  pairs: { x: 'x' },
+  document: {},
+};
+
+test('at every operator operation, a call that leaves a flag out names flags that complete it', () => {
+  const unnamed: string[] = [];
+  for (const operation of Object.values<AnyOperation>(operatorOperations)) {
+    const sample = new Map<string, unknown>(
+      Object.entries(operation.cli.input).flatMap(([key, flag]) =>
+        flag === undefined ? [] : [[key, SAMPLE[flag.kind]] as const]
+      )
+    );
+    // The flags of each call: none, each alone, then those with each way its refusal names.
+    const calls: string[][] = [[], ...[...sample.keys()].map(key => [key])];
+    for (const given of calls) {
+      const raw = Object.fromEntries(given.map(key => [key, sample.get(key)]));
+      const parsed = parseOperationInput(operation, raw);
+      if (parsed.ok) continue;
+      // A way that asks for a key no flag carries cannot be completed, so it is not walked.
+      const ways = parsed.missing.filter(way => way.every(key => sample.has(key)));
+      calls.push(...ways.map(way => [...given, ...way]));
+      // Naming no flag is right only when every complaint is about a value the call gave.
+      const issues = operation.input.safeParse(raw).error?.issues ?? [];
+      const onlyMalformed = issues.every(({ path }) => given.includes(String(path[0])));
+      const named =
+        parsed.missing.length > 0 ? ways.length === parsed.missing.length : onlyMalformed;
+      if (!named)
+        unnamed.push(`${operation.name} ${JSON.stringify(raw)}: ${parsed.refusal.message}`);
+    }
+  }
+  expect(unnamed).toEqual([]);
 });
 
 /** The two `tally` operations on one command, served as the operator table is. */

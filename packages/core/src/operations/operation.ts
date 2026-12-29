@@ -581,41 +581,98 @@ function missingIssue(issue: z.core.$ZodIssue, raw: unknown): boolean {
   );
 }
 
+/** The keys at the root of the input that `issues` say its schema does not take. */
+function strayKeys(issues: readonly z.core.$ZodIssue[]): string[] {
+  return issues.flatMap(issue =>
+    issue.code === 'unrecognized_keys' && issue.path.length === 0 ? issue.keys : []
+  );
+}
+
 /**
- * The ways to complete `raw`, as `parseOperationInput` returns them. A variant that does not
- * take a key `raw` has is not a way; one that leaves nothing out was the caller's choice with a
- * wrong value, so there is nothing to add. Unlike `missingIssue`, a literal left out counts:
- * the caller still has to give its key. A `custom` issue does not say its key is absent.
+ * The root keys `issues` ask for that `raw` lacks. Unlike `missingIssue`, a literal left out
+ * counts: the caller still has to give its key. A `custom` issue does not say its key is absent.
+ */
+function absentKeys(issues: readonly z.core.$ZodIssue[], raw: unknown): string[] {
+  const absent = issues.filter(
+    ({ code, path }) => code !== 'custom' && path.length === 1 && valueAt(raw, path) === undefined
+  );
+  return [...new Set(absent.map(({ path }) => String(path[0])))];
+}
+
+/**
+ * What a choice's `variants`, each given as its issues, make of `raw`: the root keys none of
+ * them takes (`unknown`), and those `raw` can still mean (`open`), because they take every other
+ * key it gives. An open variant that asks for all another asks for, or more, only repeats it
+ * and is left out.
+ */
+function readChoice(
+  variants: readonly z.core.$ZodIssue[][],
+  raw: unknown
+): { unknown: string[]; open: { issues: z.core.$ZodIssue[]; absent: string[] }[] } {
+  const [first = [], ...rest] = variants.map(strayKeys);
+  const unknown = first.filter(key => rest.every(keys => keys.includes(key)));
+  const takesTheRest = variants
+    .filter(issues => strayKeys(issues).length === unknown.length)
+    .map(issues => ({ issues, absent: absentKeys(issues, raw) }));
+  const open = takesTheRest.filter(
+    ({ absent }, index) =>
+      !takesTheRest.some(
+        (other, at) =>
+          other.absent.every(key => absent.includes(key)) &&
+          (other.absent.length < absent.length || at < index)
+      )
+  );
+  return { unknown, open };
+}
+
+/**
+ * The ways to complete `raw`, as `parseOperationInput` returns them: what each open variant
+ * asks for. There is none beside a key the input does not take, nor when a variant leaves
+ * nothing out: that was the caller's choice with a wrong value.
  */
 function missingKeys(error: z.ZodError, raw: unknown): string[][] {
   const choice = error.issues.find(
     issue => issue.code === 'invalid_union' && issue.path.length === 0
   );
   const variants = choice?.code === 'invalid_union' ? choice.errors : [error.issues];
-  const ways = variants
-    .filter(
-      issues => !issues.some(({ code, path }) => code === 'unrecognized_keys' && path.length === 0)
+  const { unknown, open } = readChoice(variants, raw);
+  const ways = open.map(({ absent }) => absent);
+  return unknown.length > 0 || ways.some(way => way.length === 0) ? [] : ways;
+}
+
+/**
+ * The issues to report for `issue`. An input that is a choice fails as one `invalid_union`
+ * whose message only states the choice, which would hide a key left out, misspelt or malformed.
+ * When the keys given settle the choice, the variant's own issues are reported; otherwise what
+ * is wrong whichever variant is meant, then the choice.
+ */
+function choiceIssues(issue: z.core.$ZodIssue, raw: unknown): readonly z.core.$ZodIssue[] {
+  if (issue.code !== 'invalid_union' || issue.path.length > 0) return [issue];
+  const { unknown, open } = readChoice(issue.errors, raw);
+  const [first = [], ...rest] = open.length > 0 ? open.map(({ issues }) => issues) : issue.errors;
+  if (open.length === 1) return first;
+  const shared = first.filter(({ path, message }) =>
+    rest.every(issues =>
+      issues.some(other => other.message === message && other.path.join('.') === path.join('.'))
     )
-    .map(issues => {
-      const absent = issues.filter(
-        ({ code, path }) =>
-          code !== 'custom' && path.length === 1 && valueAt(raw, path) === undefined
-      );
-      return [...new Set(absent.map(({ path }) => String(path[0])))];
-    });
-  return ways.some(way => way.length === 0) ? [] : ways;
+  );
+  if (open.length > 0 || unknown.length === 0) return [...shared, issue];
+  // Keys of two variants are mixed, so each variant lists the unknown keys among other ones.
+  const message = `Unrecognized key${unknown.length > 1 ? 's' : ''}: ${unknown.map(key => `"${key}"`).join(', ')}`;
+  return [{ code: 'unrecognized_keys', keys: unknown, path: [], message }, ...shared, issue];
 }
 
 /**
  * The `input_invalid` refusal for what an operation's input schema found wrong in `raw`. A
  * field left out is named once, in one clause listing every missing field, rather than as zod's
- * "expected string, received undefined" per field; every other issue keeps its own message.
+ * "expected string, received undefined" per field; every other issue keeps its own message, a
+ * choice's as `choiceIssues` reads it.
  * `raw` is read here because zod 4's issues carry no input unless parsed with `reportInput`.
  */
 export function inputInvalid(error: z.ZodError, raw: unknown): InputInvalidRefusal {
   const missing: string[] = [];
   const other: string[] = [];
-  for (const issue of error.issues) {
+  for (const issue of error.issues.flatMap(found => choiceIssues(found, raw))) {
     const path = issue.path.join('.');
     if (missingIssue(issue, raw)) {
       if (!missing.includes(path)) missing.push(path);

@@ -106,26 +106,15 @@ export const holdRefusals = refusalSet({
 const operation = operationOver<HoldDeps>();
 const { refuse } = holdRefusals;
 
-const projectField = z.string().min(1);
-const ITEM_NEEDS_PROJECT = {
-  message: 'item names an item in one project: name project too',
-  path: ['item'],
-};
-const PROJECT_OR_INSTALL = {
-  message: 'Name project (and item), or install for the whole install, not both',
-};
-
-/** An item is named in its project; a target with an item and no project is refused. */
-const itemHasProject = (input: HoldScopeInput): boolean =>
-  input.item === undefined || input.project !== undefined;
-/** A set or withdrawal names exactly one of a project and the whole install. */
-const projectOrInstall = (input: HoldScopeInput): boolean =>
-  (input.project === undefined) !== (input.install === undefined);
-/** The whole install, named: a set or withdrawal gives it instead of project. */
-const installField = z
-  .literal(true)
+/** The item in the project, and the items part_of it; the install and a run have no item. */
+const holdItemField = itemKeySchema
   .optional()
-  .describe('The whole install, every new run on it, instead of project');
+  .describe('With project: the item in it, and the items part_of it');
+const projectScope = { project: z.string().min(1), item: holdItemField };
+/** The whole install, named: never the default of a missing project. */
+const installScope = {
+  install: z.literal(true).describe('The whole install, every new run on it, instead of project'),
+};
 
 /** A target that only resolves by its project: a refusal, or the target. */
 type Resolved<T> =
@@ -158,23 +147,21 @@ async function projectTarget(
   };
 }
 
-/** A set's or withdrawal's scope as the operator stated it: a project (and item), or the install. */
-type HoldScopeInput = { project?: string; item?: string; install?: true };
-
-/** The whole install only when `install` says so; nothing is install-wide by a missing project. */
-async function holdTarget(deps: HoldDeps, input: HoldScopeInput): Promise<Resolved<SetTarget>> {
-  if (input.install === true) return { ok: true, target: { scope: 'install' }, project: null };
-  // The input schema refuses neither; this keeps the type honest.
-  if (input.project === undefined) throw new Error('A hold names project or install');
+/** A set's or withdrawal's scope: the whole install only when `install` says so, or a project (and item). */
+async function holdTarget(
+  deps: HoldDeps,
+  input: z.output<typeof setHoldInputSchema>
+): Promise<Resolved<SetTarget>> {
+  if ('install' in input) return { ok: true, target: { scope: 'install' }, project: null };
   return projectTarget(deps, input.project, input.item);
 }
 
 /** A withdrawal's scope: the engine's hold on an ended run, or a set's scope. */
 async function withdrawTarget(
   deps: HoldDeps,
-  input: HoldScopeInput & { run?: string }
+  input: z.output<typeof withdrawHoldInputSchema>
 ): Promise<Resolved<HoldTarget>> {
-  if (input.run !== undefined)
+  if ('run' in input)
     return { ok: true, target: { scope: 'run', runId: input.run }, project: null };
   return holdTarget(deps, input);
 }
@@ -245,20 +232,14 @@ async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
   };
 }
 
-/** A hold's item: with `project`, the item in it, and the items part_of it. */
-const holdItemField = itemKeySchema
-  .optional()
-  .describe('With project: the item in it, and the items part_of it');
-
-export const setHoldInputSchema = z
-  .strictObject({
-    project: projectField.optional(),
-    item: holdItemField,
-    install: installField,
-    reason: z.string().optional(),
-  })
-  .refine(projectOrInstall, PROJECT_OR_INSTALL)
-  .refine(itemHasProject, ITEM_NEEDS_PROJECT);
+const reasonField = { reason: z.string().optional() };
+export const setHoldInputSchema = z.union(
+  [
+    z.strictObject({ ...projectScope, ...reasonField }),
+    z.strictObject({ ...installScope, ...reasonField }),
+  ],
+  { error: 'Name one scope: project (and item in it), or install: true for the whole install.' }
+);
 export const setHoldResultSchema = z.object({ hold: holdSchema, alreadySet: z.boolean() });
 
 /** Hold new runs on the scope; a hold already set is kept as it was (`alreadySet`). */
@@ -333,32 +314,31 @@ const holdAllow = operation(operatorDeclarations.holdAllow, {
   },
 });
 
-export const withdrawHoldInputSchema = z
-  .strictObject({
-    project: projectField.optional(),
-    item: holdItemField,
-    install: installField,
-    run: z
-      .string()
-      .min(1)
-      .optional()
-      .describe(
-        'The ended run whose hold to withdraw, once what its commands left running has stopped'
-      ),
-    setId: z
-      .string()
-      .min(1)
-      .optional()
-      .describe("Withdraw only the scope's hold, and only while its setId is this one"),
-  })
-  .refine(
-    input =>
-      input.run === undefined
-        ? projectOrInstall(input)
-        : input.project === undefined && input.install === undefined && input.item === undefined,
-    { message: 'Name project (and item), install for the whole install, or run, and only one' }
-  )
-  .refine(itemHasProject, ITEM_NEEDS_PROJECT);
+const setIdField = {
+  setId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Withdraw only the scope's hold, and only while its setId is this one"),
+};
+export const withdrawHoldInputSchema = z.union(
+  [
+    z.strictObject({ ...projectScope, ...setIdField }),
+    z.strictObject({ ...installScope, ...setIdField }),
+    z.strictObject({
+      run: z
+        .string()
+        .min(1)
+        .describe(
+          'The ended run whose hold to withdraw, once what its commands left running has stopped'
+        ),
+      ...setIdField,
+    }),
+  ],
+  {
+    error: 'Name one scope: project (and item in it), install: true for the whole install, or run.',
+  }
+);
 
 /**
  * What a withdrawal removed: the scope's hold with the allows that excepted it (`hold`), or the

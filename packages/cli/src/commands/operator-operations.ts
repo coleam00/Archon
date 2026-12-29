@@ -281,17 +281,15 @@ async function inputValue(
 }
 
 /**
- * The input a call's flags gave, `{}` for none. A flag left out is a usage error naming it, even
- * beside a malformed value; so is a call with no flags that its schema refuses. Any other input
- * the schema refuses goes on to the operation, which answers `input_invalid`.
+ * The input a call's flags gave. A flag left out is a usage error naming it, even beside a
+ * malformed value. Any other input the schema refuses goes on to the operation, which answers
+ * `input_invalid`.
  */
-function flagInput(operation: AnyOperation, given: unknown): unknown {
-  const raw = given ?? {};
+function flagInput(operation: AnyOperation, raw: unknown): unknown {
   const parsed = parseOperationInput(operation, raw);
-  if (parsed.ok) return raw;
-  const missing = missingFlags(operation.cli, parsed.missing);
-  if (missing === undefined && given !== undefined) return raw;
-  throw new UsageError(`${missing ?? parsed.refusal.message}\n${operationUsage(operation.cli)}`);
+  const missing = parsed.ok ? undefined : missingFlags(operation.cli, parsed.missing);
+  if (missing === undefined) return raw;
+  throw new UsageError(`${missing}\n${operationUsage(operation.cli)}`);
 }
 
 /**
@@ -309,10 +307,9 @@ async function readInput(
     const value = flag === undefined ? undefined : await inputValue(key, flag, flags, cwd);
     if (value !== undefined) given.push([key, value]);
   }
-  const fromFlags = given.length === 0 ? undefined : Object.fromEntries(given);
   const dataFile = string(flags['data-file']);
-  if (dataFile === undefined) return flagInput(operation, fromFlags);
-  if (fromFlags !== undefined)
+  if (dataFile === undefined) return flagInput(operation, Object.fromEntries(given));
+  if (given.length > 0)
     throw new UsageError('Pass the input as flags or with --data-file, not both.');
   const source = await readDataFile(dataFile);
   try {
