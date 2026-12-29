@@ -128,10 +128,15 @@ the first document still at that revision and not leased by a live run; it exits
 when none is. `archon state put`, `patch` and `delete` accept `--held`, which refuses
 the write unless the run holds the live lease.
 
-A workflow that another run should start, such as a follow-up round, gets a binding
-file with no `schedule`. Nothing starts it on a clock; a node, a script or an operator
-starts it with `archon trigger fire --binding <file>`, through the same admission,
-capacity and overlap rules as a scheduled start.
+A workflow that another run should start, such as a follow-up round, gets a rule with no
+`schedule` under `bindings:` in the pack's `.pack/pack.yaml`. Nothing starts it on a clock.
+A node of the pack starts it by name, with `archon trigger fire --rule <rule>` or, from
+`archon:script`, `trigger.fire({ rule: '<rule>' }, inputs, { deliveryId })`; an operator
+adds the pack and project: `--rule <pack>/<rule> --project <project>`. Never look up the
+file `pack bindings` wrote. The rule must be registered (`archon pack bindings <pack>
+--repo <host>/<owner>/<name> --apply`, and `--schedule` for a timer), and the start goes
+through the same admission, capacity and overlap rules as a scheduled one. For a binding
+file no pack wrote, pass its path with `--binding <file>`.
 
 A node that did something worth knowing says so with a notice:
 `archon workflow notice "Merged pull request 7" --label kind=merged` from a `bash:` or

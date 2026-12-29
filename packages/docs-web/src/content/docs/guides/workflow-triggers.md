@@ -263,7 +263,7 @@ The host scheduler owns login, sleep, wake, missed-time, and credential-loading 
 
 ## Start a binding only with `trigger fire`
 
-A binding file without `schedule` or `on` is fire-only: no clock or run starts it. A workflow node, a script or an operator starts it with `archon trigger fire --binding <file>`, and the start goes through the same receipt, resource admission, capacity, overlap policy and deduplication as a scheduled one. Use it for a workflow that other runs start, such as a follow-up a run requests when it finishes. A fire from inside a node records the requesting run on the receipt (see [preparation and retained records](#preparation-and-retained-records)).
+A binding file without `schedule` or `on` is fire-only: no clock or run starts it. A workflow node, a script or an operator starts it with `archon trigger fire`, by [name](#fire-a-packs-rule-by-name) when a pack declares it and with `--binding <file>` when you wrote the file, and the start goes through the same receipt, resource admission, capacity, overlap policy and deduplication as a scheduled one. Use it for a workflow that other runs start, such as a follow-up a run requests when it finishes. A fire from inside a node records the requesting run on the receipt (see [preparation and retained records](#preparation-and-retained-records)).
 
 ```json
 {
@@ -290,14 +290,32 @@ A pack's fire-only binding can also take orders: with `order` in its file, regis
 
 `archon trigger schedule install` refuses a fire-only binding, because it has no timer to install. A `schedule` that is present must be complete: a file with an empty or partial `schedule` is invalid, not fire-only.
 
+### Fire a pack's rule by name
+
+A rule a pack declares under [`bindings:`](/reference/workflow-language/#pack-bindings) is named by its pack and its binding id, never by the file `pack bindings` writes for it:
+
+```bash
+# in a node of the pack: the pack is the node's, the project is the run's
+archon trigger fire --rule follow-up
+
+# anywhere else
+archon trigger fire --rule support-desk/follow-up --project acme/widgets
+```
+
+A script calls [`trigger.fire({ rule: 'follow-up' })`](/guides/script-nodes/#the-script-api). `<pack>` is the key `pack bindings` takes: the folder name, or `<owner>.<name>` for an installed pack.
+
+The rule must be registered for the project: its file is in `ARCHON_HOME/triggers/`, or an installed timer fires it. [`pack bindings --apply`](/reference/cli/#apply-a-packs-bindings) registers all of a pack's rules but its timers, which count once they are scheduled (`--apply --schedule`). On a host without launchd, systemd or Task Scheduler no timer can be installed, so fire a timer's file there with `--binding`. An event rule is not a file `trigger fire` reads, so it cannot be fired.
+
+The name only finds the file. What the fire does, and what refuses it, is the same as for `--binding <that file>`, and one `--delivery-id` starts one run whichever way the rule was named. No match is refused with the registered rules of that pack or name. Several matches are refused with their files, such as a run-ended rule with two outcomes, which has a file for each: pass the one you mean with `--binding`.
+
 ### When a node starts other work
 
 A node that runs `archon trigger fire`, or starts other work through the CLI, can fail for two reasons that its error does not name.
 
 **`archon` on `PATH` is another install.** The node fails with `Unknown command: trigger`, or another unknown command or flag, while the same command works in your terminal. On the host, agent shells, bash nodes and script nodes find an `archon` shim for the running install first on their `PATH` (see [workflow host integration](/reference/forge/#workflow-host-integration-and-audit)). A shell that does not get it, such as a Codex agent's shell or a process whose startup files reorder `PATH`, finds `archon` on its own `PATH`, and a scheduled run has the `PATH` recorded when its schedule was [installed](#configure-a-native-schedule), so an older global install, such as an `archon.exe` from an earlier Windows setup, can come before the install running the workflow. Name the install's own CLI instead:
 
-1. In a `runtime: bun` script, call `trigger.fire` from [`archon:script`](/guides/script-nodes/#the-script-api). It already uses the running install's CLI.
-2. Anywhere else, run the argv in `ARCHON_CLI_COMMAND` (see [workflow host integration](/reference/forge/#workflow-host-integration-and-audit)). In a bash node with `jq`: `cli=(); while IFS= read -r arg; do cli+=("$arg"); done < <(jq -r '.[]' <<<"$ARCHON_CLI_COMMAND"); "${cli[@]}" trigger fire --binding <file>`.
+1. In a `runtime: bun` script, call `trigger.fire({ rule: '<rule>' })` from [`archon:script`](/guides/script-nodes/#the-script-api). It already uses the running install's CLI.
+2. Anywhere else, run the argv in `ARCHON_CLI_COMMAND` (see [workflow host integration](/reference/forge/#workflow-host-integration-and-audit)). In a bash node with `jq`: `cli=(); while IFS= read -r arg; do cli+=("$arg"); done < <(jq -r '.[]' <<<"$ARCHON_CLI_COMMAND"); "${cli[@]}" trigger fire --rule <rule>`.
 3. Otherwise, name the CLI by absolute path.
 
 A container execution receives no `ARCHON_CLI_COMMAND`, so start the work from a node that runs on the host.

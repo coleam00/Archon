@@ -1527,7 +1527,8 @@ only for a producer that executes against the checkout. Anything else is a load 
 Every `bash:` and `script:` node, and the agent's shell in an AI node (see
 [Durable state documents](#durable-state-documents) for the provider exception), also
 receives its own execution identity, including this attempt's observation, as JSON in the
-`ARCHON_NODE_EXECUTION` environment variable. The
+`ARCHON_NODE_EXECUTION` environment variable. For a node of a packaged workflow it also holds
+`pack.key`, the pack of the workflow that authored the node. The
 implement workflow compares these two observations to decide whether an invocation
 changed anything since it started.
 
@@ -3690,7 +3691,8 @@ for a new slot.
 
 The declaration is validated when the pack loads, and an invalid one fails every workflow of
 the pack, naming the file and the binding. Beyond each binding's shape, a `{ binding: <id> }`
-input must name a declared timer or fire-only binding, an `{ event: <field> }` input belongs to an
+input must name a declared timer or fire-only binding (a script of the pack needs no such input to
+fire one: it [names the rule](/guides/workflow-triggers/#fire-a-packs-rule-by-name)), an `{ event: <field> }` input belongs to an
 event binding, a `{ wait: true }` input to an event binding with `wake:` and at most once, an
 `{ input: <name> }` input to a run-ended, asks-settled or wake binding, a `{ result: <pointer> }`
 input to a run-ended or asks-settled binding, an `{ answers: true }` input to an asks-settled

@@ -333,6 +333,16 @@ export const nodeExecutionMetadataSchema = z.object({
 });
 export type NodeExecutionMetadata = z.infer<typeof nodeExecutionMetadataSchema>;
 
+/**
+ * What a node's own process reads of itself in `ARCHON_NODE_EXECUTION`: part of its execution
+ * record, and `pack`, the pack of the workflow that authored the node, absent outside a pack.
+ * The record does not keep the pack.
+ */
+export const nodeProcessIdentitySchema = nodeExecutionMetadataSchema
+  .pick({ runId: true, path: true, invocation: true, attempt: true })
+  .extend({ pack: z.object({ key: z.string().min(1) }).optional() });
+export type NodeProcessIdentity = z.infer<typeof nodeProcessIdentitySchema>;
+
 /** Run identity comes from the event envelope; lifecycle is reconstructed from its type. */
 export const nodeExecutionMetadataPayloadSchema = nodeExecutionMetadataSchema.omit({
   runId: true,
