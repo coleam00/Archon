@@ -222,7 +222,8 @@ function fakeInstall(overrides: Partial<Install> = {}) {
     '--no-optional-locks status --porcelain': () => ok(install.dirty),
     'rev-parse --path-format=absolute --git-common-dir': () => ok(GIT_DIR),
     'symbolic-ref --quiet HEAD': () => (install.upstream ? ok('refs/heads/dev') : no()),
-    'rev-parse --verify @{upstream}^{commit}': () => ok(UPSTREAM),
+    // The last fetch saw nothing new; only the remote knows UPSTREAM.
+    'rev-parse --verify @{upstream}^{commit}': () => ok(FROM),
     'rev-parse --verify --quiet main^{commit}': () => ok(CHOSEN),
   };
   const gitPrefixed: [string, () => CommandResult][] = [
@@ -883,8 +884,10 @@ describe('archon update on a source install', () => {
     expect(report.message).not.toContain('still set');
   });
 
-  it('plans every step in a dry run and writes nothing, not even a fetch', async () => {
-    const { ran, calls, deps } = fakeInstall();
+  it('plans every step in a dry run to the remote upstream, names its pages and writes nothing', async () => {
+    const { ran, calls, deps } = fakeInstall({
+      manifests: { [FROM]: versioned('0.19.2'), [UPSTREAM]: versioned('0.21.0') },
+    });
     const report = await update(deps, { dryRun: true });
     expect(report.ok).toBe(true);
     expect(steps(report)).toEqual([
@@ -902,10 +905,23 @@ describe('archon update on a source install', () => {
       ['withdraw', 'planned'],
     ]);
     expect(report.target).toBe(UPSTREAM);
-    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+    expect(report.upgrading).toEqual({ status: 'read', pages: [page('0.20.0'), page('0.21.0')] });
     expect(writes(ran)).toEqual([]);
     expect(calls).not.toContain('openForWrites');
     expect(calls).not.toContain('backupHome');
+  });
+
+  it('says it could not look when a dry run cannot read the remote, and plans offline with --ref', async () => {
+    const { deps } = fakeInstall();
+    const exec = deps.exec;
+    deps.exec = async (argv, cwd, env) =>
+      argv[1] === 'ls-remote'
+        ? { code: 128, stdout: '', stderr: 'fatal: unable to access' }
+        : exec(argv, cwd, env);
+    const report = await update(deps, { dryRun: true });
+    expect(report).toMatchObject({ ok: false, target: null, upgrading: null });
+    expect(report.message).toContain('the upgrading pages up to it, are unknown');
+    expect(await update(deps, { dryRun: true, ref: 'main' })).toMatchObject({ ok: true });
   });
 });
 
@@ -2464,11 +2480,13 @@ describe('the update command line', () => {
 
   it('plans, refuses a diverged upstream, a run from elsewhere and Docker, and changes nothing', () => {
     const { root, checkout } = scratchInstall();
-    // The upstream is one commit ahead.
-    git(checkout, 'commit', '--quiet', '--allow-empty', '-m', 'next');
-    git(checkout, 'push', '--quiet', 'origin', 'work');
-    const next = git(checkout, 'rev-parse', 'HEAD');
-    git(checkout, 'reset', '--quiet', '--hard', 'HEAD~1');
+    // The upstream is one commit ahead, one this checkout never fetched.
+    const other = join(root, 'other');
+    git(root, 'clone', '--quiet', '--shared', join(root, 'remote.git'), other);
+    git(other, 'checkout', '--quiet', '-B', 'work', 'origin/work');
+    git(other, 'commit', '--quiet', '--allow-empty', '-m', 'next');
+    git(other, 'push', '--quiet', 'origin', 'work');
+    const next = git(other, 'rev-parse', 'HEAD');
     // New stat data on a tracked file: a status that refreshes the index would rewrite it.
     const touched = new Date(Date.now() + 60_000);
     utimesSync(join(checkout, 'package.json'), touched, touched);
@@ -2482,6 +2500,8 @@ describe('the update command line', () => {
       dryRun: true,
       target: next,
       targetRef: 'origin/work',
+      // Both commits' versions were read, the unfetched one's too, and they are the same.
+      upgrading: { status: 'read', pages: [] },
     });
     expect(planned.report.steps.find(step => step.name === 'fast-forward')).toMatchObject({
       status: 'planned',
@@ -2491,8 +2511,6 @@ describe('the update command line', () => {
     expect(state(checkout)).toEqual(before);
 
     // Someone rewrites the upstream: its commit is one this checkout does not have.
-    const other = join(root, 'other');
-    git(root, 'clone', '--quiet', '--shared', join(root, 'remote.git'), other);
     // Off the checkout's parent, so the checkout's HEAD is not its ancestor.
     git(other, 'checkout', '--quiet', '-B', 'work', 'origin/work~2');
     git(other, 'commit', '--quiet', '--allow-empty', '-m', 'diverged');
