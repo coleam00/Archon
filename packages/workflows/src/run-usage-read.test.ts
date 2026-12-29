@@ -2,7 +2,12 @@
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 import * as paths from '@archon/paths';
-import { readItemUsage, readRunUsageReport, type RunUsageReadStore } from './run-usage-read';
+import {
+  readItemUsage,
+  readRunUsageReport,
+  readRunUsageReports,
+  type RunUsageReadStore,
+} from './run-usage-read';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -113,6 +118,7 @@ function source(runs: WorkflowRun[], events: (DagUsageEventRow & { workflow_run_
     getWorkflowRunsByIds: async ids => {
       return runs.filter(row => ids.includes(row.id));
     },
+    findChildRuns: async id => runs.filter(row => row.parent_run_id === id),
   };
   return { store };
 }
@@ -485,6 +491,122 @@ describe('usage history reads', () => {
   });
 });
 
+describe('a run that has not ended', () => {
+  const live = (id: string, fields: Partial<WorkflowRun> = {}): WorkflowRun => ({
+    ...run(id, {}),
+    status: 'running',
+    ...fields,
+  });
+  const childOf = (parent: string, row: WorkflowRun): WorkflowRun => ({
+    ...row,
+    parent_run_id: parent,
+    metadata: { ...row.metadata, parent_node_id: 'children' },
+  });
+  const nodeStarted = (runId: string): WorkflowEventRow => ({
+    ...parentEvent([], 0, runId),
+    id: `${runId}-started`,
+    event_type: 'node_started',
+    data: { type: 'workflow' },
+  });
+  const later = (row: WorkflowEventRow): WorkflowEventRow => ({ ...row, id: `${row.id}-later` });
+
+  it('counts an ended and a live child of a working node, and the live one\u2019s own child', async () => {
+    const parent = live('parent');
+    const fixture = source(
+      [
+        parent,
+        childOf('parent', run('ended')),
+        childOf('parent', live('working')),
+        childOf('working', live('grandchild')),
+      ],
+      [
+        nodeStarted('parent'),
+        agentEvent('ended'),
+        agentEvent('working'),
+        nodeStarted('working'),
+        agentEvent('grandchild'),
+      ]
+    );
+    const report = await readRunUsageReport(fixture.store, parent);
+    expect(report.totals).toEqual({ usd: 0.75, inputTokens: 12, outputTokens: 6 });
+    for (const metric of USAGE_METRICS)
+      expect(report.coverage[metric]).toEqual({
+        state: 'partial',
+        recordedNodes: 3,
+        expectedNodes: 3,
+        gaps: [{ reason: 'run_not_ended' }],
+      });
+  });
+
+  it('adds only what a child spent after its parent reported it', async () => {
+    const parent = live('parent');
+    const failed = { ...parentEvent(['child']), event_type: 'node_failed' as const };
+    const fixture = source(
+      [parent, childOf('parent', live('child'))],
+      [failed, nodeStarted('parent'), agentEvent('child'), later(agentEvent('child'))]
+    );
+    const report = await readRunUsageReport(fixture.store, parent);
+    expect(report.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(report.coverage.usd.gaps).toEqual([{ reason: 'run_not_ended' }]);
+  });
+
+  it('names the working node when its children cannot be listed', async () => {
+    const parent = live('parent');
+    const fixture = source([parent], [agentEvent('parent'), nodeStarted('parent')]);
+    fixture.store.findChildRuns = async () => {
+      throw new Error('PRIVATE_ROW');
+    };
+    const before = logged().length;
+    const report = await readRunUsageReport(fixture.store, parent);
+    expect(report.totals.usd).toBe(0.25);
+    expect(report.coverage.usd.state).toBe('partial');
+    expect(report.coverage.usd.gaps).toEqual([
+      { path: 'children', reason: 'child_unavailable' },
+      { reason: 'run_not_ended' },
+    ]);
+    expect(logged().slice(before)).toContain('run_usage.child_list_unavailable');
+    expect(logged().slice(before)).not.toContain('PRIVATE_ROW');
+  });
+
+  it('gives no figure from the last pause when its history cannot be read', async () => {
+    const paused = { ...run('one'), status: 'paused' as const };
+    const fixture = source([paused], []);
+    fixture.store.listUsageHistories = async () => {
+      throw new Error('database down');
+    };
+    const report = await readRunUsageReport(fixture.store, paused);
+    expect(report.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(report.coverage.usd).toMatchObject({
+      state: 'unknown',
+      gaps: [{ reason: 'history_unavailable' }, { reason: 'run_not_ended' }],
+    });
+  });
+
+  it.each(['parent first', 'child first'])(
+    'leaves an ended parent\u2019s report alone when its child was resumed on its own (%s)',
+    async order => {
+      const parent = run('parent');
+      // Resumed: its row keeps the total of the pass its parent counted.
+      const child = childOf('parent', { ...run('child'), status: 'running' });
+      const fixture = source(
+        [parent, child],
+        [
+          nodeStarted('parent'),
+          parentEvent(['child']),
+          agentEvent('child'),
+          later(agentEvent('child')),
+        ]
+      );
+      const roots = order === 'parent first' ? [parent, child] : [child, parent];
+      const reports = await readRunUsageReports(fixture.store, roots);
+      expect(reports.get('parent')?.totals.usd).toBe(0.25);
+      expect(JSON.stringify(reports.get('parent'))).not.toContain('run_not_ended');
+      expect(reports.get('child')?.totals.usd).toBe(0.5);
+      expect(reports.get('child')?.coverage.usd.gaps).toEqual([{ reason: 'run_not_ended' }]);
+    }
+  );
+});
+
 describe('item usage', () => {
   it('sums the own-run totals once and leaves a missing run out of the sum, not the coverage', async () => {
     const roots = [run('one'), run('two')];
@@ -580,6 +702,7 @@ describe('item usage', () => {
         throw new Error('database down');
       },
       getWorkflowRunsByIds: async () => [],
+      findChildRuns: async () => [],
     };
     const usage = await readItemUsage(store, [pending], []);
     expect(usage.reports[0].coverage.usd.state).toBe('unknown');

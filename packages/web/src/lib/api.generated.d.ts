@@ -13441,7 +13441,7 @@ export interface components {
         blockerRunId: string | null;
       };
     };
-    /** @description A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `why` says which. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed. */
+    /** @description A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `cause` says which, and `why` says it in words. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed. */
     AttentionQueueUnmetHoldItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13523,6 +13523,35 @@ export interface components {
             /** @enum {string} */
             kind: 'pull_request_merged';
             pullRequest: string;
+          };
+      cause:
+        | {
+            /** @enum {string} */
+            kind: 'item_ended';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'pull_request_closed';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'pull_request_unreadable';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'waits_on_each_other';
           };
       why: string;
     };
@@ -22035,6 +22064,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -22067,6 +22097,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -22099,6 +22130,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -22894,6 +22926,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -22926,6 +22959,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -22958,6 +22992,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -24885,6 +24920,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -24917,6 +24953,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -24949,6 +24986,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'

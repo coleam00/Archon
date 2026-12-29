@@ -1059,18 +1059,24 @@ describe('validateWorkflowsCommand', () => {
         undefined,
         all
       );
-      const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+      const { results, summary } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
         results: validator.WorkflowValidationResult[];
+        summary: { unchecked: number };
       };
-      return { code, names: results.map(result => result.workflowName).sort() };
+      return {
+        code,
+        names: results.map(result => result.workflowName).sort(),
+        unchecked: summary.unchecked,
+      };
     };
     try {
-      expect(await validate()).toEqual({ code: 0, names: ['own'] });
+      expect(await validate()).toEqual({ code: 0, names: ['own'], unchecked: 3 });
       expect(await validate(undefined, true)).toEqual({
         code: 1,
         names: ['acme/kit:go', 'own', 'shipped', 'shipped-bad'],
+        unchecked: 0,
       });
-      expect(await validate('shipped')).toEqual({ code: 1, names: ['shipped'] });
+      expect(await validate('shipped')).toEqual({ code: 1, names: ['shipped'], unchecked: 0 });
       // The text says what was left out and how to check it.
       await validateWorkflowsCommand(validationCwd);
       expect(mockConsoleLog.mock.calls.flat().join('\n')).toMatch(/Not checked: 3 .*--all/);
@@ -1079,7 +1085,7 @@ describe('validateWorkflowsCommand', () => {
         ...others,
         workflows: [...others.workflows, broken('home', 'global')],
       });
-      expect(await validate()).toEqual({ code: 1, names: ['home', 'own'] });
+      expect(await validate()).toEqual({ code: 1, names: ['home', 'own'], unchecked: 3 });
     } finally {
       write.mockRestore();
     }
@@ -1216,7 +1222,7 @@ describe('validateWorkflowsCommand', () => {
                   ],
                 },
               ],
-              summary: { total: 2, valid: 1, errors: 1, warnings: 1 },
+              summary: { total: 2, valid: 1, errors: 1, warnings: 1, unchecked: 0 },
             })}\n`,
           ],
         ]);

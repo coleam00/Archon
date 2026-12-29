@@ -97,7 +97,6 @@
       "packages/*/src/**/*.ts",
       "packages/*/src/**/*.tsx",
       "scripts/**/*.ts",
-      ".archon/scripts/**/*.ts",
       ".archon/workflows/**/*.ts"
     ]
   },

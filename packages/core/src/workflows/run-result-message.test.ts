@@ -44,6 +44,7 @@ function store(answers: Answers = {}) {
       return answers.run ?? null;
     },
     getWorkflowRunsByIds: async () => [],
+    findChildRuns: async () => [],
     listUsageHistories: async () => {
       reads.history += 1;
       if (answers.rejectEvents) throw answers.rejectEvents;

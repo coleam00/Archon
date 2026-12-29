@@ -336,7 +336,9 @@ above).
 
    - **The bundled SDLC pack** ships inside Archon, so updating Archon updated
      it. A copy of it in a project's `.archon/workflows/` does not change; update
-     that copy yourself.
+     that copy yourself. The older `sdlc` pack was bundled up to 0.21; see
+     [The old sdlc pack](/getting-started/sdlc-factory/#the-old-sdlc-pack) to
+     keep it.
    - **An installed pack** (`archon plugin add`) declares the Archon versions it
      supports as the `compatibility.archon` range in its `archon-plugin.json`.
      `archon plugin list` shows each installed pack's range. Update it with the
@@ -381,7 +383,7 @@ above).
    archon pack bindings <pack> --repo <host>/<owner>/<name> [<the same flags>] --apply
    ```
 
-   `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an
+   `<pack>` is the pack's folder name (`sdlc-reference`), or `<owner>.<name>` for an
    installed pack; the output names the copy it read. A file belongs to the
    apply when its `pack` field names the same pack and repository. The apply:
 
@@ -581,7 +583,7 @@ In your Archon checkout, run `archon update` (it refuses to run from another
 directory). It holds new starts, waits for live runs to end, backs up a SQLite
 install, fast-forwards the checkout to the upstream of its branch, installs
 dependencies, runs `archon doctor`, `archon trigger check` and
-`archon validate workflows` on the new code, waits for the wake job to pass
+`archon validate workflows --all` on the new code, waits for the wake job to pass
 again on it, and withdraws the hold, only if it set the hold and every step passed.
 Read the plan first:
 

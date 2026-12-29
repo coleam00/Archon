@@ -7,6 +7,7 @@ import type {
   HoldStart,
   HoldTarget,
   SetTarget,
+  UnmetHoldCause,
 } from '../schemas/hold';
 import type { PullRequestAnswer } from '../pull-request-read';
 import type { WorkflowItem } from '../schemas/workflow-run';
@@ -26,6 +27,17 @@ export type ConditionInput =
 export interface DuePullRequest {
   pullRequest: string;
   projectKey: string;
+  /** Whether a condition names it itself, and not only an awaited item's recorded change. */
+  named: boolean;
+}
+
+/**
+ * What a read changed about how the host's reads of a pull request go: they started to fail, they
+ * now need a person, or they work again. `kind` is the failure's, or the one that ended.
+ */
+export interface PullRequestReadChange {
+  to: 'failing' | 'needs_person' | 'recovered';
+  kind: string;
 }
 
 export interface IHoldStore {
@@ -45,7 +57,7 @@ export interface IHoldStore {
    * The conditions that need a person: each that can no longer be met, and each that waits for a
    * pull request whose reads keep failing for a cause the forge does not call temporary.
    */
-  listUnmetHolds(): Promise<Hold[]>;
+  listUnmetHolds(): Promise<{ hold: Hold; cause: UnmetHoldCause }[]>;
   /**
    * Hold the item until what `until` names is so (`readCondition`). It is kept beside a hold set
    * with `setHold` and beside other conditions; the same condition set again is kept as it was.
@@ -78,14 +90,15 @@ export interface IHoldStore {
    */
   claimPullRequestRead(pullRequest: string, now: Date): Promise<boolean>;
   /**
-   * Record what a read found, and return the items the pull request is the recorded change of.
-   * A failure keeps the last answer, and nothing takes back a merge.
+   * Record what a host's read found. `items` are those the pull request is the recorded change
+   * of; `change` is what is new about how its reads go, null when nothing is. A failure keeps the
+   * last answer, and nothing takes back a merge.
    */
   recordPullRequestRead(
     pullRequest: string,
     answer: PullRequestAnswer,
     now: Date
-  ): Promise<WorkflowItem[]>;
+  ): Promise<{ items: WorkflowItem[]; change: PullRequestReadChange | null }>;
   /**
    * The engine's hold on run `runId`, which ended or is ending without its host process trees
    * confirmed gone: its resource slots and checkout stay occupied, whatever its status, until

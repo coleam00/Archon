@@ -27,7 +27,7 @@ nodes:
     context: fresh
 ```
 
-The bundled `sdlc` pack in [`.archon/workflows/sdlc/`](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc) is the largest working example. To start from it, copy the whole pack folder: its workflows include each other and share modules in `sdlc/.shared/`. A same-named workflow in your `.archon/workflows/` overrides the bundled one.
+The bundled [`sdlc-reference` pack](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference) is a working example written to be read. To start from it, copy the whole pack folder: its workflows share files in `.shared/`. A same-named workflow in your `.archon/workflows/` overrides the bundled one.
 
 ## File Location
 
@@ -2158,7 +2158,10 @@ Each entry is one completed run:
 
 `items()` reads the items of the run's project that had a run started in a window, each as
 `item()` reads one, with all of its runs, but for the item's `spend` and each run's `spend.coverage`,
-which only a read of one item has. It is [`archon workflow items`](/reference/cli/#workflow-items),
+which only a read of one item has. Here a run's `spend` is the total stored on it, so for a run
+that has not ended it is null or left from when it last stopped (paused, failed or cancelled);
+read what such a run has spent so far
+with `item()` or [`archon workflow get`](/reference/cli/#workflow-get). `items()` is [`archon workflow items`](/reference/cli/#workflow-items),
 and returns `{ window, items, next }`. A page holds at most 100 items, but each item is read
 whole, so a page has no byte bound: emit what the node computes from the pages, not the pages
 themselves. Pass `next` back as `after` to read the following page:
@@ -2361,11 +2364,11 @@ own. The composing workflow contributes ordering and gates; it does not reach in
 ```yaml
 nodes:
   - id: pr
-    include: archon-pr
+    include: open-pr
 
-  # Inlines every node from archon-review, attached after pr.
+  # Inlines every node from code-review, attached after pr.
   - id: review
-    include: archon-review
+    include: code-review
     depends_on: [pr]
 
   - id: summary
@@ -2373,7 +2376,7 @@ nodes:
     depends_on: [review]   # resolves to the included workflow's terminal node
 ```
 
-The include target (`archon-review` here) is an ordinary workflow file discovered by
+The include target (`code-review` here) is an ordinary workflow file discovered by
 name, honoring the usual precedence (`bundled` < `~/.archon/workflows/` < repo
 `.archon/workflows/`).
 
@@ -2412,7 +2415,7 @@ behave exactly as if you had written the nodes by hand. A top-level include prod
 nodes; an include in a `loop_group` body produces body-local nodes. There is no separate child run.
 
 - **Namespacing.** Each included node `n` receives id `<includeId>__<n.id>` (double
-  underscore) within that scope. Including `archon-review` under `id: review` yields
+  underscore) within that scope. Including `code-review` under `id: review` yields
   `review__scope`, `review__code`, `review__synthesize`, and so on. These
   namespaced ids are what appear in the event stream and in `archon workflow get <id>`;
   body-local events additionally carry their enclosing group prefix. To show such a node
@@ -3098,7 +3101,8 @@ What the engine does with them:
   naming each wait's event and `about` and when it opened. It stays open: a late event still
   meets it. It takes no answer; withdraw it with `archon workflow withdraw --ref wait:<run-id>`
   (held to the rule of the run that left it), or run the waiting workflow on the item again.
-  `archon workflow runs --item <key>` lists the item's open waits under `Waiting for`.
+  `archon workflow runs --item <key>` lists the item's open waits under `Waiting for`,
+  with the item or pull request each [hold](/reference/cli/#hold) on it waits for.
 - **The run stays while its waits are open.** Deleting a run that left open waits is refused,
   and run cleanup skips it, until the set is met, replaced or withdrawn.
 
@@ -4837,7 +4841,7 @@ A workflow that is being replaced stays runnable during a deprecation window and
 
 ```yaml
 deprecated:
-  message: Switch to the sdlc pack instead.
+  message: Switch to acme/review instead.
 ```
 
 The field never changes execution. Every run start announces, on each surface the run reports to and in the run's event trace, that the workflow will be removed in an upcoming release. The notice carries the message and both ways out: switch to the replacement, or copy the workflow file into your project `.archon/workflows/` or global `~/.archon/workflows/` to keep using it. A copy without the field has no notice.

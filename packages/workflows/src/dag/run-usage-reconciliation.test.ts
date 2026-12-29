@@ -321,7 +321,7 @@ describe('usage reconciles across node shape × completion path', () => {
     expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
     const fold = foldUsageHistory(persistedEvents(store), runId);
     const result = buildRunUsageReport(
-      { id: runId, metadata: serializeRunUsage(countedUsage(fold)) },
+      { id: runId, status: 'completed', metadata: serializeRunUsage(countedUsage(fold)) },
       fold
     );
     expect(result.totals).toEqual({ usd: 0.01, inputTokens: 10, outputTokens: 1 });
@@ -371,7 +371,7 @@ describe('usage reconciles across node shape × completion path', () => {
     expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
     const fold = foldUsageHistory(persistedEvents(store), runId);
     const result = buildRunUsageReport(
-      { id: runId, metadata: serializeRunUsage(countedUsage(fold)) },
+      { id: runId, status: 'completed', metadata: serializeRunUsage(countedUsage(fold)) },
       fold
     );
     expect(result.totals).toEqual({ usd: 0.01, inputTokens: 10, outputTokens: 1 });

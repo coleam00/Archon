@@ -18,7 +18,7 @@ export const metaHelp: HelpGroup = {
       spec: 'validate workflows [name] [--json]',
       description: "Validate one workflow, or the project's and the Archon home's own",
       prints:
-        'each workflow with its problems, then the totals;\nwith --json, { results, summary }, and with --workflow-source also its source',
+        'each workflow with its problems, then the totals and how many workflows were not checked;\nwith --json, { results, summary }, and with --workflow-source also its source',
       scopedFlags: [
         {
           spec: '--all',

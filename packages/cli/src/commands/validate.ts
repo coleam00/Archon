@@ -659,7 +659,7 @@ async function writeWorkflowResults(
   source: string | undefined,
   results: WorkflowValidationResult[],
   totalErrors: number,
-  /** Bundled and installed workflows this call left out. */
+  /** Bundled and installed workflows a call that names nothing left out. */
   unchecked: number,
   json: boolean | undefined
 ): Promise<void> {
@@ -675,6 +675,7 @@ async function writeWorkflowResults(
           valid: results.length - totalErrors,
           errors: totalErrors,
           warnings: totalWarnings,
+          unchecked,
         },
       })}\n`
     );

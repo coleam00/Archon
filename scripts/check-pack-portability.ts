@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 
-/** The bundled SDLC pack: every file under it must work for any project. */
-export const PACK_ROOT = '.archon/workflows/sdlc';
+/** The bundled SDLC reference pack: every file under it must work for any project. */
+export const PACK_ROOT = '.archon/workflows/sdlc-reference';
 
 /**
  * References that name this repository's owners, trackers or vendors. A project
@@ -18,10 +18,9 @@ const LEAKS: readonly { readonly pattern: RegExp; readonly what: string }[] = [
 ];
 
 /**
- * The exceptions are plugin install ids, which name the repository that publishes the
- * plugin and are the same for every project: the maintained GitHub forge plugin, as the
- * whole install command in the setup guide, and the pack's frozen copy, which its
- * deprecation message and README point to.
+ * The exceptions name a repository that is the same for every project, and only the README has
+ * them: how to install the GitHub forge plugin, where the bundled pack's source is, and where
+ * the queue-based SDLC pack went that Archon bundled up to 0.21.
  */
 const FROZEN_COPY = /archon plugin add Wirasm\/archon-sdlc-pack\b/;
 const ALLOWED: readonly { readonly file: string; readonly line: RegExp }[] = [
@@ -29,8 +28,11 @@ const ALLOWED: readonly { readonly file: string; readonly line: RegExp }[] = [
     file: `${PACK_ROOT}/README.md`,
     line: /^archon plugin add coleam00\/Archon\/plugins\/forge-github$/,
   },
+  {
+    file: `${PACK_ROOT}/README.md`,
+    line: /^git clone --depth 1 https:\/\/github\.com\/coleam00\/Archon\.git archon-source$/,
+  },
   { file: `${PACK_ROOT}/README.md`, line: FROZEN_COPY },
-  { file: `${PACK_ROOT}/.pack/pack.yaml`, line: FROZEN_COPY },
 ];
 
 export interface Leak {
