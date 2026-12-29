@@ -56,8 +56,8 @@ export const itemWaitsOnSchema = z.discriminatedUnion('on', [
     ahead: z.number().int().optional(),
     waitsFor: startWaitSchema.shape.kind.optional(),
   }),
-  /** A hold that keeps its waiting start. */
-  holdSchema.pick({ id: true, target: true }).extend({ on: z.literal('hold') }),
+  /** A hold that keeps its waiting start; `until` says what a condition waits for. */
+  holdSchema.pick({ id: true, target: true, until: true }).extend({ on: z.literal('hold') }),
   /** A run of it continues by itself at `until`. */
   z.object({ on: z.literal('time'), runId: z.string(), until: z.string().datetime() }),
   /** A paused run of it waits for `event` to be signaled by `ref`, at the latest until `until`. */
@@ -184,10 +184,11 @@ export function itemWaitsOn(
     })),
     ...steps.flatMap(runWaitsOn),
     ...starts,
-    ...(starts.length === 0 ? [] : facts.holds).map(({ id, target }) => ({
+    ...(starts.length === 0 ? [] : facts.holds).map(({ id, target, until }) => ({
       on: 'hold' as const,
       id,
       target,
+      until,
     })),
   ];
 }

@@ -185,7 +185,8 @@ export const WAKE_PASS_INTERVAL_MS = 5_000;
 /**
  * A waker that does not follow the installed job: `watch` passes every
  * `WAKE_PASS_INTERVAL_MS` (a watch started by hand, `archon serve`'s scheduler), `once` is a
- * one-shot `archon workflow wake`, whose schedule, if any, nothing here knows.
+ * one-shot `archon workflow wake` a cron or a person runs, whose schedule, if any, nothing here
+ * knows. The pass a followed `workflow run` starts for its own run is neither, and records none.
  */
 export type WakerKind = 'watch' | 'once';
 

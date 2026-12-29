@@ -2974,6 +2974,27 @@ declare module 'archon:script' {
       readonly setAt: string;
       readonly reason: string | null;
       readonly setId: string | null;
+      readonly until: {
+        readonly kind: 'item_landed';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly read: {
+          readonly answer: 'not_yet' | 'met' | 'cannot';
+          readonly why: string;
+          readonly at: string;
+        };
+      } | {
+        readonly kind: 'unreadable';
+        readonly read: {
+          readonly answer: 'not_yet' | 'met' | 'cannot';
+          readonly why: string;
+          readonly at: string;
+        };
+      } | null;
     }>;
     readonly held: ReadonlyArray<{
       readonly receiptId: string;
@@ -3659,6 +3680,66 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly blockerRunId: string | null;
       };
+    } | {
+      readonly kind: 'unmet_hold';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly hold: {
+        readonly id: string;
+        readonly target: {
+          readonly scope: 'install';
+        } | {
+          readonly scope: 'project';
+          readonly projectKey: string;
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
+        } | {
+          readonly scope: 'item';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
+        } | {
+          readonly scope: 'run';
+          readonly runId: string;
+        };
+        readonly setBy: string;
+        readonly setAt: string;
+        readonly reason: string | null;
+        readonly setId: string | null;
+      };
+      readonly until: {
+        readonly kind: 'item_landed';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+      };
+      readonly why: string;
     } | {
       readonly kind: 'drain_failed';
       readonly ref: string;
@@ -4433,6 +4514,27 @@ declare module 'archon:script' {
         readonly setAt: string;
         readonly reason: string | null;
         readonly setId: string | null;
+        readonly until: {
+          readonly kind: 'item_landed';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+          readonly read: {
+            readonly answer: 'not_yet' | 'met' | 'cannot';
+            readonly why: string;
+            readonly at: string;
+          };
+        } | {
+          readonly kind: 'unreadable';
+          readonly read: {
+            readonly answer: 'not_yet' | 'met' | 'cannot';
+            readonly why: string;
+            readonly at: string;
+          };
+        } | null;
       }>;
       readonly held: ReadonlyArray<{
         readonly receiptId: string;
@@ -5118,6 +5220,66 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly blockerRunId: string | null;
         };
+      } | {
+        readonly kind: 'unmet_hold';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly hold: {
+          readonly id: string;
+          readonly target: {
+            readonly scope: 'install';
+          } | {
+            readonly scope: 'project';
+            readonly projectKey: string;
+            readonly project: {
+              readonly id: string;
+              readonly name: string;
+            } | null;
+          } | {
+            readonly scope: 'item';
+            readonly item: {
+              readonly id: string;
+              readonly projectKey: string;
+              readonly key: string;
+              readonly title?: string | null;
+            };
+            readonly project: {
+              readonly id: string;
+              readonly name: string;
+            } | null;
+          } | {
+            readonly scope: 'run';
+            readonly runId: string;
+          };
+          readonly setBy: string;
+          readonly setAt: string;
+          readonly reason: string | null;
+          readonly setId: string | null;
+        };
+        readonly until: {
+          readonly kind: 'item_landed';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+        };
+        readonly why: string;
       } | {
         readonly kind: 'drain_failed';
         readonly ref: string;

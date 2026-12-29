@@ -87,6 +87,13 @@ export function undrainedStartRef(requestId: string): string {
   return `${UNDRAINED_START_REF_PREFIX}${requestId}`;
 }
 
+const UNMET_HOLD_REF_PREFIX = 'unmet-hold:';
+
+/** The ref of a condition that can no longer be met, by its hold's id; nothing reads it back. */
+export function unmetHoldRef(holdId: string): string {
+  return `${UNMET_HOLD_REF_PREFIX}${holdId}`;
+}
+
 const DRAIN_FAILED_REF_PREFIX = 'drain-failed:';
 
 /** The ref of a host's failed drain; nothing reads it back. */
@@ -132,6 +139,7 @@ export function isItemWithoutRunRef(ref: string): boolean {
       ref.length > USAGE_LIMITED_START_REF_PREFIX.length) ||
     (ref.startsWith(CONTAINER_LEAKED_REF_PREFIX) &&
       ref.length > CONTAINER_LEAKED_REF_PREFIX.length) ||
+    (ref.startsWith(UNMET_HOLD_REF_PREFIX) && ref.length > UNMET_HOLD_REF_PREFIX.length) ||
     (ref.startsWith(DRAIN_FAILED_REF_PREFIX) && ref.length > DRAIN_FAILED_REF_PREFIX.length) ||
     ref === NO_WAKER_REF ||
     ref === UNREAD_TRIGGER_FILES_REF ||

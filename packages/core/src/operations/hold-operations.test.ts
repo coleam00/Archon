@@ -20,6 +20,7 @@ function hold(id: string): Hold {
     setAt: NOW,
     reason: null,
     setId: id,
+    until: null,
   };
 }
 
@@ -74,6 +75,9 @@ describe('who a hold records as its setter', () => {
             written.push(setBy);
             return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
           },
+          setItemCondition: async () => {
+            throw new Error('not called');
+          },
           allowHold: async () => ({ allows: [], alreadySet: true }),
           withdrawHold: async () => ({ withdrawn: null }),
           listHolds: async () => ({ holds: [], allows: [] }),
@@ -121,6 +125,9 @@ describe('a withdrawal drains the queued starts after the write', () => {
         codebases: { listCodebaseClaims: async () => [] },
         store: {
           setHold: async () => {
+            throw new Error('not called');
+          },
+          setItemCondition: async () => {
             throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),

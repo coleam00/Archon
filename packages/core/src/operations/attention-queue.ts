@@ -49,6 +49,7 @@ import {
   undrainedStartItems,
   type UndrainedStartItemStore,
 } from '@archon/workflows/undrained-start-items';
+import { unmetHoldItems, type UnmetHoldItemStore } from '@archon/workflows/unmet-hold-items';
 import {
   drainFailedItems,
   waitingStartsByHost,
@@ -94,6 +95,7 @@ type QueueStore = AttentionQueueSource['store'] &
   RefusedStartItemStore &
   UnreadableStartItemStore &
   UndrainedStartItemStore &
+  UnmetHoldItemStore &
   WaitingStartStore &
   UsageLimitedStartItemStore &
   ContainerLeakedItemStore &
@@ -149,6 +151,7 @@ export function attentionQueueSource<Store extends QueueStore>(
         ...(await preparationLostItems(store, reads?.preparing)),
         ...unreadable,
         ...(await undrainedStartItems(store, await drainedHosts(store))),
+        ...(await unmetHoldItems(store)),
         ...(await drainFailedItems(store, failedDrains, unreadable)),
         ...(await usageLimitedStartItems(store)),
         ...unreadTriggerFilesItems(await unreadTriggerFiles()),
@@ -308,43 +311,46 @@ type NoWakerStore = Pick<
   IWorkflowStore,
   | 'getProjectIdentity'
   | 'listDueWorkflowContinuations'
-  | 'listUsageLimitedStarts'
+  | 'listDrainableStarts'
   | 'listFailedHostDrains'
 > &
   WaitingStartStore &
   HeldStartsReader['deps']['store'];
 
 /**
- * The starts on this install's hosts that nothing running drains: none while a run is live,
- * since its end drains every one of those hosts. Left out are the starts a hold keeps, on
- * purpose, and those another item lists: held by a usage limit, or on a host whose last drain
- * failed. Whether a listed start would be admitted is for admission alone to say.
+ * The starts a drain of this install's hosts would move now, while nothing running makes one:
+ * none while a run is live, since its end drains every one of those hosts. A queued request is
+ * one only when admission says its next drain admits it (`listDrainableStarts`), so a start
+ * that waits for a hold, a usage limit, the run limit or an unfinished run, a paused one
+ * included, is left out: no waker could start it. A binding start not yet prepared is moved by
+ * any drain unless a hold keeps it. A host whose last drain failed has its own item.
  */
 async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart[]> {
   const failed = new Set((await store.listFailedHostDrains()).map(({ hostId }) => hostId));
   const hosts = [...(await drainedHosts(store))].filter(hostId => !failed.has(hostId));
-  const byKey = new Map(
-    [...(await waitingStartsByHost(store, hosts)).values()].flat().map(start => [
-      // A damaged receipt document is on every host; it is listed once.
-      start.kind === 'damaged_receipt' ? start.document : startKey(start),
-      start,
-    ])
+  const waiting = [...(await waitingStartsByHost(store, hosts)).values()].flat();
+  if (waiting.length === 0 || (await listLiveRuns({ deps: { store } })).live.length > 0) return [];
+  const drainable = new Set(await store.listDrainableStarts());
+  const bindingKey = (start: { receiptId: string; bindingId: string }): string =>
+    JSON.stringify([start.receiptId, start.bindingId]);
+  const held = new Set(
+    (await store.listHeldStarts()).flatMap(start =>
+      start.kind === 'trigger' && start.holds.length > 0 ? [bindingKey(start)] : []
+    )
   );
-  if (byKey.size === 0 || (await listLiveRuns({ deps: { store } })).live.length > 0) return [];
-  for (const start of await store.listHeldStarts())
-    if (start.holds.length > 0) byKey.delete(startKey(start));
-  for (const { requestId } of await store.listUsageLimitedStarts())
-    byKey.delete(startKey({ kind: 'queued', requestId }));
-  return [...byKey.values()];
+  // A damaged receipt document is on every host; it is listed once.
+  const documents = new Set<string>();
+  return waiting.filter(start => {
+    switch (start.kind) {
+      case 'queued':
+        return drainable.has(start.requestId);
+      case 'trigger':
+        return !held.has(bindingKey(start));
+      case 'damaged_receipt':
+        return !documents.has(start.document) && documents.add(start.document);
+    }
+  });
 }
-
-/** A waiting start by its ids, whichever store read lists it. */
-const startKey = (
-  start:
-    | { kind: 'queued'; requestId: string }
-    | { kind: 'trigger'; receiptId: string; bindingId: string }
-): string =>
-  start.kind === 'queued' ? start.requestId : JSON.stringify([start.receiptId, start.bindingId]);
 
 /**
  * The install's `no_waker` item, when it has one: the due continuations a wake pass would

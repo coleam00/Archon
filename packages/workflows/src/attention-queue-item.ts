@@ -2,6 +2,7 @@
  * The attention queue item's schema: one variant per kind, each named for the API, and the
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
+import { unmetHoldSchema } from './schemas/hold';
 import { reportedOpenRestartSchema } from './schemas/start-acceptance';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
@@ -501,6 +502,24 @@ const undrainedStartItemSchema = z
       'A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`).',
   });
 
+const unmetHoldItemSchema = z
+  .object({
+    kind: z.literal('unmet_hold'),
+    ...itemBase,
+    /** The held item. */
+    item: workflowItemSchema,
+    /**
+     * The condition on it, what it waits for, and why that can no longer be: the awaited item
+     * ended without a merge, or items wait on each other. `pausedAt` is when it was set.
+     */
+    ...unmetHoldSchema.shape,
+  })
+  .meta({
+    id: 'AttentionQueueUnmetHoldItem',
+    description:
+      'A hold on an item until another item has landed, which can no longer be met: the awaited item ended without a merge, or items wait on each other. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the awaited item can land again or has landed, or the held item is closed.',
+  });
+
 /**
  * A start waiting for a drain of its host: a binding start not yet prepared, a queued request, or
  * a file-store receipt document that does not read.
@@ -582,8 +601,9 @@ const noWakerItemSchema = z
     /**
      * The starts waiting on the hosts this install drains, at most 100 binding starts of each
      * host. Empty while a process that watches events runs, since it drains them, or while a run is
-     * live, since its end does. A start a hold or a usage limit keeps is left out, and so is one on
-     * a host whose last drain failed (`drain_failed`).
+     * live, since its end does. A queued start is listed only when a drain would admit it now
+     * (`listDrainableStarts`). A binding start a hold keeps is left out, and so is any start on a
+     * host whose last drain failed (`drain_failed`).
      */
     starts: z.array(waitingStartSchema),
     /** When the gone watch or server last recorded a pass; null when none is recorded. */
@@ -677,6 +697,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   preparationLostItemSchema,
   unreadableStartItemSchema,
   undrainedStartItemSchema,
+  unmetHoldItemSchema,
   drainFailedItemSchema,
   usageLimitedStartItemSchema,
   noWakerItemSchema,
@@ -707,6 +728,7 @@ export const attentionQueueItemVariants = {
   preparation_lost: preparationLostItemSchema,
   unreadable_start: unreadableStartItemSchema,
   undrained_start: undrainedStartItemSchema,
+  unmet_hold: unmetHoldItemSchema,
   drain_failed: drainFailedItemSchema,
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,

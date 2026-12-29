@@ -1301,6 +1301,22 @@ CREATE TABLE IF NOT EXISTS remote_agent_holds (
   CHECK ((scope = 'item') = (item_id IS NOT NULL))
 );
 
+-- A condition (`archon hold set --item --until-item`): the item, and the items `part_of` it, start
+-- nothing until what the row names is so. kind says what it waits for ('item_landed': the item
+-- awaited_item_id has landed); a kind an engine does not know keeps the item held, so kind has no
+-- CHECK. No answer is stored: each read judges it, and the next host pass deletes a row it finds
+-- met. Kept apart from remote_agent_holds, so an item can have that hold and several conditions.
+-- An older binary does not read these rows and starts the item.
+CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
+  id UUID PRIMARY KEY,
+  item_id UUID NOT NULL REFERENCES remote_agent_items(id),
+  kind TEXT NOT NULL,
+  awaited_item_id UUID REFERENCES remote_agent_items(id),
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT
+);
+
 -- An allow (`archon hold allow --project|--item`): an exception to one broader hold for this
 -- project or item. It names the hold it excepts and ends with it: a scoped hold by id (the
 -- cascade), the install hold by the set_at of the hold it excepted, so an install hold set
@@ -1587,6 +1603,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
   ON remote_agent_holds(project_key) WHERE scope = 'project';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
   ON remote_agent_holds(item_id) WHERE scope = 'item';
+-- One condition per item and awaited item.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
+  ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
 -- One credential default per vendor for the install, and per vendor and project
 -- (`remote_agent_credential_defaults`).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install

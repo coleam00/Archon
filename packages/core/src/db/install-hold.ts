@@ -14,7 +14,7 @@ import { getDatabase } from './connection';
 import { sqlInList } from './sql-in-list';
 import { readAdmissionFacts, type AdmissionFacts, type TransactionQuery } from './resource-slots';
 import { readHoldCover, readHoldsNow } from './holds';
-import { readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
+import { readDrainableStarts, readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
@@ -38,6 +38,11 @@ export async function getRunLimit(): Promise<RunLimitState | null> {
 /** The queued starts a provider's usage limit holds now, read as `getRunLimit` reads. */
 export async function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
   return readAdmissionReport(readUsageLimitedStarts, await loadAdmissionConfig());
+}
+
+/** The queued starts their next drain would admit now, read as `getRunLimit` reads. */
+export async function listDrainableStarts(): Promise<string[]> {
+  return readAdmissionReport(readDrainableStarts, await loadAdmissionConfig());
 }
 
 /**

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
@@ -75,7 +75,8 @@ test('a rule nothing reads is listed with the command that starts a waker, befor
 test('a rule with a fault is left to the item that reports the fault', async () => {
   const { 'forge-rule': file } = await addRule('forge');
   if (file === undefined) throw new Error('no binding file');
-  await writeFile(file, '{ not json');
+  // Two files with one id: which was meant cannot be known, so both have a fault.
+  await writeFile(join(dirname(file), 'twin.json'), await Bun.file(file).text());
   expect(await listed()).toEqual([]);
 });
 
@@ -98,50 +99,86 @@ test('a rule is not listed while a server that wakes no runs watches events, or 
   expect(await listed()).toEqual([]);
 });
 
-test('a queued start is listed only while no run is live, no hold keeps it and its host has no failed drain', async () => {
+/** Admits a start on `resource` in checkout `cwd`, or queues it; returns its request id. */
+async function admit(
+  store: ReturnType<typeof createWorkflowStore>,
+  resource: string,
+  cwd: string
+): Promise<string> {
+  const id = crypto.randomUUID();
+  const launch: PreparedWorkflowLaunch = {
+    version: 2,
+    run: { id, workflow_name: 'test', codebase_id: CODEBASE_ID, user_message: '', metadata: {} },
+    execution: { cwd, conversationId: id, isolation: { kind: 'in-place' } },
+  };
+  await store.admitResourceStart({
+    resource,
+    capacity: 1,
+    hostId: HOST,
+    overlap: 'queue',
+    launch,
+  });
+  return id;
+}
+
+/** The store with the one project the starts are in. */
+async function storeWithProject() {
   await getDatabase().query(
     `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'test', '/tmp/test', 'claude')`,
     [CODEBASE_ID]
   );
-  const store = createWorkflowStore();
-  const admit = async (): Promise<string> => {
-    const id = crypto.randomUUID();
-    const launch: PreparedWorkflowLaunch = {
-      version: 2,
-      run: { id, workflow_name: 'test', codebase_id: CODEBASE_ID, user_message: '', metadata: {} },
-      execution: {
-        cwd: `/tmp/test/${id}`,
-        conversationId: id,
-        isolation: { kind: 'in-place' },
-      },
-    };
-    await store.admitResourceStart({
-      resource: 'pool',
-      capacity: 1,
-      hostId: HOST,
-      overlap: 'queue',
-      launch,
-    });
-    return id;
-  };
-  const holder = await admit();
-  const queued = await admit();
-  const waiting = [
-    { continuations: [], rules: [], starts: [{ kind: 'queued', requestId: queued }] },
-  ];
+  return createWorkflowStore();
+}
+
+const waitingFor = (requestId: string) => [
+  { continuations: [], rules: [], starts: [{ kind: 'queued', requestId }] },
+];
+
+test('a queued start is listed only while no run is live, no hold keeps it and its host has no failed drain', async () => {
+  const store = await storeWithProject();
+  const holder = await admit(store, 'pool', '/tmp/test/a');
+  const queued = await admit(store, 'pool', '/tmp/test/b');
 
   // The holder's end drains the host.
   expect(await listed()).toEqual([]);
   await store.claimPendingWorkflowRun(holder);
   await store.completeWorkflowRun(holder, { duration_ms: 1 });
-  expect(await listed()).toMatchObject(waiting);
+  expect(await listed()).toMatchObject(waitingFor(queued));
 
   await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
   expect(await listed()).toEqual([]);
   await store.withdrawHold({ scope: 'install' });
-  expect(await listed()).toMatchObject(waiting);
+  expect(await listed()).toMatchObject(waitingFor(queued));
 
   // `drain_failed` lists it now.
   await store.recordHostDrain({ hostId: HOST, failure: { cause: 'broken' } });
   expect(await listed()).toEqual([]);
+});
+
+test('a start queued behind a paused run is not listed until that run ends, since no waker could start it', async () => {
+  const store = await storeWithProject();
+  // Each on a resource of its own, so only the checkout they share holds the second.
+  const holder = await admit(store, 'first', '/tmp/test/shared');
+  const queued = await admit(store, 'second', '/tmp/test/shared');
+  await store.claimPendingWorkflowRun(holder);
+  await store.pauseWorkflowRunForWait(
+    holder,
+    {
+      owner: 'node',
+      nodeId: 'later',
+      kind: 'time',
+      pauseId: 'later',
+      waitingSince: new Date().toISOString(),
+      resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+    { kind: 'started', stepName: 'later' }
+  );
+  expect((await store.getWorkflowRun(holder))?.status).toBe('paused');
+  expect((await store.listQueuedStartsOffHosts([])).map(start => start.requestId)).toEqual([
+    queued,
+  ]);
+  expect(await listed()).toEqual([]);
+
+  await store.cancelWorkflowRun(holder);
+  expect(await listed()).toMatchObject(waitingFor(queued));
 });

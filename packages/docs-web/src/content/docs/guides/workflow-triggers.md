@@ -1055,7 +1055,9 @@ archon hold list
 
 An allow is an exception to the broader holds that keep its scope when it is set, and it ends when the hold it excepts is withdrawn: hold the install again later and the project is held again. See the [CLI reference](/reference/cli/#hold) for the rule that decides which holds keep a start.
 
-A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and only a withdrawal (`archon hold withdraw`, or `POST /api/hold/withdraw`) removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
+To hold an item only until another one has landed, add `--until-item <other-key>` to `archon hold set --project <p> --item <key>`. The hold then goes by itself and starts what it kept. A stage can set it from a `bash:` node and end: its next start waits, then goes on in the same checkout.
+
+A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and a withdrawal (`archon hold withdraw`, or `POST /api/hold/withdraw`) removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
 
 - **Timers, `trigger fire`, webhooks and polls.** The receipt is recorded as usual, but its binding is not prepared. It stays pending, so no source is captured and no request is admitted, queued or skipped.
 - **Run-ended and asks-settled hand-offs.** A run that ends while the hold is set finishes normally and writes the start it owes; that start stays pending like a fired one. The same holds for a settlement of asks.

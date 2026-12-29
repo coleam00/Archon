@@ -36,6 +36,7 @@ const declaration = <const P extends OperationPermission = 'anyone'>(
     name,
     permission,
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['test', 'echo'],
       input: {

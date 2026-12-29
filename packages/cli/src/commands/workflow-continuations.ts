@@ -22,6 +22,7 @@ import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
+import { takeFollowWake } from '../utils/follow-wake';
 import { writeStdout } from '../utils/stdout';
 import {
   drainFailureReasons,
@@ -698,6 +699,7 @@ async function wake(
   if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
+  const followers = takeFollowWake();
   const record = lastPassRecorder(job);
   const { control, stop } = wakeControl(loaded, job, watchedInputs(values.watch === true), json);
   process.on('SIGINT', stop);
@@ -716,8 +718,9 @@ async function wake(
       const errors: string[] = [];
       const passOk = await wakePass(host, json, started, errors);
       await record('wake', passOk, errors);
-      // A wake no job started records its passes apart, so attention can tell one passes.
-      if (job === undefined)
+      // A wake no job started records its passes apart, so attention can tell one passes. A
+      // follower's own pass is no sign that another comes (`follow-wake.ts`).
+      if (job === undefined && !followers)
         await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
           (error: unknown) => {
             createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');

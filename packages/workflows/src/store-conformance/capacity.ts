@@ -295,6 +295,30 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
       expect(await store.listQueuedStartsOffHosts(['host', 'other-host'])).toEqual([]);
     });
 
+    test('a queued request is drainable once no unfinished run, a paused one included, holds it', async () => {
+      const [holder, next, last] = [start(), start(), start()];
+      for (const intent of [holder, next, last]) await store.admitResourceStart(intent);
+      const { id } = holder.launch.run;
+      await store.claimPendingWorkflowRun(id);
+      expect(await store.listDrainableStarts()).toEqual([]);
+      await store.pauseWorkflowRunForWait(
+        id,
+        {
+          owner: 'node',
+          nodeId: 'later',
+          kind: 'time',
+          pauseId: 'later',
+          waitingSince: new Date().toISOString(),
+          resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+        { kind: 'started', stepName: 'later' }
+      );
+      expect((await store.getWorkflowRun(id))?.status).toBe('paused');
+      expect(await store.listDrainableStarts()).toEqual([]);
+      await store.cancelWorkflowRun(id);
+      expect(await store.listDrainableStarts()).toEqual([next.launch.run.id]);
+    });
+
     test("a host's failed drain is listed from its first failure until a drain of it succeeds", async () => {
       // A success on a host that never failed records nothing.
       await store.recordHostDrain({ hostId: 'host', failure: null });
