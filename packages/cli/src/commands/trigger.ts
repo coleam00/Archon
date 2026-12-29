@@ -409,9 +409,9 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   const requestedStart = await startOfRequest(host.deps.store.getStartReceipt, value);
   const ownRunId = requestedStart.start.status === 'admitted' ? requestedStart.start.runId : null;
   const ownRun = ownRunId ? await inspectedRun(host, ownRunId) : null;
-  const isDirectAdmitted = value.status === 'admitted' && value.launch.run.id === ownRunId;
-  const ownRunStatus = ownRun?.status ?? (isDirectAdmitted ? value.runStatus : null);
   const blockingRunId = value.blocker?.kind === 'run' ? value.blocker.id : null;
+  const abandonPrerequisite =
+    'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.';
 
   await writeJsonLine({
     ...value,
@@ -424,10 +424,10 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
       ? {
           ...ownRun,
           id: ownRunId,
-          status: ownRunStatus,
+          status: ownRun?.status ?? null,
           inspectCommand: `archon workflow get ${ownRunId}`,
           recovery: {
-            ...(isDirectAdmitted && ownRunStatus === 'pending'
+            ...(value.status === 'admitted' && ownRun?.status === 'pending'
               ? {
                   retryPendingArgv: [
                     'archon',
@@ -443,8 +443,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
                     'The retry runs in the foreground. Stop it with Ctrl-C (SIGINT) in that terminal; it settles the run it owns.',
                 }
               : {}),
-            prerequisite:
-              'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.',
+            prerequisite: abandonPrerequisite,
             abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', ownRunId),
           },
         }
@@ -455,8 +454,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
           status: value.blockerRunStatus,
           inspectCommand: `archon workflow get ${blockingRunId}`,
           recovery: {
-            prerequisite:
-              'This is the blocking run from another start, not this request. Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.',
+            prerequisite: `This is the blocking run from another start, not this request. ${abandonPrerequisite}`,
             abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', blockingRunId),
           },
         }
