@@ -163,19 +163,18 @@ const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9._-]{5,}[A-Za-z0-9_-]/g;
  * secret scanner's rules name; the test table says whose it is. The tail starts with 20 characters
  * without `_` or `-`, or with a UUID, so a snake_case name or a branch stays readable.
  */
-const PLAIN_KEY_PREFIXES = [
-  ...['aat_', 'abl_', 'admin_', 'ag_', 'aism_', 'aki-', 'api_org_', 'ar_', 'arm_', 'aug_cli_'],
-  ...['aug_mcp_live_', 'bc_', 'cb_', 'cfat_', 'cfk_', 'cfut_', 'cm-', 'csk-', 'dh_live_'],
-  ...['dh_test_', 'ewk-', 'fb_', 'fb_api_', 'flash-plan-', 'flp_', 'fpk_', 'fw_', 'gak_', 'gm-'],
-  ...['gn_', 'grid_at_', 'grid_rt_', 'gsk_', 'gw_', 'hf_', 'ia-', 'ifu_', 'imp-rt-', 'inf_scim_'],
-  ...['jg-', 'kapp_at_', 'kapp_rt_', 'kl-', 'kn-', 'lk_', 'llmgmk_', 'llmgtwy_', 'llmtr-'],
-  ...['luna-plan-', 'mg-live-', 'mg_', 'mgmt-eden-', 'mk_', 'ms-', 'msk_live_', 'mt-', 'munitoai_'],
-  ...['napi_', 'nco_', 'nk_', 'nsk_live_', 'nt_live_', 'op-', 'op-mak-', 'or_ingest_', 'phak_'],
-  ...['phk_', 'pplx-', 'prlc_', 'pt_live_', 'rc_live_', 'rcai-', 'rlk-', 'rt_'],
-  ...['salad_cloud_user_', 'sb_live_', 'sbc_', 'sbk_', 'skr_', 'tf_', 'tk-live-', 'tk-test-'],
-  ...['tk_', 'tn_', 'tp-', 'ttp-', 'uat_', 'up_', 'vca_', 'vci_', 'vck_', 'vcp_', 'vcr_'],
-  ...['wandb_v1_', 'ws-', 'xai-', 'zgpu-api-', 'zgpu-sdk-', 'zgsk_', 'znf_'],
-];
+const PLAIN_KEY_PREFIXES = `
+  aat_ abl_ admin_ ag_ aism_ aki- api_org_ ar_ arm_ aug_cli_ aug_mcp_live_ bc_ cb_ cfat_ cfk_
+  cfut_ cm- csk- dh_live_ dh_test_ ewk- fb_ fb_api_ flash-plan- flp_ fpk_ fw_ gak_ gm- gn_
+  grid_at_ grid_rt_ gsk_ gw_ hf_ ia- ifu_ imp-rt- inf_scim_ jg- kapp_at_ kapp_rt_ kl- kn- lk_
+  llmgmk_ llmgtwy_ llmtr- luna-plan- mg-live- mg_ mgmt-eden- mk_ ms- msk_live_ mt- munitoai_
+  napi_ nco_ nk_ nsk_live_ nt_live_ op- op-mak- or_ingest_ phak_ phk_ pplx- prlc_ pt_live_
+  rc_live_ rcai- rlk- rt_ salad_cloud_user_ sb_live_ sbc_ sbk_ skr_ tf_ tk-live- tk-test- tk_
+  tn_ tp- ttp- uat_ up_ vca_ vci_ vck_ vcp_ vcr_ wandb_v1_ ws- xai- zgpu-api- zgpu-sdk- zgsk_
+  znf_
+`
+  .trim()
+  .split(/\s+/);
 
 /**
  * The formats vendors publish for their keys, for text anyone may read. A key is matched by its

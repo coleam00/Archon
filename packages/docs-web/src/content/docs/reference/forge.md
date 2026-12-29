@@ -207,7 +207,7 @@ In the GitHub plugin, a read-back that disagreed carries `invalid_response`. A r
 
 ### Secrets in a write's text
 
-Anyone may be able to read what a write posts, so the host masks its text before the plugin gets it. The token the host selected for the write and each key in a vendor's published format become `[REDACTED]`. The formats are listed in [`credential-redaction.ts`](https://github.com/coleam00/Archon/blob/dev/packages/paths/src/credential-redaction.ts). A key is recognized by its prefix and length only.
+Anyone may be able to read what a write posts, so the host masks its text before the plugin gets it. The token the host selected for the write and each key in a vendor's published format become `[REDACTED]`. The formats are listed in [`credential-redaction.ts`](https://github.com/coleam00/Archon/blob/dev/packages/paths/src/credential-redaction.ts). A key is recognized by its prefix and the length and characters of what follows, never by the words around it.
 
 This covers titles, bodies, comment markers, thread replies, review summaries and review comments, and label descriptions. Branch names, label names, paths, logins, ids and the bytes of an `attachment.put` are sent as given.
 
