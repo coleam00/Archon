@@ -458,7 +458,7 @@ mock.module('@archon/git', () => ({
   trustRegisteredPath: mock(async () => {}),
   // post-message-reminder (via orchestrator-agent): null/0/false makes it emit nothing.
   getCurrentBranch: mock(() => Promise.resolve(null)),
-  countCommitsAhead: mock(() => Promise.resolve(0)),
+  countCommitsOnNoRemoteBranch: mock(() => Promise.resolve(0)),
   hasUncommittedChanges: mock(() => Promise.resolve(false)),
 }));
 

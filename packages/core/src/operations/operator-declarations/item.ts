@@ -1,6 +1,5 @@
 /** The `item` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-import { START_RESETS_CLONE } from './deletes';
 import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
 import { RUN_TARGET_SCOPE } from './scopes';
 
@@ -19,7 +18,7 @@ export const itemDeclarations = declareOperations({
     // The start runs as its binding's user, whoever orders, so only the operator or an admin may.
     permission: 'admin',
     readOnly: false,
-    deletes: START_RESETS_CLONE,
+    deletes: null,
     cli: {
       input: {
         url: {
