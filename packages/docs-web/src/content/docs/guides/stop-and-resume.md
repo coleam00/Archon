@@ -20,7 +20,7 @@ archon workflow logs <run-id> --format text
 | You want | Command | What it does |
 |---|---|---|
 | Continue a failed or paused run | `resume` | Skips the nodes that completed. The models and workflow files stay as they were |
-| Start over | `restart` | A new run from the record: same workflow name, message, inputs, item and models. No completed nodes. Reads the workflow files as they are now |
+| Start over | `restart` | A new run from the record: same workflow name, message, inputs, item and models. No completed nodes. Reads the workflow files as they are now. **Every step runs again, so mail it sent or a branch it pushed goes out twice** |
 | Stop for now | `pause` | Stops before the next node. Never interrupts a node. The run keeps its slot, checkout and item, and only `resume` continues it |
 | End a run that a process executes | `cancel` | Stops the processes. The work of the current node is lost. The worktree stays, and its uncommitted files with it, until an `abandon`. A cleanup keeps a worktree with changed or new files. Files that git ignores, such as a copied `.env`, go with a worktree it removes. A container run loses every change not yet applied. The run cannot be resumed, only restarted |
 | End a run and remove its worktree | `abandon` | Records it as cancelled. A process that still runs it on this machine is stopped first. **Uncommitted, untracked and ignored files in that worktree are deleted** |
