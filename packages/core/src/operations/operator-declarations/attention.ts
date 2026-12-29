@@ -82,6 +82,8 @@ export const attentionDeclarations = declareOperations({
     action: 'answer',
     permission: 'runStarter',
     readOnly: false,
+    deletes:
+      "When the answer is discard on a container run's write-back: every change the run made in its container.",
     cli: {
       takesAs: true,
       command: ['workflow', 'answer'],
@@ -121,6 +123,7 @@ export const attentionDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'withdraw'],
@@ -145,6 +148,7 @@ export const attentionDeclarations = declareOperations({
     action: 'claim',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'claim'],
@@ -175,6 +179,7 @@ export const attentionDeclarations = declareOperations({
     action: 'release',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'release'],
@@ -200,6 +205,7 @@ export const attentionDeclarations = declareOperations({
     action: 'label',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['workflow', 'label'],
       input: {

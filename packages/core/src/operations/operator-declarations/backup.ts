@@ -8,6 +8,7 @@ export const backupDeclarations = declareOperations({
     // A backup copies the install's secrets; a list reads any directory on the server's machine.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['home', 'backup'],
       input: {
@@ -56,6 +57,7 @@ export const backupDeclarations = declareOperations({
     action: 'restore',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['home', 'restore'],
@@ -81,6 +83,7 @@ export const backupDeclarations = declareOperations({
     action: 'compact',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: { takesAs: true, command: ['home', 'compact'], input: {} },
     // A server holds the store open, so over HTTP compact always refuses and names the server.
     // The route exists so an HTTP caller gets that typed refusal, not a missing route.
