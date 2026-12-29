@@ -11,7 +11,8 @@ import {
 import { createItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { githubPluginMetadata } from './operations';
+import type { Fetch } from './api';
+import { githubPluginMetadata, handleGithubOperation } from './operations';
 import createGitHubWebhookSource from './source-plugin';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type {
@@ -155,6 +156,38 @@ function refusingForge() {
     issuesWithLabel: refuse('label'),
     labelAdded: refuse('label'),
     issuesOpened: refuse('opened-issue'),
+  };
+}
+
+/** A source forge reader whose check reads go through the real GitHub adapter. */
+function githubChecksForge(fetchImpl: Fetch) {
+  const checks = async (request: Parameters<typeof handleGithubOperation>[0]) => {
+    const response = await handleGithubOperation(request, { token: 'token', fetch: fetchImpl });
+    if (!response.ok) throw new Error(response.error.message);
+    return response.result;
+  };
+  return {
+    ...refusingForge(),
+    async prChecks(input: { remote: string; number: number; revision: string }) {
+      const result = await checks({
+        operationId: 'pr-checks',
+        op: 'checks.state',
+        ref: { repo: { host: 'github.com', path: 'owner/repo' }, number: input.number },
+        revision: input.revision,
+      });
+      if (result.op !== 'checks.state') throw new Error('expected checks.state');
+      return result.value;
+    },
+    async branchChecks(input: { remote: string; branch: string }) {
+      const result = await checks({
+        operationId: 'branch-checks',
+        op: 'checks.commit',
+        repo: { host: 'github.com', path: 'owner/repo' },
+        at: { kind: 'branch', name: input.branch },
+      });
+      if (result.op !== 'checks.commit') throw new Error('expected checks.commit');
+      return result.value;
+    },
   };
 }
 
@@ -1243,6 +1276,76 @@ describe('GitHub source plugin observing open waits', () => {
     ]);
   });
 
+  /** A rulesets read GitHub refuses with 403, beside the classic read `options.branch` answers. */
+  function refusedRulesGitHub(
+    options: { branch?: Response; headers?: Record<string, string> } = {}
+  ): Fetch {
+    return async input => {
+      const url = String(input);
+      if (url.includes('/pulls/7'))
+        return Response.json({ head: { sha: revision }, base: { ref: 'main' } });
+      if (url.includes('/rules/branches/main'))
+        return Response.json(
+          { message: 'the response message is not matched' },
+          { status: 403, ...(options.headers ? { headers: options.headers } : {}) }
+        );
+      if (url.endsWith('/branches/main')) return options.branch ?? Response.json({});
+      if (url.includes('/actions/runs'))
+        return Response.json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return Response.json({
+          check_runs: [{ id: 77, name: 'build', status: 'completed', conclusion: 'success' }],
+        });
+      if (url.includes('/statuses')) return Response.json([]);
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('a settled-check wait wakes through the GitHub adapter when the rulesets 403 meets a classic read that succeeded', async () => {
+    const { observe } = await observer([settledWake]);
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(refusedRulesGitHub()),
+    });
+    expect(observed.unserved).toEqual([]);
+    expect(observed.failed).toEqual([]);
+    expect(observed.acceptances).toHaveLength(1);
+    expect(observed.acceptances[0]?.bindings[0]?.eventInputs).toEqual({ result: 'green' });
+  });
+
+  // The classic read of the same observation is what proves the token can read the repository,
+  // so a rulesets 403 beside a failed classic read proves nothing.
+  test('a settled-check wait stays unserved when the classic branch read fails beside the rulesets 403', async () => {
+    const { observe } = await observer([settledWake]);
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(
+        refusedRulesGitHub({ branch: Response.json({ message: 'refused' }, { status: 403 }) })
+      ),
+    });
+    expect(observed.acceptances).toEqual([]);
+    expect(observed.unserved).toEqual([
+      {
+        wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
+        reason: expect.stringContaining('HTTP 403'),
+      },
+    ]);
+  });
+
+  // A rate limit is not the GitHub Free refusal, so the wait stays unserved.
+  test('a settled-check wait stays unserved when the rulesets 403 is rate-limited', async () => {
+    const { observe } = await observer([settledWake]);
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(refusedRulesGitHub({ headers: { 'retry-after': '60' } })),
+    });
+    expect(observed.acceptances).toEqual([]);
+    expect(observed.unserved).toHaveLength(1);
+  });
+
   test('a settled-check wait needs a pull request', async () => {
     const { observe } = await observer([settledWake]);
     const { forge, reads } = reader([unit('77', 'completed')]);
@@ -1420,6 +1523,35 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     const plugin = await source(bindings);
     return { plugin, observe: observing(plugin) };
   }
+
+  test('a branch wait wakes through the GitHub adapter when the rulesets 403 meets a classic read that succeeded', async () => {
+    const { observe } = await observer([branchWake]);
+    const fetchImpl: Fetch = async input => {
+      const url = String(input);
+      if (url.endsWith('/git/ref/heads/dev'))
+        return Response.json({ ref: 'refs/heads/dev', object: { sha: head } });
+      if (url.includes('/rules/branches/dev'))
+        return Response.json({ message: 'the response message is not matched' }, { status: 403 });
+      if (url.endsWith('/branches/dev')) return Response.json({});
+      if (url.includes('/actions/runs'))
+        return Response.json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return Response.json({
+          check_runs: [{ id: 1, name: 'check-1', status: 'completed', conclusion: 'success' }],
+        });
+      if (url.includes('/statuses')) return Response.json([]);
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(fetchImpl),
+    });
+    expect(observed.unserved).toEqual([]);
+    expect(observed.failed).toEqual([]);
+    expect(observed.acceptances).toHaveLength(1);
+    expect(observed.acceptances[0]?.bindings[0]?.eventInputs).toEqual({ head });
+  });
 
   test('one read of a green head wakes every wait on the branch, each once, whatever commit it is', async () => {
     const { observe } = await observer([branchWake]);

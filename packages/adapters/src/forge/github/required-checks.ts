@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { RepoRef } from '@archon/forge';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
-import { githubPages, githubRequest, location, type Fetch } from './api';
+import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
 
 const ruleSchema = z.object({ type: z.string(), parameters: z.unknown().optional() });
 const statusParametersSchema = z.object({
@@ -37,10 +37,14 @@ const POLICY_READ_TIMEOUT_MS = 10_000;
 
 /**
  * The contexts the branch `branch` requires, or why they are unknown: either policy read
- * failed for any reason or took longer than `timeoutMs`. The required set comes from the
- * branch's rulesets and its classic protection; with either unread it is not known, and
- * reading it as empty would settle a commit before a required check has reported. Only
- * settlement reads `required`, so unknown never costs a caller of `checks.state` its checks.
+ * failed or took longer than `timeoutMs`. The required set comes from the branch's rulesets
+ * and its classic protection; with either unread it is not known, and reading it as empty
+ * would settle a commit before a required check has reported. The one exception is a rulesets
+ * read GitHub refuses with an authorization HTTP 403, the kind `rateLimited` in `api.ts` does
+ * not claim, while the classic branch read of the same observation succeeds: the refusal is
+ * taken to mean the repository cannot have rulesets, so classic protection still supplies any
+ * required contexts. Only settlement reads `required`, so unknown never costs a caller of
+ * `checks.state` its checks.
  */
 export type RequiredContextsRead =
   | { contexts: string[]; reason: null }
@@ -78,7 +82,8 @@ export async function readRequiredContexts(
 /**
  * The contexts `branch` requires: its rulesets and its classic protection. The first of the
  * two reads to fail aborts the other, so the plugin process is not kept alive by a request
- * whose answer can no longer matter.
+ * whose answer can no longer matter; the exception is a rulesets refusal taken for no
+ * rulesets, which leaves the classic read running as the evidence for it.
  */
 async function requiredContexts(
   fetchImpl: Fetch,
@@ -93,14 +98,26 @@ async function requiredContexts(
     controller.abort(error);
     throw error;
   };
+  const classicRead = githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`)
+    .then(value => branchSchema.parse(value))
+    .catch(abortSibling);
   const [rules, classic] = await Promise.all([
     // Active rules on the branch, inherited ones included.
     githubPages(fetchImpl, token, `${root}/repos/${path}/rules/branches/${ref}`, value =>
       z.array(ruleSchema).parse(value)
-    ).catch(abortSibling),
-    githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`)
-      .then(value => branchSchema.parse(value))
-      .catch(abortSibling),
+    ).catch(async error => {
+      if (!refusedWithoutRateLimit(error)) return abortSibling(error);
+      // `rules/branches` is a read-level endpoint: a token that can read the repository gets
+      // 200 on a Pro or Team repository, and only a private repository on GitHub Free answers
+      // 403 for lack of the feature. This observation's own classic read is what proves the
+      // token can read the repository, so it is waited for rather than aborted.
+      const read = await classicRead.then(
+        () => true,
+        () => false
+      );
+      return read ? [] : abortSibling(error);
+    }),
+    classicRead,
   ]);
   const contexts = rules
     .filter(rule => rule.type === 'required_status_checks')
@@ -114,6 +131,19 @@ async function requiredContexts(
       ...(protection.checks ?? []).map(check => check.context)
     );
   return [...new Set(contexts)];
+}
+
+/**
+ * A rulesets refusal taken to mean the repository is a private one on GitHub Free: an
+ * authorization HTTP 403, which is how `api.ts` classifies a 403 that `rateLimited` does not
+ * claim.
+ */
+function refusedWithoutRateLimit(error: unknown): boolean {
+  return (
+    error instanceof GitHubError &&
+    error.detail.kind === 'authorization' &&
+    error.detail.status === 403
+  );
 }
 
 /**
