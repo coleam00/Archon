@@ -1,5 +1,6 @@
 /** The `item` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import { START_RESETS_CLONE } from './deletes';
 import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
 import { RUN_TARGET_SCOPE } from './scopes';
 
@@ -18,6 +19,7 @@ export const itemDeclarations = declareOperations({
     // The start runs as its binding's user, whoever orders, so only the operator or an admin may.
     permission: 'admin',
     readOnly: false,
+    deletes: START_RESETS_CLONE,
     cli: {
       input: {
         url: {
@@ -79,6 +81,7 @@ export const itemDeclarations = declareOperations({
     // The config decides which providers and accounts the items' runs spend.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'config'],
@@ -117,6 +120,7 @@ export const itemDeclarations = declareOperations({
     // are on.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {
@@ -144,6 +148,7 @@ export const itemDeclarations = declareOperations({
     // only what readers see.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         ...ITEM_TARGET,
@@ -168,6 +173,7 @@ export const itemDeclarations = declareOperations({
     // An item has no starter, and its priority reorders every user's queued starts.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
     http: {
       method: 'post',
@@ -181,6 +187,7 @@ export const itemDeclarations = declareOperations({
     action: 'priorityWithdraw',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
     http: {
       method: 'post',
@@ -195,6 +202,7 @@ export const itemDeclarations = declareOperations({
     // No starter owns an item, so only the operator or an admin records its forge facts.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: { ...ITEM_TARGET, change: CHANGE },
       noProjectScope: ITEM_SCOPE,
@@ -211,6 +219,7 @@ export const itemDeclarations = declareOperations({
     action: 'mergeRecord',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         ...ITEM_TARGET,

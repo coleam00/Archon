@@ -1,5 +1,6 @@
 /** The `trigger` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import { START_RESETS_CLONE } from './deletes';
 
 export const triggerDeclarations = declareOperations({
   triggerRetry: {
@@ -8,6 +9,7 @@ export const triggerDeclarations = declareOperations({
     // A refused start has no starter.
     permission: 'admin',
     readOnly: false,
+    deletes: START_RESETS_CLONE,
     cli: {
       input: {
         receipt: {
@@ -46,6 +48,7 @@ export const triggerDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     readOnly: false,
+    deletes: 'The workflow source that a queued start captured.',
     cli: {
       takesAs: true,
       input: {
@@ -76,6 +79,7 @@ export const triggerDeclarations = declareOperations({
     action: 'recoverPreparation',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         receipt: {

@@ -44,6 +44,7 @@ function standing(
     refused?: boolean;
     /** The queue lists a start of the item queued on a host this install does not drain. */
     undrained?: boolean;
+    unmetHold?: boolean;
   } = {}
 ) {
   return itemStanding({
@@ -69,6 +70,7 @@ function standing(
         : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
       ...(facts.undrained === true ? [{ kind: 'undrained_start' as const }] : []),
+      ...(facts.unmetHold === true ? [{ kind: 'unmet_hold' as const }] : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
@@ -275,6 +277,11 @@ describe('where an item stands', () => {
     expect(
       standing([run('r1', 'cancelled')], { queued: ['observer'], undrained: true }).state
     ).toBe('stopped');
+  });
+
+  test('a wait on another item that can no longer end needs a decision, not an answer', () => {
+    expect(standing([run('r1', 'completed')], { unmetHold: true }).state).toBe('stopped');
+    expect(standing([], { queued: ['step'], unmetHold: true }).state).toBe('queued');
   });
 
   test('an operator ended item rests unless attention lists a stop for it', () => {

@@ -138,7 +138,7 @@ archon trigger whoami
 
 It prints `runAsUserId`, the ID to put in the binding, and `cliIdentity`, the name it resolved from `ARCHON_USER_ID` or `$USER`. It creates the Archon user for that identity when none exists yet. Use the same store for this command and the host that executes the binding: the same `ARCHON_HOME` with `store: files`, or the same `DATABASE_URL` with database storage. User IDs belong to that installation store.
 
-A workflow pack can declare the bindings it recommends. [`archon pack bindings`](/reference/cli/#pack-bindings) writes them as the files described below for one repository. With `--apply` it also registers them: all of them on an install that has none. After a pack update, run it again to bring them in step: of the event bindings, it then keeps to those you run and those the pack gained.
+A workflow pack can declare the bindings it recommends. [`archon pack bindings`](/reference/cli/#pack-bindings) writes them as the files described below for one repository. With `--apply` it also registers them: all of them on an install that has none. After a pack update, run it again to bring them in step: a binding you turned off stays off, and one the pack gained is added.
 
 ## Configure a native schedule
 
@@ -425,7 +425,7 @@ The file lives in `ARCHON_HOME/triggers/` (`~/.archon/triggers/` by default), fo
 }
 ```
 
-A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it, and `pack bindings --apply` registers all of the pack's hand-offs and removes the files of bindings a pack update dropped, except one you edited, which it keeps and names.
+A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it, and `pack bindings --apply` registers all of the pack's hand-offs, except one you removed, and removes the files of bindings a pack update dropped, except one you edited, which it keeps and names.
 
 ```bash
 archon trigger add build-after-plan.json
@@ -1055,7 +1055,9 @@ archon hold list
 
 An allow is an exception to the broader holds that keep its scope when it is set, and it ends when the hold it excepts is withdrawn: hold the install again later and the project is held again. See the [CLI reference](/reference/cli/#hold) for the rule that decides which holds keep a start.
 
-A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and only a withdrawal (`archon hold withdraw`, or `POST /api/hold/withdraw`) removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
+To hold an item only until another one has landed, add `--until-item <other-key>` to `archon hold set --project <p> --item <key>`. The hold then goes by itself and starts what it kept. A stage can set it from a `bash:` node and end: its next start waits, then goes on in the same checkout.
+
+A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and a withdrawal (`archon hold withdraw`, or `POST /api/hold/withdraw`) removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
 
 - **Timers, `trigger fire`, webhooks and polls.** The receipt is recorded as usual, but its binding is not prepared. It stays pending, so no source is captured and no request is admitted, queued or skipped.
 - **Run-ended and asks-settled hand-offs.** A run that ends while the hold is set finishes normally and writes the start it owes; that start stays pending like a fired one. The same holds for a settlement of asks.

@@ -179,6 +179,7 @@ test('a known sender starts a run as themselves, and a message without a sender 
 }, 30_000);
 
 test('the web routes that can start work answer 503 and leave no row and no upload', async () => {
+  process.env.ARCHON_WEB_AUTH_HEADER = 'X-Archon-User';
   const transport = new SSETransport();
   const app = new OpenAPIHono();
   registerApiRoutes(

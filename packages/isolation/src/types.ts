@@ -222,8 +222,9 @@ export type WorktreeCreationEnvironment = WorktreeEnvironment<
   /** Transient reporting base; absent when the original base of a reused branch is unknown. */
   resolvedBaseBranch?: string;
   /**
-   * What the usable worktree still needs from the operator. The run started in it reports
-   * each one as a start notice.
+   * What the operator should know about the usable worktree: configured files it goes
+   * without, and what it still needs from them. The run started in it reports each one as a
+   * start notice.
    */
   warnings?: string[];
 };

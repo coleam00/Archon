@@ -24,9 +24,14 @@ import {
   removeRunFiles,
 } from '../services/cleanup/run-files';
 import { runConfiguredRetention } from '../services/cleanup/run-retention';
-import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import {
+  type DeclaredRefusal,
+  inputInvalidRefusalSchema,
+  operationOver,
+  refusalSet,
+} from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
 export interface RunCleanupDeps {
   runCleanup: {
@@ -56,12 +61,16 @@ const yesInput = z
   .optional()
   .describe('Remove what is listed; without it, nothing is removed');
 
-/** What a removal that stopped part way already removed: the refusal's message says why. */
 const removalIncomplete = <Result extends z.ZodType>(result: Result) =>
   z.object({ code: z.literal('removal_incomplete'), message: z.string(), result });
 
-const FAILED =
-  'Part of the removal was done and part could not be: the refusal carries what was already removed, and the paths that stay';
+const removalIncompleteRefusals = {
+  removal_incomplete: {
+    kind: 'failed',
+    meaning:
+      'Part of the removal was done and part could not be. result says what was already removed and what stays; the message gives the cause.',
+  },
+} as const satisfies Record<'removal_incomplete', DeclaredRefusal>;
 
 /**
  * The retry hint after a removal that left paths. The orphan cleanup waits until a path is
@@ -110,10 +119,7 @@ export type DeleteOldResult = z.infer<typeof deleteOldResultSchema>;
 export const deleteOldRefusalSchema = z.discriminatedUnion('code', [
   notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
-  /**
-   * The runs were deleted, but a path of theirs stayed or the state revisions could not be
-   * pruned (`stateRevisions` is then absent). The rows stay deleted.
-   */
+  /** `stateRevisions` is absent when the state revisions could not be pruned. */
   removalIncomplete(
     z.object({
       days: z.number(),
@@ -127,11 +133,9 @@ export const deleteOldRefusalSchema = z.discriminatedUnion('code', [
 export const deleteOldRefusals = refusalSet({
   name: 'RunDeleteOldRefusal',
   schema: deleteOldRefusalSchema,
-  kinds: { not_permitted: 'forbidden', input_invalid: 'invalid', removal_incomplete: 'failed' },
-  described: {
-    forbidden: 'Only the operator or an admin can delete runs',
-    invalid: 'The input does not fit the operation',
-    failed: FAILED,
+  byCode: {
+    ...notPermittedRefusals,
+    ...removalIncompleteRefusals,
   },
 });
 
@@ -212,31 +216,21 @@ export type RemoveOrphanFilesResult = z.infer<typeof removeOrphanFilesResultSche
 export const removeOrphanFilesRefusalSchema = z.discriminatedUnion('code', [
   notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
-  /**
-   * This ARCHON_HOME also holds another store's history (`others` names it, with its path):
-   * its runs have no row in the opened store, so their files are among the orphans. Nothing
-   * was removed.
-   */
   z.object({ code: z.literal('other_store_history'), message: z.string(), others: z.string() }),
-  /** Removal left paths; the scan and what was removed are in `result`. */
   removalIncomplete(z.object({ ...orphanScan, removed: runFilesReportSchema })),
 ]);
 
 export const removeOrphanFilesRefusals = refusalSet({
   name: 'RunRemoveOrphanFilesRefusal',
   schema: removeOrphanFilesRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    input_invalid: 'invalid',
-    other_store_history: 'conflict',
-    removal_incomplete: 'failed',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin can remove the files of deleted runs',
-    invalid: 'The input does not fit the operation',
-    conflict:
-      "This Archon home also holds another store's history, whose runs' files would read as orphans; nothing was removed",
-    failed: FAILED,
+  byCode: {
+    ...notPermittedRefusals,
+    other_store_history: {
+      kind: 'conflict',
+      meaning:
+        "This Archon home also holds another store's history, which others names, and its runs' files would read as orphans. Nothing was removed.",
+    },
+    ...removalIncompleteRefusals,
   },
 });
 
@@ -282,26 +276,21 @@ const runRemoveOrphanFiles = operation(operatorDeclarations.runRemoveOrphanFiles
 export const retireFilesRefusalSchema = z.discriminatedUnion('code', [
   notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
-  /** Run-file retention is off in this install's config (`retention.days: false`). */
   z.object({ code: z.literal('retention_off'), message: z.string() }),
-  /** An applied pass left paths or events; the pass's report is in `result`. */
   removalIncomplete(retentionReportSchema),
 ]);
 
 export const retireFilesRefusals = refusalSet({
   name: 'RunRetireFilesRefusal',
   schema: retireFilesRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    input_invalid: 'invalid',
-    retention_off: 'conflict',
-    removal_incomplete: 'failed',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin can remove run files',
-    invalid: 'The input does not fit the operation',
-    conflict: 'Run-file retention is off in this install (retention.days: false)',
-    failed: FAILED,
+  byCode: {
+    ...notPermittedRefusals,
+    retention_off: {
+      kind: 'conflict',
+      meaning:
+        'Run-file retention is off in the install config (retention.days is false), so no files were checked or removed.',
+    },
+    ...removalIncompleteRefusals,
   },
 });
 

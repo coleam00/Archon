@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, operationTable, refusalSet } from './operation';
 import { declareOperations } from './operation-names';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusals, notPermittedRefusalSchema } from './run-authorization';
 
 export const echoRefusals = refusalSet({
   name: 'TestRefusal',
@@ -15,11 +15,9 @@ export const echoRefusals = refusalSet({
     notPermittedRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { echo_refused: 'conflict', not_permitted: 'forbidden', input_invalid: 'invalid' },
-  described: {
-    conflict: 'The echo refused this value',
-    forbidden: 'Only the operator or an admin may',
-    invalid: 'The input does not fit',
+  byCode: {
+    echo_refused: { kind: 'conflict', meaning: 'The echo refuses this value.' },
+    ...notPermittedRefusals,
   },
 });
 
@@ -34,6 +32,7 @@ const declared = declareOperations({
     action: 'echo',
     permission: 'anyone',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {
@@ -66,6 +65,7 @@ const declared = declareOperations({
     action: 'tally',
     permission: 'anyone',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['test', 'tally'],
       input: {
@@ -80,6 +80,7 @@ const declared = declareOperations({
     action: 'tallyEvery',
     permission: 'anyone',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['test', 'tally'],
       modeFlag: { flag: 'tally-all', description: 'Tally every item' },

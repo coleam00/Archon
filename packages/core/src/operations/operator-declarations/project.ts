@@ -22,6 +22,7 @@ export const projectDeclarations = declareOperations({
     // every run in it.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         url: {
@@ -63,6 +64,7 @@ export const projectDeclarations = declareOperations({
     action: 'rename',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         project: {
@@ -98,6 +100,7 @@ export const projectDeclarations = declareOperations({
     action: 'move',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         project: {
@@ -126,6 +129,7 @@ export const projectDeclarations = declareOperations({
     action: 'set',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         project: {
@@ -157,6 +161,8 @@ export const projectDeclarations = declareOperations({
     action: 'remove',
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'The worktrees of the project, with the git-ignored files in them, its registration and its stored env vars. A worktree with uncommitted changes keeps the project.\nFor a project Archon cloned, the whole clone: uncommitted files, unpushed commits and local branches. A directory registered in place is kept.\nWith force: also checkouts that a run, a waiting start or an open ask still holds, and any checkout of another project inside the clone.',
     cli: {
       input: {
         project: {

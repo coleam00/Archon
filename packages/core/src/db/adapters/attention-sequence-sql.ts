@@ -37,7 +37,8 @@ interface CountedTable {
  * (`operations/attention-queue.ts`). A table an attention reader reads is either here or in
  * {@link ATTENTION_SEQUENCE_EXCLUDED_TABLES}; the read-tables conformance test
  * (`describeSqliteAttentionReadTablesConformance`) fails on any other. The holds tables count
- * because a usage-limited start is read through the hold that covers it (`readHoldCover`), and
+ * because a usage-limited start is read through the hold that covers it (`readHoldCover`), a
+ * condition that can no longer be met is an item (`unmetHoldItems`), and
  * a run hold keeps an ended run's slots and checkout occupied (`liveAdmissionRunsSql`).
  *
  * A run's `last_activity_at` is its heartbeat (`updateWorkflowActivity`), which no item shows.
@@ -61,6 +62,7 @@ export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
   { table: 'remote_agent_resource_slots' },
   { table: 'remote_agent_resource_slot_holders' },
   { table: 'remote_agent_holds' },
+  { table: 'remote_agent_until_holds' },
   { table: 'remote_agent_hold_allows' },
   { table: 'remote_agent_install_hold' },
   { table: 'remote_agent_run_holds' },

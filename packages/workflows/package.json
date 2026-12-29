@@ -1,6 +1,6 @@
 {
   "name": "@archon/workflows",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "type": "module",
   "exports": {
     "./schemas/*": "./src/schemas/*.ts",
@@ -52,6 +52,8 @@
     "./refused-start": "./src/refused-start.ts",
     "./queue-items-without-run": "./src/queue-items-without-run.ts",
     "./wake-schedule-commands": "./src/wake-schedule-commands.ts",
+    "./hold-condition": "./src/hold-condition.ts",
+    "./unmet-hold-items": "./src/unmet-hold-items.ts",
     "./undrained-start-items": "./src/undrained-start-items.ts",
     "./drain-failed-items": "./src/drain-failed-items.ts",
     "./container-leaked-item": "./src/container-leaked-item.ts",

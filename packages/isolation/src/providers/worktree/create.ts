@@ -47,6 +47,7 @@ import {
 } from './branches';
 import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
+import { copyWarning, linkWarning } from './setup-warnings';
 import {
   CREATION_MARKER,
   getForkReviewBranch,
@@ -216,15 +217,23 @@ async function createWorktree(
   // isolation-environment row tracking it, and the next run on the same branch
   // adopts it as ready (#3448).
   const existingBranch = request.workflowType === 'task' && request.taskBranch?.kind === 'existing';
-  await rollBackOnFailure(repoPath, worktreePath, setupLockReason, async () => {
-    await finishWorktreeSetup(request, repoPath, worktreePath, worktreeConfig, setupExecutor);
-    if (existingBranch) return;
+  const warnings = await rollBackOnFailure(repoPath, worktreePath, setupLockReason, async () => {
+    const setupWarnings = await finishWorktreeSetup(
+      request,
+      repoPath,
+      worktreePath,
+      worktreeConfig,
+      setupExecutor
+    );
+    if (existingBranch) return setupWarnings;
     const identity = await getGitCheckoutIdentity(worktreePath);
     await writeFile(join(identity.gitDir, CREATION_MARKER), creationId, { flag: 'wx' });
+    return setupWarnings;
   });
 
+  // Last: `workflow status` shows only a run's latest notice, and this one needs action.
   const lockWarning = await releaseSetupLock(repoPath, worktreePath);
-  const warnings = lockWarning ? [lockWarning] : [];
+  if (lockWarning) warnings.push(lockWarning);
   if (existingBranch) {
     return {
       kind: 'adopted',
@@ -347,7 +356,8 @@ function adoptedExistingBranch(
 }
 
 /**
- * Turn a freshly added worktree into a checkout a run can start from.
+ * Turn a freshly added worktree into a checkout a run can start from. Returns a warning
+ * for each configured file it goes without.
  */
 async function finishWorktreeSetup(
   request: IsolationRequest,
@@ -355,7 +365,7 @@ async function finishWorktreeSetup(
   worktreePath: string,
   worktreeConfig: WorktreeCreateConfig | null,
   setupExecutor?: WorktreeSetupExecutor
-): Promise<void> {
+): Promise<string[]> {
   // Initialize submodules unless explicitly opted out. The check is free
   // when `.gitmodules` is absent (access-based short-circuit), so repos
   // without submodules pay nothing. Default-on matches git's own intent
@@ -364,11 +374,19 @@ async function finishWorktreeSetup(
     await initSubmodules(worktreePath, request.remoteEnv);
   }
 
-  const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
+  const { copied, warnings: copyWarnings } = await copyConfiguredFiles(
+    repoPath,
+    worktreePath,
+    worktreeConfig?.copyFiles ?? []
+  );
   // Before postCreate, so a setup command that edits a copy leaves it counted as work.
   await recordUntrackedCopies(toWorktreePath(worktreePath), repoPath, copied);
   // Before postCreate, so a setup command (a cache warm-up) writes into the shared path.
-  await linkConfiguredFiles(repoPath, worktreePath, worktreeConfig?.linkFiles ?? []);
+  const linkWarnings = await linkConfiguredFiles(
+    repoPath,
+    worktreePath,
+    worktreeConfig?.linkFiles ?? []
+  );
 
   if (worktreeConfig?.postCreate?.length && setupExecutor) {
     await setupExecutor({
@@ -384,6 +402,7 @@ async function finishWorktreeSetup(
   // setup lock is still held: no adopter can start git work in the checkout
   // and contend with the refresh for the index lock.
   await refreshIndex(worktreePath);
+  return [...copyWarnings, ...linkWarnings];
 }
 
 /**
@@ -685,9 +704,10 @@ async function syncWorkspaceBeforeCreate(
 
 /**
  * Copy the files the operator listed under `worktree.copyFiles`, returning the
- * destinations copied. A copy of a file the repository does not ignore shows as
- * untracked; the caller records it so merged cleanup does not count it as work while
- * it stays unchanged (`recordUntrackedCopies` in `@archon/git`).
+ * destinations copied and a warning for each copy that failed or was refused. A copy of
+ * a file the repository does not ignore shows as untracked; the caller records it so
+ * merged cleanup does not count it as work while it stays unchanged
+ * (`recordUntrackedCopies` in `@archon/git`).
  *
  * `.archon` used to be copied unconditionally, because it was the only way a
  * workflow's own commands and scripts could be seen from inside the worktree it
@@ -705,49 +725,31 @@ async function copyConfiguredFiles(
   canonicalRepoPath: string,
   worktreePath: string,
   configuredFiles: string[]
-): Promise<string[]> {
+): Promise<{ copied: string[]; warnings: string[] }> {
   // Only what the operator explicitly configured. Set deduplicates a repeated entry.
   const copyFiles = [...new Set(configuredFiles)];
-  if (copyFiles.length === 0) return [];
+  if (copyFiles.length === 0) return { copied: [], warnings: [] };
 
-  // Copy files - errors are handled inside copyWorktreeFiles, but wrap in
-  // try/catch for defense against unexpected errors
-  try {
-    const copied = await copyWorktreeFiles(canonicalRepoPath, worktreePath, copyFiles);
-    if (copied.length > 0) {
-      getLog().debug({ worktreePath, copiedCount: copied.length }, 'worktree_files_copied');
-    }
-
-    // Log summary if some files were configured but not all were copied
-    const attemptedCount = copyFiles.length;
-    const copiedCount = copied.length;
-    if (copiedCount < attemptedCount) {
-      getLog().warn({ worktreePath, copiedCount, attemptedCount }, 'worktree_file_copy_partial');
-    }
-    return copied.map(entry => entry.destination);
-  } catch (error) {
-    // Should not happen as copyWorktreeFiles handles errors internally,
-    // but guard against unexpected errors
-    getLog().error({ err: error, worktreePath }, 'worktree_file_copy_failed');
-    return [];
+  const { copied, problems } = await copyWorktreeFiles(canonicalRepoPath, worktreePath, copyFiles);
+  if (copied.length > 0) {
+    getLog().debug({ worktreePath, copiedCount: copied.length }, 'worktree_files_copied');
   }
+  return {
+    copied: copied.map(entry => entry.destination),
+    warnings: problems.map(problem => copyWarning(problem, configuredFiles)),
+  };
 }
 
-/** Link `worktree.linkFiles`; `linkWorktreeFiles` logs each entry it could not link. */
+/** Link `worktree.linkFiles`, returning a warning for each entry that could not be linked. */
 async function linkConfiguredFiles(
   canonicalRepoPath: string,
   worktreePath: string,
   configuredFiles: string[]
-): Promise<void> {
+): Promise<string[]> {
   const linkFiles = [...new Set(configuredFiles)];
-  if (linkFiles.length === 0) return;
-  const linked = await linkWorktreeFiles(canonicalRepoPath, worktreePath, linkFiles);
-  if (linked.length < linkFiles.length) {
-    getLog().warn(
-      { worktreePath, linkedCount: linked.length, attemptedCount: linkFiles.length },
-      'worktree_file_link_partial'
-    );
-  }
+  if (linkFiles.length === 0) return [];
+  const problems = await linkWorktreeFiles(canonicalRepoPath, worktreePath, linkFiles);
+  return problems.map(problem => linkWarning(problem, configuredFiles));
 }
 
 /**

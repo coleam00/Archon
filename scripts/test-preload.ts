@@ -19,10 +19,7 @@ import { nestedSessionMarkerKeys } from '@archon/paths/strip-cwd-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
 import { NO_AUTO_MAINTENANCE } from './bun-test-command';
-
-// Tests never send telemetry. A test that covers telemetry re-enables it in its own
-// child env.
-process.env.ARCHON_TELEMETRY_DISABLED ??= '1';
+import { operatorArchonHome, scratchArchonEnv } from './scratch-home';
 
 /**
  * The ARCHON_HOME every test process starts with, in place of the one it inherited.
@@ -35,16 +32,11 @@ process.env.ARCHON_TELEMETRY_DISABLED ??= '1';
  */
 // The operator's real home and Archon home, captured before anything below changes them, for
 // the removal guard. `homedir()` is Bun's startup home here: the guard is not installed yet.
-// getArchonHome, not ARCHON_HOME alone: in an agent node's shell ARCHON_HOME is blank and the
-// install's home is carried in ARCHON_INSTALL_HOME, so that is the home to protect.
 const realHome = homedir();
-const realArchonHome = getArchonHome();
+const realArchonHome = operatorArchonHome();
 const testArchonHome = mkdtempSync(join(tmpdir(), 'archon-test-home-'));
-process.env.ARCHON_HOME = testArchonHome;
-// A suite run from an agent node's shell inherits the install's home in ARCHON_INSTALL_HOME.
-// Tests that unset ARCHON_HOME expect the default, and no test process acts on the install.
-// '' for the reason given below.
-process.env.ARCHON_INSTALL_HOME = '';
+// It also turns telemetry off; a test that covers telemetry re-enables it in its own child env.
+Object.assign(process.env, scratchArchonEnv(testArchonHome));
 // `~` is a scratch home too, for this process and every child that inherits its env: code
 // that finds the home through HOME or os.homedir() instead of getArchonHome() lands there.
 // Its own directory, so files a tool writes under `~` never show up in ARCHON_HOME.
@@ -70,11 +62,6 @@ installTestHomeGuard({
   protectedRoots: withOnDisk([realHome, realArchonHome]),
   allowedRoots: withOnDisk([tmpdir(), resolve(import.meta.dir, '..')]),
 });
-process.env.DATABASE_URL = '';
-// getArchonHome() lets Docker detection override ARCHON_HOME, which would point a test
-// run inside the Archon container at the container's real /.archon.
-process.env.ARCHON_DOCKER = '';
-process.env.WORKSPACE_PATH = '';
 // A suite run inside an Archon node, or a detached executor, inherits that run's
 // identity, and a CLI command or server boot under test would act as the outer run
 // (carriesRunGitHubIdentity). A test of a node's call sets its own.

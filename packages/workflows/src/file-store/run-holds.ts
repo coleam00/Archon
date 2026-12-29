@@ -66,5 +66,6 @@ export function runHoldOf(row: RunHoldDocument): Hold {
     setAt: row.setAt,
     reason: row.reason,
     setId: row.setId,
+    until: null,
   };
 }

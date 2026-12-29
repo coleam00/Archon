@@ -68,7 +68,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDeviceStartResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -126,7 +126,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDevicePollResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -178,7 +178,7 @@ export interface paths {
             'application/json': components['schemas']['GithubConnectionStatus'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -210,7 +210,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDisconnectResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -314,7 +314,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -357,7 +357,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeyDeleteResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -425,7 +425,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -485,7 +485,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderOAuthPollResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -1846,7 +1846,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionGetResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -1855,7 +1855,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -1864,7 +1864,10 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -1924,7 +1927,10 @@ export interface paths {
             'application/json': components['schemas']['AttentionAnswerResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /**
+         * @description - `answer_invalid`: The answer does not fit the item, so nothing was recorded. The message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -1933,7 +1939,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -1942,7 +1948,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -1951,7 +1957,14 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         *     - `already_answered`: The item was already answered differently, and that answer stands.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2027,7 +2040,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionWithdrawResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2036,7 +2049,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2045,7 +2058,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2054,7 +2067,14 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         *     - `not_withdrawable`: The item is a question a run is paused at, which cannot be withdrawn. Only an ask, or the open waits, that a completed run left can be.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2130,7 +2150,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionLabelResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2139,7 +2159,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2148,7 +2168,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2157,7 +2177,13 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `not_labelable`: The item is an ask a completed run left. Only a question a run is paused at carries labels.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2233,7 +2259,11 @@ export interface paths {
             'application/json': components['schemas']['AttentionFeedResult'];
           };
         };
-        /** @description The cursor is not one this install signed, or the request does not fit */
+        /**
+         * @description - `cursor_invalid`: The cursor is not one this install handed out. Leave out after to get the current set and a new cursor.
+         *     - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2242,7 +2272,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionFeedRefusalError'];
           };
         };
-        /** @description No project matches the spec */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2309,7 +2339,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionClaimResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2318,7 +2348,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2327,7 +2357,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2336,7 +2366,13 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2412,7 +2448,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionReleaseResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2421,7 +2457,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2430,7 +2466,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2439,7 +2475,13 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        /**
+         * @description - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         *     - `takes_no_answer`: The item is open, but it is not a question that can be answered. item shows what it is.
+         *     - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `claim_held`: Another operator holds the item until claim.leaseEnds, so nothing was changed.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2515,7 +2557,10 @@ export interface paths {
             'application/json': components['schemas']['WaitSignalResult'];
           };
         };
-        /** @description The request does not fit the item */
+        /**
+         * @description - `not_event_wait`: The ref names an item that is not an event wait, so it takes no signal.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2524,7 +2569,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The caller may not act for the run behind the item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2533,7 +2578,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing has this ref */
+        /** @description - `unknown_ref`: Nothing has this ref. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2542,7 +2587,11 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        /**
+         * @description - `run_deleted`: The run behind the item was deleted, so nobody can act on the item.
+         *     - `item_closed`: The item is no longer open. closedAs says how it closed, when that is known.
+         *     - `item_moved`: The pause the ref named is over, and its run now waits on something else. movedTo is the ref of that.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2612,7 +2661,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectListResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2672,7 +2721,12 @@ export interface paths {
             'application/json': components['schemas']['ProjectAddResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
+        /**
+         * @description - `not_a_repository`: The path is in no git repository. Set folder to add it as a folder project; a repository project moves only to a checkout.
+         *     - `registration_refused`: The URL or path given cannot be registered, or moved to, as asked. The message says why.
+         *     - `base_branch_not_found`: The project's remote has no branch of this name or, with no remote, the repository has none. The message says how to choose another.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2681,7 +2735,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2699,7 +2753,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        /**
+         * @description - `kind_detection_failed`: Git could not say whether the path is a repository, so nothing was changed. The message gives Git's error.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -2759,7 +2817,11 @@ export interface paths {
             'application/json': components['schemas']['ProjectRenameResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `follow_refused`: The project cannot follow the repository given. Nothing was changed; the message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2768,7 +2830,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2777,7 +2839,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description No registered project has this ID or name */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2786,7 +2848,10 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /**
+         * @description - `name_taken`: Another project already has this name.
+         *     - `remote_held`: Another project already holds the repository given, so nothing was changed.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2862,7 +2927,13 @@ export interface paths {
             'application/json': components['schemas']['ProjectMoveResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `path_missing`: The path to move the project to does not exist.
+         *     - `not_a_repository`: The path is in no git repository. Set folder to add it as a folder project; a repository project moves only to a checkout.
+         *     - `registration_refused`: The URL or path given cannot be registered, or moved to, as asked. The message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2871,7 +2942,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2880,7 +2951,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description No registered project has this ID or name */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2889,7 +2960,10 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /**
+         * @description - `path_held`: Another project already holds the checkout at this path, so the project was not moved.
+         *     - `storage_would_move`: The new path would change where the project's worktrees or storage are, so the project was not moved.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2907,7 +2981,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        /**
+         * @description - `kind_detection_failed`: Git could not say whether the path is a repository, so nothing was changed. The message gives Git's error.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -2967,7 +3045,12 @@ export interface paths {
             'application/json': components['schemas']['ProjectSetResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `base_branch_invalid`: The base branch cannot be set on this project, for example because it is a folder project or the name is not valid. The message says why.
+         *     - `base_branch_not_found`: The project's remote has no branch of this name or, with no remote, the repository has none. The message says how to choose another.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2976,7 +3059,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2985,7 +3068,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description No registered project has this ID or name */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3061,7 +3144,10 @@ export interface paths {
             'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3070,7 +3156,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3079,7 +3165,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description No registered project has this ID or name */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3088,7 +3174,14 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /**
+         * @description - `checkouts_held`: A run, a waiting start, or an open ask or wait holds one of the project's checkouts, or a run of the project has not ended. Nothing was removed. Wait for that work or release it, or use force.
+         *     - `clone_holds_other_checkouts`: The project's managed clone holds another project's checkout. Nothing was removed. Remove that one first, or use force to remove the clone with it.
+         *     - `clone_path_unreadable`: A path could not be read, so whether it lies inside the project's managed clone is not known. Nothing was removed. Make the path readable, or remove its registration.
+         *     - `active_containers`: Container environments of the project remain, so the project is kept. Clean them up, then remove the project again. Worktrees already removed stay removed.
+         *     - `active_worktrees`: A worktree of the project was still active when its registration was to be deleted, so the project is kept. Remove it again. Worktrees already removed stay removed.
+         *     - `registration_changed`: The registration of a worktree changed, or another process is removing it, so the project is kept. Remove it again once that has settled. Worktrees already removed stay removed.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3106,7 +3199,12 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        /**
+         * @description - `worktree_cleanup_failed`: A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause and names any worktree already removed. Resolve the cause, then remove the project again.
+         *     - `workspace_retained`: The project's registration is deleted, but its managed clone could not be removed from disk. Remove that directory by hand.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -3166,7 +3264,10 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryResult'];
           };
         };
-        /** @description The request does not name one refused start or one stopped item */
+        /**
+         * @description - `binding_required`: The receipt refused several starts. refused lists their bindings; name the one to retry as binding.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3175,7 +3276,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
           };
         };
-        /** @description Only the operator side or an admin may retry a refused start */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3184,7 +3285,10 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
           };
         };
-        /** @description No receipt has this id, or the ref names no stopped item */
+        /**
+         * @description - `unknown_receipt`: No receipt has this id.
+         *     - `unknown_ref`: The ref is not the ref of a stopped item, or no run has the id in it.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3193,7 +3297,16 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
           };
         };
-        /** @description The binding was not refused, cannot be retried or granted, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet */
+        /**
+         * @description - `not_refused`: The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.
+         *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
+         *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
+         *     - `not_incomplete`: The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.
+         *     - `not_handed_on`: No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.
+         *     - `end_unreadable`: The run's end cannot be read again from its recorded workflow, so nothing was handed on. The message gives the cause.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3269,7 +3382,10 @@ export interface paths {
             'application/json': components['schemas']['TriggerWithdrawResult'];
           };
         };
-        /** @description The request does not name one start */
+        /**
+         * @description - `binding_required`: The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3278,7 +3394,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator side or an admin may withdraw a start */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3287,7 +3403,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerWithdrawRefusalError'];
           };
         };
-        /** @description No start receipt and no start request has this id, or the receipt has no such binding */
+        /** @description - `unknown_start`: No start receipt and no start request has this id, or the receipt has no such binding. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3296,7 +3412,12 @@ export interface paths {
             'application/json': components['schemas']['TriggerWithdrawRefusalError'];
           };
         };
-        /** @description The start was admitted, skipped, retried or already withdrawn, was refused and stops its item, is being prepared, or does not read */
+        /**
+         * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
+         *     - `stops_item`: The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
+         *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3372,7 +3493,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerRecoverPreparationResult'];
           };
         };
-        /** @description The request does not name one binding and its owner, or does not confirm with yes */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3381,7 +3502,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
           };
         };
-        /** @description Only the operator side or an admin may recover a preparation */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3390,7 +3511,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
           };
         };
-        /** @description The binding is not preparing under the owner named */
+        /** @description - `owner_changed`: The binding is not being prepared under the owner named, so nothing was reset. Read the receipt again for who prepares it now. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3462,7 +3583,10 @@ export interface paths {
             'application/json': components['schemas']['EventListResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input does not fit */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3471,7 +3595,7 @@ export interface paths {
             'application/json': components['schemas']['EventListRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3531,7 +3655,10 @@ export interface paths {
             'application/json': components['schemas']['RunCancelResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3540,7 +3667,7 @@ export interface paths {
             'application/json': components['schemas']['RunCancelRefusalError'];
           };
         };
-        /** @description The caller may not cancel the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3549,7 +3676,11 @@ export interface paths {
             'application/json': components['schemas']['RunCancelRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3558,7 +3689,16 @@ export interface paths {
             'application/json': components['schemas']['RunCancelRefusalError'];
           };
         };
-        /** @description A run is not pending or running, is starting, has no owner that answered or could be stopped, or the item names no one run to cancel */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run has already ended, so there is nothing to cancel. Abandon a failed run to discard it.
+         *     - `starting`: The run has not started its work, but a process is starting it, or it started during the cancel. Cancel it again once it runs.
+         *     - `no_owner_answered`: No process on this host answered for the run, so it was not changed. Once its process is known to be gone, abandon the run.
+         *     - `not_stopped`: A process of the run or of a sub-run, or the run's container, could not be confirmed stopped, so the run is not recorded cancelled. Its process may already have been stopped. The message says what to do; next is abandon when that is the step once its process is gone.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3634,7 +3774,10 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3643,7 +3786,7 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonRefusalError'];
           };
         };
-        /** @description The caller may not abandon the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3652,7 +3795,11 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3661,7 +3808,14 @@ export interface paths {
             'application/json': components['schemas']['RunAbandonRefusalError'];
           };
         };
-        /** @description A run is completed or already cancelled, has a live owner abandon could not stop, or the item names no one run to abandon */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run is completed, or cancelled with no worktree left to release, or its status changed during the abandon. Read its current status.
+         *     - `not_stopped`: A process may still execute the run or a sub-run and could not be stopped from here, so the run was not abandoned. The message says what to do first.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3737,7 +3891,10 @@ export interface paths {
             'application/json': components['schemas']['RunPauseResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3746,7 +3903,7 @@ export interface paths {
             'application/json': components['schemas']['RunPauseRefusalError'];
           };
         };
-        /** @description The caller may not pause the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3755,7 +3912,11 @@ export interface paths {
             'application/json': components['schemas']['RunPauseRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3764,7 +3925,16 @@ export interface paths {
             'application/json': components['schemas']['RunPauseRefusalError'];
           };
         };
-        /** @description A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: Only a running run can be paused, and this one is not running. The message says where it stands.
+         *     - `sub_run`: The run is a sub-run, which runs inside a node of its root run. Pause the root run instead.
+         *     - `no_owner_answered`: No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.
+         *     - `owner_unreachable`: The run's process is on another host or runs as another user, so it cannot be asked from here. Pause the run from that host and user.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3840,7 +4010,10 @@ export interface paths {
             'application/json': components['schemas']['RunResumeResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3849,7 +4022,7 @@ export interface paths {
             'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
-        /** @description The caller may not resume the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3858,7 +4031,11 @@ export interface paths {
             'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3867,7 +4044,27 @@ export interface paths {
             'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
-        /** @description The run's state refuses the resume, and `final` says whether resuming again can work without something else changing the run first; or the item names no one run to resume */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_resumable`: The run's status or record does not allow a resume. restartCommand, when present, starts the run again from its record.
+         *     - `awaiting_answer`: The run is paused at a question that needs an answer. Answer it instead of resuming the run.
+         *     - `live_owner`: A process on this host still holds the run: it executes it, is pausing or ending it, or is another resume of it. Resume again once that process lets the run go.
+         *     - `owner_unreachable`: The run's process is on another host, runs as another user or could not be reached, so it may still be running. The message says what to do.
+         *     - `already_continuing`: Another process claimed the run first and is continuing it.
+         *     - `resource_busy`: The run's resource is full, or a queued start has priority on it. holderRunId names the run that holds it, when one does. state says what the run stays as: waiting keeps its place and continues by itself once there is room.
+         *     - `item_held`: Another run of the same workflow, which holderRunId names, holds the run's item. Resume again once that run lets it go.
+         *     - `checkout_held`: Another run, which holderRunId names, took the run's checkout after it failed. Resume again once that run ends.
+         *     - `run_limit_full`: The install's run limit is full. Resume again once another run ends.
+         *     - `held`: Holds keep the failed run from starting its work again. holds lists each one; withdraw them, or allow the project or item through.
+         *     - `run_files_retired`: Retention removed the run's workflow source, artifacts and log, so it cannot be resumed. A restart needs only its record.
+         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand starts the run, or its parent, again once it has ended.
+         *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand starts the run, or its parent, again once it has ended.
+         *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
+         *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
+         *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3943,7 +4140,10 @@ export interface paths {
             'application/json': components['schemas']['RunRestartResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3952,7 +4152,7 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The caller may not restart the run */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -3961,7 +4161,11 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3970,7 +4174,20 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The run has not ended, its record cannot describe a restart, its start was refused or does not read, or the item names no one stopped run */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
+         *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.
+         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again from its binding.
+         *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known.
+         *     - `source_missing`: The path the run read its workflow from is no longer a directory.
+         *     - `project_missing`: The run's project no longer exists.
+         *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
+         *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4046,7 +4263,11 @@ export interface paths {
             'application/json': components['schemas']['RunStartResult'];
           };
         };
-        /** @description The input is not a start, a required input has no value, or the project is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `missing_inputs`: The workflow requires inputs that got no value. inputs names them.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4055,7 +4276,7 @@ export interface paths {
             'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
-        /** @description The caller may not start the run, or act on the run it continues */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4064,7 +4285,11 @@ export interface paths {
             'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
-        /** @description No project, workflow or run matches the one named */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_workflow`: The start found no workflow of this name, or its definition does not load. The message says where the start looked.
+         *     - `unknown_run`: configFromRun names no run in the project, or several. Give the run's full id.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4073,7 +4298,11 @@ export interface paths {
             'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
-        /** @description The run it continues cannot be continued, or its start was refused or does not read */
+        /**
+         * @description - `continuation_refused`: The run that adopt or supersedes names cannot be continued by this start. The message says why.
+         *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4149,7 +4378,10 @@ export interface paths {
             'application/json': components['schemas']['RunEndTurnResult'];
           };
         };
-        /** @description The target is not one run or one item of one project */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4158,7 +4390,7 @@ export interface paths {
             'application/json': components['schemas']['RunEndTurnRefusalError'];
           };
         };
-        /** @description The caller may not end the run's stalled turns */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4167,7 +4399,11 @@ export interface paths {
             'application/json': components['schemas']['RunEndTurnRefusalError'];
           };
         };
-        /** @description No run, project or item matches the target */
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4176,7 +4412,15 @@ export interface paths {
             'application/json': components['schemas']['RunEndTurnRefusalError'];
           };
         };
-        /** @description The run is not running, has nothing stalled, its stalls cannot be read or changed since they were confirmed, or the item names no one such run */
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run is not running, or it stopped before the request was recorded, so it has no turn to end.
+         *     - `nothing_stalled`: The run has no stalled tool call or background work to end.
+         *     - `unreadable_attention`: The run's record of its stalls cannot be read, so no request was recorded. Inspect the run.
+         *     - `stalls_changed`: The run's stalls are no longer the ones the request named, so no request was recorded. Read them again, then confirm them.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4252,7 +4496,7 @@ export interface paths {
             'application/json': components['schemas']['RunReleaseContainerResult'];
           };
         };
-        /** @description The target is not one run id */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4261,7 +4505,7 @@ export interface paths {
             'application/json': components['schemas']['RunReleaseContainerRefusalError'];
           };
         };
-        /** @description The caller may not release the run's container */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4270,7 +4514,7 @@ export interface paths {
             'application/json': components['schemas']['RunReleaseContainerRefusalError'];
           };
         };
-        /** @description No run has the id */
+        /** @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4279,7 +4523,12 @@ export interface paths {
             'application/json': components['schemas']['RunReleaseContainerRefusalError'];
           };
         };
-        /** @description The run has not ended, has no container left, its container is kept on purpose, or the removal failed again */
+        /**
+         * @description - `not_ended`: The run has not ended. Its owner removes the container when it ends.
+         *     - `no_container`: The run ran in no managed container, or its container is already removed.
+         *     - `not_leaked`: The container is kept on purpose: no removal of it has failed.
+         *     - `not_released`: The removal failed again, and attention keeps listing the container. The message gives the cause.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4355,7 +4604,7 @@ export interface paths {
             'application/json': components['schemas']['RunDeleteOldResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4364,7 +4613,7 @@ export interface paths {
             'application/json': components['schemas']['RunDeleteOldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can delete runs */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4382,7 +4631,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Part of the removal was done and part could not be: the refusal carries what was already removed, and the paths that stay; or a server error */
+        /**
+         * @description - `removal_incomplete`: Part of the removal was done and part could not be. result says what was already removed and what stays; the message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -4442,7 +4695,7 @@ export interface paths {
             'application/json': components['schemas']['RunRemoveOrphanFilesResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4451,7 +4704,7 @@ export interface paths {
             'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can remove the files of deleted runs */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4460,7 +4713,7 @@ export interface paths {
             'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
           };
         };
-        /** @description This Archon home also holds another store's history, whose runs' files would read as orphans; nothing was removed */
+        /** @description - `other_store_history`: This Archon home also holds another store's history, which others names, and its runs' files would read as orphans. Nothing was removed. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4478,7 +4731,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Part of the removal was done and part could not be: the refusal carries what was already removed, and the paths that stay; or a server error */
+        /**
+         * @description - `removal_incomplete`: Part of the removal was done and part could not be. result says what was already removed and what stays; the message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -4538,7 +4795,7 @@ export interface paths {
             'application/json': components['schemas']['RunRetireFilesResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4547,7 +4804,7 @@ export interface paths {
             'application/json': components['schemas']['RunRetireFilesRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can remove run files */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4556,7 +4813,7 @@ export interface paths {
             'application/json': components['schemas']['RunRetireFilesRefusalError'];
           };
         };
-        /** @description Run-file retention is off in this install (retention.days: false) */
+        /** @description - `retention_off`: Run-file retention is off in the install config (retention.days is false), so no files were checked or removed. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4574,7 +4831,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Part of the removal was done and part could not be: the refusal carries what was already removed, and the paths that stay; or a server error */
+        /**
+         * @description - `removal_incomplete`: Part of the removal was done and part could not be. result says what was already removed and what stays; the message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -4634,7 +4895,7 @@ export interface paths {
             'application/json': components['schemas']['NodeSessionResetResult'];
           };
         };
-        /** @description The input names neither one scope nor every scope */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4643,7 +4904,7 @@ export interface paths {
             'application/json': components['schemas']['NodeSessionResetRefusalError'];
           };
         };
-        /** @description The caller is not signed in, or asked for every scope while conversations are private */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4652,7 +4913,7 @@ export interface paths {
             'application/json': components['schemas']['NodeSessionResetRefusalError'];
           };
         };
-        /** @description No conversation the caller may reach has the scope as its id */
+        /** @description - `unknown_scope`: No conversation the caller can reach has this id. While conversations are private, only the operator can reset an item scope. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4728,7 +4989,11 @@ export interface paths {
             'application/json': components['schemas']['ItemConfigSetResult'];
           };
         };
-        /** @description The config file does not read as a run config, or the input is not a project, an optional item and an absolute path */
+        /**
+         * @description - `config_invalid`: The config file cannot be used as a run config. Nothing was written; the message says why.
+         *     - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4737,7 +5002,7 @@ export interface paths {
             'application/json': components['schemas']['ItemConfigSetRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change the config items run on */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4746,7 +5011,10 @@ export interface paths {
             'application/json': components['schemas']['ItemConfigSetRefusalError'];
           };
         };
-        /** @description No project, or no item in it, matches the target */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4822,7 +5090,12 @@ export interface paths {
             'application/json': components['schemas']['ItemOrderResult'];
           };
         };
-        /** @description The URL names nothing the binding takes orders for, or an input it does not accept */
+        /**
+         * @description - `url_unresolved`: The URL could not be read as an issue or a pull request. The message gives the reason.
+         *     - `wrong_subject`: The repository's binding takes orders for issues or for pull requests, and the URL names the other kind.
+         *     - `undeclared_input`: inputs names an input the binding does not accept. accepts lists those it does.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4831,7 +5104,7 @@ export interface paths {
             'application/json': components['schemas']['ItemOrderRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may order an item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4840,7 +5113,7 @@ export interface paths {
             'application/json': components['schemas']['ItemOrderRefusalError'];
           };
         };
-        /** @description The URL's repository, or its binding's checkout, is not a registered project */
+        /** @description - `unknown_repository`: The URL's repository, or the checkout its binding starts in, is not a registered project. Register it first. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -4849,7 +5122,14 @@ export interface paths {
             'application/json': components['schemas']['ItemOrderRefusalError'];
           };
         };
-        /** @description The project has no one usable order binding, the item is already in work, or its start was refused */
+        /**
+         * @description - `no_order_binding`: No registered binding takes orders for the repository. The message says how to register one.
+         *     - `several_order_bindings`: Several registered bindings take orders for the repository, so which one is meant is not known. Keep only one.
+         *     - `item_open`: The item is already in work. standing says where it stands, and receiptId names a start on it that still waits to be prepared. The message says what frees the item.
+         *     - `binding_unusable`: The repository's binding was found, but it cannot start the item. The message says what to fix.
+         *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
+         *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4925,7 +5205,10 @@ export interface paths {
             'application/json': components['schemas']['ItemTitleSetResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not valid */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4934,7 +5217,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may write an item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4943,7 +5226,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5019,7 +5302,10 @@ export interface paths {
             'application/json': components['schemas']['ItemPrioritySetResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not valid */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5028,7 +5314,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may write an item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5037,7 +5323,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5113,7 +5399,10 @@ export interface paths {
             'application/json': components['schemas']['ItemPriorityWithdrawResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not an item target */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5122,7 +5411,7 @@ export interface paths {
             'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may withdraw an item priority */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5131,7 +5420,10 @@ export interface paths {
             'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
           };
         };
-        /** @description No project, or no item in it, matches the target */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5207,7 +5499,10 @@ export interface paths {
             'application/json': components['schemas']['ItemChangeRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item and a change of 1 to 2048 characters */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5216,7 +5511,7 @@ export interface paths {
             'application/json': components['schemas']['ItemChangeRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record an item's change */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5225,7 +5520,7 @@ export interface paths {
             'application/json': components['schemas']['ItemChangeRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5301,7 +5596,10 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset, a full lowercase commit hash and a valid branch name */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5310,7 +5608,7 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record an item's merge */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5319,7 +5617,10 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordRefusalError'];
           };
         };
-        /** @description No project matches the target, or the project has no item under the key */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5395,7 +5696,10 @@ export interface paths {
             'application/json': components['schemas']['ItemEndResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item and a non-blank reason */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5404,7 +5708,7 @@ export interface paths {
             'application/json': components['schemas']['ItemEndRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may end an item */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5413,7 +5717,10 @@ export interface paths {
             'application/json': components['schemas']['ItemEndRefusalError'];
           };
         };
-        /** @description No project matches the target, or the project has no item under the key */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5422,7 +5729,7 @@ export interface paths {
             'application/json': components['schemas']['ItemEndRefusalError'];
           };
         };
-        /** @description Something on the item is active or waiting */
+        /** @description - `item_active`: A run, a queued start, an ask or a wait on the item is still open. blocker names it; settle it first. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5498,7 +5805,10 @@ export interface paths {
             'application/json': components['schemas']['ItemListResult'];
           };
         };
-        /** @description The project name is shared by several projects, or a state is not one an item stands in */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5507,7 +5817,7 @@ export interface paths {
             'application/json': components['schemas']['ItemListRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5574,7 +5884,10 @@ export interface paths {
             'application/json': components['schemas']['RulingRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item and non-blank text */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5583,7 +5896,7 @@ export interface paths {
             'application/json': components['schemas']['RulingRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record a ruling */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5592,7 +5905,7 @@ export interface paths {
             'application/json': components['schemas']['RulingRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5668,7 +5981,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawResult'];
           };
         };
-        /** @description The input is not a ruling id */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5677,7 +5990,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may withdraw a ruling */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5686,7 +5999,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawRefusalError'];
           };
         };
-        /** @description No ruling has the id */
+        /** @description - `unknown_ruling`: No ruling has this id. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5695,7 +6008,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawRefusalError'];
           };
         };
-        /** @description The ruling was already withdrawn */
+        /** @description - `already_withdrawn`: The ruling was already withdrawn. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5771,7 +6084,11 @@ export interface paths {
             'application/json': components['schemas']['LandingRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, the branch is not a valid branch name, the start point names no commit, or the input is not a project, an item and a branch */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         *     - `unknown_start_point`: The start point given as from names no commit in the project. Nothing was created or recorded.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5780,7 +6097,7 @@ export interface paths {
             'application/json': components['schemas']['LandingRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record a landing branch */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5789,7 +6106,7 @@ export interface paths {
             'application/json': components['schemas']['LandingRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5807,7 +6124,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The branch could not be created on the project's remote: the project has no usable registered checkout or no remote, or the push failed; nothing was recorded; or a server error */
+        /**
+         * @description - `create_failed`: The branch could not be created on the project's remote, so nothing was recorded. The message gives the cause.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -5867,7 +6188,11 @@ export interface paths {
             'application/json': components['schemas']['LinkRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, the link is from an item to itself, or the input is not a project, two item keys and a link kind */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `self_link`: Both keys name the same item. A link joins two different items.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5876,7 +6201,7 @@ export interface paths {
             'application/json': components['schemas']['LinkRecordRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may record a link */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5885,7 +6210,7 @@ export interface paths {
             'application/json': components['schemas']['LinkRecordRefusalError'];
           };
         };
-        /** @description No project matches the target */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5961,7 +6286,10 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a link id */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5970,7 +6298,7 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may withdraw a link */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5979,7 +6307,11 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
-        /** @description No project matches the target, or no link has the id in it */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_link`: No link has this id.
+         *     - `outside_project`: The link is from an item outside the named project, so it was not ended.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -5988,7 +6320,7 @@ export interface paths {
             'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
-        /** @description The link was already ended */
+        /** @description - `already_ended`: The link was already ended. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6060,7 +6392,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityListResult'];
           };
         };
-        /** @description The input does not fit: a resource name and a positive whole number */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6069,7 +6401,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description The install config does not read, or cannot take the change; nothing was written */
+        /** @description - `config_refused`: The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6129,7 +6461,7 @@ export interface paths {
             'application/json': components['schemas']['CapacitySetResult'];
           };
         };
-        /** @description The input does not fit: a resource name and a positive whole number */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6138,7 +6470,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change capacity */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6147,7 +6479,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description The install config does not read, or cannot take the change; nothing was written */
+        /** @description - `config_refused`: The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6223,7 +6555,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityReleaseResult'];
           };
         };
-        /** @description The input does not fit: an attempt id */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6232,7 +6564,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityReleaseRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may release a provider attempt */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6241,7 +6573,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityReleaseRefusalError'];
           };
         };
-        /** @description No provider attempt by that id holds capacity */
+        /** @description - `unknown_attempt`: No provider attempt with this id holds capacity. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -6250,7 +6582,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityReleaseRefusalError'];
           };
         };
-        /** @description The attempt belongs to a process still running on this host; it was not released */
+        /** @description - `owner_running`: The attempt's process on this host may still be running, so its capacity was not released. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6326,7 +6658,7 @@ export interface paths {
             'application/json': components['schemas']['TrackerReleaseResult'];
           };
         };
-        /** @description The input does not fit: a tracked project key */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6335,7 +6667,7 @@ export interface paths {
             'application/json': components['schemas']['TrackerReleaseRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may release a tracker pass */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6344,7 +6676,7 @@ export interface paths {
             'application/json': components['schemas']['TrackerReleaseRefusalError'];
           };
         };
-        /** @description The itemTracker config does not track that project */
+        /** @description - `untracked_project`: The itemTracker config does not list this project. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -6353,7 +6685,7 @@ export interface paths {
             'application/json': components['schemas']['TrackerReleaseRefusalError'];
           };
         };
-        /** @description The pass's holder is still running on this host; it was not released */
+        /** @description - `owner_running`: The process on this host that holds the project's pass may still be running, so the pass was not released. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6423,7 +6755,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationListResult'];
           };
         };
-        /** @description The input does not fit the operation, or the branch is not a worktree */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6483,7 +6815,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupStaleResult'];
           };
         };
-        /** @description The input does not fit the operation, or the branch is not a worktree */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6492,7 +6824,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6568,7 +6900,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupMergedResult'];
           };
         };
-        /** @description The input does not fit the operation, or the branch is not a worktree */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6577,7 +6909,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6653,7 +6985,10 @@ export interface paths {
             'application/json': components['schemas']['IsolationCompleteResult'];
           };
         };
-        /** @description The input does not fit the operation, or the branch is not a worktree */
+        /**
+         * @description - `not_a_worktree`: The branch's environment is not a worktree but, for example, a container. Nothing was removed.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6662,7 +6997,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6671,7 +7006,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description No active environment has the branch */
+        /** @description - `unknown_branch`: No active environment has this branch. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -6680,7 +7015,11 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description The branch is ambiguous, its completion checks or a holder keep it, or it is not removable */
+        /**
+         * @description - `branch_ambiguous`: Several active environments have this branch, so which one is meant is not known. Nothing was removed.
+         *     - `completion_blocked`: The completion checks, or something that holds the checkout, keep the branch. blockers lists each reason; force overrides them all.
+         *     - `not_removable`: The worktree is not this install's to remove, with or without force: its ownership cannot be proved, or a platform that is not registered here created it. The message says which.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6698,7 +7037,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The removal did not finish; the refusal says what was already done; or a server error */
+        /**
+         * @description - `removal_incomplete`: The removal stopped part way. The message says what was removed and what stays; once that is cleared, completing the branch again finishes it.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -6758,7 +7101,10 @@ export interface paths {
             'application/json': components['schemas']['BackupCreateResult'];
           };
         };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        /**
+         * @description - `destination_inside_home`: The destination is inside the Archon home, where deleting the home would delete the backup too, or inside something the backup copies. Choose a directory outside the home; insideHome allows only the first.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6767,7 +7113,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list, restore or compact the install */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6776,7 +7122,10 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space */
+        /**
+         * @description - `store_not_copyable`: The install's store is PostgreSQL or the file store, which Archon cannot copy or replace consistently. store says which; back up PostgreSQL with its own tools.
+         *     - `store_absent`: The install has no database yet, so there is nothing to back up or compact.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6794,7 +7143,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
+        /**
+         * @description - `copy_failed`: The database copy failed or did not pass its check, so it was discarded. A restore changed nothing in the home. verdict is what the check reported, when it ran.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -6850,7 +7203,7 @@ export interface paths {
             'application/json': components['schemas']['BackupListResult'];
           };
         };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6859,7 +7212,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list, restore or compact the install */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6868,7 +7221,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The directory to list, or the backup to restore, does not exist */
+        /** @description - `destination_missing`: The directory to list does not exist. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -6937,7 +7290,10 @@ export interface paths {
             'application/json': components['schemas']['BackupRestoreResult'];
           };
         };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        /**
+         * @description - `backup_unreadable`: The directory is not a backup, or its manifest cannot be read. reason says which.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6946,7 +7302,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list, restore or compact the install */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6955,7 +7311,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The directory to list, or the backup to restore, does not exist */
+        /** @description - `backup_missing`: There is no directory at the backup path. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -6964,7 +7320,16 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space */
+        /**
+         * @description - `store_not_copyable`: The install's store is PostgreSQL or the file store, which Archon cannot copy or replace consistently. store says which; back up PostgreSQL with its own tools.
+         *     - `backup_incomplete`: Parts of the backup are missing or differ from its manifest, so nothing was restored. missing lists them.
+         *     - `server_running`: The Archon server runs for this home and holds its store. Stop it, then try again after the wait the message gives.
+         *     - `waker_may_run`: A waker may still open the store. record says what shows it, and the message says how to rule it out.
+         *     - `install_held`: The install hold is set, and whether the process that set it still runs cannot be told. If none does, withdraw the hold and try again.
+         *     - `runs_live`: The store records runs as live or waiting on a hold, and runs lists them. Wait for them to end, or abandon a run whose process is gone.
+         *     - `store_in_use`: A process that no record names has the store open. Stop every Archon process that uses this home, then try again.
+         *     - `store_unreadable`: The current store cannot be opened, so whether it records live runs is not known. reason gives the error, and the message says how to go on.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6982,7 +7347,11 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
+        /**
+         * @description - `copy_failed`: The database copy failed or did not pass its check, so it was discarded. A restore changed nothing in the home. verdict is what the check reported, when it ran.
+         *
+         *     Without a refusal: a server error.
+         */
         500: {
           headers: {
             [name: string]: unknown;
@@ -7042,7 +7411,7 @@ export interface paths {
             'application/json': components['schemas']['BackupCompactResult'];
           };
         };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7051,7 +7420,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list, restore or compact the install */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7060,7 +7429,17 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space */
+        /**
+         * @description - `store_not_compactable`: The install's store is PostgreSQL or the file store, which Archon does not compact. store says which.
+         *     - `store_absent`: The install has no database yet, so there is nothing to back up or compact.
+         *     - `disk_insufficient`: The home's volume has less free space (freeBytes) than the rewrite needs (neededBytes). Free some space, then try again.
+         *     - `server_running`: The Archon server runs for this home and holds its store. Stop it, then try again after the wait the message gives.
+         *     - `waker_may_run`: A waker may still open the store. record says what shows it, and the message says how to rule it out.
+         *     - `install_held`: The install hold is set, and whether the process that set it still runs cannot be told. If none does, withdraw the hold and try again.
+         *     - `runs_live`: The store records runs as live or waiting on a hold, and runs lists them. Wait for them to end, or abandon a run whose process is gone.
+         *     - `store_in_use`: A process that no record names has the store open. Stop every Archon process that uses this home, then try again.
+         *     - `store_unreadable`: The current store cannot be opened, so whether it records live runs is not known. reason gives the error, and the message says how to go on.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -7136,7 +7515,7 @@ export interface paths {
             'application/json': components['schemas']['DatabaseRecreateTablesResult'];
           };
         };
-        /** @description The input does not fit: it takes nothing */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7145,7 +7524,7 @@ export interface paths {
             'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may recreate tables */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7154,7 +7533,7 @@ export interface paths {
             'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
           };
         };
-        /** @description The install does not use PostgreSQL */
+        /** @description - `store_not_postgresql`: The install does not use PostgreSQL, the only store this operation repairs. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -7207,7 +7586,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it */
+    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. With untilItem the hold on the item ends by itself once that item has landed, and attention asks (unmet_hold) when it no longer can. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it */
     post: {
       parameters: {
         query?: never;
@@ -7230,7 +7609,10 @@ export interface paths {
             'application/json': components['schemas']['HoldSetResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7239,7 +7621,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or withdraw a hold */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7248,7 +7630,10 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -7257,7 +7642,10 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /**
+         * @description - `allowed`: The project or item is allowed through a broader hold. Withdraw that allow before setting a hold on it.
+         *     - `waits_on_itself`: Items would wait on each other, so none could start. The message names each of them. Nothing was set.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -7310,7 +7698,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Allow a project or an item through every broader hold that keeps it, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Allow a project or an item through every broader hold that keeps it, but for a hold set with untilItem, which refuses the allow, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7333,7 +7721,10 @@ export interface paths {
             'application/json': components['schemas']['HoldAllowResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7342,7 +7733,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or withdraw a hold */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7351,7 +7742,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -7360,7 +7751,11 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /**
+         * @description - `held`: The project or item is held itself, which an allow does not lift. Withdraw its own hold instead.
+         *     - `not_held`: No broader hold keeps the project or item, so there is nothing to allow it through.
+         *     - `conditional`: A hold set with untilItem keeps the project or item from above, and no allow lets work past one. Withdraw that hold by its setId instead.
+         */
         409: {
           headers: {
             [name: string]: unknown;
@@ -7413,7 +7808,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold, the only way to withdraw one set with untilItem; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7436,7 +7831,10 @@ export interface paths {
             'application/json': components['schemas']['HoldWithdrawResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7445,7 +7843,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or withdraw a hold */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7454,7 +7852,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /** @description - `unknown_project`: No registered project matches the one named. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -7463,7 +7861,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /** @description - `nothing_to_withdraw`: The scope has no hold or allow of its own, or no hold with the setId named. Without setId, a hold set with untilItem is left in place, and the message names it. Nothing was withdrawn. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -7533,7 +7931,7 @@ export interface paths {
             'application/json': components['schemas']['HoldListResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7593,7 +7991,10 @@ export interface paths {
             'application/json': components['schemas']['CredentialUseResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7602,7 +8003,7 @@ export interface paths {
             'application/json': components['schemas']['CredentialRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set a credential default */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7611,7 +8012,11 @@ export interface paths {
             'application/json': components['schemas']['CredentialRefusalError'];
           };
         };
-        /** @description No registered project, AI vendor or stored credential matches the one named */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_vendor`: No AI vendor has this id. The message lists the known ones.
+         *     - `unknown_credential`: No credential is stored under this name for the vendor.
+         */
         404: {
           headers: {
             [name: string]: unknown;
@@ -7681,7 +8086,7 @@ export interface paths {
             'application/json': components['schemas']['CredentialListResult'];
           };
         };
-        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7735,7 +8140,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorWhoamiResult'];
           };
         };
-        /** @description The input does not fit: it takes nothing */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7795,7 +8200,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenCreateResult'];
           };
         };
-        /** @description The input does not fit, or a chat or MCP client asked to create a token */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7804,7 +8209,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may manage operator tokens */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7874,7 +8279,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenListResult'];
           };
         };
-        /** @description The input does not fit, or a chat or MCP client asked to create a token */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7883,7 +8288,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may manage operator tokens */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7952,7 +8357,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRevokeResult'];
           };
         };
-        /** @description The input does not fit, or a chat or MCP client asked to create a token */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7961,7 +8366,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may manage operator tokens */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -7970,7 +8375,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRefusalError'];
           };
         };
-        /** @description No live token has the id */
+        /** @description - `unknown_token`: No live operator token has this id. It may already be revoked. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -8040,7 +8445,7 @@ export interface paths {
             'application/json': components['schemas']['OauthGrantListResult'];
           };
         };
-        /** @description The input does not fit */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8049,7 +8454,7 @@ export interface paths {
             'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may manage OAuth grants */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -8118,7 +8523,7 @@ export interface paths {
             'application/json': components['schemas']['OauthGrantRevokeResult'];
           };
         };
-        /** @description The input does not fit */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8127,7 +8532,7 @@ export interface paths {
             'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may manage OAuth grants */
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
         403: {
           headers: {
             [name: string]: unknown;
@@ -8136,7 +8541,7 @@ export interface paths {
             'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
-        /** @description No OAuth grant is held by the client for the user */
+        /** @description - `unknown_grant`: The client holds no OAuth grant for the user. */
         404: {
           headers: {
             [name: string]: unknown;
@@ -12017,6 +12422,7 @@ export interface components {
       | components['schemas']['AttentionQueuePreparationLostItem']
       | components['schemas']['AttentionQueueUnreadableStartItem']
       | components['schemas']['AttentionQueueUndrainedStartItem']
+      | components['schemas']['AttentionQueueUnmetHoldItem']
       | components['schemas']['AttentionQueueDrainFailedItem']
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
@@ -12789,6 +13195,85 @@ export interface components {
         blockerRunId: string | null;
       };
     };
+    /** @description A hold on an item until another item has landed, which can no longer be met: the awaited item ended without a merge, or items wait on each other. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the awaited item can land again or has landed, or the held item is closed. */
+    AttentionQueueUnmetHoldItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unmet_hold';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      hold: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        setId: string | null;
+      };
+      until: {
+        /** @enum {string} */
+        kind: 'item_landed';
+        item: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+      };
+      why: string;
+    };
     /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
     AttentionQueueDrainFailedItem: {
       /**
@@ -13130,6 +13615,7 @@ export interface components {
             | components['schemas']['AttentionQueuePreparationLostItem']
             | components['schemas']['AttentionQueueUnreadableStartItem']
             | components['schemas']['AttentionQueueUndrainedStartItem']
+            | components['schemas']['AttentionQueueUnmetHoldItem']
             | components['schemas']['AttentionQueueDrainFailedItem']
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
@@ -14538,6 +15024,7 @@ export interface components {
             version?: string;
             digest?: string;
             applied?: boolean;
+            byHand?: boolean;
           } | null;
           observed: boolean | null;
           everySeconds: number | null;
@@ -14567,6 +15054,7 @@ export interface components {
             version?: string;
             digest?: string;
             applied?: boolean;
+            byHand?: boolean;
           } | null;
           command: string;
         }[];
@@ -15249,7 +15737,10 @@ export interface components {
           /** @enum {string} */
           code: 'not_resumable';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
           restartCommand?: string;
         }
@@ -15257,35 +15748,50 @@ export interface components {
           /** @enum {string} */
           code: 'awaiting_answer';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
         }
       | {
           /** @enum {string} */
           code: 'live_owner';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'owner_unreachable';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'already_continuing';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'resource_busy';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holderRunId?: string;
           /** @enum {string} */
@@ -15295,7 +15801,10 @@ export interface components {
           /** @enum {string} */
           code: 'item_held';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holderRunId: string;
         }
@@ -15303,7 +15812,10 @@ export interface components {
           /** @enum {string} */
           code: 'checkout_held';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holderRunId: string;
         }
@@ -15311,14 +15823,20 @@ export interface components {
           /** @enum {string} */
           code: 'run_limit_full';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
         }
       | {
           /** @enum {string} */
           code: 'held';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: false;
           holds: {
             id: string;
@@ -15360,19 +15878,53 @@ export interface components {
             setAt: string;
             reason: string | null;
             setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
           }[];
         }
       | {
           /** @enum {string} */
           code: 'run_files_retired';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
         }
       | {
           /** @enum {string} */
           code: 'checkout_released';
           message: string;
+          /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
           final: boolean;
           gone: boolean;
           restartCommand: string;
@@ -15381,23 +15933,22 @@ export interface components {
           /** @enum {string} */
           code: 'checkout_missing';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
           path: string;
           restartCommand: string;
         }
       | {
           /** @enum {string} */
-          code: 'outcome_unknown';
-          message: string;
-          /** @enum {boolean} */
-          final: false;
-        }
-      | {
-          /** @enum {string} */
           code: 'source_unavailable';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
           restartCommand?: string;
         }
@@ -15405,7 +15956,10 @@ export interface components {
           /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
-          /** @enum {boolean} */
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
           final: true;
           reason: string;
         }
@@ -15431,7 +15985,10 @@ export interface components {
                   /** @enum {string} */
                   code: 'not_resumable';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                   restartCommand?: string;
                 }
@@ -15439,35 +15996,50 @@ export interface components {
                   /** @enum {string} */
                   code: 'awaiting_answer';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                 }
               | {
                   /** @enum {string} */
                   code: 'live_owner';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'owner_unreachable';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'already_continuing';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'resource_busy';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holderRunId?: string;
                   /** @enum {string} */
@@ -15477,7 +16049,10 @@ export interface components {
                   /** @enum {string} */
                   code: 'item_held';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holderRunId: string;
                 }
@@ -15485,7 +16060,10 @@ export interface components {
                   /** @enum {string} */
                   code: 'checkout_held';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holderRunId: string;
                 }
@@ -15493,14 +16071,20 @@ export interface components {
                   /** @enum {string} */
                   code: 'run_limit_full';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                 }
               | {
                   /** @enum {string} */
                   code: 'held';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: false;
                   holds: {
                     id: string;
@@ -15542,19 +16126,53 @@ export interface components {
                     setAt: string;
                     reason: string | null;
                     setId: string | null;
+                    until:
+                      | {
+                          /** @enum {string} */
+                          kind: 'item_landed';
+                          item: {
+                            id: string;
+                            projectKey: string;
+                            key: string;
+                            title?: string | null;
+                          };
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'unreadable';
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | unknown;
                   }[];
                 }
               | {
                   /** @enum {string} */
                   code: 'run_files_retired';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                 }
               | {
                   /** @enum {string} */
                   code: 'checkout_released';
                   message: string;
+                  /** @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host */
                   final: boolean;
                   gone: boolean;
                   restartCommand: string;
@@ -15563,23 +16181,22 @@ export interface components {
                   /** @enum {string} */
                   code: 'checkout_missing';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                   path: string;
                   restartCommand: string;
                 }
               | {
                   /** @enum {string} */
-                  code: 'outcome_unknown';
-                  message: string;
-                  /** @enum {boolean} */
-                  final: false;
-                }
-              | {
-                  /** @enum {string} */
                   code: 'source_unavailable';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                   restartCommand?: string;
                 }
@@ -15587,7 +16204,10 @@ export interface components {
                   /** @enum {string} */
                   code: 'not_continuable_here';
                   message: string;
-                  /** @enum {boolean} */
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
                   final: true;
                   reason: string;
                 };
@@ -17524,6 +18144,7 @@ export interface components {
               | 'preparation_lost'
               | 'unreadable_start'
               | 'undrained_start'
+              | 'unmet_hold'
               | 'drain_failed'
               | 'usage_limited_start'
               | 'no_waker'
@@ -17613,6 +18234,36 @@ export interface components {
                   scope: 'run';
                   runId: string;
                 };
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
             /** @enum {string} */
             on: 'hold';
           }
@@ -18990,6 +19641,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       };
       alreadySet: boolean;
     };
@@ -19034,6 +19715,21 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'conditional';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'waits_on_itself';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'nothing_to_withdraw';
           message: string;
         }
@@ -19055,6 +19751,14 @@ export interface components {
            * @enum {boolean}
            */
           install: true;
+          reason?: string;
+        }
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item: string;
+          /** @description Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed. Archon must already know the item: something is recorded on it, such as a title */
+          untilItem: string;
           reason?: string;
         };
     HoldAllowResult: {
@@ -19127,6 +19831,36 @@ export interface components {
           setAt: string;
           reason: string | null;
           setId: string | null;
+          until:
+            | {
+                /** @enum {string} */
+                kind: 'item_landed';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'unreadable';
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | unknown;
         };
       }[];
       alreadySet: boolean;
@@ -19174,6 +19908,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             }[];
             receiptId: string;
             bindingId: string;
@@ -19226,6 +19990,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             }[];
             requestId: string;
             hostId: string;
@@ -19353,6 +20147,36 @@ export interface components {
             setAt: string;
             reason: string | null;
             setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
           };
           setByOther: boolean;
           allows: {
@@ -19424,6 +20248,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             };
           }[];
           stillHeld: (
@@ -19470,6 +20324,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -19522,6 +20406,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -19671,6 +20585,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             };
           }[];
           stillHeld: (
@@ -19717,6 +20661,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -19769,6 +20743,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -19851,7 +20855,7 @@ export interface components {
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item?: string;
-          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
           setId?: string;
         }
       | {
@@ -19860,13 +20864,13 @@ export interface components {
            * @enum {boolean}
            */
           install: true;
-          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
           setId?: string;
         }
       | {
           /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
           run: string;
-          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
           setId?: string;
         };
     HoldListResult: {
@@ -19910,6 +20914,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       allows: {
         target:
@@ -19980,6 +21014,36 @@ export interface components {
           setAt: string;
           reason: string | null;
           setId: string | null;
+          until:
+            | {
+                /** @enum {string} */
+                kind: 'item_landed';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'unreadable';
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | unknown;
         };
       }[];
     };
@@ -20581,6 +21645,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       held: {
         receiptId: string;
@@ -21509,6 +22603,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       held: {
         receiptId: string;
