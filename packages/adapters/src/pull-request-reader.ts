@@ -6,7 +6,6 @@
  * once with the login of whoever calls it.
  */
 import { randomUUID } from 'node:crypto';
-import { createLogger } from '@archon/paths';
 import type { RepoRef } from '@archon/forge';
 import { repoCredentialSource } from '@archon/forge/dispatch';
 import type { PluginDiscovery } from '@archon/forge/discovery';
@@ -19,7 +18,6 @@ import {
 } from '@archon/workflows/pull-request-read';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import {
-  CREDENTIAL_UNRESOLVED,
   discoveryError,
   hostForgeAccess,
   projectCredentialEnv,
@@ -45,6 +43,19 @@ function shown(error: ForgeError, remedy?: string): Failed {
 }
 
 /**
+ * Which error was thrown, from its typed fields alone: its message may carry an account or a
+ * token.
+ */
+function errorLabel(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const { code, status } = error as { code?: unknown; status?: unknown };
+  const detail = [code, status].find(
+    value => typeof value === 'string' || typeof value === 'number'
+  );
+  return detail === undefined ? error.name : `${error.name} ${String(detail)}`;
+}
+
+/**
  * Opens a set of reads that share one plugin search: a host opens one per pass, so a plugin or
  * config that was repaired is used on the next pass without a restart.
  */
@@ -52,22 +63,22 @@ export function openPullRequestReads(access: PullRequestAccess): () => ReadPullR
   return () => {
     let found: Promise<PluginDiscovery> | undefined;
     return async (url, codebaseId) => {
-      const log = createLogger('forge.pull-request-reader');
       let discovery: PluginDiscovery;
       try {
         discovery = await (found ??= access.discover());
       } catch (error) {
-        log.warn({ err: error, codebaseId }, 'pull_request_read.discovery_failed');
-        return shown(discoveryError(error));
+        const { kind, message } = discoveryError(error);
+        return shown(
+          { kind, message: `${message} (${errorLabel(error)})` },
+          'Run `archon --verbose doctor` to see the cause'
+        );
       }
       try {
         return await readPullRequestState(asProject(access, discovery, codebaseId), url);
       } catch (error) {
-        // Whatever threw may carry an account or a token, so only the log has it.
-        log.warn({ err: error, codebaseId }, 'pull_request_read.failed');
         return shown({
           kind: 'process_failed',
-          message: "The read failed before the forge answered. Archon's log has the cause.",
+          message: `The read failed before the forge answered (${errorLabel(error)})`,
         });
       }
     };
@@ -112,11 +123,13 @@ function asProject(
       try {
         env = await (await access.credentialEnv())(codebaseId, undefined, source);
       } catch (error) {
-        createLogger('forge.pull-request-reader').warn(
-          { err: error, codebaseId },
-          'pull_request_read.credential_failed'
+        return shown(
+          {
+            kind: 'no_credential',
+            message: `Archon could not resolve the forge credential for this project (${errorLabel(error)})`,
+          },
+          "Check the project's GitHub App, or the login of the host that reads"
         );
-        return shown(CREDENTIAL_UNRESOLVED);
       }
     }
     const { response, remedy } = await access.dispatch(

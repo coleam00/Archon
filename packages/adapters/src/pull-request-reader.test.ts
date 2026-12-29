@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { PluginDiscoveryError, type PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeRequest, ForgeResponse } from '@archon/forge/operations';
+import { setLogSink } from '@archon/paths';
 import { openPullRequestReads, type PullRequestAccess } from './pull-request-reader';
 
 const URL7 = 'https://forge.test/acme/app/pull/7';
@@ -79,16 +80,16 @@ test('a read asks as the waiting project, with no user, and one pass searches fo
   expect(forge.searches()).toBe(2);
 });
 
-test('whatever goes wrong is a failure, without what a plugin or a credential lookup printed', async () => {
+test('whatever goes wrong is a failure that names the error, and what was printed reaches no text and no log', async () => {
   const answered = { response: refused('process_failed', 3) };
   const secret = async (): Promise<never> => {
-    throw new Error('token ghp_secret');
+    throw Object.assign(new TypeError('token ghp_secret'), { status: 401 });
   };
-  const cases: [Partial<PullRequestAccess>, string][] = [
+  const cases: [Partial<PullRequestAccess>, string, string?][] = [
     [{}, 'process_failed'],
-    [{ credentialEnv: async () => secret }, 'no_credential'],
-    [{ dispatch: secret }, 'process_failed'],
-    [{ discover: secret }, 'process_failed'],
+    [{ credentialEnv: async () => secret }, 'no_credential', '(TypeError 401)'],
+    [{ dispatch: secret }, 'process_failed', '(TypeError 401)'],
+    [{ discover: secret }, 'process_failed', '(TypeError 401)'],
     [
       {
         discover: async () => {
@@ -96,11 +97,19 @@ test('whatever goes wrong is a failure, without what a plugin or a credential lo
         },
       },
       'process_failed',
+      '(PluginDiscoveryError)',
     ],
   ];
-  for (const [over, kind] of cases) {
-    const answer = await access(answered, over).open()(URL7, 'project-1');
-    expect(answer).toMatchObject({ failure: { kind } });
-    expect(JSON.stringify(answer)).not.toMatch(/ghp_secret|raw output/);
+  const logged: string[] = [];
+  const previous = setLogSink(line => logged.push(line));
+  try {
+    for (const [over, kind, label = ''] of cases) {
+      const answer = await access(answered, over).open()(URL7, 'project-1');
+      expect(answer).toMatchObject({ failure: { kind, message: expect.stringContaining(label) } });
+      expect(JSON.stringify(answer)).not.toMatch(/ghp_secret|raw output/);
+    }
+  } finally {
+    setLogSink(previous);
   }
+  expect(logged).toEqual([]);
 });
