@@ -13,6 +13,7 @@ import { discoverWorkflows } from '../packages/workflows/src/workflow-discovery'
 import {
   type AuthoredNode,
   type DagNode,
+  type ResolvedWorkflow,
   type WorkflowDefinition,
   type WorkflowModelRef,
   isIncludeDirective,
@@ -49,7 +50,11 @@ function parsed(source: string): WorkflowDefinition {
   return result.workflow;
 }
 
-function strictSchemaViolations(workflow: WorkflowDefinition): string[] {
+function strictSchemaViolations(
+  workflow: Pick<WorkflowDefinition | ResolvedWorkflow, 'name' | 'provider'> & {
+    nodes: readonly AuthoredNode[];
+  }
+): string[] {
   return collectStrictSchemaViolations(
     providerRegistry,
     declaredNodes(workflow.nodes),
@@ -163,7 +168,7 @@ nodes:
   // pinned to Codex is the reachable strict case. A node explicitly pinned to a
   // non-enforcing provider (Claude) is the documented opt-out and is skipped.
   it('every bundled workflow is compatible with Codex strict-mode schemas', () => {
-    expect(bundled.flatMap(strictSchemaViolations)).toEqual([]);
+    expect(bundled.flatMap(workflow => strictSchemaViolations(workflow))).toEqual([]);
   });
 });
 
