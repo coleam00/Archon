@@ -125,7 +125,6 @@ import {
   captureBindingDefinitions,
   definitionsStartCommit,
 } from './binding-definitions';
-
 import {
   forgeRefusalOf,
   preparationRefusal,
@@ -236,8 +235,7 @@ async function prepareBinding(
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
-    const on = { item: itemKey !== undefined, ownCheckout: !intent.checkoutFrom };
-    await assertStartSettings(source, cwd, workflow, bindingInputs, on);
+    await assertStartSettings(source, cwd, workflow, bindingInputs, { ...intent, itemKey });
 
     // A pull request's head is read below, once the run's forge credential is known; its
     // lane is refused here, before the read, when it would have no worktree to cut.

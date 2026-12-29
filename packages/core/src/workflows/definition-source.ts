@@ -1,7 +1,7 @@
 /**
  * A run's definitions: the project's workflows, commands, scripts, in-repository packs,
- * `.archon/config.yaml` and pack settings (`.archon/packs`) as they are on the base branch fetched now, with the files
- * uncommitted in the operator's checkout laid on top.
+ * `.archon/config.yaml` and pack settings (`.archon/packs`) as they are on the base branch
+ * fetched now, with the files uncommitted in the operator's checkout laid on top.
  *
  * The two layers are composed into a temporary directory that only feeds the run's
  * capture; nothing is written into the run's checkout or the operator's. The operator's

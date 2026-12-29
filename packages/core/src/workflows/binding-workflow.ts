@@ -143,11 +143,11 @@ export async function assertStartSettings(
   cwd: string,
   workflow: ResolvedWorkflow,
   supplied: Record<string, JsonValue>,
-  on: { item: boolean; ownCheckout: boolean }
+  { itemKey, checkoutFrom }: Pick<ResourceStartBindingIntent, 'itemKey' | 'checkoutFrom'>
 ): Promise<void> {
   const settings = preparedPackSettings(source, cwd);
-  if (!on.item) await assertItemNotNeeded(settings, workflow, supplied);
-  if (!on.ownCheckout) return;
+  if (itemKey === undefined) await assertItemNotNeeded(settings, workflow, supplied);
+  if (checkoutFrom) return;
   const alsoHas = source.packSettings && committedFile(cwd, source.packSettings.commit);
   await assertReadFileSettings(settings, { root: cwd, alsoHas }, workflow, supplied);
 }

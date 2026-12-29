@@ -58,9 +58,10 @@ export async function workflowDryRunCommand(
 }
 
 /**
- * A dry run reads the definitions, pack settings included, a worktree run of the checkout would: the base branch with
- * the checkout's uncommitted changes on top, composed for the length of the dry run, unless
- * the checkout is a folder project or in no repository, or its workflow pins itself in place.
+ * A dry run reads the definitions, pack settings included, that a worktree run of the checkout
+ * would: the base branch with the checkout's uncommitted changes on top, composed for the
+ * length of the dry run, unless the checkout is a folder project or in no repository, or its
+ * workflow pins itself in place.
  */
 async function previewRun(request: OwnedRunRequest): Promise<PlainExit> {
   const { host, cwd, userMessage, options, workflowName } = request;
@@ -76,7 +77,7 @@ async function previewRun(request: OwnedRunRequest): Promise<PlainExit> {
     return await runDryRun(host, workflow, cwd, userMessage, options, {
       root: composed.root,
       packSettings: frozenPackSettingsSource(composed.packSettings),
-      settingFiles: { root: cwd, alsoHas: committedFile(cwd, composed.definitions.commit) },
+      settingFiles: { root: cwd, alsoHas: committedFile(cwd, composed.packSettings.record.commit) },
     });
   };
   const layered = await dryRunDefinitions(host, cwd);
