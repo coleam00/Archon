@@ -2253,6 +2253,83 @@ test('a drain does not re-dispatch a start whose hand-off failed in the same pas
   expect(attempts).toEqual([next.run.id]);
 });
 
+test('a drain retries a repeatedly failing or dying unowned start once, then leaves it listed for trigger execute', async () => {
+  const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+  const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+  const { UNOWNED_REDISPATCH_METADATA_KEY } = await import('../workflows/resource-start-unowned');
+  const { hostOwnerObserver } = await import('../operations/attention-queue');
+  const { observeLostOwners } = await import('@archon/workflows/owner-observation');
+  const host = createSqlWorkflowHost();
+  const uid = process.getuid?.();
+  const gonePid = 2147483646;
+
+  const admitWith = async (resource: string, startExecutor: Record<string, unknown>) => {
+    const prepared = launch(crypto.randomUUID());
+    await host.deps.store.admitResourceStart({
+      resource,
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: prepared,
+    });
+    await host.deps.store.updateWorkflowRunMetadataIfPending(prepared.run.id, {
+      start_executor: startExecutor,
+    });
+    return prepared.run.id;
+  };
+
+  const failTwiceId = await admitWith('res-fail-twice', { kind: 'hand_off_failed' });
+  const deadTwiceId = await admitWith('res-dead-twice', {
+    kind: 'handed_off',
+    host: hostname(),
+    pid: gonePid,
+    ...(uid === undefined ? {} : { uid }),
+  });
+
+  // First drain: both unowned starts are handed over once; both fail/die again.
+  const firstPass: string[] = [];
+  const firstErr = await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      firstPass.push(requestId);
+      if (requestId === failTwiceId) throw new Error('spawn failed again');
+      return { pid: gonePid };
+    },
+  }).catch((caught: unknown) => caught);
+  expect(firstErr).toBeInstanceOf(Error);
+  expect([...firstPass].sort()).toEqual([failTwiceId, deadTwiceId].sort());
+
+  // Both keep their unowned start_executor record AND carry the single-retry mark.
+  const failRun = await getWorkflowRun(failTwiceId);
+  const deadRun = await getWorkflowRun(deadTwiceId);
+  expect(failRun?.metadata[UNOWNED_REDISPATCH_METADATA_KEY]).toBe(true);
+  expect(failRun?.metadata.start_executor).toMatchObject({ kind: 'hand_off_failed' });
+  expect(deadRun?.metadata[UNOWNED_REDISPATCH_METADATA_KEY]).toBe(true);
+  expect(deadRun?.metadata.start_executor).toMatchObject({ kind: 'handed_off', pid: gonePid });
+
+  // Second drain: neither is retried automatically again.
+  const secondPass: string[] = [];
+  await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async requestId => {
+      secondPass.push(requestId);
+      return { pid: process.pid };
+    },
+  });
+  expect(secondPass).toEqual([]);
+
+  // Both remain listed as owner_lost (unowned) for operator trigger execute.
+  const observer = hostOwnerObserver(host.deps.store);
+  const lost = await observeLostOwners(observer, await observer.runs());
+  expect(lost.map(item => item.start?.requestId).sort()).toEqual([failTwiceId, deadTwiceId].sort());
+
+  // Operator trigger execute (claiming the pending run directly) still works regardless of the retry mark.
+  const claimed = await host.deps.store.claimPendingWorkflowRun(failTwiceId, '/tmp/operator');
+  expect(claimed?.status).toBe('running');
+});
+
 test('a run end prepares every start it caused, past one page of receipts and one page of bindings', async () => {
   const { createSqlWorkflowHost } = await import('../workflows/sql-host');
   const { startReceiptBindings } = await import('../workflows/resource-start-host');

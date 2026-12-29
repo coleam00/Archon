@@ -340,8 +340,9 @@ export interface StartExecutorObserver {
  * The start `request` holds when it is admitted but its run has not begun: no executor has
  * claimed it. Normally that lasts while the executor boots and prepares. If the process
  * that admitted it died before it handed the start over, or the executor died before its
- * claim, it stays so until an operator runs it once with
- * `archon trigger execute <requestId> --host <hostId>`; the observer tells the two apart
+ * claim, a drain of its host retries a start it proves `unowned` once; after that (or when
+ * the state is `unknown`), it waits for an operator to run it with
+ * `archon trigger execute <requestId> --host <hostId>`. The observer tells the two apart
  * where it can prove which (`StartExecutorState`). Without an observer the state is `unknown`,
  * never `unowned`: a reader that cannot look never reports the executor absent. A hand
  * start's request is claimed by the process that made it, so it is never this.
