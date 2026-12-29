@@ -155,6 +155,8 @@ export function expandComposeInstance(
     includeId,
     includes: origin !== undefined ? [...origin.includes, origin.nodeId] : [node.id],
     includerPack,
+    // The target was resolved for a run already going, by the catalog read as admitted.
+    admittedRun: true,
   });
   const primarySink = expanded.primarySink;
   if (primarySink === '') {

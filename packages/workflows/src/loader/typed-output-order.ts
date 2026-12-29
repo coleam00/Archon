@@ -27,45 +27,36 @@ import {
 
 type Nodes = readonly AuthoredNode[];
 
-/** One step from the workflow's top level down to a node: the scope, and the member taken. */
-interface Step {
-  readonly scope: Nodes;
-  readonly id: string;
-}
-
 interface Placed {
   readonly node: AuthoredDagNode;
-  readonly path: readonly Step[];
+  /** The ids from the workflow's top level down to the node: each enclosing group, then itself. */
+  readonly path: readonly string[];
+  readonly upstream: ReadonlySet<string>;
 }
 
-function placeNodes(scope: Nodes, above: readonly Step[], placed: Placed[]): void {
-  for (const node of scope) {
+function placeNodes(nodes: Nodes, placed: Placed[], group?: Placed): void {
+  const upstreamOf = transitiveDepsLookup(nodes, group?.upstream);
+  for (const node of nodes) {
     if (isIncludeDirective(node)) continue;
-    const path = [...above, { scope, id: node.id }];
-    placed.push({ node, path });
-    if (isLoopGroupNode(node)) placeNodes(node.loop_group.nodes, path, placed);
+    const place = { node, path: [...(group?.path ?? []), node.id], upstream: upstreamOf(node.id) };
+    placed.push(place);
+    if (isLoopGroupNode(node)) placeNodes(node.loop_group.nodes, placed, place);
   }
 }
 
-type OrderedBefore = (scope: Nodes, later: string, earlier: string) => boolean;
-
 /** Why `producer` is not ordered before `reader`, or null when it is. */
-function producerOrderProblem(
-  reader: Placed,
-  producer: Placed,
-  orderedBefore: OrderedBefore
-): string | null {
+function producerOrderProblem(reader: Placed, producer: Placed): string | null {
   // The innermost scope that holds both: the first step where their paths part.
-  const fork = reader.path.findIndex((step, depth) => step.id !== producer.path[depth]?.id);
+  const fork = reader.path.findIndex((id, depth) => id !== producer.path[depth]);
   const mine = reader.path[fork];
   const theirs = producer.path[fork];
   if (mine === undefined) return null;
   if (theirs === undefined) {
     return `'${producer.node.id}' produces one and encloses that node, so its output is recorded only after the node has run`;
   }
-  if (orderedBefore(mine.scope, mine.id, theirs.id)) return null;
-  const through = theirs.id === producer.node.id ? '' : ` (inside '${theirs.id}')`;
-  return `its producer '${producer.node.id}'${through} is not an upstream dependency — add '${theirs.id}' to '${mine.id}'.depends_on so the output is recorded first`;
+  if (reader.upstream.has(theirs)) return null;
+  const through = theirs === producer.node.id ? '' : ` (inside '${theirs}')`;
+  return `its producer '${producer.node.id}'${through} is not an upstream dependency — add '${theirs}' to '${mine}'.depends_on so the output is recorded first`;
 }
 
 /** The types a node binds with `{ outputs }`, by binding name. */
@@ -79,14 +70,7 @@ function typedOutputReads(node: AuthoredDagNode): [name: string, outputType: str
 /** The first typed-outputs binding whose producers are not all ordered before it, or null. */
 export function validateTypedOutputOrder(nodes: Nodes): string | null {
   const placed: Placed[] = [];
-  placeNodes(nodes, [], placed);
-  const depsOf = new Map<Nodes, ReturnType<typeof transitiveDepsLookup>>();
-  const orderedBefore: OrderedBefore = (scope, later, earlier) => {
-    let lookup = depsOf.get(scope);
-    if (lookup === undefined) depsOf.set(scope, (lookup = transitiveDepsLookup(scope)));
-    return lookup(later).has(earlier);
-  };
-
+  placeNodes(nodes, placed);
   for (const reader of placed) {
     for (const [name, outputType] of typedOutputReads(reader.node)) {
       // A node never reads its own current output: it is recorded after the node ends.
@@ -97,7 +81,7 @@ export function validateTypedOutputOrder(nodes: Nodes): string | null {
         return `Node '${reader.node.id}' binding 'with.${name}' reads every '${outputType}' output, but no node in this workflow declares output_type: ${outputType} — fix the type, or declare it on the node that produces it`;
       }
       for (const producer of producers) {
-        const problem = producerOrderProblem(reader, producer, orderedBefore);
+        const problem = producerOrderProblem(reader, producer);
         if (problem !== null) {
           return `Node '${reader.node.id}' binding 'with.${name}' reads every '${outputType}' output, but ${problem}`;
         }

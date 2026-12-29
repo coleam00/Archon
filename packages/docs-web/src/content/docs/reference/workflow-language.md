@@ -532,7 +532,7 @@ when: "$LOOP_PREV.run-tests.output.verdict == 'red'"
 previous iteration; it is a condition reference, not text substitution. On iteration 1,
 there is no prior output, so it resolves to `''` and the non-empty equality above is false.
 
-- `$nodeId.output` references the full output string of a completed node
+- `$nodeId.output` references the full output string of an upstream node. A condition that reads a node this one does not wait for is rejected at load (see [The producer must be upstream](/reference/variables/#the-producer-must-be-upstream))
 - `$nodeId.output.field` accesses a JSON field (for `output_format` nodes)
 - `$nodeId.output.a.b` accesses nested object fields, checked against every declared schema
   segment. Paths stop at arrays; indexing, wildcards, and expressions are unsupported.
@@ -603,7 +603,9 @@ output instead.
 
 ### `$node_id.output` Substitution
 
-In node prompts and commands, reference the output of any upstream node:
+In node prompts and commands, reference the output of any upstream node. The node must be in
+`depends_on`, directly or through other nodes, or the workflow does not load: see
+[The producer must be upstream](/reference/variables/#the-producer-must-be-upstream).
 
 ```yaml
 nodes:
@@ -1442,8 +1444,8 @@ failure, and neither `when:` nor an inline `$node.output` reference in a prompt/
 body can substitute for it: every one of them fails the same way against a failed producer,
 whether the reference is fielded or whole-text.
 
-Two guarantees the loader enforces: every bound producer must be reachable through
-`depends_on` (a binding can never race its producer; a
+Two guarantees the loader enforces: every bound producer
+[must be upstream](/reference/variables/#the-producer-must-be-upstream) (a
 [typed-outputs binding](#binding-every-output-of-a-type) holds every
 producer of its type to the same rule), and two binding names may not fold to
 the same `INPUTS_*` env key. At runtime, node-local bindings are the **nearest** input
@@ -4092,9 +4094,8 @@ can line results up against the input list positionally.
 | `max_parallel` | `5` | Positive integer limiting unfinished children, or `all` to open every resolved item together. `all` is supported on `workflow:` nodes only. |
 | `join` | `all_done` | How N child outcomes reduce to one node outcome (below). |
 
-The `items` producer must be an upstream dependency: the loader rejects a reference to a
-node this one doesn't transitively depend on, so the array can never be read before it is
-written.
+Every node `items` reads [must be upstream](/reference/variables/#the-producer-must-be-upstream) of the
+fan-out, so the array can never be read before it is written.
 
 #### `max_parallel` bounds concurrency, not count
 

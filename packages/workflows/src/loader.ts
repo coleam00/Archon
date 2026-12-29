@@ -53,6 +53,18 @@ export type ParseResult =
   | { workflow: WorkflowDefinition; error: null; warnings: string[] }
   | { workflow: null; error: WorkflowLoadError; warnings?: never };
 
+/** What parsing a workflow needs to know about the caller, beyond the file itself. */
+export interface ParseContext {
+  /** Env names the exec env-read checker treats as supplied. */
+  configuredEnvNames?: ReadonlySet<string>;
+  /**
+   * The workflow is read to continue a run already admitted. Its graph is returned as
+   * recorded: a refusal newer than the run (an empty command file, a reference to a node
+   * that is not upstream) is not applied, and the run meets it at the node instead.
+   */
+  admittedRun?: boolean;
+}
+
 interface WorkflowHeader {
   readonly name: string;
   readonly description: string;
@@ -112,9 +124,10 @@ function parseWorkflowHeader(
 function nodeGraphError(
   dagNodes: readonly AuthoredNode[],
   filename: string,
-  sessionInputs: ReadonlySet<string>
+  sessionInputs: ReadonlySet<string>,
+  admittedRun: boolean | undefined
 ): string | null {
-  const structureError = validateDagStructure(dagNodes, { sessionInputs });
+  const structureError = validateDagStructure(dagNodes, { sessionInputs, admittedRun });
   if (structureError) {
     getLog().debug({ filename, structureError }, 'dag_structure_invalid');
     return structureError;
@@ -138,12 +151,12 @@ function nodeGraphError(
 export function parseWorkflow(
   content: string,
   filename: string,
-  configuredEnvNames?: ReadonlySet<string>,
+  context: ParseContext = {},
   pack?: PackParseContext
 ): ParseResult {
   try {
     const raw = parseYaml(content) as Record<string, unknown>;
-    return parseWorkflowDocument(raw, filename, configuredEnvNames, pack);
+    return parseWorkflowDocument(raw, filename, context, pack);
   } catch (error) {
     return yamlParseFailure(filename, content, error as Error);
   }
@@ -153,7 +166,7 @@ export function parseWorkflow(
 function parseWorkflowDocument(
   raw: Record<string, unknown>,
   filename: string,
-  configuredEnvNames: ReadonlySet<string> | undefined,
+  context: ParseContext,
   pack: PackParseContext | undefined
 ): ParseResult {
   // Every rejection of a document that declares a name carries it, so a lookup by that
@@ -208,7 +221,8 @@ function parseWorkflowDocument(
   if ('error' in inputs) return reject(inputs.error);
   const sessionInputs = sessionInputNames(inputs.value);
   const graphError =
-    sessionValueError(dagNodes, sessionInputs) ?? nodeGraphError(dagNodes, filename, sessionInputs);
+    sessionValueError(dagNodes, sessionInputs) ??
+    nodeGraphError(dagNodes, filename, sessionInputs, context.admittedRun);
   if (graphError !== null) return reject(graphError);
 
   parseWarnings.push(...unusedSessionInputWarnings(header.name, dagNodes, sessionInputs));
@@ -231,7 +245,7 @@ function parseWorkflowDocument(
   );
   parseWarnings.push(...words.warnings);
   const workflow = words.workflow;
-  const contractError = workflowContractError(workflow, configuredEnvNames, parseWarnings);
+  const contractError = workflowContractError(workflow, context.configuredEnvNames, parseWarnings);
   if (contractError !== null) return reject(contractError);
 
   return {
