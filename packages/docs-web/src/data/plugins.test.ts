@@ -18,7 +18,10 @@ function fixture() {
       token: 'fixture-token',
       fetch: async (url: string, init?: RequestInit) => {
         requests.push(url);
-        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
+        // A release file is not asked of the API, so the token does not go with it.
+        expect(new Headers(init?.headers).get('Authorization')).toBe(
+          url.startsWith('https://api.github.com/') ? 'Bearer fixture-token' : null
+        );
         return fixtureFetchResponse(url);
       },
       log: (message: string) => {
@@ -44,6 +47,7 @@ test('topic search includes tagged forks and lists root and nested plugins at a 
     pushedAt: '2024-02-01T00:00:00Z',
     latestTag: 'v1.0.0',
     manifest: { kind: 'forge' },
+    published: { problems: [], platforms: ['linux-x64'] },
   });
   expect(plugins.find(plugin => plugin.id === 'test-author/untagged-pack')).toMatchObject({
     latestTag: null,
@@ -251,7 +255,7 @@ test('catalog accepts a chat manifest and supplies its install command', async (
           })).toString('base64'),
         });
       }
-      return Response.json(fixtureResponse(url));
+      return fixtureFetchResponse(url);
     },
     log: () => {},
   });

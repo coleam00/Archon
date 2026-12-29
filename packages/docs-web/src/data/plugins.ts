@@ -5,9 +5,11 @@ import {
   pluginManifestSchema,
   type PluginManifest,
 } from '@archon/plugin-manifest';
+import { publishedState, type PublishedState } from './plugin-release';
 import { fetchInstallCounts } from './plugin-installs';
 import denylist from '../../plugin-denylist.json';
 import officialList from '../../plugin-official.json';
+import site from '../../package.json';
 
 const repositorySchema = z.object({
   full_name: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
@@ -50,6 +52,8 @@ export interface DiscoveredPlugin {
   installCommand: string;
   /** Named in `plugin-official.json`: the Archon team publishes or maintains it. */
   official: boolean;
+  /** Whether `installCommand` works as of this build, and where. */
+  published: PublishedState;
 }
 
 export interface ListedPlugin extends DiscoveredPlugin {
@@ -76,12 +80,15 @@ export async function discoverPlugins({
   token = process.env.GITHUB_TOKEN,
   deniedRepositories = denylist.repositories,
   officialPlugins = [],
+  archonVersion = site.version,
   log = console.warn,
 }: {
   fetch?: Fetch;
   token?: string;
   deniedRepositories?: readonly string[];
   officialPlugins?: readonly string[];
+  /** The Archon an install is judged for. The site deploys from `main`, so its own version is the latest release. */
+  archonVersion?: string;
   log?: (message: string) => void;
 } = {}): Promise<DiscoveredPlugin[]> {
   const denied = new Set(deniedRepositories.map(repository => repository.toLowerCase()));
@@ -93,17 +100,17 @@ export async function discoverPlugins({
   const officialIds = new Set(officialPlugins.map(pluginKey));
   async function github(
     path: string,
-    { emptyRepository = false, missingRepository = false } = {}
+    { emptyRepository = false, mayBeMissing = false } = {}
   ): Promise<unknown> {
     const response = await request(`https://api.github.com${path}`, {
       headers,
       signal: AbortSignal.timeout(30_000),
       // GitHub redirects a renamed repository. Its old name is as gone as a deleted one.
-      redirect: missingRepository ? 'manual' : 'error',
+      redirect: mayBeMissing ? 'manual' : 'error',
     });
     // GitHub answers 409 for a commit lookup in a repository with no commits yet.
     if (emptyRepository && response.status === 409) return null;
-    if (missingRepository && [301, 404].includes(response.status)) return null;
+    if (mayBeMissing && [301, 404].includes(response.status)) return null;
     // Without a token GitHub allows few API requests an hour, so a local build soon gets a 403
     // or 429 that says nothing about the missing token.
     if (!token && (response.status === 403 || response.status === 429)) {
@@ -115,6 +122,13 @@ export async function discoverPlugins({
     }
     if (!response.ok) throw new Error(`GitHub ${path}: HTTP ${response.status}`);
     return response.json();
+  }
+
+  /** A release file, which GitHub serves without the API or its token. */
+  async function download(url: string): Promise<string> {
+    const response = await request(url, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+    return response.text();
   }
 
   const repositories = new Map<string, z.infer<typeof repositorySchema>>();
@@ -139,7 +153,7 @@ export async function discoverPlugins({
   const listed = new Set([...repositories.keys()].map(name => name.toLowerCase()));
   for (const repo of new Set(officialPlugins.map(id => repositoryOf(id).toLowerCase()))) {
     if (listed.has(repo)) continue;
-    const found = await github(`/repos/${repo}`, { missingRepository: true });
+    const found = await github(`/repos/${repo}`, { mayBeMissing: true });
     if (found === null) continue;
     const repository = namedRepositorySchema.parse(found);
     if (repository.private) {
@@ -220,6 +234,13 @@ export async function discoverPlugins({
           : `${sourceUrl}#readme`,
         installCommand: `archon plugin add ${id}`,
         official,
+        published: await publishedState(manifest, {
+          repo,
+          manifestPath: file.path,
+          archonVersion,
+          github: path => github(path, { mayBeMissing: true }),
+          download,
+        }),
       });
     }
   }

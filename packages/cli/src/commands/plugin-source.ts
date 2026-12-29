@@ -8,7 +8,8 @@ import {
   type WorkflowPackManifest,
 } from '@archon/plugin-manifest';
 import type { PluginEnvironment } from './plugin-common';
-import { latestReleaseTag, RELEASE_TAG } from '../utils/github-release';
+import { RELEASE_TAG } from '@archon/plugin-manifest/release';
+import { latestReleaseTag } from '../utils/github-release';
 
 export interface PluginRef {
   owner: string;

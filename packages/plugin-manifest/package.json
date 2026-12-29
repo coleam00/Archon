@@ -7,18 +7,23 @@
   "exports": {
     ".": "./src/index.ts",
     "./catalog": "./src/catalog.ts",
+    "./release": "./src/release.ts",
     "./store": "./src/store.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
   },
   "dependencies": {
+    "@archon/chat-contract": "workspace:*",
     "@archon/paths": "workspace:*",
     "@archon/provider-contract": "workspace:*",
-    "zod": "^4.4.3",
-    "@archon/chat-contract": "workspace:*"
+    "semver": "^7",
+    "zod": "^4.4.3"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/semver": "^7"
   }
 }

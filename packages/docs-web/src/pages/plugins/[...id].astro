@@ -1,6 +1,6 @@
 ---
 import MarketplaceShell from '../../components/MarketplaceShell.astro';
-import { installsLabel, kindLabel, nextStep, OFFICIAL_NOTICE } from '../../data/plugin-labels';
+import { installsLabel, kindLabel, nextStep, OFFICIAL_NOTICE, platformsLabel } from '../../data/plugin-labels';
 import { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
 import { getPluginIndex, type ListedPlugin } from '../../data/plugins';
 export async function getStaticPaths() {
@@ -10,6 +10,8 @@ interface Props { plugin: ListedPlugin }
 const { plugin } = Astro.props;
 const { manifest } = plugin;
 const next = nextStep(plugin);
+const { problems, platforms } = plugin.published;
+const installable = problems.length === 0;
 const report = `https://github.com/coleam00/Archon/issues/new?${new URLSearchParams({ title: `Plugin report: ${plugin.id}` })}`;
 ---
 <MarketplaceShell title={manifest.name} description={manifest.description}>
@@ -21,29 +23,38 @@ const report = `https://github.com/coleam00/Archon/issues/new?${new URLSearchPar
         : <span class="tag tag-unvetted">Community · unvetted</span>}
       <span class="tag">{kindLabel(manifest.kind)}</span>
       {plugin.archived && <span class="tag tag-archived">Archived</span>}
+      {!installable && <span class="tag tag-archived">Can't be installed</span>}
     </div>
     <h1 class="detail-title">{manifest.name}</h1>
     <p class="detail-desc">{manifest.description}</p>
     {plugin.official
       ? <p class="notice notice-official" role="note"><span aria-hidden="true">✓</span><span>{OFFICIAL_NOTICE}</span></p>
       : <p class="notice" role="note"><span aria-hidden="true">⚠</span><span>{UNVETTED_PLUGIN_NOTICE}</span></p>}
-    <div class="install">
-      <code>{plugin.installCommand}</code>
-      <button type="button" data-copy={plugin.installCommand}>Copy</button>
-    </div>
+    {installable ? (
+      <div class="install">
+        <code>{plugin.installCommand}</code>
+        <button type="button" data-copy={plugin.installCommand}>Copy</button>
+      </div>
+    ) : (
+      <div class="notice" role="note"><span aria-hidden="true">⚠</span><div>
+        <b>Archon can't install this plugin today.</b>
+        {problems.map(problem => <div>{problem}.</div>)}
+        Is it yours? <code>archon plugin check {plugin.id}</code> says what to fix. This page follows at the next daily refresh.
+      </div></div>
+    )}
     <div class="links">
       <a class="button" href={plugin.readmeUrl}>Read the README</a>
       <a class="button" href={plugin.sourceUrl}>Inspect the source</a>
     </div>
-    <section class="use">
+    {installable && <section class="use">
       <h2 class="shelf-title">After installing</h2>
       <p>{next.text}</p>
       <div class="install"><code>{next.command}</code><button type="button" data-copy={next.command}>Copy</button></div>
       <p class="fineprint"><a href={next.guide}>How {kindLabel(manifest.kind).toLowerCase()} plugins work</a></p>
-    </section>
+    </section>}
     <section class="use">
-      <h2 class="shelf-title">Update or remove</h2>
-      <div class="install"><code>archon plugin update {plugin.id}</code><button type="button" data-copy={`archon plugin update ${plugin.id}`}>Copy</button></div>
+      <h2 class="shelf-title">{installable ? 'Update or remove' : 'Remove'}</h2>
+      {installable && <div class="install"><code>archon plugin update {plugin.id}</code><button type="button" data-copy={`archon plugin update ${plugin.id}`}>Copy</button></div>}
       <div class="install"><code>archon plugin remove {plugin.id}</code><button type="button" data-copy={`archon plugin remove ${plugin.id}`}>Copy</button></div>
     </section>
     <h2 class="shelf-title">Details</h2>
@@ -55,6 +66,7 @@ const report = `https://github.com/coleam00/Archon/issues/new?${new URLSearchPar
       <dt>Repository stars</dt><dd>{plugin.stars}</dd>
       <dt>Repository last push</dt><dd><time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></dd>
       <dt>Latest repository tag</dt><dd>{plugin.latestTag ?? 'No tags published'}</dd>
+      {platforms !== undefined && platforms.length > 0 && <Fragment><dt>Platforms</dt><dd>{platformsLabel(platforms)}</dd></Fragment>}
       <dt>Archon compatibility</dt><dd>{manifest.compatibility?.archon ?? 'Not declared'}</dd>
       <dt>Indexed commit</dt><dd><code>{plugin.commit}</code></dd>
       <dt>{manifest.kind === 'workflow-pack' ? 'Workflows' : 'Executable'}</dt>
