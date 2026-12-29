@@ -2904,11 +2904,12 @@ configuration is prepared) reads it after its terminal write. A paused run is no
 and neither is a run an operator ends with no executor left to finish it:
 [`workflow abandon`](#workflow-abandon),
 or [`workflow cancel`](#workflow-cancel) of a pending run or of one whose owner it stops. Its
-item's merge is read when the next run on the item ends. The read uses the env the run's own
-nodes run with, so a forge credential the project's configuration supplies reaches it. A run
-that ends before its credentials are prepared, such as one whose GitHub App token cannot be
-read, is not read either, rather than read with the host's own credential. An item whose merge of
-this change is on record without its landing branch is read again, and gets the landing.
+item's merge is read when the next run on the item ends, or while a hold waits for the item. The
+read at a run's end uses the env the run's own nodes run with, so a forge credential the
+project's configuration supplies reaches it. A run that ends before its credentials are prepared,
+such as one whose GitHub App token cannot be read, is not read either, rather than read with the
+host's own credential. An item whose merge of this change is on record without its landing branch
+is read again, and gets the landing.
 
 ```bash
 archon item change-record --project acme/web --item issue-42 --change https://github.com/acme/web/pull/12
