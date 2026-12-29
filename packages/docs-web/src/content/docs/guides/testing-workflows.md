@@ -81,12 +81,41 @@ The `fixture:` block takes these keys:
 | `authored` | The outcome the workflow must decide |
 | `reached` | Nodes that must complete. A node that is meant to fail goes in `fail-node`, not here |
 | `resolved-text-contains` | A text that must reach a node: `{ fix: "expected 1.2.0" }`. A `workflow:` node has no text to check |
+| `outputs` | What a `bash` or `script` node that ran must return, or part of it; [see below](#check-what-a-script-returned) |
+| `returns` | What the workflow must return, or part of it; [see below](#check-what-a-script-returned) |
 | `inputs` | Values for the workflow's inputs |
 | `iteration-stubs` | One output per loop round; see below |
 | `wait-labels` | The exact labels of a wait, under its node's name: `{ base: { topic: base-branch } }` |
 | `session-continues` | Which node's session a `context: { resume }` node continues |
 
 Beside the block, `exec-code: true` runs code as `--exec-code` does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network.
+
+### Check what a script returned
+
+`authored` checks the outcome, not the values beside it. Take a workflow that accepts an answer only with its proof. Its script `check` must end `withheld` and return no answer when the quote is invented. A script that ends `withheld` and still hands the answer on would pass with `authored` alone. Name the field it must leave empty:
+
+```yaml
+ask: { answer: Refused answer, quote: Invented quote }
+fixture:
+  authored: withheld
+  outputs:
+    check: { answer: "" }
+  returns: { answer: "" }
+exec-code: true
+```
+
+`outputs` takes node ids. `returns` checks the workflow's own result, from the node its [`returns:`](/guides/results/#give-the-workflow-a-result) names. Here both read the same node, so one is enough. When the script hands the answer on, the fixture fails and says where:
+
+```text
+node 'check' output.answer: expected "", got "Refused answer"
+```
+
+- A mapping checks only the keys you write, at any depth. Everything else must be equal: a text, a number, `null`, a whole list. `{}` matches only an empty mapping.
+- A node without `output_format` returns text, also when the text is JSON.
+- In a loop, the last round counts.
+- Values that Archon knows as secrets are masked in the message.
+
+Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop_group`, check the node in its body. `returns` also fails when the walk does not complete. `authored` is different: it accepts the outcome from a stub.
 
 ### Loops
 

@@ -490,6 +490,19 @@ A reachable attention wait pauses the simulation unless the fixture stubs it; th
 stands in for the answer and must match the form's output, e.g.
 `review: { decision: approve, text: "" }`. 
 
+`authored` and `reached` do not see a wrong value. To check what a `bash:` or `script:` node
+computed, name the part that matters under `outputs`, or under `returns` for the workflow's own
+result:
+
+```yaml
+fixture:
+  authored: withheld
+  outputs:
+    check: { answer: "" }    # only the named keys are checked; lists and texts must be equal
+  returns: { answer: "" }
+exec-code: true              # a stubbed, skipped or failed node fails the fixture with the reason
+```
+
 For a multi-round route, put sequences in fixture metadata, never reinterpret an ordinary array output:
 
 ```yaml

@@ -359,7 +359,8 @@ export type DryRunTraceSummary = Pick<DryRunTraceEntry, 'nodeId' | 'nodeType' | 
 /**
  * What a failed fixture publishes per node: identity, status and the engine's own reason,
  * never resolved text, outputs or skip conditions, which can carry input values. A failed
- * node's reason is its diagnostic, which the fixture reports in `nodeFailures`.
+ * node's reason is its diagnostic, which the fixture reports in `nodeFailures`. An output is
+ * shown only in the fixture's failure reason, masked, for a part the fixture names.
  */
 export function summarizeTraceEntry(entry: DryRunTraceEntry): DryRunTraceSummary {
   return {

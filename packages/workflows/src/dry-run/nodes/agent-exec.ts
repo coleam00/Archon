@@ -179,6 +179,8 @@ async function executeLocally(
     reason: 'executed locally',
     resolvedText,
     output: executed.output,
+    // The value a real run records for the node. `in`, because a structured `null` is a value.
+    computed: 'structuredOutput' in executed ? executed.structuredOutput : executed.output,
     ...(iteration ? { iteration } : {}),
   });
 }

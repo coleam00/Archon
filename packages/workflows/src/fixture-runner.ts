@@ -19,6 +19,9 @@
  *       review: { area: delivery }
  *     session-continues:         # the session a named resume's first reached turn
  *       report: fix              # continues: its source, or a newer upstream resumer
+ *     outputs:                   # what executed code must return, or part of it
+ *       check: { answer: "" }
+ *     returns: { answer: "" }    # what the workflow must return, or part of it
  *   exec-code: false             # opt into unstubbed executable bodies and loop probes
  *
  * Every remaining key is a node-id → stub-output entry, exactly what
@@ -37,6 +40,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
+import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { execFileAsync } from '@archon/git';
 import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { readBundleIndex } from './defaults/bundle-inventory';
@@ -70,15 +74,17 @@ import {
 import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
 import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
 import { parseYaml } from './loader';
+import { jsonValueSchema } from './output-ref';
 import { attentionLabelsSchema } from './schemas/wait-node';
 import {
+  fixtureOutcomeFailure,
+  fixtureOutputsFailure,
   fixtureReachedFailure,
   fixtureResolvedTextFailure,
   fixtureSessionContinuesFailure,
   fixtureWaitLabelsFailure,
 } from './fixture-expectations';
 import { assertDisjointStubs } from './dry-run/stubs';
-import { firstOperationalFailure } from './dry-run/context';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -103,6 +109,8 @@ export const fixtureDeclarationSchema = z
     'wait-labels': z.record(z.string(), attentionLabelsSchema).optional(),
     'session-continues': z.record(z.string(), z.string()).optional(),
     'iteration-stubs': dryRunIterationStubsSchema.optional(),
+    outputs: z.record(z.string(), jsonValueSchema).optional(),
+    returns: jsonValueSchema.optional(),
   })
   .strict()
   .refine(decl => decl.expect !== 'failed' || decl['fail-node'] !== undefined, {
@@ -519,9 +527,9 @@ async function disposeExecWorkspace(cwd: string, workspace: string): Promise<voi
 /**
  * Run every discovered fixture through `dryRunWorkflow` and judge each against its
  * declaration. A fixture passes iff the outcome matches, a declared failure fails on
- * exactly the declared node, every declared reached node completes or is stubbed, and
- * no reached node lacked a stub. Unused stubs are a warning, not a failure — stubs for
- * conditionally-skipped branches are legitimate.
+ * exactly the declared node, every declared reached node completes or is stubbed, every
+ * other declared expectation holds, and no reached node lacked a stub. Unused stubs are a
+ * warning, not a failure — stubs for conditionally-skipped branches are legitimate.
  */
 export async function runFixtures(options: RunFixturesOptions): Promise<FixtureReport> {
   const roots = options.sourceRoots ?? liveSourceRoots(options.cwd);
@@ -660,36 +668,6 @@ async function resolveFixtureConfig(
   return execCode && options.resolveExecConfig ? options.resolveExecConfig() : options.config;
 }
 
-function fixtureOutcomeFailure(
-  result: DryRunResult,
-  declaration: FixtureDeclaration
-): string | undefined {
-  // A deadline, a probe that cannot start or a missing verdict means the fixture never
-  // exercised what it declares, so no expectation, `failed` included, can match it.
-  const operational = firstOperationalFailure(result.trace);
-  if (operational !== undefined)
-    return `operational failure at ${operational.nodeId} cannot satisfy the fixture`;
-  if (result.outcome !== declaration.expect) {
-    return `expected ${declaration.expect}, dry-run reported ${result.outcome}`;
-  }
-  if (declaration.expect === 'failed') {
-    const failures = result.trace.filter(entry => entry.state === 'failed');
-    const declared = declaration['fail-node'];
-    const expected = (typeof declared === 'string' ? [declared] : [...(declared ?? [])]).sort();
-    const actual = failures.map(f => f.nodeId).sort();
-    if (expected.length !== actual.length || expected.some((id, i) => id !== actual[i])) {
-      return (
-        `expected exactly the failed trace entries [${expected.join(', ')}], got ` +
-        (actual.join(', ') || '(none)')
-      );
-    }
-  }
-  if (declaration.authored !== undefined && result.completedOutcome !== declaration.authored) {
-    return `expected authored outcome ${declaration.authored}, dry-run reported ${result.completedOutcome ?? (result.declaresOutcome ? 'none' : 'undeclared')}`;
-  }
-  return undefined;
-}
-
 async function checkFixture(
   workflowName: string,
   ws: WorkflowWithSource,
@@ -728,7 +706,17 @@ async function checkFixture(
       fixtureReachedFailure(result, parsed.declaration) ??
       fixtureResolvedTextFailure(result, parsed.declaration) ??
       fixtureWaitLabelsFailure(result, parsed.declaration) ??
-      fixtureSessionContinuesFailure(result, parsed.declaration);
+      fixtureSessionContinuesFailure(result, parsed.declaration) ??
+      fixtureOutputsFailure(
+        result,
+        parsed.declaration,
+        ws.workflow.returns,
+        collectCredentialValues(
+          { ...process.env, ...config?.envVars },
+          config?.protectedEnvKeys,
+          config?.protectedCredentialValues
+        )
+      );
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)
     );
