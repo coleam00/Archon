@@ -22,7 +22,13 @@
 import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)$/i;
-const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL', 'AWS_BEARER_TOKEN_BEDROCK']);
+/** Holds `Name: value` lines Claude Code sends, any of which can authenticate it to a gateway. */
+const HEADER_LINES_ENV_KEY = 'ANTHROPIC_CUSTOM_HEADERS';
+const CREDENTIAL_ENV_KEYS = new Set([
+  'DATABASE_URL',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  HEADER_LINES_ENV_KEY,
+]);
 
 /**
  * The env-key prefix a workflow input is delivered under. It lives here because the redactor
@@ -35,9 +41,9 @@ const REDACTED = '[REDACTED]';
 /**
  * The shortest value that is secret by where it came from rather than by its key's name. A
  * registered token is never shorter, and a short value would rewrite unrelated text
- * everywhere. The logger applies the same floor to env values, so a short
- * value such as `1` or `true` does not rewrite every log line; text redaction masks every
- * nonempty secret-named env value.
+ * everywhere. The logger applies the same floor to env values, so a short value such as `1` or
+ * `true` does not rewrite every log line; text redaction masks every nonempty secret-named env
+ * value.
  */
 export const MIN_PROCESS_SECRET_LENGTH = 8;
 
@@ -73,6 +79,23 @@ function isCredentialEnvKey(key: string, protectedEnvKeys: ReadonlySet<string>):
 }
 
 /**
+ * The secrets the credential `value` of env `key` carries: the value, and for header lines also
+ * each header's own value, with and without its auth scheme (`Bearer`), since a gateway echoes
+ * the header it was sent and not the variable. Which header authenticates is not knowable here,
+ * so each counts, down to the length floor.
+ */
+function secretsIn(key: string, value: string): string[] {
+  if (key !== HEADER_LINES_ENV_KEY) return [value];
+  const headerValues = value.split('\n').map(line => line.slice(line.indexOf(':') + 1).trim());
+  return [
+    value,
+    ...headerValues
+      .flatMap(header => [header, header.replace(/^\S+\s+/, '')])
+      .filter(secret => secret.length >= MIN_PROCESS_SECRET_LENGTH),
+  ];
+}
+
+/**
  * The credential values in `env`: secret-named keys (never a workflow input's `INPUTS_*`),
  * the names in `CREDENTIAL_ENV_KEYS`, and any key in `protectedEnvKeys`, plus
  * `protectedCredentialValues` the caller knows by provenance. Longest first, so a value that
@@ -85,7 +108,7 @@ export function collectCredentialValues(
 ): string[] {
   const explicitlyProtected = new Set(protectedEnvKeys);
   const values = Object.entries(env).flatMap(([key, value]) =>
-    value && isCredentialEnvKey(key, explicitlyProtected) ? [value] : []
+    value && isCredentialEnvKey(key, explicitlyProtected) ? secretsIn(key, value) : []
   );
   return [...new Set([...values, ...(protectedCredentialValues ?? [])])]
     .filter(value => value.length > 0)
@@ -115,7 +138,7 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
   const values = knownSecrets(extra);
   for (const [key, value] of Object.entries(process.env)) {
     if (value && value.length >= minEnvLength && isCredentialEnvKey(key, NO_PROTECTED_KEYS))
-      values.add(value);
+      for (const secret of secretsIn(key, value)) values.add(secret);
   }
   return longestFirst(values);
 }

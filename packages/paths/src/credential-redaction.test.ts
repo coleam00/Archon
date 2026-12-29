@@ -17,6 +17,7 @@ const ENV_KEYS = [
   'DB_PASSWORD',
   'SCHEME_TOKEN',
   'INPUTS_KEY',
+  'ANTHROPIC_CUSTOM_HEADERS',
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
@@ -47,6 +48,24 @@ describe('collectCredentialValues', () => {
       GOOGLE_APPLICATION_CREDENTIALS: '/srv/adc.json',
     };
     expect(collectCredentialValues(env)).toEqual(['archon_turn_value', 'bedrock-key']);
+  });
+});
+
+describe('ANTHROPIC_CUSTOM_HEADERS', () => {
+  const headers =
+    'x-gateway-key: sk-gateway-0001\r\nAuthorization: Bearer gw-bearer-0002\nX-Env: dev';
+
+  it('masks each header value on its own, however the text quotes it', () => {
+    process.env.ANTHROPIC_CUSTOM_HEADERS = headers;
+    const text = 'dev gateway refused sk-gateway-0001 and gw-bearer-0002';
+    const masked = 'dev gateway refused [REDACTED] and [REDACTED]';
+    expect(redactCredentialValues(text)).toBe(masked);
+    expect(redactLogLine(JSON.stringify({ text }))).toBe(JSON.stringify({ text: masked }));
+  });
+
+  it("is read from a request's env too", () => {
+    const values = collectCredentialValues({ ANTHROPIC_CUSTOM_HEADERS: headers });
+    expect(redactKnownSecrets('refused Bearer gw-bearer-0002', values)).toBe('refused [REDACTED]');
   });
 });
 
