@@ -50,7 +50,7 @@ Read what came back in full, then `git log` and `git diff` against `$BASE_BRANCH
 
 Push whenever you committed, however the build ends: `git push <remote> HEAD:<branch>` to the repository the change is proposed in. Never force-push. Check that the remote head is your `HEAD`.
 
-When the change has no pull request yet, open a draft pull request against `$BASE_BRANCH` with `archon forge pr.create`. Its title says what the change achieves, in plain words. Its body opens with the problem the issue describes, then explains the solution, then how you proved it, and links the issue. When it has one, pushing updates it. If its body no longer describes the whole change, bring it up to date with `archon forge pr.edit-body`. No operation changes the title, so say in the report when it is out of date.
+When the change has no pull request yet, open a draft pull request against `$BASE_BRANCH` with `archon forge pr.create`. Its title says what the change achieves, in plain words. Its body opens with the problem the issue describes, then explains the solution, then how you proved it, and links the issue. When it has one, pushing updates it. If its title or its body no longer describes the whole change, bring it up to date with `archon forge pr.edit`, naming the commit you pushed as `headRevision`. The title often becomes the commit message when the change lands.
 
 Do not take the pull request out of draft, merge it, or comment on it. The land stage does that.
 
