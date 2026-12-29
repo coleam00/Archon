@@ -5,11 +5,9 @@
  * checksums format and never hand back bytes that were not verified.
  */
 import { createHash } from 'node:crypto';
+import { assertInstallableTag, checksumsOf, type Checksums } from '@archon/plugin-manifest/release';
 
 const GITHUB = 'https://github.com';
-
-/** A release tag as it may appear in a URL path segment or a plugin ref. */
-export const RELEASE_TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
 /** One release's files by name; undefined for a file the release does not have. */
 export type ReleaseFile = (name: string) => Promise<Uint8Array | undefined>;
@@ -66,45 +64,14 @@ export async function latestReleaseTag(repo: string, githubUrl: string = GITHUB)
     throw new Error(
       `Could not find the latest release of ${repo} (${url} returned ${response.status}). It may have none`
     );
-  if (!RELEASE_TAG.test(tag))
-    throw new Error(
-      `The latest release of ${repo} has the tag ${tag}, which Archon cannot install from: a tag holds only letters, digits and . _ + -`
-    );
+  assertInstallableTag(repo, tag);
   return tag;
 }
 
-/**
- * The digest `checksums.txt` lists for `asset`. release.yml writes it with `sha256sum`: a
- * lowercase digest, a space, then a space or `*` (binary mode), then the name; a Windows
- * checkout may end lines with CRLF.
- */
-export function checksumFor(checksums: string, asset: string): string {
-  for (const line of checksums.split('\n')) {
-    const match = /^([0-9a-f]{64}) [ *](.+?)\r?$/.exec(line);
-    if (match?.[2] === asset) return match[1];
-  }
-  throw new Error(`checksums.txt has no entry for ${asset}`);
-}
-
-/**
- * The digest a release's `checksums.txt` lists for each asset. Throws when the release has no
- * such file; the returned lookup throws for an asset it does not list.
- */
-export async function releaseChecksums({
-  repo,
-  tag,
-  file,
-}: Release): Promise<(asset: string) => string> {
+/** `checksumsOf` a release whose `checksums.txt` is downloaded for it. */
+async function releaseChecksums({ repo, tag, file }: Release): Promise<Checksums> {
   const checksums = await file('checksums.txt');
-  if (!checksums) throw new Error(`Release ${tag} of ${repo} has no checksums.txt`);
-  const text = new TextDecoder().decode(checksums);
-  return asset => {
-    try {
-      return checksumFor(text, asset);
-    } catch (error) {
-      throw new Error(`Release ${tag} of ${repo}: ${(error as Error).message}`, { cause: error });
-    }
-  };
+  return checksumsOf(repo, tag, checksums && new TextDecoder().decode(checksums));
 }
 
 /** `asset` of `release`, returned only once it matches the release's `checksums.txt`. */

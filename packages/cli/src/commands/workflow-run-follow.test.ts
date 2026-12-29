@@ -968,7 +968,7 @@ test('keeps following in silence when the resource cannot be read, once per refu
   expect(slots).toHaveBeenCalledTimes(2);
 });
 
-test('a run the store refused for capacity waits for the run that holds its resource, until it resumes', async () => {
+test('a run the store refused for capacity waits for the holder, then for the run refused before it', async () => {
   await onScratchStore(async store => {
     const project = await createCodebase({ name: 'slots', default_cwd: home });
     const { start } = resourceStartFixtures(project.id, 'cli-conversation');
@@ -978,13 +978,12 @@ test('a run the store refused for capacity waits for the run that holds its reso
       await store.claimPendingWorkflowRun(intent.launch.run.id);
       return intent.launch.run.id;
     };
-    const waitNow = async () => {
-      const run = await store.getWorkflowRun(waiter);
+    const waitNow = async (id: string) => {
+      const run = await store.getWorkflowRun(id);
       if (run === null) throw new Error('the run is gone');
       return readCapacityWaitNow(store, run);
     };
 
-    const waiter = await admit();
     const due = {
       owner: 'node',
       nodeId: 'pause',
@@ -994,15 +993,24 @@ test('a run the store refused for capacity waits for the run that holds its reso
       resumeAt: '2026-12-28T21:39:21.000Z',
     } as const;
     const cursor = deadlineWaitCursor(due);
-    await store.pauseWorkflowRunForWait(waiter, due, { kind: 'started', stepName: 'pause' });
-    await store.releasePausedRunSlot(waiter, cursor);
+    const released = async (): Promise<string> => {
+      const id = await admit();
+      await store.pauseWorkflowRunForWait(id, due, { kind: 'started', stepName: 'pause' });
+      await store.releasePausedRunSlot(id, cursor);
+      return id;
+    };
+    const waiter = await released();
+    const later = await released();
     const holder = await admit();
-    expect(await waitNow()).toBeNull();
+    expect(await waitNow(waiter)).toBeNull();
 
-    await expect(store.resumeWorkflowRun(waiter, cursor)).rejects.toThrow();
     const retryAt = new Date(Date.now() + 60_000).toISOString();
-    await store.deferWorkflowContinuation(waiter, retryAt, cursor);
-    const wait = await waitNow();
+    for (const id of [waiter, later]) {
+      await expect(store.resumeWorkflowRun(id, cursor)).rejects.toThrow();
+      await store.deferWorkflowContinuation(id, retryAt, cursor);
+      await Bun.sleep(2);
+    }
+    const wait = await waitNow(waiter);
     expect(wait).toMatchObject({
       retryAt,
       slot: {
@@ -1010,14 +1018,20 @@ test('a run the store refused for capacity waits for the run that holds its reso
         limit: 1,
         holders: [{ runId: holder, workflowName: 'conformance' }],
       },
+      ahead: null,
       runHolds: [],
     });
     expect(wait && capacityWaitLines(wait).join('\n')).toContain(holder);
 
     await store.completeWorkflowRun(holder, { duration_ms: 1 });
-    // The resource has room: the mark stays until the run resumes, and names nothing full.
-    expect(await waitNow()).toBeNull();
+    // The first is next with room for it: its mark stays until it resumes, and nothing is ahead.
+    expect(await waitNow(waiter)).toBeNull();
+    expect(await waitNow(later)).toMatchObject({ slot: { holders: [] }, ahead: { runId: waiter } });
     expect((await store.resumeWorkflowRun(waiter, cursor)).status).toBe('running');
-    expect(await waitNow()).toBeNull();
+    expect(await waitNow(waiter)).toBeNull();
+    expect(await waitNow(later)).toMatchObject({
+      slot: { holders: [{ runId: waiter }], waiters: [{ runId: later }] },
+      ahead: null,
+    });
   });
 });

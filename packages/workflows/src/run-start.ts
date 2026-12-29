@@ -6,7 +6,7 @@ import { formatDeprecationNotice } from './deprecation';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { getWorkflowEventEmitter } from './event-emitter';
 import type { ExecuteWorkflowOptions } from './executor';
-import { logStartNotice, logWorkflowResume, logWorkflowStart } from './logger';
+import { logNotice, logWorkflowResume, logWorkflowStart } from './logger';
 import { misnamedPackSettingsMessage } from './pack-settings';
 import { sendCriticalMessage, type SendMessageContext } from './platform-messages';
 import type { RunDispatch } from './run-dispatch';
@@ -306,7 +306,7 @@ async function recordStartNotice(
 ): Promise<void> {
   const { text, labels, log } = notice;
   getLog().warn({ workflowRunId: workflowRun.id, ...log.fields }, log.event);
-  await logStartNotice(logDir, workflowRun.id, text);
+  await logNotice(logDir, workflowRun.id, text);
   const fitting = workflowNoticeDataSchema.safeParse({ text, node: null, labels });
   // Text or a label outside a notice's bounds, such as a long path, is not cut: the notice
   // names the transcript, which has the whole text.

@@ -384,7 +384,9 @@ describe('archon plugin check', () => {
     try {
       const { code, out } = await check(ID);
       expect(code).toBe(1);
-      expect(out).toContain('Release v4.0.0 has no archon-forge-github-<os>-<arch> file');
+      expect(out).toContain(
+        'Release v4.0.0 of owner/repo has no archon-forge-github-<os>-<arch> file'
+      );
       expect(out).toContain("the repository's latest release");
     } finally {
       latestTag = 'v1.0.0';

@@ -65,6 +65,7 @@ import {
   parseQueuedResourceStart,
   type TransactionQuery as Query,
 } from './resource-slots';
+import { readLiveAdmissionRuns, resourceWaiters } from './live-admission-runs';
 import { checkoutSharers } from './checkout-claim';
 import { type HoldCover, readHoldCover, readHoldsNow } from './holds';
 import { drainAdmits } from './run-room';
@@ -453,11 +454,11 @@ export async function listQueuedResourceStartsForHost(
 
 /**
  * Every resource slot, or the named ones that exist, as admission reads them
- * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders and the queued
- * starts a drain considers, in drain order. A start a hold keeps is left out, as
- * `resourceStartOccupancy` leaves it out of the drain. Read in one read transaction
- * (`readHoldsNow`), so it takes no writer lock and releases nothing; a holder whose run ended
- * is skipped, not removed.
+ * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders, the paused runs
+ * waiting for a slot (`resourceWaiters`) and the queued starts a drain considers, in drain
+ * order. A start a hold keeps is left out, as `resourceStartOccupancy` leaves it out of the
+ * drain. Read in one read transaction (`readHoldsNow`), so it takes no writer lock and releases
+ * nothing; a holder whose run ended is skipped, not removed.
  */
 export async function listResourceSlots({
   resources,
@@ -476,6 +477,9 @@ export async function listResourceSlots({
       params
     );
     const cover = await readHoldCover(query);
+    const live = await readLiveAdmissionRuns(query);
+    // A live holder is a live run or one a run hold keeps, and `live` lists both.
+    const names = new Map(live.map(run => [run.id, run.workflow_name]));
     const inspected: ResourceSlotInspection[] = [];
     for (const slot of [...slots.rows].sort((a, b) =>
       compareCodeUnits(a.resource_key, b.resource_key)
@@ -484,16 +488,6 @@ export async function listResourceSlots({
       const holderIds = (await liveResourceSlotHolders(query, resource, { readOnly: true }))
         .filter(holder => holder.kind === 'run')
         .map(holder => holder.id);
-      const names = new Map<string, string>();
-      if (holderIds.length > 0) {
-        const runParams: unknown[] = [];
-        const runs = await query<{ id: string; workflow_name: string }>(
-          `SELECT id, workflow_name FROM remote_agent_workflow_runs
-            WHERE id IN (${sqlInList(runParams, holderIds)})`,
-          runParams
-        );
-        for (const run of runs.rows) names.set(String(run.id), run.workflow_name);
-      }
       const queued = await query<Record<string, unknown>>(
         `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
          SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
@@ -515,6 +509,11 @@ export async function listResourceSlots({
         resource,
         ...admissionCapacity(installed.get(resource), Number(slot.capacity)),
         holders: holderIds.map(runId => ({ runId, workflowName: names.get(runId) ?? null })),
+        waiters: resourceWaiters(live, resource, new Set(holderIds)).map(({ id, since }) => ({
+          runId: id,
+          workflowName: names.get(id) ?? null,
+          since,
+        })),
         queued: queue,
       });
     }

@@ -13,6 +13,16 @@ const forge = {
   executable: 'archon-forge-example',
 };
 export const commit = 'a'.repeat(40);
+const download = 'https://github.com/test-author/archived-forge/releases/download/v1.0.0';
+// What the forge's latest release holds: one platform, listed in checksums.txt.
+export const forgeRelease = {
+  tag_name: 'v1.0.0',
+  assets: ['archon-forge-example-linux-x64', 'checksums.txt'].map(name => ({
+    name,
+    browser_download_url: `${download}/${name}`,
+  })),
+};
+const checksums = `${'b'.repeat(64)}  archon-forge-example-linux-x64\n`;
 // Search items with distinct repository signals, so order by stars or push is observable.
 export const searchItems = Object.fromEntries(
   [
@@ -38,6 +48,9 @@ export const officialOnlyRepositories = {
 };
 /** The fixture's answer as GitHub would send it: 404 for a repository it does not have. */
 export function fixtureFetchResponse(url) {
+  if (url === `${download}/checksums.txt`) return new Response(checksums);
+  if (url.startsWith('https://raw.githubusercontent.com/test-author/archived-forge/refs/tags/v1.0.0/'))
+    return Response.json(forge);
   const body = fixtureResponse(url);
   return body === null ? new Response('{}', { status: 404 }) : Response.json(body);
 }
@@ -60,6 +73,7 @@ export function fixtureResponse(url) {
       ],
     };
   }
+  if (pathname.endsWith('/archived-forge/releases/latest')) return forgeRelease;
   if (pathname.endsWith('/commits/main')) return { sha: commit };
   if (pathname.includes('/git/trees/'))
     return {
@@ -90,7 +104,8 @@ export function fixtureResponse(url) {
       : pathname.includes('archived-forge')
         ? forge
         : pathname.includes('untagged-pack')
-          ? { ...pack, name: 'automation-kit' }
+          ? // No Archon this site is built for is in this range.
+            { ...pack, name: 'automation-kit', compatibility: { archon: '>=0.11.0 <0.12.0' } }
           : pack;
     return {
       encoding: 'base64',

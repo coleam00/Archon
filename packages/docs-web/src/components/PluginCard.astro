@@ -4,6 +4,7 @@ import type { ListedPlugin } from '../data/plugins';
 interface Props { plugin: ListedPlugin }
 const { plugin } = Astro.props;
 const { manifest } = plugin;
+const installable = plugin.published.problems.length === 0;
 ---
 <article
   class="card"
@@ -20,6 +21,7 @@ const { manifest } = plugin;
       : <span class="tag tag-unvetted">Community · unvetted</span>}
     <span class="tag">{kindLabel(manifest.kind)}</span>
     {plugin.archived && <span class="tag tag-archived">Archived</span>}
+    {!installable && <span class="tag tag-archived">Can't be installed</span>}
   </div>
   <h3 class="card-name"><a href={`/plugins/${plugin.id}/`}>{manifest.name}</a></h3>
   <div class="card-source mono">{plugin.id}</div>
@@ -29,5 +31,5 @@ const { manifest } = plugin;
     <span>★ <b>{plugin.stars}</b> repo stars</span>
     <span>Updated <time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></span>
   </div>
-  <button type="button" class="card-copy" data-copy={plugin.installCommand} aria-label={`Copy the install command for ${plugin.id}`}>Copy install command</button>
+  {installable && <button type="button" class="card-copy" data-copy={plugin.installCommand} aria-label={`Copy the install command for ${plugin.id}`}>Copy install command</button>}
 </article>

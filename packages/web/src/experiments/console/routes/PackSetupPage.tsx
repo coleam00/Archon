@@ -418,7 +418,10 @@ export function CapacitySetter({
   );
 }
 
-/** One resource: how many runs hold it of its limit, who holds it, what waits, and the setter. */
+/**
+ * One resource: how many runs hold it of its limit, how many paused runs wait to continue and how
+ * many starts are queued, then each of them in the order they go, and the setter.
+ */
 function CapacityRow({
   resource,
   label,
@@ -440,13 +443,25 @@ function CapacityRow({
       {slot !== undefined && declared !== null && slot.limit !== declared
         ? ` (the binding declares ${String(declared)})`
         : ''}
+      {slot === undefined || slot.waiters.length === 0 ? null : (
+        <>
+          , <span data-waiters>{slot.waiters.length}</span> waiting to continue
+        </>
+      )}
       , <span data-queued>{slot?.queued.length ?? 0}</span> queued
-      {slot === undefined || slot.holders.length + slot.queued.length === 0 ? null : (
+      {slot === undefined ||
+      slot.holders.length + slot.waiters.length + slot.queued.length === 0 ? null : (
         <ul className="ml-4 text-console-11 text-text-tertiary">
           {slot.holders.map(holder => (
             <li key={holder.runId} data-holder={holder.runId}>
               holds: {holder.workflowName ?? 'a run'}{' '}
               <span className="font-mono">{holder.runId}</span>
+            </li>
+          ))}
+          {slot.waiters.map(waiter => (
+            <li key={waiter.runId} data-waiter={waiter.runId}>
+              waits to continue: {waiter.workflowName ?? 'a run'}{' '}
+              <span className="font-mono">{waiter.runId}</span>
             </li>
           ))}
           {slot.queued.map(start => (
@@ -471,7 +486,7 @@ function CapacityRow({
 /**
  * How much runs at once: the pack's resources, then every other resource on the install, each
  * as `capacity list` reads it (`GET /api/capacity/list`), the one read of a resource's limit,
- * holders and queue.
+ * holders, waiting paused runs and queue.
  */
 export function CapacitySection({
   pack,

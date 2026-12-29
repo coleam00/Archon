@@ -52,6 +52,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   let admin: PgPool;
   let db: import('./adapters/postgres').PostgresAdapter;
   let slots: typeof import('./resource-slots');
+  let liveRuns: typeof import('./live-admission-runs');
   let waits: typeof import('./workflow-run-waits');
   let users: typeof import('./isolation-env-users');
   let transitions: typeof import('./workflow-run-transitions');
@@ -109,6 +110,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }));
 
     slots = await import('./resource-slots');
+    liveRuns = await import('./live-admission-runs');
     waits = await import('./workflow-run-waits');
     users = await import('./isolation-env-users');
     transitions = await import('./workflow-run-transitions');
@@ -250,7 +252,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       liveItemRuns: await captured(() => slots.liveItemRuns(record)),
       liveItemRunsOnItem: await captured(() => slots.liveItemRuns(record, item)),
       countedTrees: await captured(() => slots.countedTrees(record)),
-      admissionLiveRuns: { sql: slots.liveAdmissionRunsSql(), params: [] },
+      admissionLiveRuns: { sql: liveRuns.liveAdmissionRunsSql(), params: [] },
       wake: {
         sql: waits.dueWorkflowContinuationsSql(),
         params: ['2026-01-01T00:00:00.000Z', 25, 0],

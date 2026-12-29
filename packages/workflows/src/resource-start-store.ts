@@ -708,9 +708,9 @@ export interface IResourceStartStore
   listQueuedResourceStartsForHost(hostId: string): Promise<QueuedResourceStartInspection[]>;
   /**
    * Every resource slot (or those `resources` names that have one), sorted by name: the limit
-   * admission applies (`admissionCapacity`), its live run holders and the queued starts a drain
-   * considers (a start a hold keeps is left out), as admission reads them. Provider slots are left out; `ai capacity` reports those. A read:
-   * it takes no writer lock and releases nothing.
+   * admission applies (`admissionCapacity`), its live run holders, the paused runs waiting for a
+   * slot (`capacityWaiters`) and the queued starts a drain considers (not one a hold keeps), as
+   * admission reads them, without provider slots (`ai capacity`). Takes no writer lock, releases nothing.
    */
   listResourceSlots(options?: { resources?: readonly string[] }): Promise<ResourceSlotInspection[]>;
   /** The start limits on item `itemId`. A store without items reports none. */

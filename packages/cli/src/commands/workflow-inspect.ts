@@ -612,7 +612,7 @@ export function printRunDetail(
     usage: RunUsageReport;
     /** What a usage-limit wait waits for (`readRunLimit`); absent for any other run. */
     limit?: LimitFailure;
-    /** The full resource a run ready to continue waits for (`readCapacityWaitNow`). */
+    /** The resource a run ready to continue waits for (`readCapacityWaitNow`). */
     capacityWait?: CapacityWait;
   }
 ): void {
@@ -666,8 +666,8 @@ function printReason(terminalRecord: TerminalRecord | null): void {
 /**
  * What a paused or running run needs and how to answer it, then the CLI's own facts beside
  * it: an event or time wait, an answered attention wait, and a failed run's scheduled
- * resume. A run ready to continue while its resource is full is past its wait, so the resource
- * is all it waits for.
+ * resume. A run ready to continue while other runs keep it out of its resource is past its wait,
+ * so the resource is all it waits for.
  */
 function printRunPauseLines(
   run: WorkflowRun,

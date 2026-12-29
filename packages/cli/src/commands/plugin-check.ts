@@ -9,15 +9,19 @@ import { isAbsolute, join, resolve } from 'node:path';
 import {
   describeIssues,
   PLUGIN_MANIFEST_FILE,
-  pluginCompanionAssets,
   pluginManifestSchema,
-  pluginReleaseAsset,
   type PluginManifest,
 } from '@archon/plugin-manifest';
-import { RELEASE_PLATFORMS } from '@archon/paths/release-asset';
+import {
+  acceptsArchon,
+  pluginAssets,
+  refusal,
+  releaseSupport,
+  type ReleaseSupport,
+} from '@archon/plugin-manifest/release';
 import { writeJsonLine } from '../utils/stdout';
-import { githubRelease, releaseChecksums, releaseHasFile } from '../utils/github-release';
-import { acceptsArchon, assertCompatible, type PluginEnvironment } from './plugin-common';
+import { githubRelease, releaseHasFile } from '../utils/github-release';
+import { assertCompatible, type PluginEnvironment } from './plugin-common';
 import { verifyPackFolder, verifyPublishedPack } from './plugin-pack';
 import { parsePluginRef, resolveSource, type PluginRef } from './plugin-source';
 
@@ -59,65 +63,33 @@ function versionFindings(
   };
 }
 
-/** The message `refuse` throws, or undefined when it does not. */
-function refusal(refuse: () => unknown): string | undefined {
-  try {
-    refuse();
-    return undefined;
-  } catch (error) {
-    return (error as Error).message;
-  }
-}
-
-/** The platforms a release can be installed on, and what stops the others or all of them. */
+/** Looks up the release's files and says where they let the plugin be installed. */
 async function releaseFindings(
   ref: PluginRef,
   tag: string,
   manifest: Exclude<PluginManifest, { kind: 'workflow-pack' }>,
   env: PluginEnvironment
-): Promise<Required<Pick<PluginCheck, 'platforms' | 'problems' | 'warnings'>>> {
-  const stopped = (...problems: string[]): Awaited<ReturnType<typeof releaseFindings>> => ({
-    platforms: [],
-    problems,
-    warnings: [],
-  });
+): Promise<ReleaseSupport> {
   const repo = `${ref.owner}/${ref.repo}`;
-  const has = (asset: string): Promise<boolean> => releaseHasFile(repo, tag, asset, env.githubUrl);
-  const executables = RELEASE_PLATFORMS.map(platform => ({
-    platform,
-    asset: pluginReleaseAsset(manifest.executable, `bun-${platform}`),
-  }));
-  const present = await Promise.all(executables.map(({ asset }) => has(asset)));
-  const published = executables.filter((_, index) => present[index]);
-  if (published.length === 0) {
-    const fix = ref.tag
-      ? 'Publish one for each platform you support'
-      : "Without a tag, an install uses the repository's latest release, so that release must hold this plugin's files";
-    return stopped(`Release ${tag} has no ${manifest.executable}-<os>-<arch> file. ${fix}`);
-  }
-
-  let digestOf: (asset: string) => string;
-  try {
-    digestOf = await releaseChecksums(githubRelease(repo, tag, env.githubUrl));
-  } catch (error) {
-    return stopped((error as Error).message);
-  }
-  // Whether an asset has a digest. Comparing it would need the download.
-  const unlisted = (asset: string): string | undefined => refusal(() => digestOf(asset));
-  // Every platform installs every companion, so one that is missing stops them all.
-  const companions = await Promise.all(
-    pluginCompanionAssets(manifest).map(async ([file, asset]) =>
-      (await has(asset))
-        ? unlisted(asset)
-        : `Release ${tag} has no ${asset}, the companion file ${file}`
-    )
-  );
-  const problems = companions.filter(problem => problem !== undefined);
-  const platforms = published.filter(({ asset }) => unlisted(asset) === undefined);
-  const left = published.flatMap(({ asset }) => unlisted(asset) ?? []);
-  if (platforms.length === 0) return stopped(...left, ...problems);
-  if (problems.length > 0) return { ...stopped(...problems), warnings: left };
-  return { platforms: platforms.map(({ platform }) => platform), problems, warnings: left };
+  const assets = pluginAssets(manifest);
+  const [present, checksums] = await Promise.all([
+    Promise.all(assets.map(asset => releaseHasFile(repo, tag, asset, env.githubUrl))),
+    githubRelease(repo, tag, env.githubUrl).file('checksums.txt'),
+  ]);
+  const support = releaseSupport(manifest, {
+    repo,
+    tag,
+    files: new Set(assets.filter((_, index) => present[index])),
+    checksums: checksums && new TextDecoder().decode(checksums),
+  });
+  if (support.problems.length === 0 || ref.tag !== undefined) return support;
+  return {
+    ...support,
+    problems: [
+      ...support.problems,
+      "Without a tag, an install uses the repository's latest release, so that release must hold all of this plugin's files",
+    ],
+  };
 }
 
 async function checkPublished(target: string, env: PluginEnvironment): Promise<PluginCheck> {

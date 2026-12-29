@@ -10,7 +10,8 @@ import {
   type CatalogPlugin,
   type PluginCatalog,
 } from '@archon/plugin-manifest/catalog';
-import { acceptsArchon, type PluginEnvironment } from './plugin-common';
+import { acceptsArchon } from '@archon/plugin-manifest/release';
+import type { PluginEnvironment } from './plugin-common';
 import { writeJsonLine } from '../utils/stdout';
 
 const FETCH_TIMEOUT_MS = 15_000;

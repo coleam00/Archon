@@ -1827,7 +1827,8 @@ test('a start held for a usage limit shows in inspect and attention as admission
   expect(await inspect(held.requestId)).toMatchObject({
     status: 'queued',
     usageLimit: { provider: 'claude', resetAt, runId: id },
-    run: { id, status: 'paused' },
+    run: null,
+    blockingRun: { id, status: 'paused' },
   });
   // The project's own view: the start names no item, so its launch's codebase places it.
   const attention = await printedJson(() =>

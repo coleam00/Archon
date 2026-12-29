@@ -20,7 +20,7 @@ import {
   serverLaunchArgv,
   serverReleaseAsset,
 } from '@archon/paths/server-launch';
-import { checksumFor } from '../utils/github-release';
+import { checksumFor } from '@archon/plugin-manifest/release';
 
 import { extractWebArchive } from './serve-web-archive';
 

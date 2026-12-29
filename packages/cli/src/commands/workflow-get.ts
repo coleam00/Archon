@@ -156,7 +156,7 @@ async function writeWorkflowGetJson(
     usage: RunUsageReport;
     /** The ref `workflow signal --ref` takes for the event wait the run is paused at. */
     event_wait_ref: string | null;
-    /** The full resource the run waits for, or null; undefined, so left out, when unread. */
+    /** The resource other runs keep the run out of, or null; undefined, so left out, when unread. */
     capacity_wait: ReturnType<typeof capacityWaitJson> | null | undefined;
   },
   transcriptPath: string | null,

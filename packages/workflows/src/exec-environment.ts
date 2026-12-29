@@ -153,17 +153,42 @@ export function hostCliEnvironment(
   if (execContext.kind !== 'host') {
     return { ARCHON_CLI_COMMAND: '', ...CHILD_TELEMETRY_OFF };
   }
-  const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
+  return hostEnvironment(process.env, archonCliShimPath({ ...process.env, ...baseEnv }));
+}
+
+/**
+ * The host branch of {@link hostCliEnvironment}, apart from the shim it installs, so
+ * {@link EXEC_NODE_ENVIRONMENT_NAMES} can read its keys at load.
+ */
+function hostEnvironment(
+  env: NodeJS.ProcessEnv,
+  searchPath: ReturnType<typeof archonCliShimPath>
+): Record<string, string> {
   return {
-    ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
-    ...archonHomeEnv(),
-    ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
+    ARCHON_CLI_COMMAND: env.ARCHON_CLI_COMMAND ?? '',
+    ...archonHomeEnv(env),
+    ...(searchPath ? { [searchPath[0]]: searchPath[1] } : {}),
   };
 }
 
+/**
+ * What the engine sets for script nodes only (a dry run sets it for every node). Named
+ * Python scripts run from the frozen capture, and CPython writes bytecode caches beside any
+ * module it imports. A cache landing in the capture would change it under the run and fail
+ * the next integrity check with a misleading message. Inline scripts have no siblings, so
+ * the flag costs them nothing.
+ */
+export const SCRIPT_NODE_ENVIRONMENT = { PYTHONDONTWRITEBYTECODE: '1' } as const;
+
+/**
+ * Every name the engine gives a bash or script node, on the host or in a container, read
+ * from the builders' own keys. A name only one of them gets counts too: validation does not
+ * know where a run will execute. The blank env keeps this machine's settings out of it, and
+ * `PATH` stands for the search path however the platform spells it.
+ */
 export const EXEC_NODE_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(
-  Object.keys(
-    buildExecNodeEnvironment({
+  Object.keys({
+    ...buildExecNodeEnvironment({
       artifactsDir: '',
       stateDir: '',
       logDir: '',
@@ -175,8 +200,11 @@ export const EXEC_NODE_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(
       nodeOutcomesFile: '',
       nodeExecution: null,
       inputEnvKeys: [],
-    })
-  )
+    }),
+    ...hostEnvironment({}, ['PATH', '']),
+    ...hostCliEnvironment({ kind: 'container', containerId: '' }, {}),
+    ...SCRIPT_NODE_ENVIRONMENT,
+  })
 );
 
 function packDirEnvValue(scope: PackDirScope | undefined): string {

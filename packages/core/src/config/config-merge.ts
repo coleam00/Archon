@@ -131,7 +131,6 @@ export function getDefaults(): MergedConfig {
     },
     commands: {
       folder: undefined,
-      autoLoad: true,
     },
     defaults: {
       loadDefaultCommands: true,
@@ -335,14 +334,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
 
 /** Commands, default-loading and per-project env vars from repo config. */
 function mergeRepoProjectSettings(result: MergedConfig, repo: RepoConfig): void {
-  // Commands config
-  if (repo.commands) {
-    result.commands = {
-      ...result.commands,
-      folder: repo.commands.folder ?? result.commands.folder,
-      autoLoad: repo.commands.autoLoad ?? result.commands.autoLoad,
-    };
-  }
+  if (repo.commands?.folder !== undefined) result.commands = { folder: repo.commands.folder };
 
   // Defaults config
   if (repo.defaults) {

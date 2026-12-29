@@ -1,3 +1,4 @@
+import type { ReleasePlatform } from '@archon/plugin-manifest/release';
 import type { ListedPlugin } from './plugins';
 
 type Kind = ListedPlugin['manifest']['kind'];
@@ -21,6 +22,18 @@ export function kindsIn(plugins: readonly ListedPlugin[]): Kind[] {
 /** `1 install`, `1,204 installs`. */
 export const installsLabel = (installs: number): string =>
   `${installs.toLocaleString('en-US')} ${installs === 1 ? 'install' : 'installs'}`;
+
+const PLATFORM_LABELS: Record<ReleasePlatform, string> = {
+  'darwin-arm64': 'macOS (Apple silicon)',
+  'darwin-x64': 'macOS (Intel)',
+  'linux-arm64': 'Linux (ARM)',
+  'linux-x64': 'Linux (x64)',
+  'windows-arm64': 'Windows (ARM)',
+  'windows-x64': 'Windows (x64)',
+};
+
+export const platformsLabel = (platforms: readonly ReleasePlatform[]): string =>
+  platforms.map(platform => PLATFORM_LABELS[platform]).join(', ');
 
 export const OFFICIAL_NOTICE = 'Published or maintained by the Archon team.';
 
