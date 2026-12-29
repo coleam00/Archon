@@ -1421,11 +1421,16 @@ value from a producer that was **skipped**. Declare that case per binding with t
 coalescing decision ("ready if either branch said so") stays in the consuming script, which
 is the YAML-coordinates / code-computes split. A skipped producer with **no**
 `if_skipped` fails the node with the
-binding, producer, and fix named: a binding never silently resolves to `''`.
+binding, producer, and fix named: a binding never silently resolves to `''`. The plain form
+`initial: $initial-ready.output` is the same read with no `if_skipped`, so it fails too. An
+empty output of a producer that did run stays an empty text. A value that mixes a reference
+with other text, such as `"Plan: $plan.output"`, is a template and not a binding to one
+output: there the whole output of a skipped node is empty text.
 `if_skipped` is literal data, so reference-looking text there is neither substituted nor
 validated as an output reference.
-The same directive works in an include's or a `workflow:` node's `with:` (see
-[Passing values into an included block](#passing-values-into-an-included-block)).
+The same rule and directive hold in an include's or a `workflow:` node's `with:` (see
+[Passing values into an included block](#passing-values-into-an-included-block)). A
+`workflow:` or `fan_out:` node fails before any child starts.
 
 `if_skipped` covers a producer that completed as **skipped**, including an exec node that
 ran until an opted-in timeout. A producer that **failed** always fails the binding too,
@@ -2520,6 +2525,15 @@ value can go: a `command:` or `script:` node's `with:` value that is exactly
 `until_bash:` check, and an AI node's prompt or command body. Any other surface that names the input, such as `when:`, `systemPrompt:`, a
 `loop:` prompt, or an attention message, is substituted at load, so it is a load error that
 names the node and field.
+
+A plain value that is exactly one `$node.output[.field]` reference follows the same rule
+wherever the block reads the input as a value: a `with:` value that is exactly
+`$INPUTS.<name>`, or an `INPUTS_<UPPER_SNAKE>` variable. When the producer did not run, the
+reading node fails. Every `bash:` and `script:` node of the block, and every `until_bash:`
+check, receives all of the block's inputs, so each of them fails, also one that never reads
+that input. Where `$INPUTS.<name>` stands in a prompt or other text, the reference itself is
+inserted there at load, and the whole output of a skipped node is empty text. Pass
+`{ from: $node.output }` to make an AI node's prompt fail instead.
 
 The second exception is `{ outputs }` with an optional `if_unreadable`: only a script
 node's own `with:` reads it (see
@@ -3820,7 +3834,9 @@ A `workflow:` node has **one** input channel per invocation: either the untyped 
 Setting both on one node is a load error. Values follow the same rule as an include's `with:`:
 JSON literals, except that `{ from, if_skipped }` is the binding directive, resolved before the
 child starts (see
-[Passing values into an included block](#passing-values-into-an-included-block)). Use `with:`
+[Passing values into an included block](#passing-values-into-an-included-block)). A plain
+`$node.output` value whose node did not run fails the node, and no child starts. `input:` is a
+text template, where the whole output of a skipped node is empty text. Use `with:`
 when the child declares named `inputs:` or when its `command:` bodies need named values:
 
 ```yaml
