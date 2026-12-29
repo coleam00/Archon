@@ -119,6 +119,7 @@ From a clone of the repository the pack works on. If you are an agent doing this
 ### 1. Check Archon and the forge
 
 ```bash
+archon ai default claude      # or codex, or pi: the agent that runs the stages
 archon doctor
 archon validate workflows
 ```
@@ -129,7 +130,7 @@ A forge plugin serves the repository's host. For github.com:
 archon plugin add coleam00/Archon/plugins/forge-github
 ```
 
-**No CI?** The land stage merges what the pull request's checks prove. A project without any sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says no check proves the change.
+**No CI?** The land stage merges what the pull request's checks prove. A project whose checks do not build or test the change sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says so.
 
 `validate workflows` warns `[stops]` on `ask`, `waiting` and `not_triaged`. That is intended: a stage that ends there without leaving an ask or a wait should stop the item and show in attention.
 
@@ -156,7 +157,16 @@ archon trigger check
 archon workflow wake schedule install
 ```
 
-The first command registers the bindings and a GitHub source that is polled. `--labellers` limits who can start work with the label. The last one installs the job that polls and starts what is due; a running `archon serve` does the same.
+The first command registers the bindings and a GitHub source that is polled. `--labellers` limits who can start work with the label. The last one installs the job that polls and starts what is due; a running `archon serve`, or `archon workflow wake --watch` in a terminal, does the same.
+
+Then create the label once and put it on an issue:
+
+```bash
+gh label create archon-triage
+gh issue edit <n> --add-label archon-triage
+```
+
+Triage starts within about a minute. A label that was on an issue before the first poll starts nothing: take it off and add it again.
 
 ### 4. Choose models (optional)
 

@@ -46,4 +46,9 @@ const decision = decide({
 });
 if (view.pr.is_draft && (decision.state === 'ready' || decision.state === 'waiting'))
   forge('pr.ready', { ref });
-emit({ ...decision, pull_request: url, ref, head });
+// Whether these checks say anything about the change is the judge's to decide.
+const proved_by =
+  proof.by === 'command'
+    ? ['validate_command']
+    : proof.checks.units.filter(unit => unit.result === 'success').map(unit => unit.unit.name);
+emit({ ...decision, proved_by, pull_request: url, ref, head });

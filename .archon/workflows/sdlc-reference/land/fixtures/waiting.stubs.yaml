@@ -5,6 +5,7 @@ gate:
   problems: []
   operator_approved: false
   accepted: []
+  proved_by: []
   pull_request: https://forge.example/acme/widgets/pull/7
   ref: { repo: { host: forge.example, path: acme/widgets }, number: 7 }
   head: '1111111111111111111111111111111111111111'
