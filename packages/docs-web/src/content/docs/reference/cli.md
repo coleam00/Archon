@@ -5718,9 +5718,11 @@ stderr. `--json` and `workflow logs` print no logs at all, except the `env.cwd_k
 as the server does when started directly.
 
 Every log line is masked before it is written: a GitHub token Archon minted or selected (an App
-installation token, a per-user token, the token a forge operation uses) and the value of every
-environment key of the Archon process named like a secret (ending in `TOKEN`, `KEY`, `SECRET` or
-`PASSWORD`, and `DATABASE_URL`) show as `[REDACTED]`. Values shorter than 8 characters are not
+installation token, a per-user token, the token a forge operation uses), a
+[stored AI credential](/reference/security/#secrets-handling) Archon has read, and the value of every
+environment key of the Archon process named like a secret (ending in `TOKEN`, `KEY`, `SECRET`,
+`PASSWORD` or `CREDENTIAL`, and `DATABASE_URL`, `AWS_BEARER_TOKEN_BEDROCK` and
+`ANTHROPIC_CUSTOM_HEADERS`, with each header's value) show as `[REDACTED]`. Values shorter than 8 characters are not
 masked this way, and neither are workflow inputs (`INPUTS_*`), which
 [are not for secrets](/reference/workflow-language/#running-a-workflow-that-declares-inputs). The
 credentials in a URL are masked as in operator-facing text: `https://token@host/path` shows

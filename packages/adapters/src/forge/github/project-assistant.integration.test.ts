@@ -318,7 +318,7 @@ test.each([
     reason: `'${shownConfig}' is not valid YAML (`,
   },
   {
-    // The parser's reason contains "token", which the formatter takes for a credential in other errors.
+    // The parser's reason contains "token".
     problem: 'a nested mapping on one line',
     yaml: 'a: b: c\n',
     reason: `'${shownConfig}' is not valid YAML (`,
@@ -588,6 +588,47 @@ test('a missing App install keeps its install link when the repository name hold
     expect.stringContaining('https://github.com/apps/archon/installations/new'),
   ]);
 });
+
+// Built from parts, so no scanner takes this file for a leak.
+const tail = 'aB3dE5gH7jK9mN1pQ2rS'.repeat(5);
+test.each([
+  ['Anthropic API', `sk-ant-api03-${tail.slice(0, 93)}AA`],
+  ['Claude Code login', `sk-ant-oat01-${tail.slice(0, 95)}`],
+  ['OpenAI project', `sk-proj-${tail}_-${tail.slice(0, 54)}`],
+  ['older OpenAI', `sk-${tail.slice(0, 48)}`],
+  ['Codex ChatGPT login', `eyJ${tail.slice(0, 40)}.eyJ${tail}.${tail.slice(0, 86)}`],
+  ['GitHub personal', `ghp_${tail.slice(0, 36)}`],
+  ['GitHub fine-grained', `github_pat_${tail.slice(0, 22)}_${tail.slice(0, 59)}`],
+  ['GitHub installation', `ghs_123456_eyJ${tail}.eyJ${tail}.${tail.slice(0, 86)}`],
+  ['Slack bot', `xoxb-123456789012-1234567890123-${tail.slice(0, 24)}`],
+  ['Slack app-level', `xapp-1-A0123456789-1234567890123-${tail.slice(0, 64)}`],
+  ['Google API', `AIza${tail.slice(0, 35)}`],
+  ['newer Google API', `AQ.Ab${tail.slice(0, 48)}`],
+  ['AWS access', `AKIA${'ABCD2345'.repeat(2)}`],
+  ['private', `-----BEGIN PRIVATE KEY-----\n${tail.slice(0, 64)}\n-----END PRIVATE KEY-----`],
+])(
+  'an error that repeats a full %s key Archon does not know is posted without it',
+  async (_kind, key) => {
+    await deliver(34);
+    const operatorDeps = operatorDepsWith({
+      nodeSessions: depsWith<OperatorDeps['nodeSessions']>(
+        {
+          distinctUsers: () => {
+            throw new Error(`gateway refused token "${key}" at commit cc710335c270`);
+          },
+        },
+        'node session dep'
+      ),
+    });
+    await handleMessage(turnAdapter, 'example/repo#34', 'run it', {
+      operatorDeps,
+      actor: { kind: 'user', userId: 'user-1' },
+    });
+    expect(posted).toEqual([
+      expect.stringContaining('gateway refused token "[REDACTED]" at commit cc710335c270'),
+    ]);
+  }
+);
 
 test('a refused start keeps its cause and next step on a thread, without the server path', async () => {
   await deliver(32);

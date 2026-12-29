@@ -9,7 +9,7 @@ import { toError } from '@archon/core';
 import { listCodebaseRegistrations } from '@archon/core/db/codebases';
 import { getArchonHome, isDocker } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { escapeRegExp } from '@archon/paths/regexp';
+import { AFTER_ESCAPE, escapeRegExp } from '@archon/paths/regexp';
 import { getLog } from './log';
 
 /** A folder and the short name shown instead. Square brackets, because GitHub drops `<name>` as a tag. */
@@ -17,9 +17,9 @@ export type KnownFolder = readonly [path: string, name: string];
 
 /**
  * A folder matches only as whole path segments: `/home/ann` is not hidden in `/home/anna` or
- * `backup/home/ann`. An escaped newline or a colour code also ends in a letter, but ends no path.
+ * `backup/home/ann`.
  */
-const NOT_INSIDE_A_PATH = String.raw`(?:(?<![\p{L}\p{N}_.~])|(?<=\\[nrt]|\[[\d;]*m))`;
+const NOT_INSIDE_A_PATH = String.raw`(?:(?<![\p{L}\p{N}_.~])|${AFTER_ESCAPE})`;
 const SEGMENT_ENDS = String.raw`(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}_])`;
 
 /** `text` with every path under one of `folders` shortened, the longest folder first. */

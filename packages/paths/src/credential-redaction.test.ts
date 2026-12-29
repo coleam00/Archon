@@ -5,6 +5,7 @@ import {
   redactCredentialValues,
   redactKnownSecrets,
   redactLogLine,
+  redactPublicText,
   registerSecret,
 } from './credential-redaction';
 
@@ -17,6 +18,7 @@ const ENV_KEYS = [
   'DB_PASSWORD',
   'SCHEME_TOKEN',
   'INPUTS_KEY',
+  'ANTHROPIC_CUSTOM_HEADERS',
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
@@ -38,6 +40,33 @@ describe('collectCredentialValues', () => {
       'protected-value-1',
       'ghp_realtoken123',
     ]);
+  });
+
+  it('knows a credential by its variable name, and leaves a path to one readable', () => {
+    const env = {
+      ARCHON_TURN_CREDENTIAL: 'archon_turn_value',
+      AWS_BEARER_TOKEN_BEDROCK: 'bedrock-key',
+      GOOGLE_APPLICATION_CREDENTIALS: '/srv/adc.json',
+    };
+    expect(collectCredentialValues(env)).toEqual(['archon_turn_value', 'bedrock-key']);
+  });
+});
+
+describe('ANTHROPIC_CUSTOM_HEADERS', () => {
+  const headers =
+    'x-gateway-key: sk-gateway-0001\r\nAuthorization: Bearer gw-bearer-0002\nX-Env: dev';
+
+  it('masks each header value on its own, however the text quotes it', () => {
+    process.env.ANTHROPIC_CUSTOM_HEADERS = headers;
+    const text = 'dev gateway refused sk-gateway-0001 and gw-bearer-0002';
+    const masked = 'dev gateway refused [REDACTED] and [REDACTED]';
+    expect(redactCredentialValues(text)).toBe(masked);
+    expect(redactLogLine(JSON.stringify({ text }))).toBe(JSON.stringify({ text: masked }));
+  });
+
+  it("is read from a request's env too", () => {
+    const values = collectCredentialValues({ ANTHROPIC_CUSTOM_HEADERS: headers });
+    expect(redactKnownSecrets('refused Bearer gw-bearer-0002', values)).toBe('refused [REDACTED]');
   });
 });
 
@@ -90,6 +119,43 @@ describe('redactCredentialValues', () => {
 
   it('masks an unregistered GitHub App installation token by its prefix', () => {
     expect(redactCredentialValues(`x ghs_${'a'.repeat(36)} y`)).toBe('x [REDACTED] y');
+  });
+
+  it("masks GitHub's newer installation token whole, and leaves the sentence's dot", () => {
+    const token = `ghs_123456_eyJhbGciOi.eyJpc3Mi-Oi.${'s'.repeat(43)}`;
+    expect(redactCredentialValues(`refused ${token}.`)).toBe('refused [REDACTED].');
+  });
+});
+
+describe('redactPublicText', () => {
+  const pem = (body: string): string => `-----BEGIN RSA PRIVATE KEY-----${body}`;
+  const line = 'MIIEowIBAAKCAQEA'.repeat(4);
+
+  it.each([
+    ['escaped newlines', pem(`\\n${line}\\n${line}\\nabc=\\n-----END RSA PRIVATE KEY-----`)],
+    [
+      'encryption headers',
+      pem(`\nProc-Type: 4,ENCRYPTED\n\n${line}\n-----END RSA PRIVATE KEY-----`),
+    ],
+    ['its end cut off', pem(`\n${line}\n${line}\nMIIEow`)],
+  ])('masks a private key block with %s', (_case, block) => {
+    expect(redactPublicText(`bad key ${block}… Try again`)).toBe('bad key [REDACTED]… Try again');
+  });
+
+  it('masks a key after an escaped newline or a colour code', () => {
+    const key = `sk-ant-oat01-${'a1B2'.repeat(20)}`;
+    expect(redactPublicText(`one\\n${key} \u001b[31m${key}`)).toBe(
+      'one\\n[REDACTED] \u001b[31m[REDACTED]'
+    );
+  });
+
+  it.each([
+    'max output tokens exceeded for design-tokens; the password field is a secret',
+    `commit cc710335c270a50335b072e46e1bebc85b9cb7b7 on task-cc710335c270a50335b072e46e1bebc85b9cb7b7`,
+    'Incorrect API key provided: sk-proj-****WXYZ.',
+    'A PEM file starts with -----BEGIN PRIVATE KEY----- and then holds base64 text.',
+  ])('leaves ordinary text as written: %s', text => {
+    expect(redactPublicText(text)).toBe(text);
   });
 });
 

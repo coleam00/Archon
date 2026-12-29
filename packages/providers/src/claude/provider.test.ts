@@ -67,6 +67,7 @@ import {
   providerCredentialKeySchema,
   type ProviderStopReason,
 } from '@archon/provider-contract';
+import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 import { ClaudeProvider, shouldPassNoEnvFile } from './provider';
 import * as claudeModule from './provider';
@@ -3940,6 +3941,24 @@ describe('buildRequestSubprocessEnv credential input log', () => {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
+  });
+
+  // The masker cannot import this list: `@archon/paths` depends on no other package.
+  test('the masker knows every credential key the contract names', () => {
+    const unknown = keys.filter(
+      key => collectCredentialValues({ [key]: 'credential-value' }).length === 0
+    );
+    // These hold a file descriptor's number or switch a backend on, never a secret.
+    expect(unknown).toEqual([
+      'CLAUDE_CODE_API_KEY_HELPER_FD',
+      'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
+      'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+      'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+      'CLAUDE_CODE_USE_BEDROCK',
+      'CLAUDE_CODE_USE_FOUNDRY',
+      'CLAUDE_CODE_USE_MANTLE',
+      'CLAUDE_CODE_USE_VERTEX',
+    ]);
   });
 
   const credentialInputLogs = (): unknown[] =>
