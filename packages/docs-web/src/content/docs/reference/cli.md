@@ -1158,7 +1158,7 @@ archon workflow dry-run sdlc-triage --cwd /path/to/repo \
 
 # One complete JSON document, safe to pipe in CI
 archon workflow dry-run sdlc-triage --cwd /path/to/repo \
-  --input issue=2100 --stubs stubs.yaml --json | jq '.trace, .outcome, .authoredOutcome'
+  --input issue=2100 --stubs stubs.yaml --json | jq '.trace, .outcome, .completedOutcome'
 ```
 
 Generate a starting stub file when a composed workflow has many nodes, then keep the values that drive the path you want to test and manually add any required child-workflow stubs:
