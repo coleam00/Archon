@@ -406,27 +406,28 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
     });
     return;
   }
-  const runId =
-    value.status === 'admitted'
-      ? value.launch.run.id
-      : value.blocker?.kind === 'run'
-        ? value.blocker.id
-        : null;
+  const requestedStart = await startOfRequest(host.deps.store.getStartReceipt, value);
+  const ownRunId = requestedStart.start.status === 'admitted' ? requestedStart.start.runId : null;
+  const ownRun = ownRunId ? await inspectedRun(host, ownRunId) : null;
+  const isDirectAdmitted = value.status === 'admitted' && value.launch.run.id === ownRunId;
+  const ownRunStatus = ownRun?.status ?? (isDirectAdmitted ? value.runStatus : null);
+  const blockingRunId = value.blocker?.kind === 'run' ? value.blocker.id : null;
+
   await writeJsonLine({
     ...value,
     // Where the start stands now, which the request's own `status` does not say once a drain
     // sent it back to preparation.
-    ...(await startOfRequest(host.deps.store.getStartReceipt, value)),
+    ...requestedStart,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
     usageLimit: await heldForUsageLimit(host, value),
-    run: runId
+    run: ownRunId
       ? {
-          ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
-          id: runId,
-          status: value.status === 'admitted' ? value.runStatus : value.blockerRunStatus,
-          inspectCommand: `archon workflow get ${runId}`,
+          ...ownRun,
+          id: ownRunId,
+          status: ownRunStatus,
+          inspectCommand: `archon workflow get ${ownRunId}`,
           recovery: {
-            ...(value.status === 'admitted' && value.runStatus === 'pending'
+            ...(isDirectAdmitted && ownRunStatus === 'pending'
               ? {
                   retryPendingArgv: [
                     'archon',
@@ -444,7 +445,19 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
               : {}),
             prerequisite:
               'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.',
-            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId),
+            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', ownRunId),
+          },
+        }
+      : null,
+    blockingRun: blockingRunId
+      ? {
+          id: blockingRunId,
+          status: value.blockerRunStatus,
+          inspectCommand: `archon workflow get ${blockingRunId}`,
+          recovery: {
+            prerequisite:
+              'This is the blocking run from another start, not this request. Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.',
+            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', blockingRunId),
           },
         }
       : null,
