@@ -1,200 +1,91 @@
 ---
 title: Installation
-description: Install Archon on macOS, Linux, or Windows.
+description: Read this when you install Archon or one of its providers, on macOS, Linux, Windows, Docker or from source.
 category: getting-started
 audience: [user, operator]
 sidebar:
-  order: 0
+  order: 3
 ---
 
-## Quick Install
+Archon is one executable, `archon`. The agents it runs are separate: a **provider** connects Archon to an agent, and you install that agent's own CLI yourself. Release binaries come without providers.
 
-Release binaries ship without AI providers. The quick installers ask which of
-Claude, Codex and Pi to add and run `archon provider add` for your
-selection; Homebrew prints the command instead. See [Providers](#providers).
-
-### macOS / Linux
+## macOS and Linux
 
 ```bash
-curl -fsSL https://archon.diy/install | bash
-
-# Choose providers without the question
-curl -fsSL https://archon.diy/install | bash -s -- --providers codex
-
-# Install into a folder you choose
-curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash
+curl -fsSL https://archon.diy/install | bash -s -- --providers claude,codex
 ```
 
-The installer puts `archon` in `/usr/local/bin` when you can write there without
-`sudo`, or when an `archon` is already there. Otherwise it uses `~/.local/bin`
-or `~/bin` if that folder is on your `PATH`. With neither, it asks for `sudo`; with no terminal to ask on, it stops and
-prints the `INSTALL_DIR` command and the `PATH` line instead. `INSTALL_DIR` is
-used exactly as given; put it before `bash`, not before `curl`.
+- `--providers` takes any of `claude`, `codex` and `pi`, separated by commas. The variable `ARCHON_PROVIDERS` does the same. Without a choice the installer asks. Without a terminal to ask on, it installs none and prints the command.
+- It installs to `/usr/local/bin` when it can write there. Otherwise it uses `~/.local/bin` or `~/bin`, if that folder is on your `PATH`, and then `sudo`. With no terminal for the password it stops and prints what to run.
+- To choose the folder, put the variable before `bash`, not before `curl`: `curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash`.
+- x64 binaries need a CPU with AVX2. Without it, [install from source](#from-source).
 
-> **x64 compatibility:** Compiled x64 binaries require AVX2. Older Intel/AMD
-> hardware and virtual machines that mask AVX2 cannot use the x64 quick install;
-> use [From Source](#from-source) instead. ARM64 quick installs are unaffected.
-
-### Windows (PowerShell)
-
-```powershell
-irm https://archon.diy/install.ps1 | iex
-
-# Choose providers without the question
-& ([scriptblock]::Create((irm https://archon.diy/install.ps1))) -Providers codex
-```
-
-### Homebrew (macOS / Linux)
+With Homebrew, add the providers afterwards:
 
 ```bash
 brew install coleam00/archon/archon
-archon setup        # or: archon provider add <claude|codex|pi>
+archon provider add claude codex
 ```
 
-### Docker
+## Windows
 
-The published image runs the Archon server under Docker Compose. Set it up
-with the [pre-built image](/deployment/docker/#pre-built-image) steps, then run
-CLI commands inside the running container as `appuser`:
+```powershell
+& ([scriptblock]::Create((irm https://archon.diy/install.ps1))) -Providers claude
+```
+
+This installs a native `archon.exe` in `%USERPROFILE%\.archon\bin`. Bash nodes need Git Bash; set `ARCHON_BASH_PATH` if it is not in a usual place. While a run is active, Archon keeps the machine from sleeping.
+
+In WSL2, use the Linux installer inside WSL. Keep projects in the WSL file system, not under `/mnt/c`, which is much slower.
+
+## Docker
+
+The image runs the server and contains Claude Code, Codex, Pi and the GitHub plugin. Set it up with [Docker](/deployment/docker/). There is no `archon` on the container's `PATH`. Run commands as:
 
 ```bash
-docker compose exec -u appuser app bun run cli version
+docker compose exec -u appuser app bun run cli doctor
 ```
 
-Workflow commands act on a git checkout inside the container; pass it with
-`--cwd`. A project Archon cloned from a URL is checked out at
-`/.archon/workspaces/<owner>/<repo>/source` (see the
-[directory layout](/reference/archon-directories/#directory-structure)):
+Wherever these pages say `archon <command>`, use `bun run cli <command>` in the container.
 
-```bash
-docker compose exec -u appuser app bun run cli workflow list --cwd /.archon/workspaces/<owner>/<repo>/source
-```
+## From source
 
-The image has no `archon` executable on its `PATH`, and the container starts the
-server whatever arguments `docker run` passes.
-
-## Providers
-
-Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.
-
-A release binary runs only the providers you add. Each one is a separate
-executable from the same release, verified against its `checksums.txt` and
-recorded under `~/.archon/plugins/`:
-
-```bash
-archon provider add codex          # one provider
-archon provider add claude codex pi
-```
-
-`archon setup` asks the same question and then walks through each provider's
-authentication. The installers take the selection as `--providers` (shell),
-`-Providers` (PowerShell) or the `ARCHON_PROVIDERS` environment variable, as a
-comma-separated list; an empty value installs none. With no selection and no
-terminal to ask on, the installer installs none and prints the command.
-Archon never picks a provider for you: a workflow or chat message that needs a
-provider you have not installed fails before it starts and names the add
-command.
-
-An installed provider must match the CLI version. After upgrading Archon, run
-`archon provider add` again for each provider you use; until then those
-runs fail with the command to run. Rerunning the quick installer asks again.
-
-Releases up to 0.11.1 predate `archon provider` and bundle their providers. To
-pin one with `VERSION`, skip the provider step with an empty selection
-(`--providers=` or `-Providers ''`); otherwise the installer runs a command that
-release does not have and exits with an error.
-
-Docker images and source checkouts run Claude, Codex and Pi from source and need
-no install step. They run the GitHub forge plugin from source as well; a release
-binary uses the one `archon plugin add coleam00/Archon/plugins/forge-github` installs.
-
-## Using Archon from a GUI or service
-
-The quick installer and Homebrew install a native, compiled `archon` executable;
-they do not require Bun at runtime. Each compiled invocation records its absolute
-path and version in `<ARCHON_HOME>/install.json`:
-
-```json
-{
-  "binary": "/usr/local/bin/archon",
-  "version": "0.9.0"
-}
-```
-
-Treat this file as a discovery hint, not executable configuration. An explicit
-path configured by the user always wins. Otherwise, read the manifest, require
-`binary` to be an absolute executable path, and launch it directly. If the file
-is absent or invalid, fall back to the documented platform default or ask the
-user to choose a binary. The quick-installer defaults are `/usr/local/bin/archon`
-(or `~/.local/bin/archon` or `~/bin/archon`, see [Quick Install](#macos--linux))
-on macOS/Linux and `%USERPROFILE%\.archon\bin\archon.exe` on Windows; expand
-`%USERPROFILE%` to the user's home directory before invoking the Windows path.
-
-The last compiled Archon invoked updates the record when its path or version
-changes. Quick installers create it during their final version check. Homebrew
-creates it on first use. Source and Bun-linked invocations never write it.
-
-The source-install and `bun link` workflow is for terminal development and
-requires Bun on `PATH`.
-
-## From Source
+You need [Bun](https://bun.sh), at the version in `engines.bun` of the root `package.json`, and Git.
 
 ```bash
 git clone https://github.com/coleam00/Archon
-cd Archon
-bun install
+cd Archon && bun install
+(cd packages/cli && bun link)     # puts archon on your PATH
 ```
 
-### Prerequisites (Source Install)
+A source install runs its providers and the GitHub plugin from the checkout. Skip `provider add`.
 
-- [Bun](https://bun.sh), using the version pinned in `engines.bun` in the repository's root `package.json`
-- [GitHub CLI](https://cli.github.com/) (`gh`)
-- [Claude Code](https://claude.ai/code) (`claude`), if you use the Claude provider
-
-## Claude Code (Claude provider only)
-
-The Claude provider orchestrates Claude Code; it does not bundle it. If you use
-Claude, install Claude Code separately:
+## Providers
 
 ```bash
-# macOS / Linux / WSL (Anthropic's recommended installer)
-curl -fsSL https://claude.ai/install.sh | bash
-
-# Windows (PowerShell)
-irm https://claude.ai/install.ps1 | iex
+archon provider add claude codex pi
 ```
 
-The installed Claude provider finds Claude Code at the native installer's path (`~/.local/bin/claude`, or `%USERPROFILE%\.local\bin\claude.exe` on Windows), then on `PATH`, without configuration. Source installs (`bun run`) find it through `node_modules`. For an install that is in neither place, point Archon at it:
+- **A provider must match the version of Archon.** `archon update` takes care of it. After you update a binary by hand, run `provider add` again for each one. Until then a run that needs the provider is refused and prints that command.
+- **It does not install the agent.** See [Claude and Codex](/getting-started/agents/) or [Pi](/getting-started/pi/).
+- With more than one provider there is no default until you set one: `archon ai default claude`.
 
-```bash
-export CLAUDE_BIN_PATH="$(npm root -g)/@anthropic-ai/claude-code/cli.js"
-```
-
-Or set it durably in `~/.archon/config.yaml`:
-
-```yaml
-assistants:
-  claude:
-    claudeBinaryPath: /absolute/path/to/claude
-```
-
-Docker images (`ghcr.io/coleam00/archon`) ship with Claude Code pre-installed and
-`CLAUDE_BIN_PATH` pre-set — no configuration needed.
-
-See [AI Assistants → Claude Code](/getting-started/ai-assistants/#binary-path-configuration-compiled-binaries-only)
-for full details and install-layout paths.
-
-## Verify Installation
+## Check it
 
 ```bash
 archon version
-archon doctor     # lists installed providers and diagnoses the ones in use
+archon doctor
 ```
 
-## Next Steps
+`doctor` exits 1 when a check fails and names the fix. `archon setup` is an interactive wizard for a person at a terminal. An agent uses the separate commands on these pages instead. `archon setup --force` replaces the whole `.env` file; what it did not ask about survives only in the backup it makes.
 
-See [Updating Archon](/getting-started/updating/) for your install method.
+## Start Archon from another program
 
-- [Why Archon](/getting-started/why-archon/) — Workflows, nodes, commands and isolation
-- [Quick Start](/getting-started/quick-start/) — Run your first workflow
-- [Configuration](/getting-started/configuration/) — Set up API keys and preferences
+A GUI or service often lacks your shell's `PATH`. Each time an installed binary runs, it records its path in `~/.archon/install.json`:
+
+```json
+{ "binary": "/usr/local/bin/archon", "version": "0.21.0" }
+```
+
+Use a path your user configured first. Treat this file as a hint: check that `binary` is absolute and executable, then start it directly. A source checkout never writes the file.
+
+To move to a newer version, see [updating](/getting-started/updating/).
