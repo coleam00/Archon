@@ -1005,9 +1005,8 @@ unless `--base` or a landing branch names another. A start that creates a new br
 item with a landing branch (`--item`, `--supersedes`, or `runStart`'s `item` or `supersedes`) never reuses a
 conversation's worktree: it gets a new one cut from the landing branch. An adoption
 (`--adopt`, or `runStart`'s `adopt`) is not cut again: it keeps the surviving worktree or checks out
-the adopted run's exact branch, and proposes against the landing branch. In an
-Archon-managed clone the landing branch is only fetched; the clone's own checkout stays
-on its branch.
+the adopted run's exact branch, and proposes against the landing branch. An
+Archon-managed clone stays on its own branch.
 Existing stored branches remain explicit, including values older versions detected from a
 local checkout. See [Troubleshooting](/reference/troubleshooting/) to clear a stale choice.
 

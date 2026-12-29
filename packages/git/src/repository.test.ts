@@ -1,6 +1,6 @@
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
-import { mkdtemp, mkdir as realMkdir, writeFile } from 'fs/promises';
+import { mkdtemp, mkdir as realMkdir, readFile, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { output, branch, clearLogger, git, mockLogger, repo } from './test-fixtures/git-harness';
@@ -71,8 +71,18 @@ describe('git utilities', () => {
   });
 
   describe('syncRepository', () => {
-    test('fetches and resets successfully', async () => {
-      execSpy.mockResolvedValue(output());
+    /** A clean checkout of `main` that is behind `<remote>/main`. */
+    const behindCheckout =
+      (remote: string): typeof git.execFileAsync =>
+      async (_cmd, args) => {
+        if (args.includes('symbolic-ref')) return output('refs/heads/main\n');
+        if (args.includes('rev-parse'))
+          return output(args.includes(`${remote}/main`) ? 'def67890\n' : 'abc12345\n');
+        return output();
+      };
+
+    test('fetches and fast-forwards', async () => {
+      execSpy.mockImplementation(behindCheckout('origin'));
 
       expect(await git.syncRepository(repo('/workspace/repo'), branch('main'))).toEqual({
         ok: true,
@@ -81,13 +91,47 @@ describe('git utilities', () => {
       expect(execSpy).toHaveBeenCalledWith('git', ['-C', '/workspace/repo', 'fetch', 'origin'], {
         timeout: 60000,
       });
-      expect(execSpy).toHaveBeenCalledWith('git', ['reset', '--hard', 'origin/main'], {
-        cwd: '/workspace/repo',
-        timeout: 30000,
-      });
+      expect(execSpy).toHaveBeenCalledWith(
+        'git',
+        ['-C', '/workspace/repo', 'merge', '--ff-only', 'origin/main'],
+        { timeout: 30000 }
+      );
     });
 
-    test('reports contention without retrying or resetting', async () => {
+    test('keeps an unpushed commit and a tracked edit', async () => {
+      execSpy.mockRestore();
+      const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-sync-repository-')));
+      const remote = join(root, 'remote');
+      const clone = join(root, 'clone');
+      const run = async (cwd: string, ...args: string[]): Promise<string> =>
+        (await git.execFileAsync('git', ['-C', cwd, ...args])).stdout.trim();
+      const identify = async (cwd: string): Promise<void> => {
+        await run(cwd, 'config', 'user.name', 'Archon Test');
+        await run(cwd, 'config', 'user.email', 'test@example.com');
+        await run(cwd, 'config', 'commit.gpgsign', 'false');
+      };
+      await run(root, 'init', '-q', '-b', 'main', remote);
+      await identify(remote);
+      await writeFile(join(remote, 'tracked'), 'base');
+      await run(remote, 'add', 'tracked');
+      await run(remote, 'commit', '-qm', 'base');
+      await run(root, 'clone', '-q', remote, clone);
+      await identify(clone);
+      await run(clone, 'commit', '--allow-empty', '-qm', 'unpushed');
+      const unpushed = await run(clone, 'rev-parse', 'HEAD');
+      await writeFile(join(clone, 'tracked'), 'edited');
+      await run(remote, 'commit', '--allow-empty', '-qm', 'remote advance');
+
+      expect(await git.syncRepository(repo(clone), branch('main'))).toEqual({
+        ok: true,
+        value: undefined,
+      });
+
+      expect(await run(clone, 'rev-parse', 'main')).toBe(unpushed);
+      expect(await readFile(join(clone, 'tracked'), 'utf8')).toBe('edited');
+    });
+
+    test('reports contention without retrying or moving the checkout', async () => {
       const raceError = Object.assign(
         new Error(
           "error: cannot lock ref 'refs/remotes/origin/main'\n (unable to update local ref)"
@@ -105,8 +149,8 @@ describe('git utilities', () => {
       }
       const fetches = execSpy.mock.calls.filter(([, args]) => args[2] === 'fetch');
       expect(fetches).toHaveLength(1);
-      const resets = execSpy.mock.calls.filter(([, args]) => args[0] === 'reset');
-      expect(resets).toHaveLength(0);
+      const merges = execSpy.mock.calls.filter(([, args]) => args.includes('merge'));
+      expect(merges).toHaveLength(0);
     });
 
     test('attempts an unclassified fetch failure once', async () => {
@@ -125,8 +169,8 @@ describe('git utilities', () => {
       expect(fetches).toHaveLength(1);
     });
 
-    test('fetches and resets using a custom remote', async () => {
-      execSpy.mockResolvedValue(output());
+    test('fetches and fast-forwards using a custom remote', async () => {
+      execSpy.mockImplementation(behindCheckout('upstream'));
 
       expect(await git.syncRepository(repo('/workspace/repo'), branch('main'), 'upstream')).toEqual(
         { ok: true, value: undefined }
@@ -134,10 +178,11 @@ describe('git utilities', () => {
       expect(execSpy).toHaveBeenCalledWith('git', ['-C', '/workspace/repo', 'fetch', 'upstream'], {
         timeout: 60000,
       });
-      expect(execSpy).toHaveBeenCalledWith('git', ['reset', '--hard', 'upstream/main'], {
-        cwd: '/workspace/repo',
-        timeout: 30000,
-      });
+      expect(execSpy).toHaveBeenCalledWith(
+        'git',
+        ['-C', '/workspace/repo', 'merge', '--ff-only', 'upstream/main'],
+        { timeout: 30000 }
+      );
     });
 
     test('returns not_a_repo for a structured non-repository failure', async () => {
@@ -189,10 +234,10 @@ describe('git utilities', () => {
       });
     });
 
-    test('returns branch_not_found when the remote branch is missing at reset', async () => {
+    test('returns branch_not_found when the remote branch is missing after the fetch', async () => {
       execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-        if (args.includes('reset')) {
-          throw Object.assign(new Error('git reset failed'), {
+        if (args.includes('origin/nonexistent')) {
+          throw Object.assign(new Error('git rev-parse failed'), {
             code: 128,
             stderr:
               "fatal: ambiguous argument 'origin/nonexistent': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n",
@@ -232,12 +277,12 @@ describe('git utilities', () => {
       }
     });
 
-    test('keeps text-only reset failures unclassified', async () => {
+    test('keeps text-only checkout failures unclassified', async () => {
       execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
         if (args.includes('fetch')) {
           return output();
         }
-        if (args.includes('reset')) {
+        if (args.includes('origin/nonexistent')) {
           throw new Error("fatal: ambiguous argument 'origin/nonexistent': unknown revision");
         }
         return output();
