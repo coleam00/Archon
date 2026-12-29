@@ -48,7 +48,7 @@ export interface BrokenPlugin {
   state: 'unavailable' | 'unreadable';
   /** Why it cannot be used, and the command that repairs or removes it. */
   message: string;
-  /** The `archon plugin` changes that accept it; the message may name another way. */
+  /** The `archon plugin` changes offered as a repair; the message may name another way. */
   repairs: ReceiptRepair[];
 }
 

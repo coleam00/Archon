@@ -26413,7 +26413,7 @@ export interface components {
         /** @enum {string} */
         state: 'unavailable' | 'unreadable';
         message: string;
-        /** @description The changes of `POST /api/plugins` that accept it */
+        /** @description The changes of `POST /api/plugins` offered as a repair */
         repairs: ('update' | 'remove')[];
       }[];
       configured: {

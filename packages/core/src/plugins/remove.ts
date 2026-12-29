@@ -5,7 +5,7 @@ import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest
 import type { PluginEnvironment } from './common';
 import type { PluginRef } from './source';
 
-export interface RemoveResult {
+interface RemoveResult {
   /** Undefined when its receipt is broken, so nothing says what it was. */
   kind: PluginManifest['kind'] | undefined;
   /** What was done, a line each. */

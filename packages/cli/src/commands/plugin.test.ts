@@ -733,7 +733,7 @@ describe('archon plugin with an unreadable receipt', () => {
   });
 });
 
-test('a receipt no command accepts, or only remove does, says so', () => {
+test('a stray receipt offers no repair, and a misplaced one only its removal', () => {
   const file = '/plugins/installed/x/receipt.json';
   expect(brokenReceiptRepair({ id: 'stray', file, message: 'Bad' }).repairs).toEqual([]);
   expect(

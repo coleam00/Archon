@@ -58,7 +58,7 @@ const installedPluginsSchema = z
         state: z.enum(['unavailable', 'unreadable']),
         message: z.string(),
         repairs: z.array(z.enum(RECEIPT_REPAIRS)).openapi({
-          description: 'The changes of `POST /api/plugins` that accept it',
+          description: 'The changes of `POST /api/plugins` offered as a repair',
         }),
       })
     ),

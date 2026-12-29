@@ -21,6 +21,7 @@ import { setLogLevel } from '@archon/paths';
 import { processProviderRegistration } from '@archon/core/providers/process-registration';
 import { checkInstalledProviders } from './doctor-providers';
 import { copyPlugin, listPlugins } from './plugin-installed';
+import { brokenReceiptRepair } from '@archon/core/plugins/common';
 import { removePlugin } from '@archon/core/plugins/remove';
 import { pluginCommand } from './plugin';
 import { installBinaryPlugin } from '@archon/core/plugins/binary';
@@ -441,6 +442,7 @@ test.each([...MAINTAINED_PROVIDER_IDS])(
     const result = await captureCommand({ ARCHON_HOME: home }, async () => {
       const scan = await scanReceipts(pluginsDir);
       expect(scan.broken[0].message).toContain(`archon plugin remove ${entry.id}`);
+      expect(brokenReceiptRepair(scan.broken[0]).repairs).toEqual(['remove']);
       const { report } = await removePlugin(parsePluginRef(entry.id), {
         pluginsDir,
         archonVersion: '1.2.3',

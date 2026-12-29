@@ -60,6 +60,8 @@ export interface BrokenReceipt {
   unavailableReason?: 'provider-protocol';
   invalidLocation?: true;
   incompatibleProviderReceipt?: z.infer<typeof providerProtocolReceiptSchema>;
+  /** Archon maintains this unavailable provider, so `archon plugin update` is not its repair. */
+  maintainedProvider?: true;
 }
 
 export interface ReceiptScan {
@@ -209,6 +211,7 @@ function incompatibleProviderReceipt(
   return {
     unavailableReason: 'provider-protocol',
     incompatibleProviderReceipt: provider,
+    ...(maintained ? { maintainedProvider: true } : {}),
     message: `Plugin unavailable: ${id} (provider '${descriptor.id}') uses protocol ${descriptor.protocol}, but this Archon requires protocol ${PROVIDER_PLUGIN_PROTOCOL}. ${repair}`,
   };
 }

@@ -1,11 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import {
-  isMaintainedProviderPlugin,
-  isPluginId,
-  type PluginManifest,
-} from '@archon/plugin-manifest';
-import { isMaintainedProvider } from '@archon/provider-contract';
+import { isPluginId, type PluginManifest } from '@archon/plugin-manifest';
 import { acceptsArchon } from '@archon/plugin-manifest/release';
 import type { InstallKind } from '@archon/paths/install-kind';
 import type { BrokenReceipt } from '@archon/plugin-manifest/store';
@@ -49,12 +44,12 @@ export function stagingName(fileName: string): string {
 export const RECEIPT_REPAIRS = ['update', 'remove'] as const;
 export type ReceiptRepair = (typeof RECEIPT_REPAIRS)[number];
 
-/** Why a receipt cannot be used, with the command that repairs it, and which changes accept it. */
+/** Why a receipt cannot be used, with the command that repairs it, and the changes offered as a repair. */
 export function brokenReceiptRepair(broken: BrokenReceipt): {
   message: string;
   repairs: ReceiptRepair[];
 } {
-  const { id, message, incompatibleProviderReceipt } = broken;
+  const { id, message } = broken;
   if (!isPluginId(id)) {
     return {
       message: `${message}. It is not where archon plugin writes receipts; delete it by hand (${broken.file})`,
@@ -68,13 +63,7 @@ export function brokenReceiptRepair(broken: BrokenReceipt): {
     };
   }
   if (broken.unavailableReason) {
-    // `archon provider add` repairs a maintained provider: it pins the release of this Archon.
-    const provider = incompatibleProviderReceipt?.descriptor.id;
-    const maintained =
-      provider !== undefined &&
-      isMaintainedProvider(provider) &&
-      isMaintainedProviderPlugin(id, provider);
-    return { message, repairs: maintained ? ['remove'] : ['update', 'remove'] };
+    return { message, repairs: broken.maintainedProvider ? ['remove'] : ['update', 'remove'] };
   }
   return {
     message: `${message}. Repair it: archon plugin update ${id}, or archon plugin remove ${id}`,
