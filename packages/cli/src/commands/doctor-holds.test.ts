@@ -135,7 +135,7 @@ describe('checkHolds', () => {
   it('leaves doctor at exit 0 on a held install without saying that all checks passed', async () => {
     const log = spyOn(console, 'log').mockImplementation(() => undefined);
     try {
-      expect(await doctorCommand([() => check(installHold)])).toBe(0);
+      expect(await doctorCommand({ checks: { holds: () => check(installHold) } })).toBe(0);
       const output = log.mock.calls.flat().join('\n');
       expect(output).toContain('! Holds: the hold on the install');
       expect(output).not.toContain('All checks passed.');
