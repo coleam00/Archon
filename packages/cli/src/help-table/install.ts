@@ -54,7 +54,7 @@ export const installHelp: HelpGroup = {
       description:
         'Verify installed provider diagnostics, DB, and adapters. Not only a read: it refreshes each\nsubscription login stored in Archon that has expired or expires within five minutes and saves\nthe new grant, and when it checks Pi it runs the key commands Pi is configured with',
       prints:
-        'one line per check, then how many failed; with --json, { ok, directory, checks }: each check\nhas check, label, status (pass, warn, fail or skip), message and fixes, a list of what to do\nthat is empty when doctor knows no fix',
+        'one line per check, then how many failed; with --json, { ok, directory, checks }: each check\nhas check, label, status (pass, warn, fail or skip), message and fixes, a list of what to do.\nWhen fixes is empty, the message can still say what to do',
     },
     {
       kind: 'command',

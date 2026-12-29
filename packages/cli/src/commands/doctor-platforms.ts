@@ -1,4 +1,4 @@
-import type { CheckResult } from './doctor-check';
+import { fixesOf, type CheckResult } from './doctor-check';
 
 export async function checkGitHubApp(env: NodeJS.ProcessEnv): Promise<CheckResult> {
   try {
@@ -15,7 +15,7 @@ export async function checkGitHubApp(env: NodeJS.ProcessEnv): Promise<CheckResul
       label: 'GitHub App',
       status: 'fail',
       message: error instanceof Error ? error.message : 'Invalid GitHub App configuration.',
-      fixes: [],
+      fixes: fixesOf(error),
     };
   }
   return { label: 'GitHub App', status: 'skip', message: 'App mode not configured', fixes: [] };

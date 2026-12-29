@@ -40,7 +40,9 @@ describe('checkConfigFiles', () => {
   it('fails with the loader message, still listing the ignored keys of the file that loaded', async () => {
     const result = await checkConfigFiles('/repo', async () => ({
       ignored: ['/home/config.yaml: global-ignored-key'],
-      errors: ["Invalid env config in '/repo/.archon/config.yaml': env.PORT: must be a string"],
+      errors: [
+        new Error("Invalid env config in '/repo/.archon/config.yaml': env.PORT: must be a string"),
+      ],
     }));
     expect(result.status).toBe('fail');
     expect(result.message).toContain('env.PORT');
@@ -83,6 +85,14 @@ describe('checkConfigFiles', () => {
       expect(result.status).toBe('fail');
       expect(result.message).toContain('env.PORT');
       expect(result.message).toContain('globalTypoKey');
+    });
+
+    it('gives the way back for a provider that Archon removed', async () => {
+      const result = await checkConfigFiles(files('defaultAssistant: opencode\n', ''));
+      expect(result).toMatchObject({
+        status: 'fail',
+        fixes: [expect.stringContaining('archon plugin add owner/repo')],
+      });
     });
 
     it('names a streaming entry only when its platform is known to have no such setting', async () => {

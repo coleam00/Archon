@@ -1,5 +1,11 @@
 // How the config layers combine: defaults, then global, then repo, then environment.
-import { knownMissingProviderMessage, missingProviderMessage } from '@archon/provider-contract';
+import {
+  knownMissingProvider,
+  missingProvider,
+  PROVIDER_INSTALL_COMMAND,
+  type ProviderProblem,
+  UnknownProviderError,
+} from '@archon/provider-contract';
 import { providerRegistry, getRegisteredProviders, isRegisteredProvider } from '@archon/providers';
 import {
   DEFAULT_STALL_MESSAGE_LIMIT,
@@ -38,13 +44,16 @@ function getRegisteredProviderNames(): string[] {
  * or removed, with how to bring it back) is named; any other value is not repeated,
  * since an arbitrary config value can be a pasted secret.
  */
-function unregisteredProviderDetail(key: string, value: string): string {
-  const known = knownMissingProviderMessage(providerRegistry, value);
-  if (known) return `${key}: ${known}`;
+function unregisteredProvider(key: string, value: string): ProviderProblem {
+  const known = knownMissingProvider(providerRegistry, value);
+  if (known) return { ...known, message: `${key}: ${known.message}` };
   const registered = getRegisteredProviderNames();
-  return `${key}: expected a registered provider (${
-    registered.length > 0 ? registered.join(', ') : 'none registered'
-  }); add one with \`archon provider add\``;
+  return {
+    message: `${key}: expected a registered provider (${
+      registered.length > 0 ? registered.join(', ') : 'none registered'
+    }); add one with \`archon provider add\``,
+    fixes: [PROVIDER_INSTALL_COMMAND],
+  };
 }
 
 /**
@@ -216,9 +225,11 @@ function applyEnvAssistant(
     if (isRegisteredProvider(envAssistant)) {
       config.assistant = envAssistant;
     } else {
-      throw new Error(
-        `DEFAULT_AI_ASSISTANT='${envAssistant}': ${missingProviderMessage(providerRegistry, envAssistant)}`
-      );
+      const { message, fixes } = missingProvider(providerRegistry, envAssistant);
+      throw new UnknownProviderError(envAssistant, getRegisteredProviderNames(), {
+        message: `DEFAULT_AI_ASSISTANT='${envAssistant}': ${message}`,
+        fixes,
+      });
     }
   } else if (!isRegisteredProvider(envAssistant)) {
     // Config file takes precedence, but warn that the env var value is unknown —
@@ -270,11 +281,10 @@ export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig):
     if (isRegisteredProvider(global.defaultAssistant)) {
       result.assistant = global.defaultAssistant;
     } else {
-      throw new InvalidConfigError(
-        'Invalid defaultAssistant',
-        getArchonConfigPath(),
-        unregisteredProviderDetail('defaultAssistant', global.defaultAssistant)
-      );
+      const { message, fixes } = unregisteredProvider('defaultAssistant', global.defaultAssistant);
+      throw new InvalidConfigError('Invalid defaultAssistant', getArchonConfigPath(), message, {
+        fixes,
+      });
     }
   }
 
@@ -322,12 +332,11 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
     if (isRegisteredProvider(repo.assistant)) {
       result.assistant = repo.assistant;
     } else {
-      throw new InvalidConfigError(
-        'Invalid assistant',
-        '.archon/config.yaml',
-        unregisteredProviderDetail('assistant', repo.assistant),
-        { scope: 'repo' }
-      );
+      const { message, fixes } = unregisteredProvider('assistant', repo.assistant);
+      throw new InvalidConfigError('Invalid assistant', '.archon/config.yaml', message, {
+        scope: 'repo',
+        fixes,
+      });
     }
   }
 

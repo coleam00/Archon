@@ -49,7 +49,7 @@ export function loadGitHubAppConfig(env: NodeJS.ProcessEnv = process.env): GitHu
     return null;
   }
   const mode = selectGitHubAuthMode(env);
-  if (mode.kind === 'conflict') throw new Error(mode.message);
+  if (mode.kind === 'conflict') throw new AppPrivateKeyError(mode.message, mode.fixes);
   const appId = app.GITHUB_APP_ID?.trim();
   if (!appId || !/^[0-9]+$/.test(appId) || !/[1-9]/.test(appId)) {
     throw new AppPrivateKeyError('GITHUB_APP_ID must be a positive decimal App ID.');
@@ -76,8 +76,10 @@ export function loadGitHubAppConfig(env: NodeJS.ProcessEnv = process.env): GitHu
       throw new Error('RSA required');
     }
   } catch {
+    const fix = 'Check GITHUB_APP_PRIVATE_KEY or GITHUB_APP_PRIVATE_KEY_PATH';
     throw new AppPrivateKeyError(
-      'GitHub App private key must be a usable RSA PEM private key. Check GITHUB_APP_PRIVATE_KEY or GITHUB_APP_PRIVATE_KEY_PATH.'
+      `GitHub App private key must be a usable RSA PEM private key. ${fix}.`,
+      [fix]
     );
   }
   assertEncryptionKeyAtBoot(env);

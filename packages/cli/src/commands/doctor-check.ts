@@ -19,6 +19,12 @@ export type CheckResult =
       fixes: readonly string[];
     };
 
+/** The fixes an error states: `fixes`, when the code that raised it set them. */
+export function fixesOf(error: unknown): readonly string[] {
+  if (!(error instanceof Error && 'fixes' in error && Array.isArray(error.fixes))) return [];
+  return error.fixes.filter(fix => typeof fix === 'string');
+}
+
 /** Builds the results of the check that prints as `label`. */
 export function resultsOf(label: string) {
   const problem =

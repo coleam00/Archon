@@ -2,12 +2,13 @@ import {
   consumesStoredCredential,
   NoDefaultProviderError,
   type ProviderCredentialCatalog,
+  type ProviderProblem,
   type StoredCredentialKind,
-  unconsumedStoredCredentialReason,
+  unconsumedStoredCredential,
 } from '@archon/provider-contract';
 import { getRegistration, providerRegistry } from '@archon/providers';
 import type { IAgentProvider } from '@archon/providers';
-import { doctorLog, loadMergedConfig, type CheckResult } from './doctor-check';
+import { doctorLog, fixesOf, loadMergedConfig, type CheckResult } from './doctor-check';
 import { loadProviderDeps } from './doctor-connected-providers';
 import {
   diagnosisFor,
@@ -24,7 +25,7 @@ export interface AssistantLoginTarget {
    */
   vendor?: string;
   /** Why the install's stored credential for `vendor` cannot be used by this assistant, when it spends one. */
-  unconsumedConnectionReason?: string;
+  unconsumedConnection?: ProviderProblem;
 }
 
 export interface AssistantLoginDeps {
@@ -77,7 +78,7 @@ export async function checkAssistantLogin(
         label: LABEL,
         status: 'warn',
         message: `could not check assistant login: ${error instanceof Error ? error.message : String(error)}`,
-        fixes: [],
+        fixes: fixesOf(error),
       },
     ];
   }
@@ -144,12 +145,12 @@ async function checkTarget(
             fixes: [connect],
           };
     case 'not_connected':
-      if (target.unconsumedConnectionReason) {
+      if (target.unconsumedConnection) {
         return {
           label,
           status: 'fail',
-          message: `${subject}: no native credential, and ${target.unconsumedConnectionReason}`,
-          fixes: [],
+          message: `${subject}: no native credential, and ${target.unconsumedConnection.message}`,
+          fixes: target.unconsumedConnection.fixes,
         };
       }
       return connectedHint
@@ -195,7 +196,7 @@ export async function loadAssistantLoginDeps(
     return unconsumed
       ? {
           ...target,
-          unconsumedConnectionReason: unconsumedStoredCredentialReason(
+          unconsumedConnection: unconsumedStoredCredential(
             providerRegistry,
             assistant,
             unconsumed.vendor,

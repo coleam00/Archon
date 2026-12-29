@@ -266,6 +266,9 @@ describe('checkAssistantLogin', () => {
       const subscription = await check();
       expect(subscription.status).toBe('fail');
       expect(subscription.message).toContain('`provider: claude`');
+      expect(subscription).toMatchObject({
+        fixes: ['Use `provider: claude`', 'give pi its own anthropic API key'],
+      });
       expect(native).toHaveBeenCalledTimes(3);
       // With no model selected, doctor cannot tell which stored vendor the run uses, so a
       // missing native login is a warning that names the stored one.
@@ -348,6 +351,16 @@ describe('checkAssistantLogin', () => {
     ]);
   });
 
+  it('names the install command when no provider is installed', async () => {
+    const [result] = await checkAssistantLogin({}, complete, async () => {
+      throw new NoDefaultProviderError({ get: () => undefined, list: () => [] });
+    });
+    expect(result).toMatchObject({
+      status: 'warn',
+      fixes: ['archon provider add <claude|codex|pi>'],
+    });
+  });
+
   it('refuses with the no-default-provider refusal when the install has no default assistant', async () => {
     const core = await import('@archon/core');
     const { registerBuiltinProviders } = await import('@archon/providers/in-process');
@@ -362,7 +375,7 @@ describe('checkAssistantLogin', () => {
           label: 'Assistant login',
           status: 'warn',
           message: `could not check assistant login: ${NO_DEFAULT_PROVIDER_MESSAGE}`,
-          fixes: [],
+          fixes: ['archon ai default <provider>', 'archon setup'],
         },
       ]);
     } finally {

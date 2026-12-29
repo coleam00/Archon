@@ -9,6 +9,7 @@
     "./run-ai-configuration": "./src/run-ai-configuration.ts",
     "./run-preflight": "./src/run-preflight.ts",
     "./run-preflight-refusal": "./src/run-preflight-refusal.ts",
+    "./effort-binding": "./src/effort-binding.ts",
     "./run-model-efforts": "./src/run-model-efforts.ts",
     "./run-records": "./src/run-records.ts",
     "./start-refusal": "./src/start-refusal.ts",

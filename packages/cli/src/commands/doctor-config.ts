@@ -2,7 +2,7 @@ import { join } from 'path';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
 import { getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
-import type { CheckResult } from './doctor-check';
+import { fixesOf, type CheckResult } from './doctor-check';
 import {
   configuredChatPlugins,
   configuredForgePlugins,
@@ -16,7 +16,7 @@ export interface ConfigFilesReport {
   /** Every ignored key of each file that loaded, as `<file>: <what>`. */
   ignored: string[];
   /** Why a file did not load, or why the files did not merge. */
-  errors: string[];
+  errors: Error[];
 }
 
 /**
@@ -35,7 +35,7 @@ async function inspectConfigFiles(cwd: string): Promise<ConfigFilesReport> {
     ignored: inspection.files.flatMap(({ configPath, scope, warnings }) =>
       warnings.map(warning => `${configPath}: ${describeConfigWarning(warning, scope)}`)
     ),
-    errors: inspection.errors.map(error => error.message),
+    errors: inspection.errors,
   };
 }
 
@@ -53,11 +53,16 @@ export async function checkConfigFiles(
   try {
     report = await inspect(cwd);
   } catch (err) {
-    return { label, status: 'fail', message: (err as Error).message, fixes: [] };
+    return { label, status: 'fail', message: (err as Error).message, fixes: fixesOf(err) };
   }
   const ignored = report.ignored.length > 0 ? `; ignores: ${report.ignored.join('; ')}` : '';
   if (report.errors.length > 0) {
-    return { label, status: 'fail', message: `${report.errors.join('; ')}${ignored}`, fixes: [] };
+    return {
+      label,
+      status: 'fail',
+      message: `${report.errors.map(error => error.message).join('; ')}${ignored}`,
+      fixes: report.errors.flatMap(fixesOf),
+    };
   }
   if (report.ignored.length > 0) {
     return {
@@ -78,7 +83,7 @@ async function checkConfiguredPlugins(
   try {
     entries = await read();
   } catch (err) {
-    return { label, status: 'fail', message: (err as Error).message, fixes: [] };
+    return { label, status: 'fail', message: (err as Error).message, fixes: fixesOf(err) };
   }
   const problems = entries.flatMap(entry =>
     'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []

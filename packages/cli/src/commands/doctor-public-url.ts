@@ -4,6 +4,7 @@ import type { CheckResult } from './doctor-check';
 
 const label = 'Public URL';
 const DOCS = 'https://archon.diy/deployment/public-url/';
+const SET_URL = `Set ARCHON_PUBLIC_URL: ${DOCS}`;
 
 /** The one fetch call the check makes; injected by tests. */
 export type ProbeFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -21,14 +22,14 @@ export async function checkPublicUrl(
   try {
     url = publicUrl(env);
   } catch (error) {
-    return { label, status: 'fail', message: (error as Error).message, fixes: [] };
+    return { label, status: 'fail', message: (error as Error).message, fixes: [SET_URL] };
   }
   if (url === undefined)
     return {
       label,
       status: 'skip',
       message: `ARCHON_PUBLIC_URL not set; hosted AI clients (claude.ai, ChatGPT) and chat console links need it (${DOCS})`,
-      fixes: [`Set ARCHON_PUBLIC_URL: ${DOCS}`],
+      fixes: [SET_URL],
     };
   if (isLoopbackHost(new URL(url.origin).hostname))
     return {

@@ -56,6 +56,8 @@ export interface BrokenReceipt {
   file: string;
   /** Names the plugin or receipt file and why it cannot be used. */
   message: string;
+  /** The repair the message names; absent when it names none. */
+  fix?: string;
   cause?: unknown;
   unavailableReason?: 'provider-protocol';
   invalidLocation?: true;
@@ -200,15 +202,24 @@ function incompatibleProviderReceipt(
   const fileName = pluginExecutableFile(provider.manifest, process.platform);
   const executable = join(pluginsDir, fileName);
   const upgradeable = isOlderMaintainedProviderReceipt(provider, fileName);
-  const repair =
+  const remove = `archon plugin remove ${id}`;
+  const retry = `If ${executable} exists, move it aside before retrying. Run: ${command}`;
+  const [fix, repair] =
     maintained && !BUNDLED_IS_BINARY
-      ? `Source checkouts run maintained providers from source. Remove this obsolete receipt: archon plugin remove ${id}`
+      ? [
+          remove,
+          `Source checkouts run maintained providers from source. Remove this obsolete receipt: ${remove}`,
+        ]
       : upgradeable
-        ? `Run: ${command}. Validated older receipts allow direct replacement; ambiguous file ownership can still require moving the executable aside.`
-        : `If ${executable} exists, move it aside before retrying. Run: ${command}`;
+        ? [
+            command,
+            `Run: ${command}. Validated older receipts allow direct replacement; ambiguous file ownership can still require moving the executable aside.`,
+          ]
+        : [retry, retry];
   return {
     unavailableReason: 'provider-protocol',
     incompatibleProviderReceipt: provider,
+    fix,
     message: `Plugin unavailable: ${id} (provider '${descriptor.id}') uses protocol ${descriptor.protocol}, but this Archon requires protocol ${PROVIDER_PLUGIN_PROTOCOL}. ${repair}`,
   };
 }

@@ -305,6 +305,18 @@ test.each<[string, World, string]>([
   expect(text).not.toContain(TOKEN);
 });
 
+test('a repository that cannot be found, or whose credential fails, says where to look', async () => {
+  await registered(OLD, `https://github.com/${OLD}`);
+  const docs = expect.stringContaining('can look like this: https://');
+  expect(await checkMovedRepositories(world({ github: status(404) }))).toMatchObject([
+    { status: 'skip', fixes: [docs] },
+  ]);
+  const failing = { credential: () => Promise.reject(new Error('no installation')) };
+  expect(await checkMovedRepositories(world(failing))).toMatchObject([
+    { status: 'skip', fixes: ['archon --verbose doctor', docs] },
+  ]);
+});
+
 test('folders, projects with no remote and forges that cannot answer do not fail doctor', async () => {
   const folder = join(root, 'ops');
   await mkdir(folder);

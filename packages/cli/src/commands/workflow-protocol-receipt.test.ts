@@ -243,9 +243,9 @@ test('list and doctor distinguish old protocols and retain healthy peer versions
       expect(check.status).toBe('fail');
       expect(check.message).toContain('peer (1.2.3)');
       expect(check.message).toContain(`Plugin unavailable: ${old.id}`);
-      expect(check.message).toContain(
-        `archon plugin remove ${maintainedProviderPluginId('claude')}`
-      );
+      const remove = `archon plugin remove ${maintainedProviderPluginId('claude')}`;
+      expect(check.message).toContain(remove);
+      expect(check).toMatchObject({ fixes: [remove] });
     } finally {
       clearRegistry();
     }

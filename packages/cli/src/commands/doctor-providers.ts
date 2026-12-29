@@ -3,6 +3,7 @@ import {
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
   PROVIDER_INSTALL_COMMAND,
+  type ProviderProblem,
   type ProviderRegistry,
 } from '@archon/provider-contract';
 import { getRegistration, providerRegistry } from '@archon/providers';
@@ -12,7 +13,7 @@ import { isProviderReceipt } from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { getPluginsPath, BUNDLED_VERSION, BUNDLED_IS_BINARY } from '@archon/paths';
 import type { MergedConfig } from '@archon/core';
-import { loadMergedConfig, type CheckResult } from './doctor-check';
+import { fixesOf, loadMergedConfig, type CheckResult } from './doctor-check';
 
 async function loadInstalledProviderInventory() {
   const { receipts, broken } = await scanReceipts(getPluginsPath());
@@ -22,7 +23,7 @@ async function loadInstalledProviderInventory() {
         .filter(isProviderReceipt)
         .map(receipt => [receipt.descriptor.id, receipt.descriptor.version])
     ),
-    notices: broken.map(entry => entry.message),
+    notices: broken.map(({ message, fix }) => ({ message, fixes: fix === undefined ? [] : [fix] })),
   };
 }
 
@@ -30,7 +31,7 @@ export async function checkInstalledProviders(
   registry: ProviderRegistry = providerRegistry,
   loadInventory: () => Promise<{
     versions: ReadonlyMap<string, string>;
-    notices: readonly string[];
+    notices: readonly ProviderProblem[];
   }> = loadInstalledProviderInventory,
   allowEmptyProviderInventory = false
 ): Promise<CheckResult> {
@@ -39,12 +40,10 @@ export async function checkInstalledProviders(
     const { versions, notices } = await loadInventory();
     const installed = registry.list();
     const unavailable = [
-      ...new Set([
-        ...notices,
-        ...[...MAINTAINED_PROVIDER_IDS, ...versions.keys()]
-          .map(id => registry.unavailable?.(id))
-          .filter((reason): reason is string => reason !== undefined),
-      ]),
+      ...notices,
+      ...[...new Set([...MAINTAINED_PROVIDER_IDS, ...versions.keys()])].flatMap(
+        id => registry.unavailable?.(id) ?? []
+      ),
     ];
     if (allowEmptyProviderInventory && registry.list().length === 0 && unavailable.length === 0)
       return { label, status: 'skip', message: 'Discovered workflows need no provider', fixes: [] };
@@ -63,18 +62,20 @@ export async function checkInstalledProviders(
       status: 'fail',
       message: [
         installed.length > 0 ? lines.join(', ') : noDefaultProviderMessage(registry),
-        ...unavailable,
+        ...unavailable.map(({ message }) => message),
         'Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.',
       ].join('\n    '),
-      // An unavailable provider's reason is the registry's finished sentence, repair included.
-      fixes: installed.length === 0 ? [PROVIDER_INSTALL_COMMAND] : [],
+      fixes: [
+        ...(installed.length === 0 ? [PROVIDER_INSTALL_COMMAND] : []),
+        ...unavailable.flatMap(({ fixes }) => fixes),
+      ],
     };
   } catch (error) {
     return {
       label,
       status: 'fail',
       message: error instanceof Error ? error.message : String(error),
-      fixes: [],
+      fixes: fixesOf(error),
     };
   }
 }
@@ -109,7 +110,7 @@ export async function checkProviderDiagnostics(
             label,
             status: 'fail',
             message: error instanceof Error ? error.message : String(error),
-            fixes: [],
+            fixes: fixesOf(error),
           },
         ];
   let diagnose: NonNullable<IAgentProvider['diagnose']>;

@@ -12,6 +12,7 @@ import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { providerVersionMismatch } from '@archon/provider-contract';
 import { clearRegistry, providerRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { descriptor } from '@archon/providers/claude/descriptor';
@@ -282,20 +283,28 @@ test('script and bash workflows, or no workflows, pass with no providers; broken
       providerRegistry,
       async () => ({
         versions: new Map(),
-        notices: ['broken provider receipt'],
+        notices: [{ message: 'broken provider receipt', fixes: ['repair the receipt'] }],
       }),
       result.allowEmptyProviderInventory
     );
-    expect(broken.status).toBe('fail');
+    expect(broken).toMatchObject({
+      status: 'fail',
+      fixes: expect.arrayContaining(['repair the receipt']),
+    });
     const unavailable = await checkInstalledProviders(
       {
         ...providerRegistry,
-        unavailable: id => (id === 'codex' ? 'codex plugin unavailable' : undefined),
+        unavailable: id =>
+          id === 'codex' ? providerVersionMismatch('codex', '0.20.0', '0.21.0') : undefined,
       },
       async () => ({ versions: new Map(), notices: [] }),
       result.allowEmptyProviderInventory
     );
-    expect(unavailable.status).toBe('fail');
+    expect(unavailable).toMatchObject({
+      status: 'fail',
+      message: expect.stringContaining('Run: archon provider add codex'),
+      fixes: expect.arrayContaining(['archon provider add codex']),
+    });
   }
 });
 
@@ -459,7 +468,12 @@ test('preferences that cannot be used fail the row and the other rows still prin
     expect(files.status).toBe('pass');
     expect(providers.status).toBe('fail');
     expect(providers.message).toContain(repair);
-    expect(providers).toMatchObject({ fixes: [expect.stringContaining(repair)] });
+    expect(providers).toMatchObject({
+      fixes:
+        repair === 'Database'
+          ? ['Fix the Database check if it fails', expect.stringContaining('without --json')]
+          : [expect.stringContaining(repair)],
+    });
     expect(providers.message).not.toContain('archon doctor');
     expect(printed).toContain(providers.message);
     expect(printed).toContain('Workflow files');

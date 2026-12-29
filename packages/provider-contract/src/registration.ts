@@ -16,25 +16,43 @@ export function isMaintainedProvider(id: string): id is (typeof MAINTAINED_PROVI
  */
 const REMOVED_PROVIDER_IDS: readonly string[] = ['copilot', 'opencode'];
 
-function unknownProviderMessage(id: string, registered: readonly string[]): string {
+/** Why a provider cannot be used. The message names each fix, and `fixes` holds them as values. */
+export interface ProviderProblem {
+  message: string;
+  /** Empty when Archon knows no way to get the provider. */
+  fixes: readonly string[];
+}
+
+function unknownProvider(id: string, registered: readonly string[]): ProviderProblem {
   if (isMaintainedProvider(id)) {
-    return `Provider '${id}' is not installed. Add it with: archon provider add ${id}`;
+    const fix = `archon provider add ${id}`;
+    return { message: `Provider '${id}' is not installed. Add it with: ${fix}`, fixes: [fix] };
   }
   if (REMOVED_PROVIDER_IDS.includes(id)) {
-    return (
-      `Provider '${id}' was removed from Archon. To keep using it, install a community ` +
-      `provider plugin that registers '${id}' (archon plugin add owner/repo), or build one: ` +
-      'https://archon.diy/contributing/adding-a-community-provider/. ' +
-      `Available: ${registered.join(', ')}`
-    );
+    const fix =
+      `install a community provider plugin that registers '${id}' (archon plugin add owner/repo), ` +
+      'or build one: https://archon.diy/contributing/adding-a-community-provider/';
+    return {
+      message:
+        `Provider '${id}' was removed from Archon. To keep using it, ${fix}. ` +
+        `Available: ${registered.join(', ')}`,
+      fixes: [fix],
+    };
   }
-  return `Unknown provider: '${id}'. Available: ${registered.join(', ')}`;
+  return {
+    message: `Unknown provider: '${id}'. Available: ${registered.join(', ')}`,
+    fixes: [],
+  };
 }
 
 export function missingProviderMessage(registry: ProviderRegistry, id: string): string {
+  return missingProvider(registry, id).message;
+}
+
+export function missingProvider(registry: ProviderRegistry, id: string): ProviderProblem {
   return (
     registry.unavailable?.(id) ??
-    unknownProviderMessage(
+    unknownProvider(
       id,
       registry.list().map(provider => provider.id)
     )
@@ -46,14 +64,14 @@ export function missingProviderMessage(registry: ProviderRegistry, id: string): 
  * the registry) back; undefined for any other ID. Config diagnostics use this so they never
  * repeat an arbitrary configured value.
  */
-export function knownMissingProviderMessage(
+export function knownMissingProvider(
   registry: ProviderRegistry,
   id: string
-): string | undefined {
+): ProviderProblem | undefined {
   const unavailable = registry.unavailable?.(id);
   if (unavailable) return unavailable;
   if (isMaintainedProvider(id) || REMOVED_PROVIDER_IDS.includes(id)) {
-    return unknownProviderMessage(
+    return unknownProvider(
       id,
       registry.list().map(provider => provider.id)
     );
@@ -63,6 +81,9 @@ export function knownMissingProviderMessage(
 
 export const NO_DEFAULT_PROVIDER_MESSAGE =
   "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup";
+
+/** The commands that set a default provider; setup also asks for its credential. */
+export const DEFAULT_PROVIDER_COMMANDS = ['archon ai default <provider>', 'archon setup'] as const;
 
 /** The command that installs any maintained provider. */
 export const PROVIDER_INSTALL_COMMAND = `archon provider add <${MAINTAINED_PROVIDER_IDS.join('|')}>`;
@@ -94,21 +115,27 @@ export class NoDefaultProviderError extends Error {
   readonly noneInstalled: boolean;
   /** Which of {@link NO_DEFAULT_PROVIDER_REFUSALS} this refusal is. */
   readonly code: NoDefaultProviderRefusal;
+  readonly fixes: readonly string[];
 
   constructor(registry?: ProviderRegistry) {
     super(registry ? noDefaultProviderMessage(registry) : NO_DEFAULT_PROVIDER_MESSAGE);
     this.name = 'NoDefaultProviderError';
     this.noneInstalled = registry !== undefined && registry.list().length === 0;
     this.code = this.noneInstalled ? 'no_provider_installed' : 'no_default_provider';
+    this.fixes = this.noneInstalled ? [PROVIDER_INSTALL_COMMAND] : DEFAULT_PROVIDER_COMMANDS;
   }
 }
 
-export function providerVersionMismatchMessage(
+export function providerVersionMismatch(
   id: string,
   installed: string,
   current: string
-): string {
-  return `Provider '${id}' is installed at ${installed} but this CLI is ${current}. Run: archon provider add ${id}`;
+): ProviderProblem {
+  const fix = `archon provider add ${id}`;
+  return {
+    message: `Provider '${id}' is installed at ${installed} but this CLI is ${current}. Run: ${fix}`,
+    fixes: [fix],
+  };
 }
 
 /** Generic per-provider defaults bag used by config surfaces and UI. */
@@ -295,13 +322,16 @@ export function assertProviderRegistrationAllowed(
  * get the same error shape and message format.
  */
 export class UnknownProviderError extends Error {
+  readonly fixes: readonly string[];
+
   constructor(
     public readonly requestedProvider: string,
     public readonly registeredProviders: string[],
-    reason?: string
+    problem: ProviderProblem = unknownProvider(requestedProvider, registeredProviders)
   ) {
-    super(reason ?? unknownProviderMessage(requestedProvider, registeredProviders));
+    super(problem.message);
     this.name = 'UnknownProviderError';
+    this.fixes = problem.fixes;
   }
 }
 
@@ -320,7 +350,7 @@ export class InvalidProviderRunConfigError extends Error {
 export type ProviderDescriptor = Omit<ProviderRegistration, 'factory'>;
 
 export interface ProviderRegistry {
-  unavailable?(id: string): string | undefined;
+  unavailable?(id: string): ProviderProblem | undefined;
   get(id: string): ProviderDescriptor | undefined;
   list(): readonly ProviderDescriptor[];
 }
@@ -331,7 +361,7 @@ export function requireProvider(registry: ProviderRegistry, id: string): Provide
     throw new UnknownProviderError(
       id,
       registry.list().map(entry => entry.id),
-      missingProviderMessage(registry, id)
+      missingProvider(registry, id)
     );
   return provider;
 }
@@ -340,22 +370,29 @@ export function requireProvider(registry: ProviderRegistry, id: string): Provide
  * Why `providerId` cannot use the user's stored `vendor` credential, naming the providers
  * that can. Preflight and `doctor` both report it, so the advice cannot drift apart.
  */
-export function unconsumedStoredCredentialReason(
+export function unconsumedStoredCredential(
   registry: ProviderRegistry,
   providerId: string,
   vendor: string,
   kind: StoredCredentialKind
-): string {
+): ProviderProblem {
   const consumers = registry
     .list()
     .filter(p => consumesStoredCredential(p.credentials, vendor, kind))
     .map(p => `\`provider: ${p.id}\``)
     .join(' or ');
   const stored = `the ${vendor} ${kind === 'oauth' ? 'subscription' : 'API key'} connected in Archon`;
-  const fix = `give ${providerId} its own ${vendor} API key`;
-  return consumers
-    ? `${stored} runs on ${consumers}, not on ${providerId}. Use ${consumers}, or ${fix}.`
-    : `${stored} cannot be used by ${providerId}. To use ${providerId}, ${fix}.`;
+  const ownKey = `give ${providerId} its own ${vendor} API key`;
+  if (!consumers)
+    return {
+      message: `${stored} cannot be used by ${providerId}. To use ${providerId}, ${ownKey}.`,
+      fixes: [ownKey],
+    };
+  const useConsumer = `Use ${consumers}`;
+  return {
+    message: `${stored} runs on ${consumers}, not on ${providerId}. ${useConsumer}, or ${ownKey}.`,
+    fixes: [useConsumer, ownKey],
+  };
 }
 
 export function parseProviderRunModel(provider: ProviderDescriptor, model: string): string {

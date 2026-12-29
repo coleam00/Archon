@@ -135,15 +135,19 @@ export async function repositoryRegistrationPath(checkout: string): Promise<stri
  * without matching the message.
  */
 export class CheckoutCodebaseAmbiguousError extends Error {
+  readonly fixes: readonly string[];
+
   constructor(
     readonly cwd: string,
     readonly commonGitDir: string,
     paths: string
   ) {
+    const fix = 'Register this exact checkout or remove the ambiguity.';
     super(
       `Checkout ${cwd} matches multiple registered codebases through Git directory ` +
-        `${commonGitDir}: ${paths}. Register this exact checkout or remove the ambiguity.`
+        `${commonGitDir}: ${paths}. ${fix}`
     );
+    this.fixes = [fix];
     this.name = 'CheckoutCodebaseAmbiguousError';
   }
 }

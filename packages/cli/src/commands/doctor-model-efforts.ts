@@ -1,10 +1,12 @@
 import type { MergedConfig } from '@archon/core';
 import type { ProviderModelCatalog } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
+import type { ResolvedAiProfile } from '@archon/workflows/model-validation';
 import {
-  RunModelPresetValidationError,
-  type ResolvedAiProfile,
-} from '@archon/workflows/model-validation';
+  effortNotOfferedFix,
+  effortNotOfferedMessage,
+  type EffortNotOfferedIssue,
+} from '@archon/workflows/effort-binding';
 import {
   listingUnavailableReason,
   modelEffortIssue,
@@ -38,7 +40,11 @@ export async function checkModelEfforts(
       ? [`not checked (the provider cannot list its models): ${[...unlisted].join(', ')}`]
       : []),
   ];
-  if (issues.length > 0) return result.fail([...issues, ...notes].join('\n    '), []);
+  if (issues.length > 0)
+    return result.fail(
+      [...issues.map(effortNotOfferedMessage), ...notes].join('\n    '),
+      issues.map(effortNotOfferedFix)
+    );
   if (unread.size > 0) return result.warn(notes.join('\n    '), []);
   if (judged === 0) return result.skip(notes.join('\n    '), []);
   return result.pass([`${judged} effort setting(s) checked`, ...notes].join('\n    '));
@@ -49,13 +55,13 @@ async function judge(
   stored: ReturnType<typeof storedModelEfforts>,
   listModels: ListInstallModels
 ): Promise<{
-  issues: string[];
+  issues: EffortNotOfferedIssue[];
   unread: Map<string, string>;
   unlisted: Set<string>;
   judged: number;
 }> {
   const listings = new Map<string, Promise<ProviderModelCatalog>>();
-  const issues: string[] = [];
+  const issues: EffortNotOfferedIssue[] = [];
   const unread = new Map<string, string>();
   const unlisted = new Set<string>();
   let judged = 0;
@@ -70,8 +76,7 @@ async function judge(
     if (catalog.state !== 'models') continue;
     judged++;
     const issue = modelEffortIssue(providerRegistry, binding, pairing, catalog);
-    // The message run start refuses with.
-    if (issue) issues.push(new RunModelPresetValidationError(issue).message);
+    if (issue) issues.push(issue);
   }
   return { issues, unread, unlisted, judged };
 }

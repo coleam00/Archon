@@ -38,16 +38,19 @@ export function loadAppPrivateKey(env: NodeJS.ProcessEnv = process.env): string 
       // The value may be a key pasted into the wrong variable, and the fs error
       // repeats it, so only the errno code is surfaced.
       const code = (err as NodeJS.ErrnoException).code;
+      const fix =
+        'Set it to the path of a readable .pem file, or put the key itself in GITHUB_APP_PRIVATE_KEY.';
       throw new AppPrivateKeyError(
-        `Failed to read the file named by GITHUB_APP_PRIVATE_KEY_PATH${code ? ` (${code})` : ''}. ` +
-          'Set it to the path of a readable .pem file, or put the key itself in GITHUB_APP_PRIVATE_KEY.'
+        `Failed to read the file named by GITHUB_APP_PRIVATE_KEY_PATH${code ? ` (${code})` : ''}. ${fix}`,
+        [fix]
       );
     }
   }
-  throw new AppPrivateKeyError(
-    'GITHUB_APP_ID is set but no private key was provided. ' +
-      'Set GITHUB_APP_PRIVATE_KEY (inline PEM) or GITHUB_APP_PRIVATE_KEY_PATH (path to .pem).'
-  );
+  const fix =
+    'Set GITHUB_APP_PRIVATE_KEY (inline PEM) or GITHUB_APP_PRIVATE_KEY_PATH (path to .pem).';
+  throw new AppPrivateKeyError(`GITHUB_APP_ID is set but no private key was provided. ${fix}`, [
+    fix,
+  ]);
 }
 
 function assertLooksLikePem(s: string): void {

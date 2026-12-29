@@ -1,7 +1,8 @@
-import { describe, it, expect, afterEach, beforeEach } from 'bun:test';
+import { describe, it, expect, afterEach, beforeEach, spyOn } from 'bun:test';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { mkdirSync, rmSync } from 'fs';
+import * as paths from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   checkWorkspaceWritable,
@@ -106,6 +107,21 @@ describe('checkTelemetry', () => {
     const result = await checkTelemetry();
     expect(result.status).toBe('skip');
     expect(result.message).toContain('DO_NOT_TRACK');
+  });
+
+  it('says where to set telemetry variables of your own when exported ones were dropped', async () => {
+    const status = spyOn(paths, 'getTelemetryStatus').mockReturnValue({
+      ...paths.getTelemetryStatus(),
+      enabled: false,
+      disabledReason: 'ARCHON_TELEMETRY_VALUES_DROPPED',
+    } as ReturnType<typeof paths.getTelemetryStatus>);
+    try {
+      const result = await checkTelemetry();
+      expect(result).toMatchObject({ status: 'skip', fixes: ['set your own in ~/.archon/.env'] });
+      expect(result.message).toContain('or one above it; set your own in ~/.archon/.env)');
+    } finally {
+      status.mockRestore();
+    }
   });
 
   it('returns skip with POSTHOG_API_KEY reason when key set to an off value', async () => {

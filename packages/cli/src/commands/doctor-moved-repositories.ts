@@ -18,7 +18,7 @@ import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeError } from '@archon/forge/operations';
 import { mapWithLimit } from '@archon/workflows/utils/map-with-limit';
 import { shellWord } from '@archon/paths/shell-word';
-import { doctorLog, resultsOf, type CheckResult } from './doctor-check';
+import { doctorLog, fixesOf, resultsOf, type CheckResult } from './doctor-check';
 
 const { pass, warn, skip } = resultsOf('Project repositories');
 const DOCS =
@@ -67,14 +67,16 @@ async function loadMovedRepositoriesDeps(): Promise<MovedRepositoriesDeps> {
 type Whereabouts =
   | { kind: 'same' }
   | { kind: 'moved'; host: string; from: string; to: string }
-  | { kind: 'unknown'; reason: string };
+  | { kind: 'unknown'; reason: string; fixes?: readonly string[] };
 
 interface Located {
   project: Codebase;
   at: Whereabouts;
 }
 
-const MAYBE_MOVED = `. A renamed or transferred repository can look like this: ${DOCS}`;
+const MAYBE_MOVED = `A renamed or transferred repository can look like this: ${DOCS}`;
+/** Prints the log line that names the cause. */
+const SHOW_WHY = 'archon --verbose doctor';
 
 /**
  * Report each project whose recorded remote its forge now answers under another repository,
@@ -94,8 +96,8 @@ export async function checkMovedRepositories(
     doctorLog().debug({ err }, 'doctor.moved_repositories_unavailable');
     return [
       skip(
-        'could not check whether a repository was renamed or transferred: the projects or their forge plugins could not be read (archon --verbose doctor shows why)',
-        []
+        `could not check whether a repository was renamed or transferred: the projects or their forge plugins could not be read (${SHOW_WHY} shows why)`,
+        [SHOW_WHY]
       ),
     ];
   }
@@ -107,7 +109,10 @@ export async function checkMovedRepositories(
   );
   if (unknown.length > 0)
     results.push(
-      skip(`could not check whether these repositories moved:\n  ${unknown.join('\n  ')}`, [])
+      skip(
+        `could not check whether these repositories moved:\n  ${unknown.join('\n  ')}`,
+        located.flatMap(({ at }) => (at.kind === 'unknown' ? (at.fixes ?? []) : []))
+      )
     );
   const same = located.filter(({ at }) => at.kind === 'same').length;
   if (same > 0)
@@ -196,11 +201,13 @@ async function whereabouts(
   signal: AbortSignal
 ): Promise<Whereabouts> {
   const options = { discovery, signal, timeoutMs: READ_TIMEOUT_MS };
-  const failed = (error: ForgeError): Whereabouts => ({
-    kind: 'unknown',
+  const failed = (error: ForgeError): Whereabouts => {
+    const reason = publicError(error).message;
     // Not found also means the credential cannot see where the repository went.
-    reason: publicError(error).message + (error.kind === 'not_found' ? MAYBE_MOVED : ''),
-  });
+    return error.kind === 'not_found'
+      ? { kind: 'unknown', reason: `${reason}. ${MAYBE_MOVED}`, fixes: [MAYBE_MOVED] }
+      : { kind: 'unknown', reason };
+  };
   const { response: resolved } = await access.dispatch(
     { operationId: randomUUID(), op: 'resolve', remote: remoteWithoutCredentials(remote) },
     options
@@ -219,7 +226,8 @@ async function whereabouts(
       doctorLog().debug({ err, project: project.id }, 'doctor.repository_credential_failed');
       return {
         kind: 'unknown',
-        reason: `Archon could not resolve the forge credential for this project (archon --verbose doctor shows why)${MAYBE_MOVED}`,
+        reason: `Archon could not resolve the forge credential for this project (${SHOW_WHY} shows why). ${MAYBE_MOVED}`,
+        fixes: [SHOW_WHY, MAYBE_MOVED],
       };
     }
   }
@@ -256,10 +264,14 @@ async function followStep(
       known
     );
   } catch (err) {
-    plan = { kind: 'refused', reason: err instanceof Error ? err.message : String(err) };
+    plan = {
+      kind: 'refused',
+      reason: err instanceof Error ? err.message : String(err),
+      fixes: fixesOf(err),
+    };
   }
   if (plan.kind === 'refused')
-    return { text: `The project cannot follow it yet: ${plan.reason}`, fixes: [] };
+    return { text: `The project cannot follow it yet: ${plan.reason}`, fixes: plan.fixes };
   if (plan.kind === 'blocked') {
     const fix = `How to resolve it: ${DOCS}`;
     const text =

@@ -1,4 +1,4 @@
-import { NoDefaultProviderError } from '@archon/provider-contract';
+import { DEFAULT_PROVIDER_COMMANDS, NoDefaultProviderError } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import {
@@ -15,7 +15,7 @@ import {
   userAiPrefsRefusals,
 } from '@archon/workflows/run-preflight';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
-import { loadMergedConfig, resultsOf, type CheckResult } from './doctor-check';
+import { fixesOf, loadMergedConfig, resultsOf, type CheckResult } from './doctor-check';
 import { checkScriptRuntimes, scriptRuntimesSkipped } from './doctor-script-runtimes';
 
 /**
@@ -112,7 +112,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
-      files: files.fail(message, []),
+      files: files.fail(message, fixesOf(error)),
       providers: providers.skip('workflows were not discovered', []),
       scriptRuntimes: scriptRuntimesSkipped('workflows were not discovered'),
       allowEmptyProviderInventory: false,
@@ -149,7 +149,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     aiProfile = buildBaseAiProfile(userAiPrefs, config);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return withProviders(providers.fail(message, []), {
+    return withProviders(providers.fail(message, fixesOf(error)), {
       models: new Map(),
       unresolved: [...unreadFiles, message],
     });
@@ -190,10 +190,10 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   return withPrefs(check, selection.failures.length === 0 && !selection.workflowNeedsProvider);
 }
 
-/** One stored AI preference that cannot be used: the whole text, and the repair in it. */
+/** One stored AI preference that cannot be used: the whole text, and what to do about it. */
 interface UserAiPrefsRepair {
   message: string;
-  fix: string;
+  fixes: readonly string[];
 }
 
 /**
@@ -205,14 +205,30 @@ function userAiPrefsProblems(
 ): UserAiPrefsRepair[] {
   if (!(userAiPrefs instanceof UserAiPrefsError)) {
     const { unusable, unusableDefault } = userAiPrefs;
-    return [...(unusableDefault ? [unusableDefault] : []), ...Object.values(unusable ?? {})];
+    return [...(unusableDefault ? [unusableDefault] : []), ...Object.values(unusable ?? {})].map(
+      storedPrefsRepair
+    );
   }
-  if (userAiPrefs.kind !== 'unreadable') return [userAiPrefs];
+  if (userAiPrefs.kind !== 'unreadable') return [storedPrefsRepair(userAiPrefs)];
   // The error's own repair is to run doctor.
-  const fix =
-    'Fix the Database check if it fails; if it passes, the cause is in the `workflow.user_ai_prefs_unusable` warning on stderr.';
-  return [{ message: `${userAiPrefs.problem} ${fix}`, fix }];
+  const fixDatabase = 'Fix the Database check if it fails';
+  const warning = 'the `workflow.user_ai_prefs_unusable` warning on stderr';
+  return [
+    {
+      message: `${userAiPrefs.problem} ${fixDatabase}; if it passes, the cause is in ${warning}.`,
+      // `--json` turns the log off, so a reader of the document has no warning to look at yet.
+      fixes: [
+        fixDatabase,
+        `If the Database check passes, run \`archon doctor\` without --json: ${warning} names the cause`,
+      ],
+    },
+  ];
 }
+
+const storedPrefsRepair = ({ message, fix }: UserAiPrefsError): UserAiPrefsRepair => ({
+  message,
+  fixes: [fix],
+});
 
 /**
  * The row for those problems: a failure when none of the preferences can be used or a
@@ -226,7 +242,7 @@ function checkUserAiPrefs(
 ): CheckResult | undefined {
   if (problems.length === 0) return undefined;
   const text = problems.map(({ message }) => message).join('\n');
-  const fixes = problems.map(({ fix }) => fix);
+  const fixes = problems.flatMap(problem => problem.fixes);
   if (aiProfile.userPrefsError) return providers.fail(text, fixes);
   for (const { workflow } of workflows) {
     const [refusal] = userAiPrefsRefusals(workflow, config, aiProfile);
@@ -312,12 +328,11 @@ function checkProviderSelection(selection: ProviderSelection): CheckResult {
       ? providers.pass('Workflows select their providers explicitly')
       : providers.pass('Discovered workflows need no provider');
   const { error, workflowName } = failure;
-  if (error instanceof NoDefaultProviderError) {
-    const fixes = ['archon ai default <provider>', 'archon setup'];
-    return providers.fail(
-      `${workflowName} needs a default provider. Run ${fixes.map(fix => `\`${fix}\``).join(' or ')}.`,
-      fixes
-    );
-  }
-  return providers.fail(error instanceof Error ? error.message : String(error), []);
+  const message =
+    error instanceof NoDefaultProviderError
+      ? `${workflowName} needs a default provider. Run ${DEFAULT_PROVIDER_COMMANDS.map(command => `\`${command}\``).join(' or ')}.`
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  return providers.fail(message, fixesOf(error));
 }

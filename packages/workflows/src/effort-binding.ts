@@ -49,10 +49,16 @@ function bindingWords(binding: EffortBinding): [subject: string, remedy: string]
  * names its binding itself: run preflight and doctor report it as it stands.
  */
 export function effortNotOfferedMessage(issue: EffortNotOfferedIssue): string {
-  const [subject, remedy] = bindingWords(issue.binding);
+  const [subject] = bindingWords(issue.binding);
   const offered = issue.offered.length > 0 ? issue.offered.join(', ') : 'none';
   return (
     `${subject} sets effort '${issue.effort}' on ${issue.provider} model '${issue.model}', ` +
-    `which the model does not offer. Offered: ${offered}. Change the effort or the model ${remedy}.`
+    `which the model does not offer. Offered: ${offered}. ${effortNotOfferedFix(issue)}`
   );
+}
+
+/** The repair in {@link effortNotOfferedMessage}. */
+export function effortNotOfferedFix({ binding }: EffortNotOfferedIssue): string {
+  const [, remedy] = bindingWords(binding);
+  return `Change the effort or the model ${remedy}.`;
 }

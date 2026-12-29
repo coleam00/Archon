@@ -62,6 +62,7 @@ export async function checkTelemetry(): Promise<CheckResult> {
       message: `anonymous, ${status.keySource} key (opt out: DO_NOT_TRACK=1)`,
     };
   }
+  const setOwn = 'set your own in ~/.archon/.env';
   // `status` is narrowed to the disabled arm here, so `disabledReason` is
   // guaranteed non-null — no fallback branch needed.
   const reasonText: Record<typeof status.disabledReason, string> = {
@@ -71,7 +72,7 @@ export async function checkTelemetry(): Promise<CheckResult> {
     POSTHOG_API_KEY: 'POSTHOG_API_KEY set to an opt-out value',
     ARCHON_TELEMETRY_VALUES_DROPPED:
       'an exported telemetry variable (POSTHOG_HOST, POSTHOG_API_KEY or an opt-out) may be from an env ' +
-      'file in this directory or one above it; set your own in ~/.archon/.env',
+      `file in this directory or one above it; ${setOwn}`,
     ARCHON_TELEMETRY_PARENT_OFF:
       'turned off by the Archon process that started this command: telemetry is off there, this ' +
       "project's configured env sets a telemetry variable, or this is a container run",
@@ -80,7 +81,7 @@ export async function checkTelemetry(): Promise<CheckResult> {
     label,
     status: 'skip',
     message: `disabled (${reasonText[status.disabledReason]})`,
-    fixes: [],
+    fixes: status.disabledReason === 'ARCHON_TELEMETRY_VALUES_DROPPED' ? [setOwn] : [],
   };
 }
 

@@ -18,7 +18,7 @@ import { createLogger } from '@archon/paths';
 import { walkRunProviderNodes, type RunNodeScope } from './dag/capability-preflight';
 import { UserAiPrefsError } from './base-ai-profile';
 import type { WorkflowDeps } from './deps';
-import type { EffortBinding } from './effort-binding';
+import type { EffortBinding, EffortNotOfferedIssue } from './effort-binding';
 import {
   InstallModelError,
   isTierName,
@@ -26,7 +26,6 @@ import {
   RunModelPresetValidationError,
   validEffortsForProvider,
   type ResolvedAiProfile,
-  type RunModelPresetValidationIssue,
 } from './model-validation';
 import { assistantEffort, type NodeModelResolution } from './node-model-resolution';
 import type { PreparedRunAiConfiguration } from './run-preflight';
@@ -64,7 +63,7 @@ export function modelEffortIssue(
   binding: EffortBinding,
   pairing: { provider: string; model: string; effort: EffortLevel },
   catalog: ProviderModelCatalog | undefined
-): RunModelPresetValidationIssue | undefined {
+): EffortNotOfferedIssue | undefined {
   const ladder = validEffortsForProvider(providers, pairing.provider);
   if (ladder === null) return undefined;
   // Unlisted or level-less keeps the whole ladder, which holds every rung.

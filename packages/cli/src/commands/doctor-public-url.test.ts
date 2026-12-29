@@ -29,6 +29,9 @@ describe('checkPublicUrl', () => {
     );
     expect(result.status).toBe('fail');
     expect(result.message).toContain('must be an https URL');
+    expect(result).toMatchObject({
+      fixes: ['Set ARCHON_PUBLIC_URL: https://archon.diy/deployment/public-url/'],
+    });
   });
 
   test('a loopback URL warns that only this machine can reach it', async () => {

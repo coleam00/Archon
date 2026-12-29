@@ -26,6 +26,8 @@ export function moveProjectRemedy(project = '<id|name>', path?: string): string 
 }
 
 export class InvalidCodebaseDefaultCwdError extends PublicMessageError {
+  readonly fixes: readonly string[];
+
   constructor(
     public project: string,
     public defaultCwd: string
@@ -34,6 +36,7 @@ export class InvalidCodebaseDefaultCwdError extends PublicMessageError {
     const repair = `Repair it by moving the project to its checkout: ${moveProjectRemedy(project)}.`;
     super(`${problem}: ${defaultCwd}. ${repair}`, { publicMessage: `${problem}. ${repair}` });
     this.name = 'InvalidCodebaseDefaultCwdError';
+    this.fixes = [repair];
   }
 }
 
@@ -58,7 +61,12 @@ export function assertAbsoluteDefaultCwd(defaultCwd: string, project: string): v
 
 /** How an operator is told a registered project's checkout directory is gone, and how to repair it. */
 export function missingCheckoutMessage(project: string, path: string): string {
-  return `Project ${quoteCommandArg(project)} checkout is missing at ${path}. Restore that checkout, or move the project: ${moveProjectRemedy(project)}.`;
+  return `Project ${quoteCommandArg(project)} checkout is missing at ${path}. ${missingCheckoutFix(project)}`;
+}
+
+/** The repair in {@link missingCheckoutMessage}. */
+export function missingCheckoutFix(project: string): string {
+  return `Restore that checkout, or move the project: ${moveProjectRemedy(project)}.`;
 }
 
 /** Why a stored checkout cannot be used: `kind` for a reader that acts on it, `message` for one that reads it. */

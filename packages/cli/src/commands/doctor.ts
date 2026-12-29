@@ -116,7 +116,8 @@ async function runChecks(checks: DoctorChecks): Promise<DoctorRow[]> {
           label: result.label,
           status: result.status,
           message: result.message,
-          fixes: result.status === 'pass' ? [] : result.fixes,
+          // Two problems of one result can share a fix.
+          fixes: result.status === 'pass' ? [] : [...new Set(result.fixes)],
         }));
       } catch (error) {
         doctorLog().error({ check, reason: error }, 'doctor.check_threw_unexpectedly');

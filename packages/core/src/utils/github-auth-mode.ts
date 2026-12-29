@@ -14,7 +14,7 @@ export type GitHubAuthModeDecision =
   | { kind: 'app' }
   | { kind: 'pat'; tokenKey: GitHubPatKey }
   | { kind: 'none' }
-  | { kind: 'conflict'; message: string };
+  | { kind: 'conflict'; message: string; fixes: readonly string[] };
 
 /** The first PAT key in precedence order with a nonempty value: the token Archon uses. */
 export function findGitHubPatKey(env: NodeJS.ProcessEnv): GitHubPatKey | undefined {
@@ -35,12 +35,16 @@ export function selectGitHubAuthMode(env: NodeJS.ProcessEnv): GitHubAuthModeDeci
 
   const hasAppCredential = GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(app[key]));
   if (hasAppCredential && patKey) {
+    const fixes = [
+      `for App mode unset ${GITHUB_PAT_KEYS.join(' and ')}`,
+      'for PAT mode unset GITHUB_APP_ID and its private key',
+    ];
     return {
       kind: 'conflict',
       message:
         `GitHub adapter misconfigured: both App mode (GITHUB_APP_ID) and PAT mode (${patKey}) ` +
-        `are configured. Pick one: for App mode unset ${GITHUB_PAT_KEYS.join(' and ')}, ` +
-        'or for PAT mode unset GITHUB_APP_ID and its private key.',
+        `are configured. Pick one: ${fixes.join(', or ')}.`,
+      fixes,
     };
   }
   if (hasGitHubApp) return { kind: 'app' };
