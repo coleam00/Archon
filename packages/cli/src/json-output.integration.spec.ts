@@ -287,6 +287,18 @@ it('has a case, or the test that proves it, for every command that accepts --jso
   );
 });
 
+for (const [argv, reason] of [
+  [['plugin', 'check', 'nonsense'], 'Invalid plugin "nonsense"'],
+  [['metrics', '--project', 'no-such-project'], 'No project matches'],
+] as const) {
+  it(`${argv.join(' ')} reports the failure on stdout with --json`, async () => {
+    const { status, stdout, stderr } = await captureCli([...argv, '--json', '--cwd', project]);
+    expect(status).toBe(1);
+    expect(stderr).toBe('');
+    expect(JSON.parse(stdout)).toEqual({ ok: false, error: expect.stringContaining(reason) });
+  });
+}
+
 for (const [path, cases] of Object.entries(CASES))
   it(`${path} prints JSON`, async () => {
     for (const call of cases()) {
