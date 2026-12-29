@@ -1,4 +1,5 @@
-import { afterEach, beforeAll, describe, it, expect } from 'bun:test';
+import { afterEach, beforeEach, describe, it, expect } from 'bun:test';
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -50,7 +51,7 @@ describe('checkConfigFiles', () => {
     const roots = trackTempRoots();
     const priorHome = process.env.ARCHON_HOME;
     // The merge reads platform streaming defaults; these files configure none.
-    beforeAll(() => setPlatformPolicies([]));
+    beforeEach(() => setPlatformPolicies([]));
     afterEach(() => {
       if (priorHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = priorHome;
@@ -82,6 +83,26 @@ describe('checkConfigFiles', () => {
       expect(result.status).toBe('fail');
       expect(result.message).toContain('env.PORT');
       expect(result.message).toContain('globalTypoKey');
+    });
+
+    it('names a streaming entry only when its platform is known to have no such setting', async () => {
+      setPlatformPolicies([
+        ...defaultPlatformPolicies,
+        {
+          id: 'streams',
+          workspaceRetention: 'age-based',
+          streaming: { defaultMode: 'batch', envVar: 'STREAMS_STREAMING_MODE' },
+        },
+      ]);
+      const project = files(
+        'streaming:\n  github: stream\n  streams: stream\n  not-installed: stream\n',
+        ''
+      );
+      const result = await checkConfigFiles(project);
+      expect(result.status).toBe('warn');
+      expect(result.message).toContain('streaming.github');
+      expect(result.message).not.toContain('streaming.streams');
+      expect(result.message).not.toContain('streaming.not-installed');
     });
   });
 });
