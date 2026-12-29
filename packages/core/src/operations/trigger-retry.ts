@@ -7,6 +7,7 @@
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { operatorStartCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowHost } from '../workflows/host-store';
 import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
 import { retryHandOff, type RetryHandOffResult } from '../workflows/retry-handoff';
@@ -62,9 +63,16 @@ export function triggerRetryDeps(
 }
 
 /**
- * What a retry run as recorded says about its binding: it ran the revision recorded at the
- * refusal, so a fix to the binding since then needs a fire.
+ * What a retry run as recorded says about its definition: it ran what was recorded at the
+ * refusal, so a change since then needs a new start, by a fire of its binding or, for an
+ * operator's own start, by the command that made it.
  */
-export function snapshotNote(bindingRevision: string | null): string {
-  return `It runs the start as recorded${bindingRevision === null ? '' : ` at binding revision ${bindingRevision}`}; to run the binding's current definition, fire the binding again or let its source deliver the event again.`;
+export function snapshotNote(start: { bindingId: string; bindingRevision: string | null }): string {
+  const { bindingId, bindingRevision } = start;
+  const command = operatorStartCommand(bindingId);
+  const current =
+    command === undefined
+      ? "to run the binding's current definition, fire the binding again or let its source deliver the event again"
+      : `to run the current definition, start it anew (on the CLI: ${command})`;
+  return `It runs the start as recorded${bindingRevision === null ? '' : ` at binding revision ${bindingRevision}`}; ${current}.`;
 }

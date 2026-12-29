@@ -474,24 +474,24 @@ export async function recordRunRefusedStart(
 }
 
 /**
- * Inside the write that accepts a retry (`archon trigger retry`, `--grant` included), take the
- * refusal of the binding it retries, at its limit or before launch, off the causing run's stop:
- * the retry either starts the start or is refused again, which records its own refusal there.
- * The refused receipt keeps its row.
+ * Inside the write that answers a refused start, take its refusal, at its limit or before launch,
+ * off the causing run's stop: a retry (`archon trigger retry`, `--grant` included) either starts
+ * the start or is refused again, which records its own refusal there, and a withdrawal
+ * (`archon trigger withdraw`) drops it. The refused receipt keeps its row.
  */
-export async function dropRetriedRefusal(
+export async function dropAnsweredRefusal(
   query: Query,
-  retried: { receiptId: string; bindingId: string }
+  answered: { receiptId: string; bindingId: string }
 ): Promise<void> {
   const causedBy = await causingRunOf(query, {
-    ...retried,
+    ...answered,
     atLimit: false,
   });
   if (causedBy === undefined) return;
   await dropRefusals(
     query,
     causedBy.runId,
-    entry => entry.receiptId === retried.receiptId && entry.bindingId === retried.bindingId
+    entry => entry.receiptId === answered.receiptId && entry.bindingId === answered.bindingId
   );
 }
 

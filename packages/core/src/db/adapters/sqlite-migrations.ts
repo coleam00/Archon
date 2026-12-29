@@ -622,6 +622,12 @@ function addReceiptBindingColumns(db: Database): void {
     'preparation_process',
     'refusal',
     'withdrawn_at',
+    'withdrawn_via',
+    'withdrawn_by_declared',
+    'withdrawn_by_user_id',
+    'withdrawn_by_proof',
+    'withdrawn_from_run_id',
+    'withdrawn_from_node_path',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
@@ -629,7 +635,7 @@ function addReceiptBindingColumns(db: Database): void {
   if (!columns.has('runs_seen_recorded')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
   }
-  // The starts withdrawn before they were prepared; see migrations/000_combined.sql.
+  // The starts withdrawn unprepared or refused; see migrations/000_combined.sql.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL'
   );

@@ -144,6 +144,9 @@ function readBack(
     bindings: startBindingsOf(inspected),
   };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
-  if (rejected === undefined && inspected.outcome === 'matched') return { start, inspected };
+  // Refused at the hand-off and withdrawn since, its receipt still reads unmatched.
+  const withdrawn = inspected.bindings.some(binding => binding.withdrawn);
+  if (rejected === undefined && (inspected.outcome === 'matched' || withdrawn))
+    return { start, inspected };
   return { start, inspected, refused: refusedStart(inspected, rejected) };
 }

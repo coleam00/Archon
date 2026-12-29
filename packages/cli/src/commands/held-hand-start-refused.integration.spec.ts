@@ -64,6 +64,33 @@ test('held hand starts refused by the withdrawal are each listed, and retrying o
   expect(await listed(fixture)).toEqual([[other?.id, 'workflow_unknown']]);
 });
 
+test('a refused hand start nobody wants leaves the list by the command its entry prints, and starts nothing', async () => {
+  const { fixture, starts } = await heldThenBroken('held-dismissed', 2);
+  await fixture.attempt(route.hold, ['hold', 'withdraw', '--install']);
+  const [dropped, other] = starts;
+  const printed = `archon trigger withdraw --request ${dropped?.id ?? ''} --binding operator-start`;
+  const text = await fixture.cli(route.attention, ATTENTION);
+  expect(text).toContain(printed);
+  expect(text).not.toContain('its trigger file is unchanged');
+
+  await fixture.cli(route.withdraw, [...printed.split(' ').slice(1), '--as', 'ana']);
+  expect(await listed(fixture)).toEqual([[other?.id, 'workflow_unknown']]);
+  expect(fixture.rows('SELECT id FROM remote_agent_start_receipts')).toHaveLength(2);
+  expect(fixture.rows('SELECT id FROM remote_agent_resource_start_requests')).toEqual([]);
+  expect(fixture.rows('SELECT id FROM remote_agent_workflow_runs')).toEqual([]);
+
+  const inspected = JSON.parse(
+    await fixture.cli(route.trigger, ['trigger', 'inspect', dropped?.id ?? ''])
+  ) as { bindings: unknown[] };
+  expect(inspected.bindings).toMatchObject([
+    {
+      withdrawn: true,
+      withdrawal: { via: 'cli', by: { declared: 'ana' }, at: expect.any(String) },
+      refusal: { reason: 'workflow_unknown' },
+    },
+  ]);
+});
+
 test('a held hand start another process refuses in its drain is listed', async () => {
   const { fixture, starts } = await heldThenBroken('held-drained', 1);
   // Another process withdrew the hold: nothing here drained the start.
