@@ -58,6 +58,38 @@ export function describeSqlAdmissionReportConformance(
       JSON.stringify({ concurrency: { resources: { resource: 5 }, runs } })
     );
 
+  test('a run waiting for its slot is due while the slots cannot be read, so its claim decides', async () => {
+    const { store, setResourceCapacity, close } = await makeHarness();
+    try {
+      await setResourceCapacity('resource', 1);
+      const wait = {
+        owner: 'node',
+        nodeId: 'wait',
+        kind: 'time',
+        pauseId: 'pause',
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        resumeAt: '2026-01-02T00:00:00.000Z',
+      } as const;
+      const cursor = deadlineWaitCursor(wait);
+      const waiter = start();
+      await store.admitResourceStart(waiter);
+      const { id } = waiter.launch.run;
+      await store.claimPendingWorkflowRun(id);
+      await store.pauseWorkflowRunForWait(id, wait, { kind: 'started', stepName: 'wait' });
+      await store.releasePausedRunSlot(id, cursor);
+      await store.admitResourceStart(start());
+      await expect(store.resumeWorkflowRun(id, cursor)).rejects.toThrow('keeps its place');
+      expect(await store.listDueWorkflowContinuations(new Date())).toEqual([]);
+
+      await writeFile(join(process.env.ARCHON_HOME ?? '', 'config.yaml'), 'concurrency: [');
+      const due = await store.listDueWorkflowContinuations(new Date());
+      expect(due.map(run => run.id)).toEqual([id]);
+      await expect(store.resumeWorkflowRun(id, cursor)).rejects.toThrow('config.yaml');
+    } finally {
+      await close();
+    }
+  });
+
   test('the run-limit report reads without waiting on admission and releases no dead holder', async () => {
     const harness = await makeHarness();
     const { store } = harness;

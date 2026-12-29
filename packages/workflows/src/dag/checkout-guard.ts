@@ -350,7 +350,7 @@ async function moveScratch(
       data: {
         warnings: moves.map(
           ({ path, dest }) =>
-            `Node \`${execution.path}\` declared \`mutates_checkout: false\` and left the new untracked file \`${path}\`; moved it out of the checkout to \`${dest}\`.`
+            `The new untracked file \`${path}\` appeared while node \`${execution.path}\` ran. The node declared \`mutates_checkout: false\`, so Archon moved the file out of the checkout to \`${dest}\`.`
         ),
       },
     });
@@ -410,8 +410,8 @@ function headMoveBetween(
 }
 
 /**
- * The violation's error. Without guarded siblings the node is named as the one that moved
- * HEAD or modified the tree; with them, the change may not be its own.
+ * The violation's error. Git shows what changed in the checkout, not who changed it, so the
+ * error names everyone who may have: the node, its guarded siblings, an operator, another run.
  */
 function violationError(
   nodeId: string,
@@ -419,22 +419,19 @@ function violationError(
   headMove: string | undefined,
   changed: readonly string[]
 ): string {
-  const named = changed.slice(0, 10).join(', ');
-  const declared = `Node \`${nodeId}\` declared \`mutates_checkout: false\``;
-  if (siblings.length === 0) {
-    const what = [
-      ...(headMove === undefined ? [] : [`moved HEAD ${headMove}`]),
-      ...(changed.length === 0 ? [] : [`modified the working tree: ${named}`]),
-    ];
-    return `${declared} but ${what.join(', and ')}`;
-  }
+  const quoted = (names: readonly string[]): string => names.map(name => `\`${name}\``).join(', ');
   const what = [
     ...(headMove === undefined ? [] : [`HEAD moved ${headMove}`]),
-    ...(changed.length === 0 ? [] : ['the working tree changed']),
-  ];
-  const list = siblings.map(id => `\`${id}\``).join(', ');
-  const paths = changed.length === 0 ? '' : `: ${named}`;
-  return `${declared}, and ${what.join(' and ')}; the guarded siblings ${list} also ran in this parallel layer, so the change may not be this node's alone${paths}`;
+    ...(changed.length === 0 ? [] : [quoted(changed.slice(0, 10))]),
+  ].join('; ');
+  const authors = [
+    'the node',
+    ...(siblings.length === 0
+      ? []
+      : [`a guarded sibling in its parallel layer (${quoted(siblings)})`]),
+    'an operator or another run',
+  ].join(', ');
+  return `The checkout changed while node \`${nodeId}\` ran: ${what}. The node declared \`mutates_checkout: false\`. Archon cannot see whether ${authors} changed it.`;
 }
 
 /**
@@ -443,8 +440,8 @@ function violationError(
  * commit or branch, even with a clean tree), rewrite its result to a failure that names
  * the node and says what moved, and persist the standard `node_failed` event so
  * the violation surfaces like any other node failure. Applied OUTSIDE the retry loop so
- * the failure is non-retryable by construction — retrying a node that provably mutates
- * would only multiply the damage. A node that already failed keeps its own attributable
+ * the failure is non-retryable by construction: a retry could repeat a change the node
+ * did make. A node that already failed keeps its own attributable
  * outcome. A half of the observation (paths or HEAD) that either side could not read is
  * not compared; when neither half was read before the node, there is no baseline.
  *

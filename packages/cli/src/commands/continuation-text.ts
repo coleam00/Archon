@@ -11,6 +11,7 @@ import {
   spellRunCommand,
   spellWorkflowCommand,
 } from '@archon/workflows/deps';
+import { wakerCommandsText } from '@archon/workflows/no-waker-item';
 
 /** Whether a continuation did what a wake pass asks of it; a refusal a later pass retries does. */
 export function successful(outcome: SettledOutcome): boolean {
@@ -36,9 +37,9 @@ export function runContinuationText(continuation: RunContinuation): string {
     case 'scheduled':
       return 'A waker on this install continues the run on its next pass.';
     case 'not_scheduled':
-      return `No waker runs on this install, so nothing continues the run yet. Start one with ${continuation.wakeWith.join(' or ')}, or continue this run with ${continuation.resumeCommand}.`;
+      return `No waker runs on this install, so nothing continues the run yet. Start one with ${wakerCommandsText(continuation.wakeWith)}, or continue this run with ${continuation.resumeCommand}.`;
     case 'waker_unknown':
-      return `Whether a waker continues the run cannot be known here. If it stays paused, continue it with ${continuation.resumeCommand}, or start a waker with ${continuation.wakeWith.join(' or ')}.`;
+      return `Whether a waker continues the run cannot be known here. If it stays paused, continue it with ${continuation.resumeCommand}, or start a waker with ${wakerCommandsText(continuation.wakeWith)}.`;
     case 'not_continuable':
       return `Continue it with ${continuation.resumeCommand}.`;
   }

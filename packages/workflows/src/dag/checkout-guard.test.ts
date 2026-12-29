@@ -49,6 +49,9 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     );
   };
 
+  const gitOut = async (...args: string[]): Promise<string> =>
+    (await git.execFileAsync('git', args, { cwd: testDir })).stdout.trim();
+
   const runBashNode = async (
     script: string,
     declareReadOnly: boolean,
@@ -93,6 +96,10 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     return failed?.[0].data?.error;
   };
 
+  /** The whole error of node `guarded` when no guarded sibling ran beside it. */
+  const violation = (what: string): string =>
+    `The checkout changed while node \`guarded\` ran: ${what}. The node declared \`mutates_checkout: false\`. Archon cannot see whether the node, an operator or another run changed it.`;
+
   beforeEach(async () => {
     testDir = join(tmpdir(), `dag-mc-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     await mkdir(testDir, { recursive: true });
@@ -135,10 +142,31 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     expect(error).toContain('stray.txt');
   });
 
+  it('a file that something else wrote fails the node without blaming it', async () => {
+    await initRepo(testDir);
+    // The node writes nothing in the checkout. This process writes the file, once the node
+    // has started, and the node ends only after it is there.
+    const node = runBashNode(
+      'mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/started" && i=0; ' +
+        'while [ ! -f stray.txt ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done',
+      true
+    );
+    const started = join(testDir, 'artifacts', 'started');
+    for (let i = 0; i < 100 && !existsSync(started); i++) await Bun.sleep(50);
+    expect(existsSync(started)).toBe(true);
+    await writeFile(join(testDir, 'stray.txt'), '');
+    const deps = await node;
+    expect(nodeFailedError(deps, 'guarded')).toBe(violation('`stray.txt`'));
+    const events = (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
+      [{ event_type: string; step_name?: string }]
+    >;
+    expect(
+      events.filter(([e]) => e.event_type === 'node_failed' && e.step_name === 'guarded')
+    ).toHaveLength(1);
+  });
+
   describe('HEAD moving fails the node even with a clean tree (#7381)', () => {
     const commit = 'git -c user.email=t@t -c user.name=t commit -q';
-    const gitOut = async (...args: string[]): Promise<string> =>
-      (await git.execFileAsync('git', args, { cwd: testDir })).stdout.trim();
     const expectRunFailed = (deps: ReturnType<typeof createMockDeps>): void => {
       expect(deps.store.failWorkflowRun).toHaveBeenCalled();
       expect(deps.store.completeWorkflowRun).not.toHaveBeenCalled();
@@ -150,17 +178,17 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       const deps = await runBashNode(`${commit} --allow-empty -m x`, true);
       const after = await gitOut('rev-parse', 'HEAD');
       const error = nodeFailedError(deps, 'guarded');
-      expect(error).toContain('moved HEAD from');
+      expect(error).toContain('HEAD moved from');
       expect(error).toContain(before);
       expect(error).toContain(after);
-      expect(error).not.toContain('working tree');
+      expect(error).not.toContain('; ');
       expectRunFailed(deps);
     });
 
     it('committing a new file fails', async () => {
       await initRepo(testDir);
       const deps = await runBashNode(`echo c > c.txt && git add c.txt && ${commit} -m c`, true);
-      expect(nodeFailedError(deps, 'guarded')).toContain('moved HEAD from');
+      expect(nodeFailedError(deps, 'guarded')).toContain('HEAD moved from');
       expectRunFailed(deps);
     });
 
@@ -170,7 +198,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       const head = await gitOut('rev-parse', 'HEAD');
       const deps = await runBashNode('git switch -q -c other', true);
       expect(nodeFailedError(deps, 'guarded')).toBe(
-        `Node \`guarded\` declared \`mutates_checkout: false\` but moved HEAD from ${initial} at ${head} to other at ${head}`
+        violation(`HEAD moved from ${initial} at ${head} to other at ${head}`)
       );
       expectRunFailed(deps);
     });
@@ -211,7 +239,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       });
       try {
         const deps = await runBashNode(`${commit} --allow-empty -m x`, true);
-        expect(nodeFailedError(deps, 'guarded')).toContain('moved HEAD from');
+        expect(nodeFailedError(deps, 'guarded')).toContain('HEAD moved from');
         expectRunFailed(deps);
       } finally {
         exec.mockRestore();
@@ -620,13 +648,13 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         'while [ ! -f stray.txt ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done',
     });
     const writerError = nodeFailedError(deps, 'writer');
-    expect(writerError).toContain('stray.txt');
-    expect(writerError).toContain('guarded siblings `reader`');
-    expect(writerError).toContain("may not be this node's alone");
+    expect(writerError).toBe(
+      'The checkout changed while node `writer` ran: `stray.txt`. The node declared `mutates_checkout: false`. Archon cannot see whether the node, a guarded sibling in its parallel layer (`reader`), an operator or another run changed it.'
+    );
     // The innocent reader fails too: one repo-wide snapshot cannot tell whose write it saw.
     const readerError = nodeFailedError(deps, 'reader');
     expect(readerError).toContain('stray.txt');
-    expect(readerError).toContain('guarded siblings `writer`');
+    expect(readerError).toContain('parallel layer (`writer`)');
   });
 
   it('a loop declaring mutates_checkout: false still serializes its layer', async () => {
@@ -836,7 +864,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       await writeFile(join(testDir, '.git', 'info', 'exclude'), 'old.json\n');
       await writeFile(join(testDir, 'old.json'), 'before');
       const deps = await run([guarded('printf "" > .git/info/exclude')]);
-      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: old.json');
+      expect(nodeFailedError(deps, 'guarded')).toContain('`old.json`');
       expect(await readFile(join(testDir, 'old.json'), 'utf8')).toBe('before');
       expect(warnings(deps)).toEqual([]);
     });
@@ -852,7 +880,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         // A case-insensitive checkout then shows only `?? <new spelling>` and `?? stray.txt`.
         await git.execFileAsync('git', ['config', 'core.ignorecase', 'false'], { cwd: testDir });
         const deps = await run([guarded(`mv '${from}' '${to}' && touch stray.txt`)]);
-        expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree:');
+        expect(nodeFailedError(deps, 'guarded')).toContain('`stray.txt`');
         expect(await readFile(join(testDir, to), 'utf8')).toBe('clean');
         expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
         expect(warnings(deps)).toEqual([]);
@@ -865,9 +893,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       await writeFile(join(testDir, 'tracked.txt'), 'clean');
       await initRepo(testDir);
       const deps = await run([guarded('ln tracked.txt alias.txt && touch stray.txt')]);
-      expect(nodeFailedError(deps, 'guarded')).toBe(
-        'Node `guarded` declared `mutates_checkout: false` but modified the working tree: alias.txt, stray.txt'
-      );
+      expect(nodeFailedError(deps, 'guarded')).toBe(violation('`alias.txt`, `stray.txt`'));
       expect(existsSync(join(testDir, 'alias.txt'))).toBe(true);
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
@@ -905,26 +931,31 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
           },
         }),
       ]);
-      expect(failed(deps, 'body')).toContain('modified the working tree: stray.txt');
+      expect(failed(deps, 'body')).toContain('`stray.txt`');
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
     });
 
     it.each([
-      ['an edit to a tracked file', 'echo edited > tracked.txt', 'tracked.txt', []],
+      ['an edit to a tracked file', 'echo edited > tracked.txt', '`tracked.txt`', []],
       [
         'a tracked edit beside a new file',
         'echo edited > tracked.txt && touch stray.txt',
-        'stray.txt, tracked.txt',
+        '`stray.txt`, `tracked.txt`',
         ['stray.txt'],
       ],
-      ['a deletion of a tracked file', 'rm tracked.txt', 'tracked.txt', []],
-      ['an untracking of a clean file', 'git rm -q --cached tracked.txt', 'tracked.txt', []],
-      ['a staged new file', 'touch staged.txt && git add staged.txt', 'staged.txt', ['staged.txt']],
+      ['a deletion of a tracked file', 'rm tracked.txt', '`tracked.txt`', []],
+      ['an untracking of a clean file', 'git rm -q --cached tracked.txt', '`tracked.txt`', []],
+      [
+        'a staged new file',
+        'touch staged.txt && git add staged.txt',
+        '`staged.txt`',
+        ['staged.txt'],
+      ],
       [
         'an edit to an untracked file that existed before',
         'echo after > existing.txt',
-        'existing.txt',
+        '`existing.txt`',
         ['existing.txt'],
       ],
     ])('%s fails exactly as before and moves nothing', async (_, script, named, kept) => {
@@ -932,22 +963,23 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       await initRepo(testDir);
       await writeFile(join(testDir, 'existing.txt'), 'before');
       const deps = await run([guarded(script)]);
-      expect(nodeFailedError(deps, 'guarded')).toBe(
-        `Node \`guarded\` declared \`mutates_checkout: false\` but modified the working tree: ${named}`
-      );
+      expect(nodeFailedError(deps, 'guarded')).toBe(violation(named));
       for (const path of kept) expect(existsSync(join(testDir, path))).toBe(true);
       expect(warnings(deps)).toEqual([]);
     });
 
     it('a commit beside a new file keeps the file and fails on the moved HEAD', async () => {
       await initRepo(testDir);
+      const branch = await gitOut('symbolic-ref', '--short', 'HEAD');
+      const before = await gitOut('rev-parse', 'HEAD');
       const deps = await run([
         guarded(
           'echo c > c.txt && git add c.txt && git -c user.email=t@t -c user.name=t commit -qm c && touch stray.txt'
         ),
       ]);
-      expect(nodeFailedError(deps, 'guarded')).toMatch(
-        /but moved HEAD from .+, and modified the working tree: stray\.txt$/
+      const after = await gitOut('rev-parse', 'HEAD');
+      expect(nodeFailedError(deps, 'guarded')).toBe(
+        violation(`HEAD moved from ${branch} at ${before} to ${branch} at ${after}; \`stray.txt\``)
       );
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
@@ -956,7 +988,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     it('a repository with no commit yet keeps the file and fails', async () => {
       await git.execFileAsync('git', ['init', '-q'], { cwd: testDir });
       const deps = await run([guarded('touch stray.txt')]);
-      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+      expect(nodeFailedError(deps, 'guarded')).toContain('`stray.txt`');
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
     });
 
@@ -974,7 +1006,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       const copy = spyOn(fsPromises, 'cp').mockRejectedValue(new Error('denied'));
       try {
         const deps = await run([guarded('touch stray.txt')]);
-        expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+        expect(nodeFailedError(deps, 'guarded')).toContain('`stray.txt`');
         expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
         expect(warnings(deps)).toEqual([]);
       } finally {
@@ -1016,7 +1048,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         serializeNodeOutput(execution)
       );
       expect(result.state).toBe('failed');
-      expect(result.state === 'failed' ? result.error : '').toContain('guarded siblings `reader`');
+      expect(result.state === 'failed' ? result.error : '').toContain('parallel layer (`reader`)');
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
     });
@@ -1036,7 +1068,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
           fan_out: { items: '[1]', as: 'item', max_parallel: 1, join: 'all_done' },
         },
       ]);
-      expect(failed(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+      expect(failed(deps, 'guarded')).toContain('`stray.txt`');
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
     });
   });
