@@ -248,6 +248,13 @@ describe('help shows only flags the command accepts', () => {
     for (const flag of refused) expect(shown).not.toContain(flag);
   });
 
+  it("a command's own account of a global flag is not shown for the operation beside it", () => {
+    const showing = helpOptionGroups(['workflow', 'runs'])
+      .filter(({ flags }) => flags.some(({ spec }) => flagsIn(spec).includes('verbose')))
+      .map(({ title }) => title);
+    expect(showing).toEqual(['Options:']);
+  });
+
   it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
     expect(invocationsOf('trigger schedule <install|remove|status> --binding <file>', [])).toEqual([
       ['trigger', 'schedule', 'install'],

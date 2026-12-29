@@ -73,7 +73,12 @@ test('a named outcome nothing completed with shows the names that something did'
     ending: { kind: 'named', outcome: 'replann' },
     namedOutcomes: [{ outcome: 'replan', runs: 2 }],
   });
-  expect(listed).toContain("completed with outcome 'replann'");
+  expect(listed).toContain("completed with the named outcome 'replann'");
   expect(listed).toContain('Named outcomes in this time: replan 2');
   expect(listed).not.toContain('Not judged');
+});
+
+test('the note of a list is printed', async () => {
+  const note = 'Boolean outcomes are not included.';
+  expect(await text({ ending: { kind: 'named', outcome: 'failed' }, note })).toEndWith(note);
 });

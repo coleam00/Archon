@@ -53,6 +53,13 @@ export function describeRunItemListingConformance(
         expect(failed.namedOutcomes).toContainEqual({ outcome, runs: named.length });
       }
 
+      // The status filter of the dashboard list keeps its own meaning: the status alone.
+      const { listDashboardRuns } = await import('./workflow-run-lists');
+      const byStatus = await listDashboardRuns({ status: 'failed', limit: 100 });
+      expect(byStatus.runs.map(run => run.id).sort()).toEqual(
+        matching(row => row.status === 'failed').sort()
+      );
+
       // A row that cannot be read is reported in the list and stays in its total.
       const [unreadable = ''] = failed.ids;
       await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [

@@ -1286,7 +1286,8 @@ it. A failed run that was resumed leaves the list until it ends again. Say which
   that completed with the boolean outcome `failed`. A run that recorded no reason says so. A
   launch failure reads as `workflow attention` says it; `workflow get <run-id>` has the full error.
 - `--outcome <name>` lists the runs that completed with an outcome their workflow names itself,
-  such as `approve` or `replan`. It never matches the boolean `succeeded` or `failed`.
+  such as `approve` or `replan`. It never matches the boolean `succeeded` or `failed`; asked for
+  one of those names, the list says so and points to `--failed`.
 
 Archon does not guess that a named outcome is a failure, not even one called `failed`. The
 `--failed` list ends with how many runs completed with each named outcome in the same time.
@@ -1297,9 +1298,11 @@ parent are both listed and both counted; the sub-run names its parent.
 The list covers the working directory's project, `--project <id|name|key>` or `--all`, and prints
 at most `--limit` runs (default 20, at most 500). When more match, it says how many are not shown.
 The other flags of `workflow runs`, such as `--status`, `--open` and `--item`, are refused beside
-`--since`; `--status` still reads the execution status only.
+`--since`; `--status` still reads the execution status only. `--verbose` is accepted, as on every
+command, but only raises the log level: it adds nothing to this list.
 
-`--json` prints `{ since, ending, runs, total, namedOutcomes, degraded }`. `total` counts every
+`--json` prints `{ since, ending, runs, total, namedOutcomes, degraded, note? }`. `note` is there
+when `--outcome` names `succeeded` or `failed`, and says that the boolean outcome is not included. `total` counts every
 match, `namedOutcomes` holds `{ outcome, runs }` per name, and `degraded` the listed runs that
 could not be read. An entry of `runs` has the run's `id`, `workflow`, `pack`, `status`, `outcome`,
 `startedAt`, `completedAt` and `cancelledByNode`, its `project` name, its `item`

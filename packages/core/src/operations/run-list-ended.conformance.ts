@@ -118,8 +118,17 @@ export function runListEndedConformance(host: ConformanceHost): void {
       const read = await list({ outcome: 'replan' });
       expect(ids(read)).toEqual([replanned]);
       expect(read.runs[0]).not.toHaveProperty('reason');
-      expect(ids(await list({ outcome: 'failed' }))).toEqual([namedFailed]);
-      expect(ids(await list({ outcome: 'succeeded' }))).toEqual([]);
+      expect(read).not.toHaveProperty('note');
+      // These two are also the boolean outcomes, so the list says that it leaves those out.
+      for (const [outcome, named] of [
+        ['failed', [namedFailed]],
+        ['succeeded', []],
+      ] as const) {
+        const spelledAsBoolean = await list({ outcome });
+        expect(ids(spelledAsBoolean)).toEqual([...named]);
+        expect(spelledAsBoolean.note).toContain(`boolean outcome '${outcome}' are not included`);
+        expect(spelledAsBoolean.note).toContain('failed: true');
+      }
     });
 
     test('says how many match past the limit, and reads the whole install with all', async () => {

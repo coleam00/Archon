@@ -16987,6 +16987,7 @@ export interface components {
         reason: 'run_unreadable';
         runId?: string;
       }[];
+      note?: string;
     };
     EndedRun: {
       id: string;

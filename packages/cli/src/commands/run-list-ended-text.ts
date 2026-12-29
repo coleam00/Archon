@@ -37,12 +37,12 @@ export const RUN_LIST_ENDED_TEXT: {
   >;
 } = {
   runListEnded: {
-    text: async ({ since, ending, runs, total, namedOutcomes, degraded }) => {
+    text: async ({ since, ending, runs, total, namedOutcomes, degraded, note }) => {
       const listed = runs.length + degraded.length;
       const which =
         ending.kind === 'failed'
           ? 'that failed'
-          : `that completed with outcome '${ending.outcome}'`;
+          : `that completed with the named outcome '${ending.outcome}'`;
       const lines = [
         `Runs ${which}, ended since ${minute(since)}: ${listed === total ? String(total) : `${String(listed)} of ${String(total)}`}`,
         ...runs.flatMap(run => ['', ...endedRunLines(run)]),
@@ -56,6 +56,7 @@ export const RUN_LIST_ENDED_TEXT: {
           : [
               `${String(total - listed)} more not shown: raise --limit, or give --since a later time.`,
             ]),
+        ...(note === undefined ? [] : [note]),
         ...(ending.kind === 'failed' ? [notJudgedLine(namedOutcomes)] : []),
         // A name nothing completed with may be a typo of one that something did.
         ...(ending.kind === 'named' && total === 0 && namedOutcomes.length > 0

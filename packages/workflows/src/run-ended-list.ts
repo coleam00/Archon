@@ -12,6 +12,7 @@ import {
   splitAttentionRead,
   type AttentionRead,
 } from './schemas/attention-degraded';
+import { workflowRunOutcomeSchema } from './schemas/run-status';
 import { workflowItemSchema, type WorkflowRun } from './schemas/workflow-run';
 import type { DashboardWorkflowRun } from './schemas/workflow-run-listing';
 import type { IWorkflowStore } from './store';
@@ -89,7 +90,8 @@ export type EndedRun = z.infer<typeof endedRunSchema>;
  * `runs` is the newest `limit` of the `total` that match. `namedOutcomes` counts, for either
  * list, the runs in the same window and scope that completed with each named outcome: the list
  * of failed runs does not judge them. `degraded` holds the listed rows that could not be read,
- * which `total` counts.
+ * which `total` counts. `note` says what a list by name leaves out, when the name is also a
+ * boolean outcome's (`booleanOutcomeNote`).
  */
 export const endedRunListSchema = z.object({
   since: z.string().datetime(),
@@ -98,8 +100,24 @@ export const endedRunListSchema = z.object({
   total: z.number().int(),
   namedOutcomes: z.array(namedOutcomeCountSchema),
   degraded: z.array(attentionDegradedSchema),
+  note: z.string().optional(),
 });
 export type EndedRunList = z.infer<typeof endedRunListSchema>;
+
+/**
+ * What the list of runs with the named outcome `failed` or `succeeded` must say: a reader who
+ * means the boolean outcome of that name would take its count for theirs. Undefined for any
+ * other list.
+ */
+function booleanOutcomeNote(ending: EndedRunsQuery['ending']): string | undefined {
+  if (ending.kind !== 'named' || !workflowRunOutcomeSchema.safeParse(ending.outcome).success)
+    return undefined;
+  return (
+    `Only runs whose workflow names an outcome '${ending.outcome}' itself are listed. Runs that ` +
+    `completed with the boolean outcome '${ending.outcome}' are not included. To list the runs ` +
+    'that failed, ask with failed: true (on the CLI: --failed) in place of outcome.'
+  );
+}
 
 /** The runs that ended as `query` asks, with why each failed when it asks for the failed ones. */
 export async function readEndedRuns(
@@ -115,6 +133,7 @@ export async function readEndedRuns(
           ['workflow_failed', 'workflow_completed']
         )
       : undefined;
+  const note = booleanOutcomeNote(query.ending);
   return {
     since: query.since.toISOString(),
     ending: query.ending,
@@ -128,5 +147,6 @@ export async function readEndedRuns(
     total,
     namedOutcomes,
     degraded,
+    ...(note === undefined ? {} : { note }),
   };
 }
