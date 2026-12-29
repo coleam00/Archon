@@ -69,6 +69,12 @@ Each item is a direction, not a fact about today's code. The why is in [`directi
 - **Integrations are plugins.** Providers, chat platforms and forges attach through their contracts with no provider- or platform-specific branches in engine control flow.
 - **Isolation beyond worktrees is plugins.** Containers, VMs and remote execution attach behind `IIsolationBackend`.
 - **Lifecycle has pluggable hosts.** Continuations, schedules and triggers are core surfaces that the server, the CLI, an OS timer or a third party can drive.
+- **A start is one thing.** A rule says "when X happens, start Y on Z" and holds no state of any start; a hold keeps a start back. A start is one record from the moment it is owed: the receipt's binding row, whatever made it (an event, a finished run, a schedule, a person).
+  - It has one id, given when it is recorded and kept as the request's and the run's, also when it is prepared again.
+  - It has one state: waiting, preparing, queued, handed off, then its run's own. It ends without a run when it is skipped or withdrawn. A refused start stays open until it is retried, dismissed or replaced by later work, and that end is stored when it happens, not worked out at each read.
+  - One reader turns the records into that state for every surface. Another run that blocks a start is its blocker, never its run.
+  - `trigger check` and preparation judge a binding by one acceptance check, and each refusal carries its own remedy.
+  - The commands that act on a start are `archon start`; `archon trigger` keeps the rules.
 - **One owner per plugin's config.** Chat and forge plugins follow the single config owner providers already have.
 - **Large modules split along their seams** when work touches them, the way the modules under [Module layout](#module-layout) did, following existing patterns rather than a new architecture.
 
