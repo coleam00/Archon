@@ -75,6 +75,7 @@
     "./item-landing": "./src/item-landing.ts",
     "./item-merge-record": "./src/item-merge-record.ts",
     "./item-merge-observe": "./src/item-merge-observe.ts",
+    "./pull-request-read": "./src/pull-request-read.ts",
     "./item-metrics": "./src/item-metrics.ts",
     "./item-hold": "./src/item-hold.ts",
     "./skipped-fire-notice": "./src/skipped-fire-notice.ts",

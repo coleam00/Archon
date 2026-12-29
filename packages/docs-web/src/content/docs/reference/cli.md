@@ -2891,7 +2891,9 @@ ends (including a launch failure after its credentials are prepared) and the ite
 on record, the engine reads the change's merge from the forge and records a merge the forge
 reports, with its landing branch, under the rules [`item merge-record`](#item-merge-record)
 and [`landing record`](#landing) describe for `archon forge pr.merge`, however the change was
-merged. When the item has no recorded change yet and the run carries a `checkout_handoff`,
+merged. While another item is held until this one lands (`archon hold set --until-item`), the
+server and `workflow wake` read it too, about once a minute, with no run ending.
+When the item has no recorded change yet and the run carries a `checkout_handoff`,
 the engine falls back to looking up a pull request on `checkout_handoff.branch` in the
 project's repository at each run end and launch failure, accepting it only when the hand-off's
 source run belongs to the item and the pull request merged after that run started. A
@@ -5439,7 +5441,7 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--run <run-id>` | `withdraw` only: the [run hold](#run-holds) on an ended run, by its full id |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
-| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, untilItem?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
+| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, untilItem?, untilPullRequest?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, refusedStarts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, setByOther, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `refusedStarts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 

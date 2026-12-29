@@ -36,7 +36,7 @@ import * as refusedStartsDb from '../db/refused-starts';
 import { createStartWithdrawals } from '../db/withdrawn-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
-import * as holdsDb from '../db/holds';
+import { sqlHoldStore } from '../db/hold-store';
 import * as itemLinksDb from '../db/item-links';
 import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
@@ -442,14 +442,7 @@ export function createWorkflowStore(): IWorkflowStore {
     ...createSqlStateDocumentStore(() => connection.getDatabase()),
     subscribeAttention,
     setToolCallAttention: workflowDb.setToolCallAttention,
-    listHolds: holdsDb.listHolds,
-    setHold: holdsDb.setHold,
-    setItemCondition: holdsDb.setItemCondition,
-    liftMetHolds: holdsDb.liftMetHolds,
-    setRunHold: holdsDb.setRunHold,
-    allowHold: holdsDb.allowHold,
-    withdrawHold: holdsDb.withdrawHold,
-    holdsKeeping: holdsDb.holdsKeeping,
+    ...sqlHoldStore,
     listHeldStarts: () => listHeldStarts(),
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,

@@ -343,7 +343,7 @@ export const operatorHelp: HelpGroup = {
     eventList,
     operationEntry(
       'holdSet',
-      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue. With --until-item, hold the --item only until that item has landed'
+      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue. With --until-item or --until-pull-request, hold the --item\nonly until that item has landed or that pull request has merged'
     ),
     operationEntry(
       'holdAllow',

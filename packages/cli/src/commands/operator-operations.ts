@@ -69,6 +69,7 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
+import { cliPullRequestReader } from '../utils/command-host';
 import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
@@ -625,7 +626,11 @@ export async function cliOperatorDeps(
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     triggerRepairs: { store: host.deps.store },
-    holds: { store: host.deps.store, codebases: host.records.codebases },
+    holds: {
+      store: host.deps.store,
+      codebases: host.records.codebases,
+      readPullRequest: cliPullRequestReader(forgeTrustedEnv),
+    },
     credentials: { store: namedCredentials, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },

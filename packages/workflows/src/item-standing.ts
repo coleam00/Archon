@@ -72,7 +72,7 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `stopped`: the queue holds any other stop for it: a run completed and the engine recorded
  *   the stop, the asks or waits its last step left all closed and nothing followed, or its
  *   last step was cancelled or abandoned; or a start no run caused was refused on it and
- *   nothing started since (`refused_start`); or a condition on it can no longer be met
+ *   nothing started since (`refused_start`); or a condition on it waits for good unless someone acts
  *   (`unmet_hold`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
  *   completed with no stop recorded and left no ask or wait (a run from before stops were
@@ -136,8 +136,8 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
-  // A stop, a refused start, a start queued on a host nothing here drains, a condition that can
-  // no longer be met and work nothing moves take no answer: they need a decision, so they do not
+  // A stop, a refused start, a start queued on a host nothing here drains, a condition that
+  // waits for good unless someone acts and work nothing moves take no answer: they need a decision, so they do not
   // make the item wait. Every other question, but for the two kinds below, is one the item waits on.
   const needsDecision = (question: StandingQuestion): boolean =>
     question.kind === 'stopped' ||

@@ -27,6 +27,7 @@ import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/
 import type { CloneOptions } from '@archon/core/handlers/clone';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { resolveSubjectUrl } from '@archon/adapters/forge-host';
+import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
 import type { WebAdapter } from '../adapters/web';
 import { installHasDistinctUsers } from '../auth';
 import { serverForgeOptions } from './forge-options';
@@ -60,6 +61,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
   const { drainQueuedStarts, triggerHostId, wakes } = host;
   const store = createWorkflowStore();
   const records = createWorkflowHostStore();
+  const openReads = hostPullRequestReads(createWorkflowDeps);
   // An answered pause is continued by this server's scheduler, when it wakes. The queue's
   // `no_waker` item and an answer name wakers from this one fact, so they cannot disagree.
   const hostWaking: HostWaking = wakes ? 'wakes' : 'no_wake_server';
@@ -143,7 +145,11 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     links: { store },
     itemEnds: { store },
     rulings: { store },
-    holds: { store, codebases: records.codebases },
+    holds: {
+      store,
+      codebases: records.codebases,
+      readPullRequest: (url, codebaseId) => openReads()(url, codebaseId),
+    },
     credentials: { store: namedCredentials, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),
     operatorTokens,

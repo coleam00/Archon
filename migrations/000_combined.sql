@@ -1301,9 +1301,10 @@ CREATE TABLE IF NOT EXISTS remote_agent_holds (
   CHECK ((scope = 'item') = (item_id IS NOT NULL))
 );
 
--- A condition (`archon hold set --item --until-item`): the item, and the items `part_of` it, start
--- nothing until what the row names is so. kind says what it waits for ('item_landed': the item
--- awaited_item_id has landed); a kind an engine does not know keeps the item held, so kind has no
+-- A condition (`archon hold set --item --until-item|--until-pull-request`): the item, and the items
+-- `part_of` it, start nothing until what the row names is so. kind says what it waits for
+-- ('item_landed': the item awaited_item_id has landed; 'pull_request_merged': the pull request at
+-- the URL pull_request has merged); a kind an engine does not know keeps the item held, so kind has no
 -- CHECK. No answer is stored: each read judges it, and the next host pass deletes a row it finds
 -- met. Kept apart from remote_agent_holds, so an item can have that hold and several conditions.
 -- An older binary does not read these rows and starts the item.
@@ -1315,6 +1316,25 @@ CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
   set_by TEXT NOT NULL,
   set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
   reason TEXT
+);
+ALTER TABLE remote_agent_until_holds ADD COLUMN IF NOT EXISTS pull_request TEXT;
+
+-- What the forge last said of each pull request a condition waits for: one a condition names, or
+-- the recorded change of an item another one waits for. pull_request is the URL as awaited, url the
+-- forge's own. state ('open', 'closed', 'merged') is its last answer, null before the first; a
+-- failed read changes only failure_kind, failure and failures, the failures in a row. asks_since is
+-- set once those need a person. A reader takes a read by moving next_read_at. The row goes when
+-- nothing waits for the pull request any more.
+CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
+  pull_request TEXT PRIMARY KEY,
+  url TEXT,
+  state TEXT,
+  failure_kind TEXT,
+  failure TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,
+  asks_since TIMESTAMP WITH TIME ZONE,
+  read_at TIMESTAMP WITH TIME ZONE,
+  next_read_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 
 -- An allow (`archon hold allow --project|--item`): an exception to one broader hold for this
@@ -1606,6 +1626,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
 -- One condition per item and awaited item.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
   ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
+-- One condition per item and awaited pull request.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_pull_request
+  ON remote_agent_until_holds(item_id, pull_request) WHERE pull_request IS NOT NULL;
+-- The items a pull request is the recorded change of.
+CREATE INDEX IF NOT EXISTS idx_item_changes_change
+  ON remote_agent_item_changes(change);
 -- One credential default per vendor for the install, and per vendor and project
 -- (`remote_agent_credential_defaults`).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install

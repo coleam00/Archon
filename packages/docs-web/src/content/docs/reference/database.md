@@ -448,7 +448,9 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `scope` is `project` or `item`; `project_key` names the project, and `item_id` the item for an item hold, which also covers every item `part_of` it through active links. One row per project and per item (partial unique indexes), with `set_by`, `set_at` and `reason`
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
 
-- **`remote_agent_until_holds`** - Holds on one item until another item has landed (`archon hold set --until-item`)
+- **`remote_agent_until_holds`** - Holds on one item until another item has landed or a pull request has merged (`archon hold set --until-item`, `--until-pull-request`)
+
+- **`remote_agent_pull_request_reads`** - What the forge last said of each pull request such a hold waits for, and when it may be asked again
 
 - **`remote_agent_run_holds`** - Run holds the engine sets on an ended run whose host commands it could not confirm stopped ([run holds](/reference/cli/#run-holds))
   - One row per held run (`run_id`, deleted with the run), with `set_id`, `set_by` (`engine`), `set_at` and a `reason` naming what was not confirmed. `archon hold withdraw --run` deletes it

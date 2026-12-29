@@ -947,10 +947,24 @@ export class SqliteAdapter implements IDatabase {
         awaited_item_id TEXT REFERENCES remote_agent_items(id),
         set_by TEXT NOT NULL,
         set_at TEXT NOT NULL DEFAULT (datetime('now')),
-        reason TEXT
+        reason TEXT,
+        pull_request TEXT
       );
       CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
         ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
+      -- What the forge last said of an awaited pull request; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
+        pull_request TEXT PRIMARY KEY,
+        url TEXT,
+        state TEXT,
+        failure_kind TEXT,
+        failure TEXT,
+        failures INTEGER NOT NULL DEFAULT 0,
+        asks_since TEXT,
+        read_at TEXT,
+        next_read_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_item_changes_change ON remote_agent_item_changes(change);
       CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
         id TEXT PRIMARY KEY,
         scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
