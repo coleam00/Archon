@@ -53,7 +53,7 @@ export function nextStep({ id, manifest }: Pick<ListedPlugin, 'id' | 'manifest'>
             ? 'Run its workflow on a project:'
             : `Run one of its ${names.length} workflows, named under Details, on a project:`,
         command: `archon workflow run --workflow ${id.split('/')[0]}/${manifest.name}:${workflow} --project <project>`,
-        guide: '/guides/global-workflows/#installed-workflow-packs',
+        guide: '/guides/workflow-packs/#use-a-pack-someone-published',
       };
     }
     case 'provider':
@@ -61,7 +61,7 @@ export function nextStep({ id, manifest }: Pick<ListedPlugin, 'id' | 'manifest'>
         text: 'Restart a running server, then name the provider in a workflow:',
         // The executable's suffix is the provider id; an install refuses any other.
         command: `provider: ${manifest.executable.replace(/^archon-provider-/, '')}`,
-        guide: '/guides/publishing-plugins/#provider-plugins',
+        guide: '/contributing/adding-a-community-provider/#publish-and-install',
       };
     case 'forge':
       return {
@@ -73,7 +73,7 @@ export function nextStep({ id, manifest }: Pick<ListedPlugin, 'id' | 'manifest'>
       return {
         text: "Set the credentials its README names in the server's environment, then restart the server:",
         command: 'archon serve',
-        guide: '/guides/publishing-plugins/#chat-plugins',
+        guide: '/contributing/writing-a-chat-plugin/#publish-it',
       };
   }
 }

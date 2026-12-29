@@ -23,7 +23,7 @@ import { attentionAnswerRecordSchema, attentionAskRecordSchema } from './store/a
 
 /** What events say became of one started attention wait. */
 interface AskOutcome {
-  /** Null while the wait is unanswered, and for an answer that recorded nobody. */
+  /** Null while the wait is unanswered, once it expired, and for an answer that recorded nobody. */
   answeredBy: AttentionAnswerer | null;
   /** Absent when the wait recorded no recommendation. A question that expired was not answered. */
   recommendation?: { answered: boolean; followed: boolean };
@@ -74,7 +74,7 @@ export const attentionQueueCountsSchema = z.discriminatedUnion('by', [
   countsByLabelSchema,
   z.object({
     by: z.literal('answerer'),
-    /** `answeredBy` is null for waits still open and for answers that recorded nobody. */
+    /** `answeredBy` is null for waits still open, expired questions, and answers that recorded nobody. */
     counts: z.array(
       z.object({ answeredBy: storedAttentionAnswererSchema.nullable(), ...groupCountFields })
     ),
@@ -168,8 +168,8 @@ function tally<Group>(
 }
 
 /**
- * `countAttentionQueue` over every attention wait started at or after `since`, answered
- * or still open, from events alone: the labels and ask record each `wait_started` row
+ * `countAttentionQueue` over every attention wait started at or after `since`, answered,
+ * expired or still open, from events alone: the labels and ask record each `wait_started` row
  * opened with, and the `wait_answered` row of the same occurrence. A wait started before
  * labels or the ask record were recorded counts as having no labels and no recommendation.
  */

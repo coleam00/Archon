@@ -394,7 +394,9 @@ no `value`.
 
 With `deadline_ms`, the engine answers `{ decision: "expired", text: "" }` when nobody has
 in time. Route it with `when:` to a reminder, a second question or a fallback; do not start
-a second run that sleeps beside this one. The id `expired` is reserved on such a wait. A
+a second run that sleeps beside this one. A later `when:` may read the second question only
+where the first expired (`$first.output.decision == 'expired' && $second.output.decision ...`):
+reading a node that did not run fails the run. The id `expired` is reserved on such a wait. A
 deadline passes only while `archon serve` or `archon workflow wake` runs, and an expiry
 allows no `loop_group` round past `max_iterations`.
 

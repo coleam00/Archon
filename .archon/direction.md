@@ -18,7 +18,7 @@ This file is **committed and shared by all maintainers**. Edit deliberately — 
 - **Bundled defaults are reference implementations — composition is how we author them, not a stability contract we offer.** "Reference patterns" is the user-facing posture; "composable" is the authoring technique. The set demonstrates capabilities and authoring best practice, stack-agnostic so it runs on any project (rewrite: #2123). `include:` blocks stay internally consistent within a bundle release, never guaranteed across releases (declare `returns:` — #2470). User copies are expected to diverge; building on a bundled block is allowed but neither mandatory nor the recommendation — the best workflows are project-specific. Repo-override by name is the pinning mechanism. Cite as `direction.md §defaults-reference-implementations`.
 - **Plugins install straight from GitHub.** `archon plugin add owner/repo[/path][@tag]` installs a workflow pack or forge plugin at one commit; GitHub is the registry and archon.diy will list what is published (§community-plugins).
 - **Self-hostable.** Bun + TypeScript runtime. SQLite by default; PostgreSQL optional. Zero external service dependencies for core operation.
-- **Forge-agnostic.** GitHub is the only supported forge. Other forges ship as external plugins through `@archon/forge`; see the [forge plugin publishing guide](../packages/docs-web/src/content/docs/guides/publishing-plugins.md#tags-and-executable-release-assets).
+- **Forge-agnostic.** GitHub is the only supported forge. Other forges ship as external plugins through `@archon/forge`; see [Write a forge plugin](../packages/docs-web/src/content/docs/contributing/writing-a-forge-plugin.md#publish-it).
 
 ## What Archon is NOT
 
