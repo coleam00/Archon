@@ -92,10 +92,11 @@ nodes:
         operator_approved: { type: boolean }
         accepted: { type: array, items: { type: string } }
         proved_by: { type: array, items: { type: string } }
+        required_unknown_reason: { type: string }
         pull_request: { type: string }
         ref: { type: object }
         head: { type: string }
-      required: [state, problems, operator_approved, accepted, proved_by, pull_request, ref, head]
+      required: [state, problems, operator_approved, accepted, proved_by, required_unknown_reason, pull_request, ref, head]
 
   # Skipped when there is nothing to judge: the change is merged, or its checks still run.
   - id: judge

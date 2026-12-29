@@ -47,4 +47,7 @@ const proved_by =
   proof.by === 'command'
     ? ['validate_command']
     : proof.checks.units.filter(unit => unit.result === 'success').map(unit => unit.unit.name);
-emit({ ...decision, proved_by, pull_request: url, ref, head });
+// Why the required checks are unknown, for the judge's question. Empty when they are known.
+const required_unknown_reason =
+  proof.by === 'checks' ? (proof.checks.requiredUnknownReason ?? '') : '';
+emit({ ...decision, proved_by, required_unknown_reason, pull_request: url, ref, head });

@@ -4,13 +4,9 @@ The pack's default land policy. A project adds to it in `.archon/sdlc/policy/lan
 the land stage reads this file first and the project's after it, and where they
 conflict, the project's line wins.
 
-The land stage's gate is not policy. A script checks it, and nothing here can loosen it: the
-pull request is open and targets the base branch, it merges cleanly, the latest review
-approved its head (or an operator took it as it is there), and that head is proved. The
-project's own command proves it, or, without one, the pull request's checks, none of them
-waiting for a maintainer to approve its run. Only missing proof can be settled without a fix:
-an operator answers `land` to an ask that names it. That holds for that commit and what the
-ask named. This policy decides what happens once the gate holds.
+The land stage's gate is not policy. A script checks it, and nothing here can loosen it;
+`decide` in `.shared/gate.ts` is the rule. This policy decides what happens once the gate
+holds.
 
 ## Ask before every merge
 

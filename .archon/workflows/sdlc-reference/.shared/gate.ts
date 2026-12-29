@@ -64,7 +64,7 @@ export function decide(facts: Facts): Decision {
 
 /** What `finish` does with the gate's state and the judge's outcome, null when it was skipped. */
 export function next(
-  state: 'merged' | 'blocked' | 'waiting' | 'ready',
+  state: Exclude<Decision['state'], 'draft'>,
   judged: 'merge' | 'return' | 'ask' | null
 ): 'merged' | 'waiting' | 'merge' | 'return' | 'ask' | 'refuse' {
   if (state === 'merged' || state === 'waiting') return state;
@@ -96,11 +96,14 @@ function blockers({ pr, baseBranch, mergeable, proof, reviews }: Facts): string[
 
   if (proof.by === 'command') return problems;
   const { required, approvalPending, runsPending } = proof.checks;
-  if (approvalPending) problems.push('A CI run waits for a maintainer to approve it on the forge.');
+  // A finished check that asks for an action sets `approvalPending` too. It has no run to
+  // approve, and `unproved` reports it.
+  const runWaits = approvalPending === true && runsPending === true;
+  if (runWaits) problems.push('A CI run waits for a maintainer to approve it on the forge.');
   // The engine calls checks settled only when it knows the required ones and the open runs.
   // Without that no event would ever end a wait.
   const awaitable = required !== null && typeof runsPending === 'boolean';
-  if (!approvalPending && !pr.is_draft && !awaitable && isRunning(proof.checks))
+  if (!runWaits && !pr.is_draft && !awaitable && isRunning(proof.checks))
     problems.push('Checks still run, and the forge cannot say when all of them have finished.');
   return problems;
 }
@@ -112,15 +115,13 @@ function unproved({ pr, proof }: Facts): string[] {
       return [`The validation command ran on ${proof.head}, not on its head ${pr.head}.`];
     return proof.passed ? [] : ['The validation command failed at its head.'];
   }
-  const { units, required, requiredUnknownReason } = proof.checks;
+  const { units, required } = proof.checks;
   // The id tells two checks of one name apart, and the judge needs it to read the log.
   const problems = units
     .filter(({ state }) => state !== 'green' && state !== 'pending')
     .map(({ unit, state }) => `The ${unit.kind} ${unit.name} (${unit.id}) is ${state}.`);
-  if (required === null)
-    problems.push(
-      `The forge could not say which checks are required: ${requiredUnknownReason ?? 'no reason given'}.`
-    );
+  // Without the reason, which can differ at each read: `land` accepts a problem by its text.
+  if (required === null) problems.push('The forge could not say which checks are required.');
   // A skipped check counts as green on the forge, but it tested nothing.
   const passed = units.some(({ result }) => result === 'success');
   if (problems.length === 0 && !passed && !isRunning(proof.checks))

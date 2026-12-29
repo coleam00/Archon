@@ -85,7 +85,11 @@ test.each<[string, Facts['proof']]>([
 
 test.each<[string, Facts['proof']]>([
   ['a failed check', checks([red])],
-  ['a check that asks for an action', checks([green, unit('action_required', 'gated', '2')])],
+  // The forge sets `approvalPending` for this too, but no CI run waits.
+  [
+    'a check of another app that asks for an action',
+    checks([green, unit('action_required', 'gated', '2')], { approvalPending: true }),
+  ],
   ['a check in a state nobody knows', checks([green, unit('unknown', 'unknown', '2')])],
   ['no checks', checks([])],
   ['skipped checks only', checks([unit('skipped', 'green')])],
@@ -150,6 +154,14 @@ test('`land` settles nothing the ask did not name', () => {
   };
   expect(again([red], [asked(problems), waited])).toBe('ready');
   expect(again([red], [asked(problems), asked(problems, 'stop')])).toBe('blocked');
+});
+
+test('`land` holds when the forge fails to name the required checks for another reason', () => {
+  const unknown = (requiredUnknownReason: string) =>
+    checks([green], { required: null, requiredUnknownReason });
+  const problems = blockedBy(facts({ proof: unknown('HTTP 502') }));
+  const again = facts({ proof: unknown('no answer in time'), landings: [asked(problems)] });
+  expect(decide(again).state).toBe('ready');
 });
 
 test('only `land`, to every ask of the run, is an approval', () => {
