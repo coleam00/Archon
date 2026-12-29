@@ -94,8 +94,7 @@ describe('/commands', () => {
     const reply = await commands();
     expect(reply.success).toBe(false);
     expect(reply.message).toContain(project);
-    expect(reply.publicMessage).toContain('project directory no longer exists');
-    expect(reply.publicMessage).not.toContain(root);
+    expect(reply.message).toContain('project directory no longer exists');
   });
 
   test.skipIf(!canDenyRead)('reports a folder it cannot read', async () => {
@@ -106,11 +105,8 @@ describe('/commands', () => {
       const reply = await commands();
       expect(reply.success).toBe(false);
       expect(reply.message).toContain('EACCES');
-      for (const text of [reply.message, reply.publicMessage]) {
-        expect(text).toContain('first - ');
-        expect(text).toContain('Cannot read the command folder prompts');
-      }
-      expect(reply.publicMessage).not.toContain(root);
+      expect(reply.message).toContain('first - ');
+      expect(reply.message).toContain('Cannot read the command folder prompts');
     } finally {
       await chmod(join(project, 'prompts'), 0o755);
     }

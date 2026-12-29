@@ -10,7 +10,6 @@ import type {
   WorkflowCommandSurface,
   WorkflowMessageMetadata,
 } from '@archon/workflows/deps';
-import type { ReplyText } from '../utils/public-message';
 
 // Re-export schema-derived types so existing imports from '@archon/core/types' keep working.
 export type {
@@ -97,9 +96,10 @@ export interface WorkflowRequest {
   parseWarnings?: readonly string[];
 }
 
-/** A command's own answer, sent to the conversation through `replyText`. */
-export interface CommandReply extends ReplyText {
+/** A command's own answer, sent to the conversation. */
+export interface CommandReply {
   success: boolean;
+  message: string;
   modified?: boolean; // Indicates if conversation state was modified
   workflow?: never;
 }
@@ -112,7 +112,6 @@ export interface CommandReply extends ReplyText {
 export interface WorkflowHandoff {
   workflow: WorkflowRequest;
   message?: never;
-  publicMessage?: never;
   success?: never;
 }
 
@@ -126,12 +125,6 @@ export interface IPlatformAdapter extends WorkflowCommandSurface {
   readonly capabilities: {
     readonly messagePersistence: 'core' | 'adapter';
     readonly canDetachProject?: true;
-    /**
-     * Anyone may be able to read this platform's threads, so a failure or refusal shows only
-     * what its raiser marked public (`utils/public-message.ts`). Undeclared means private: the
-     * full message is shown.
-     */
-    readonly publicThreads?: true;
   };
 
   /**

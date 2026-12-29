@@ -7,12 +7,12 @@
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import { TierResolutionError } from '@archon/workflows/model-validation';
-import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
+import { AppNotInstalledError } from '../github-auth/errors';
 import { WorkflowAdoptionError } from '../operations/workflow-adoption';
 import type { ProviderFailure } from '@archon/provider-contract';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { formatPublicFailure, publicFailureLine, type PublicSurface } from './public-message';
 
 const SHOWN_EVIDENCE_MAX_CHARS = 600;
 const CREDENTIAL_MARKERS = ['password', 'token', 'secret', 'key='];
@@ -36,11 +36,9 @@ function shownEvidence(evidence: string): string | undefined {
 /**
  * The chat message for a turn whose provider reported a typed failure. The advice
  * follows the class the provider chose from its SDK's structured signals; the evidence
- * is shown when it is safe to, never read to pick the advice. It is the vendor's own words,
- * which nobody marked public, so public threads get the advice alone.
+ * is shown when it is safe to, never read to pick the advice.
  */
-export function formatProviderFailure(failure: ProviderFailure, surface: PublicSurface): string {
-  if (surface.capabilities?.publicThreads) return publicFailureLine(providerAdvice(failure, ''));
+export function formatProviderFailure(failure: ProviderFailure): string {
   const shown = shownEvidence(failure.evidence);
   return `⚠️ ${providerAdvice(failure, shown !== undefined ? `: ${shown}` : '')}`;
 }
@@ -76,15 +74,10 @@ function providerAdvice(failure: ProviderFailure, detail: string): string {
  * Classify an error and return a user-friendly message
  *
  * @param error - The error to classify
- * @param surface - The surface the message is shown on: spells any command it suggests, and
- *   says whether its threads are public
- * @returns Safe diagnostic, with guidance only for typed errors. On public threads, only what
- *   the error's raiser marked public
+ * @param surface - The surface the message is shown on; spells any command it suggests
+ * @returns Safe diagnostic, with guidance only for typed errors
  */
-export function classifyAndFormatError(
-  error: Error,
-  surface: WorkflowCommandSurface & PublicSurface = {}
-): string {
+export function classifyAndFormatError(error: Error, surface: WorkflowCommandSurface = {}): string {
   const message = error.message || '';
 
   // A failed terminal write leaves a non-terminal run holding its working path.
@@ -103,16 +96,6 @@ export function classifyAndFormatError(
     return `⚠️ ${message}`;
   }
 
-  // The two texts above are authored in full and name no path. Any other error may, so from
-  // here on a public thread gets only what the raiser marked public. `UserAiPrefsError` says
-  // so in its class doc: `@archon/workflows` cannot extend core's `PublicMessageError`.
-  if (surface.capabilities?.publicThreads) {
-    return formatPublicFailure(
-      error,
-      error instanceof UserAiPrefsError ? message : 'Archon could not handle this message.'
-    );
-  }
-
   // Adoption refusals are authored user guidance (fail-loud contract in
   // workflow-adoption.ts): deliver them verbatim instead of erasing them into
   // the generic fallback below.
@@ -126,11 +109,17 @@ export function classifyAndFormatError(
     return `⚠️ ${message}`;
   }
 
+  // Authored messages that hold no credential. A marker word in one is a setting, a YAML mistake
+  // ("Unexpected scalar token") or part of a repository's name.
+  const authored =
+    error instanceof InvalidConfigError ||
+    error instanceof ConfigParseError ||
+    error instanceof AppNotInstalledError;
   const lower = message.toLowerCase();
   if (
     message.trim().length === 0 ||
-    CREDENTIAL_MARKERS.some(marker => lower.includes(marker)) ||
-    lower.includes('api key')
+    (!authored &&
+      (CREDENTIAL_MARKERS.some(marker => lower.includes(marker)) || lower.includes('api key')))
   ) {
     return '⚠️ An unexpected error occurred.';
   }

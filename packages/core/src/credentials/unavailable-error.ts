@@ -1,5 +1,3 @@
-import { PublicMessageError } from '../utils/public-message';
-
 /**
  * Why the credential a turn needs cannot be used right now. `reason` is a status evidence,
  * delivery or selection message, never a credential value. `retryable` is true when the
@@ -16,10 +14,9 @@ export interface CredentialFailure {
 /**
  * The credential the turn's project or the install chose for the vendor a turn needs
  * cannot be used, or none is chosen. The turn stops rather than run on another account.
- * The message carries no secret, so private surfaces show it as is. `reason` can name a
- * credential or repeat a caught error, so the public message leaves it out.
+ * The message carries no secret, so it is shown as is.
  */
-export class ConnectedCredentialUnavailableError extends PublicMessageError {
+export class ConnectedCredentialUnavailableError extends Error {
   constructor(
     readonly vendor: string,
     failure: CredentialFailure
@@ -29,13 +26,15 @@ export class ConnectedCredentialUnavailableError extends PublicMessageError {
       (failure.retryable
         ? 'Try again in a moment; if it keeps failing, store it again in Settings → Agents.'
         : 'Store it again in Settings → Agents, then try again.');
-    const text = (refused: string): string =>
-      [refused, action, 'The message was not sent, so it did not run on another account.']
+    super(
+      [
+        `The ${vendor} credential cannot be used: ${failure.reason}`,
+        action,
+        'The message was not sent, so it did not run on another account.',
+      ]
         .filter(part => part !== '')
-        .join(' ');
-    super(text(`The ${vendor} credential cannot be used: ${failure.reason}`), {
-      publicMessage: text(`The ${vendor} credential cannot be used.`),
-    });
+        .join(' ')
+    );
     this.name = 'ConnectedCredentialUnavailableError';
   }
 }

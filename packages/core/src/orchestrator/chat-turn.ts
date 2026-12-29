@@ -71,7 +71,7 @@ export interface ChatTurn {
  * through credential redaction and are shown as diagnostics without inferred advice.
  */
 function resultFailureMessage(msg: ResultChunk, surface: IPlatformAdapter): string {
-  if (msg.failure !== undefined) return formatProviderFailure(msg.failure, surface);
+  if (msg.failure !== undefined) return formatProviderFailure(msg.failure);
   const errorDetail = [msg.errorSubtype, ...(msg.errors ?? [])].filter(Boolean).join(': ');
   return classifyAndFormatError(new Error(errorDetail || 'AI result error'), surface);
 }

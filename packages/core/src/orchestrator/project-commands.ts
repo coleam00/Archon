@@ -17,7 +17,6 @@ import { defaultCwdProblem } from '../utils/codebase-path';
 import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
 import { chatWriters } from './chat-writers';
-import { formatPublicFailure, type ReplyText } from '../utils/public-message';
 import { toError } from '../utils/error';
 
 /**
@@ -32,13 +31,9 @@ function sharedNameReply(
   projectName: string,
   candidates: readonly { id: string; path: string }[],
   remedy: string
-): ReplyText {
-  const listing = (lines: string[]): string =>
-    `Project name "${projectName}" is shared by more than one project:\n${lines.join('\n')}\n${remedy}`;
-  return {
-    message: listing(candidates.map(c => `  - ${c.id} (${c.path})`)),
-    publicMessage: listing(candidates.map(c => `  - ${c.id}`)),
-  };
+): string {
+  const lines = candidates.map(c => `  - ${c.id} (${c.path})`).join('\n');
+  return `Project name "${projectName}" is shared by more than one project:\n${lines}\n${remedy}`;
 }
 
 /**
@@ -46,18 +41,18 @@ function sharedNameReply(
  * refusing while something holds one of them. Only the operator or an admin may, as the
  * `projectRemove` operation declares and the operator table checks.
  */
-export async function handleRemoveProject(message: string, actor: RunActor): Promise<ReplyText> {
+export async function handleRemoveProject(message: string, actor: RunActor): Promise<string> {
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return { message: 'Usage: /remove-project <id|name>' };
+    return 'Usage: /remove-project <id|name>';
   }
   try {
     if (!(await adminMay(actor, userDb.getUserById)))
-      return { message: adminOnlyRefusal(operatorDeclarations.projectRemove).message };
+      return adminOnlyRefusal(operatorDeclarations.projectRemove).message;
   } catch (error) {
     if (error instanceof UserLookupFailedError) {
       getLog().error({ err: error.cause }, 'project.remove_caller_lookup_failed');
-      return { message: error.message };
+      return error.message;
     }
     throw error;
   }
@@ -68,7 +63,7 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
     await codebaseDb.listCodebaseRegistrations(),
     projectName
   );
-  if (reference.kind === 'not_found') return { message: `Project "${projectName}" not found.` };
+  if (reference.kind === 'not_found') return `Project "${projectName}" not found.`;
   if (reference.kind === 'ambiguous')
     return sharedNameReply(
       projectName,
@@ -88,21 +83,10 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
     if (!refusal) throw error;
     const err = toError(error);
     getLog().warn({ err, id: codebase.id, kind: refusal.kind }, 'project.remove_refused');
-    return {
-      message: refusal.message,
-      // Also true when only the clone stayed behind.
-      publicMessage: formatPublicFailure(
-        err,
-        `Removing project "${codebase.name}" did not finish.`
-      ),
-    };
+    return refusal.message;
   }
   getLog().info({ name: codebase.name, id: codebase.id }, 'project.remove_completed');
-  const removed = `Project "${codebase.name}" removed.`;
-  return {
-    message: `${removed}\nPath was: ${codebase.stored_default_cwd}`,
-    publicMessage: removed,
-  };
+  return `Project "${codebase.name}" removed.\nPath was: ${codebase.stored_default_cwd}`;
 }
 
 /**
@@ -124,15 +108,13 @@ export async function handleSetProject(
   message: string,
   conversation: Conversation,
   surface: WorkflowCommandSurface
-): Promise<ReplyText> {
+): Promise<string> {
   if (surface.projectChoice !== undefined) {
-    return {
-      message: `\`/setproject\` cannot choose a project here, and nothing was changed. ${surface.projectChoice}`,
-    };
+    return `\`/setproject\` cannot choose a project here, and nothing was changed. ${surface.projectChoice}`;
   }
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return { message: 'Usage: /setproject <id|name>' };
+    return 'Usage: /setproject <id|name>';
   }
 
   const projectName = args.join(' ');
@@ -141,11 +123,9 @@ export async function handleSetProject(
   const reference = resolveProjectReference(codebases, projectName);
   if (reference.kind === 'not_found') {
     const available = codebases.map(c => c.name).join(', ');
-    return {
-      message: available
-        ? `Project "${projectName}" not found.\nRegistered projects: ${available}`
-        : `Project "${projectName}" not found. No projects registered — to register one, ${REGISTER_PROJECT_HINT}.`,
-    };
+    return available
+      ? `Project "${projectName}" not found.\nRegistered projects: ${available}`
+      : `Project "${projectName}" not found. No projects registered — to register one, ${REGISTER_PROJECT_HINT}.`;
   }
   if (reference.kind === 'ambiguous') {
     return sharedNameReply(
@@ -156,7 +136,7 @@ export async function handleSetProject(
   }
   const codebase = reference.project;
   const problem = defaultCwdProblem(codebase.default_cwd, codebase.name);
-  if (problem) return { message: problem.message, publicMessage: problem.publicMessage };
+  if (problem) return problem.message;
 
   // Deactivate the old session BEFORE rebinding the conversation: if either
   // session step throws, the switch aborts with the conversation untouched
@@ -187,16 +167,12 @@ export async function handleSetProject(
     { conversationId: conversation.id, projectName: codebase.name, codebaseId: codebase.id },
     'project.set_completed'
   );
-  const bound = `Project set to **${codebase.name}**`;
   // Cleanup tools that operate on the environments table directly are the
   // remedies: this conversation no longer names the worktree.
   const note = detachedWorktree
     ? '\n\nNote: the previous worktree was detached but left in place — clean it up with `archon isolation cleanup --days <n>` once it is stale, `archon isolation cleanup --merged` once it is merged, or from the project’s Environments list in the web UI.'
     : '';
-  return {
-    message: `${bound}\nWorking directory: ${codebase.default_cwd}${note}`,
-    publicMessage: `${bound}${note}`,
-  };
+  return `Project set to **${codebase.name}**\nWorking directory: ${codebase.default_cwd}${note}`;
 }
 
 export async function handleDetachProject(

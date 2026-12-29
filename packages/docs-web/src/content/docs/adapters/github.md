@@ -113,7 +113,7 @@ Interact by @mentioning your bot in issue or PR **comments**:
 - For an existing registration, readiness skips syncing the checkout to preserve local changes.
 - Injects full issue/PR context for the AI assistant
 
-When Archon cannot find, clone or sync the project, or a chat turn or chat command fails, it replies with the reason it can show in public, without server paths. For a mistake in the repository's `.archon/config.yaml`, the reply names the file and the setting. The server log has the full error. Two kinds of reply can still repeat an error's own text, server path included: messages about a workflow run that was refused or failed, and the reasons `/workflow run`, `/workflow list` and `/workflow reload` give for a workflow file that does not load.
+In every comment this adapter posts, agent replies and command output included, Archon masks credentials it knows and shortens the paths of its own folders: the Archon home becomes `[archon-home]` (in Docker the fixed `/.archon` stays as written), a registered project's folder `[project]` and the server user's home folder `[home]`. Any other path, and any other detail of an error, is posted as written; the server log has the full text.
 
 **Subsequent mentions:**
 - Resumes existing conversation

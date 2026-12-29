@@ -146,8 +146,7 @@ export function validateConfigMapping(
   const shape = objectShape(configFileSchemas[scope]) ?? {};
   const input = withoutEmptyBlocks(raw, shape);
   const retired = retiredQuotaPolicyError(input.workflows);
-  if (retired)
-    throw new InvalidConfigError('Invalid workflows config', configPath, retired, { scope });
+  if (retired) throw new InvalidConfigError('Invalid workflows config', configPath, retired);
   const result = configFileSchemas[scope].safeParse(input);
   if (!result.success) {
     const first = result.error.issues[0]?.path[0];
@@ -156,13 +155,13 @@ export function validateConfigMapping(
       .filter(issue => issue.path[0] === first)
       .map(issue => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
       .join('; ');
-    throw new InvalidConfigError(blockLabel(top), configPath, detail, { scope });
+    throw new InvalidConfigError(blockLabel(top), configPath, detail);
   }
   const config = result.data;
 
   if (scope === 'global') {
     checkPiCap(config, configPath);
-    validateAssistantDefaults(config, configPath, scope);
+    validateAssistantDefaults(config, configPath);
   } else validateRepositoryAssistantDefaults(config, configPath);
   // The schema types each worktree field; this adds the repository's checks across fields.
   if (scope === 'repo') checkWorktree(config.worktree, configPath);
@@ -196,10 +195,7 @@ function checkWorktree(worktree: RepoConfig['worktree'], configPath: string): vo
     validateWorktreeConfig(worktree);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new InvalidConfigError('Invalid worktree config', configPath, detail, {
-      cause: error,
-      scope: 'repo',
-    });
+    throw new InvalidConfigError('Invalid worktree config', configPath, detail, { cause: error });
   }
 }
 

@@ -1,8 +1,11 @@
-import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
+import { depsWith, operatorDepsWith, unusedOperatorDeps } from '@archon/core/test/operator-deps';
+import { AppNotInstalledError } from '@archon/core/github-auth/errors';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import { startOperatorDeps } from '@archon/core/test/start-operator-deps';
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, realpath, rename, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
 import type { WebhookEvent } from './types';
 import type { IPlatformAdapter } from '@archon/core/types';
 import { setLogSink } from '@archon/paths';
@@ -217,7 +220,9 @@ test("a mention reaches the project registered from the forge's alternate SSH ad
 test('a mention whose project cannot be told is answered on the thread and creates no project', async () => {
   const before = await listCodebaseClaims();
   setRemoteAliasSource(async () => {
-    throw new Error('discovery:github: /srv/plugins/forge-github: metadata handshake failed');
+    throw new Error(
+      `discovery:github: ${join(root, 'home', 'plugins/forge-github')}: metadata handshake failed`
+    );
   });
   let errors: string[];
   try {
@@ -227,12 +232,11 @@ test('a mention whose project cannot be told is answered on the thread and creat
   }
   expect(posted).toHaveLength(1);
   expect(posted[0]).toContain(
-    'Archon cannot tell which project this repository belongs to, because its forge plugins could not be read. The server log has the details.'
+    `Archon cannot tell which project a remote belongs to, because the forge plugins could not be read: discovery:github: ${join('[archon-home]', 'plugins', 'forge-github')}: metadata handshake failed`
   );
-  expect(posted[0]).not.toContain('/srv/plugins');
-  expect(posted[0]).not.toContain('metadata handshake failed');
+  expect(posted[0]).not.toContain(root);
   expect(errors.filter(line => line.includes('github.project_lookup_failed'))).toEqual([
-    expect.stringContaining('/srv/plugins/forge-github'),
+    expect.stringContaining(inLog(join('plugins', 'forge-github'))),
   ]);
   expect(await listCodebaseClaims()).toEqual(before);
 });
@@ -263,9 +267,8 @@ test.each([
       await server.stop(true);
     }
     expect(posted).toHaveLength(1);
-    expect(posted[0]).toContain(
-      `Failed to clone example/down-${String(number)}: The requested URL returned error: 500. The server log has the details.`
-    );
+    expect(posted[0]).toContain(`Failed to clone example/down-${String(number)}: `);
+    expect(posted[0]).toContain('The requested URL returned error: 500');
     expect(posted[0]).not.toContain(root);
     const [logged, ...others] = errors.filter(line =>
       line.includes('github.repository_prepare_failed')
@@ -300,22 +303,25 @@ async function privateReplies(conversationId: string, text = 'run it'): Promise<
   return sent;
 }
 
+/** The project's config file as a thread shows it. */
+const shownConfig = join('[project]', '.archon', 'config.yaml');
+
 test.each([
   {
     problem: 'an invalid worktree value',
     yaml: 'worktree:\n  baseBranch: 5\n',
-    reason: "Invalid worktree config in '.archon/config.yaml': worktree.baseBranch: Invalid input",
+    reason: `Invalid worktree config in '${shownConfig}': worktree.baseBranch: Invalid input`,
   },
   {
     problem: 'an unclosed quote',
     yaml: 'assistant: "codex\n',
-    reason: "'.archon/config.yaml' is not valid YAML (",
+    reason: `'${shownConfig}' is not valid YAML (`,
   },
   {
-    // The parser's reason contains "token", which the private formatter takes for a credential.
+    // The parser's reason contains "token", which the formatter takes for a credential in other errors.
     problem: 'a nested mapping on one line',
     yaml: 'a: b: c\n',
-    reason: "'.archon/config.yaml' is not valid YAML (",
+    reason: `'${shownConfig}' is not valid YAML (`,
   },
 ])(
   'a mention on a repository config with $problem names the file and the reason, not the path',
@@ -327,7 +333,6 @@ test.each([
       const errors = await loggedErrors(() => mention(20));
       expect(posted).toHaveLength(1);
       expect(posted[0]).toContain(reason);
-      expect(posted[0]).toContain('The server log has the details.');
       expect(posted[0]).not.toContain(root);
       expect(errors.filter(line => line.includes('orchestrator_message_failed'))).toEqual([
         expect.stringContaining(inLog(repoConfig)),
@@ -358,31 +363,8 @@ test('a first mention on a repository with a bad config names the file and the s
     await writeFile(repoConfig, 'assistant: codex\n');
   }
   expect(posted).toHaveLength(1);
-  expect(posted[0]).toContain("'.archon/config.yaml': worktree.baseBranch");
+  expect(posted[0]).toContain(`'${shownConfig}': worktree.baseBranch`);
   expect(posted[0]).not.toContain(root);
-});
-
-test('an error that marks nothing public is answered with a plain line, and the log has it', async () => {
-  await deliver(22);
-  // Reading a directory fails for every user, root included.
-  await rm(repoConfig);
-  await mkdir(repoConfig);
-  let errors: string[];
-  try {
-    errors = await loggedErrors(() => mention(22));
-  } finally {
-    await rmdir(repoConfig);
-    await writeFile(repoConfig, 'assistant: codex\n');
-  }
-  expect(posted).toEqual([
-    expect.stringContaining(
-      'Archon could not handle this message. The server log has the details.'
-    ),
-  ]);
-  expect(posted[0]).not.toContain(root);
-  expect(errors.filter(line => line.includes('orchestrator_message_failed'))).toEqual([
-    expect.stringContaining('EISDIR'),
-  ]);
 });
 
 test('a private platform is still sent the full config error', async () => {
@@ -494,4 +476,151 @@ test('commands that read workflows through a live worktree say the project direc
   } finally {
     await rename(moved, repository);
   }
+});
+
+test('a posted comment hides the folders of this server, whoever wrote it', async () => {
+  const text = `Fixed ${repository}/src/a.ts; notes in ${root}/home/plan.md and ${join(homedir(), 'notes.md')}, sibling ${repository}-old/x, token ghp_posted_token`;
+  process.env.GH_TOKEN = 'ghp_posted_token';
+  try {
+    await turnAdapter.sendMessage('example/repo#30', text);
+  } finally {
+    process.env.GH_TOKEN = '';
+  }
+  expect(posted[0]).toStartWith(
+    `Fixed [project]/src/a.ts; notes in [archon-home]/plan.md and [home]${sep}notes.md, sibling ${repository}-old/x, token [REDACTED]`
+  );
+});
+
+test('a comment is still posted, with known folders hidden, when the projects cannot be read', async () => {
+  await turnAdapter.sendMessage('example/repo#30', 'before');
+  const renameTable = (from: string, to: string): Promise<unknown> =>
+    getDatabase().query(`ALTER TABLE ${from} RENAME TO ${to}`);
+  await renameTable('remote_agent_codebases', 'codebases_away');
+  try {
+    await turnAdapter.sendMessage('example/repo#30', `See ${repository}/a.ts`);
+  } finally {
+    await renameTable('codebases_away', 'remote_agent_codebases');
+  }
+  expect(posted[1]).toStartWith('See [project]/a.ts');
+});
+
+/** What is posted for `text` while `key` has `value` in the process's env. */
+async function postedWith(key: string, value: string, text: string): Promise<string> {
+  const before = process.env[key];
+  process.env[key] = value;
+  try {
+    await turnAdapter.sendMessage('example/repo#30', text);
+  } finally {
+    if (before === undefined) delete process.env[key];
+    else process.env[key] = before;
+  }
+  return posted[0];
+}
+
+test.skipIf(process.platform === 'win32')(
+  'a comment is still posted when the real path of the Archon home cannot be read',
+  async () => {
+    const loop = join(root, 'loop');
+    await symlink(loop, loop);
+    expect(await postedWith('ARCHON_HOME', loop, `See ${loop}/a`)).toStartWith(
+      'See [archon-home]/a'
+    );
+  }
+);
+
+test("in Docker a repository's own .archon folder is posted as written", async () => {
+  const text = `<repoRoot>/.archon/workflows/ in ${repository}/.archon/config.yaml`;
+  expect(await postedWith('ARCHON_DOCKER', 'true', text)).toStartWith(
+    '<repoRoot>/.archon/workflows/ in [project]/.archon/config.yaml'
+  );
+});
+
+test('/status and a workflow that does not load name no server path on a thread', async () => {
+  await deliver(31);
+  const files = [
+    join(repository, '.archon/scripts/dup.ts'),
+    join(repository, '.archon/scripts/dup.py'),
+    join(repository, '.archon/workflows/dupflow.yaml'),
+  ];
+  await mkdir(join(repository, '.archon/scripts'));
+  await mkdir(join(repository, '.archon/workflows'));
+  await writeFile(files[0], '');
+  await writeFile(files[1], '');
+  await writeFile(
+    files[2],
+    'name: dupflow\ndescription: d\nnodes:\n  - id: a\n    script: dup\n    runtime: bun\n'
+  );
+  try {
+    // The engine names the two scripts in the order the file system lists them.
+    for (const [command, shown] of [
+      ['/status', 'Working Directory: [project]'],
+      ['/workflow list', 'found "[project]/.archon/scripts/dup.'],
+      ['/workflow reload', 'found "[project]/.archon/scripts/dup.'],
+      ['/workflow run dupflow', 'Fix the problem and try again.'],
+    ]) {
+      posted.length = 0;
+      await mention(31, command);
+      expect(posted).toEqual([expect.stringContaining(shown)]);
+      expect(posted[0]).not.toContain(root);
+      expect((await privateReplies('example/repo#31', command)).join()).toContain(repository);
+    }
+  } finally {
+    await removeTempTree(join(repository, '.archon/scripts'));
+    await removeTempTree(join(repository, '.archon/workflows'));
+  }
+});
+
+test('a missing App install keeps its install link when the repository name holds "token"', async () => {
+  await deliver(33);
+  const operatorDeps = operatorDepsWith({
+    nodeSessions: depsWith<OperatorDeps['nodeSessions']>(
+      {
+        distinctUsers: () => {
+          throw new AppNotInstalledError('acme', 'token-service', 'archon');
+        },
+      },
+      'node session dep'
+    ),
+  });
+  await handleMessage(turnAdapter, 'example/repo#33', 'run it', {
+    operatorDeps,
+    actor: { kind: 'user', userId: 'user-1' },
+  });
+  expect(posted).toEqual([
+    expect.stringContaining('https://github.com/apps/archon/installations/new'),
+  ]);
+});
+
+test('a refused start keeps its cause and next step on a thread, without the server path', async () => {
+  await deliver(32);
+  const codebase = await getCodebase(registration.codebaseId);
+  const conversation = await getConversationByPlatformId('github', 'example/repo#32');
+  if (!codebase || !conversation) throw new Error('the mention stored no conversation');
+  const { deps } = startOperatorDeps(codebase, conversation, {
+    status: 'refused',
+    refusal: {
+      reason: 'launch_preparation_failed',
+      problem: `Cannot create worktree at ${root}/home/workspaces/wt: something already occupies this path`,
+    },
+  });
+  const workflows = join(repository, '.archon/workflows');
+  await mkdir(workflows);
+  await writeFile(
+    join(workflows, 'hello.yaml'),
+    'name: hello\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
+  );
+  try {
+    await handleMessage(turnAdapter, 'example/repo#32', '/workflow run hello', {
+      operatorDeps: deps,
+      actor: { kind: 'operator' },
+    });
+  } finally {
+    await removeTempTree(workflows);
+  }
+  expect(posted).toEqual([
+    expect.stringContaining(
+      'Cannot create worktree at [archon-home]/workspaces/wt: something already occupies this path'
+    ),
+  ]);
+  expect(posted[0]).toContain('archon trigger inspect');
 });

@@ -11,7 +11,6 @@ import { createLogger } from '@archon/paths';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem, moveProjectRemedy } from './codebase-path';
-import type { ReplyText } from './public-message';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -25,7 +24,7 @@ export type DirectoryCheck = (
   conversation: Conversation,
   project: Codebase | null,
   surface: WorkflowCommandSurface
-) => ReplyText | null;
+) => string | null;
 
 /** The refusal when the project's own directory cannot be used, else null. */
 export const projectDirectoryRefusal: DirectoryCheck = (conversation, project, surface) => {
@@ -42,10 +41,7 @@ export const projectDirectoryRefusal: DirectoryCheck = (conversation, project, s
   const problem = defaultCwdProblem(project.default_cwd, project.name);
   if (problem) {
     getLog().warn(logged, 'orchestrator.codebase_cwd_not_absolute');
-    return {
-      message: `${problem.message}\n\n${switchProject}`,
-      publicMessage: `${problem.publicMessage ?? problem.message}\n\n${switchProject}`,
-    };
+    return `${problem.message}\n\n${switchProject}`;
   }
 
   // A turn in a live `cwd` override runs there, not in the project's directory. Reading workflow
@@ -53,17 +49,14 @@ export const projectDirectoryRefusal: DirectoryCheck = (conversation, project, s
   const worksElsewhere = conversation.cwd !== null && existsSync(conversation.cwd);
   if (worksElsewhere || existsSync(project.default_cwd)) return null;
   getLog().warn(logged, 'orchestrator.codebase_cwd_missing');
-  const gone = "This conversation's project directory no longer exists";
-  const remedy =
+  return (
+    `This conversation's project directory no longer exists:\n\`${project.default_cwd}\`\n\n` +
     `The project "${project.name}" is still registered, but its folder is gone — ` +
     'deleted, moved, or on a volume that is no longer mounted.\n\n' +
     // By id: the row is already known, and a name another project shares is refused.
     `- Move it to the new location: ${moveProjectRemedy(project.id, '<new-path>')}\n` +
-    switchProject;
-  return {
-    message: `${gone}:\n\`${project.default_cwd}\`\n\n${remedy}`,
-    publicMessage: `${gone}.\n\n${remedy}`,
-  };
+    switchProject
+  );
 };
 
 /**
@@ -84,13 +77,11 @@ export const workingDirectoryRefusal: DirectoryCheck = (conversation, project, s
       },
       'orchestrator.conversation_cwd_missing'
     );
-    const gone = "This conversation's working directory no longer exists";
     // `/setproject` clears the override whether or not a worktree is still attached.
-    const remedy = 'Run `/setproject <name>` to rebind this conversation to a project.';
-    return {
-      message: `${gone}:\n\`${conversation.cwd}\`\n\n${remedy}`,
-      publicMessage: `${gone}.\n\n${remedy}`,
-    };
+    return (
+      `This conversation's working directory no longer exists:\n\`${conversation.cwd}\`\n\n` +
+      'Run `/setproject <name>` to rebind this conversation to a project.'
+    );
   }
   return projectDirectoryRefusal(conversation, project, surface);
 };
