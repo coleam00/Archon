@@ -129,8 +129,8 @@ Route by intent:
   item with `needs: "answer"`; a failed, stopped or ownerless run, a stalled turn, a
   usage limit or a refused start is an item with `needs: "look"`. Only the first kind
   takes `answer --ref`.
-- `workflow status` and `workflow runs` set `scopeFallback: true` in JSON when an
-  unregistered project produced an install-wide result.
+- `workflow status`, `workflow runs` and `workflow attention` set `scopeFallback: true` in
+  JSON when an unregistered project produced an install-wide result.
 - Prefer `--json` whenever you will parse output. Only a command whose usage shows
   `[--json]` takes it; any other refuses it and does nothing.
 - `archon --help` is authoritative. If a flag this skill names is rejected, trust the

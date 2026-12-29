@@ -196,10 +196,13 @@ test('the queue scopes by project the way archon state names it, across a rename
     (await list(scratchDir, { project: 'beta' })).map(item => heldRunOf(item)?.id).sort()
   ).toEqual([current, renamed].sort());
 
+  // A directory in no registered project reads the whole install, its own run included.
   const scratch = await list(scratchDir);
-  expect(scratch.map(item => heldRunOf(item)?.id)).toEqual([unregistered]);
+  expect(scratch.map(item => heldRunOf(item)?.id).sort()).toEqual(
+    [current, renamed, unregistered].sort()
+  );
   const scratchKey = await stateKey(scratchDir);
-  expect(scratch[0]?.project).toEqual({
+  expect(scratch.find(item => heldRunOf(item)?.id === unregistered)?.project).toEqual({
     key: scratchKey,
     codebaseId: null,
     name: scratchKey.slice(scratchKey.lastIndexOf('/') + 1),
@@ -708,7 +711,12 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
 
   const own = await watch();
   expect(own.code).toBe(0);
-  expect(runsOf(own.lines)).toEqual([[alpha, alphaProject]]);
+  expect(runsOf(own.lines)).toEqual(
+    expect.arrayContaining([
+      [alpha, alphaProject],
+      [beta, betaProject],
+    ])
+  );
   // An unregistered directory's key names no codebase: `--project` refuses it, and `--all`
   // reaches its run.
   expect(
@@ -761,6 +769,111 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
       })
     )
   ).toEqual({ code: 4, json: { type: 'error', error: 'cursor_invalid', needs: 'look' } });
+});
+
+test('a directory in no registered project reads the whole install and says so', async () => {
+  const root = track(mkdtempSync(join(tmpdir(), 'attention-fallback-cli-')));
+  process.env.ARCHON_HOME = join(root, 'home');
+  const host = await createHost();
+  const { store } = host.deps;
+  const directory = (name: string): string => {
+    mkdirSync(join(root, name));
+    return realpathSync(join(root, name));
+  };
+  const register = async (name: string) =>
+    await host.records.codebases.createCodebase({
+      name,
+      default_cwd: directory(name),
+      kind: 'folder',
+    });
+  const busy = await register('busy');
+  const idle = await register('idle');
+  const scratch = directory('scratch');
+  const run = await store.createWorkflowRun({
+    workflow_name: 'ci',
+    user_message: '',
+    codebase_id: busy.id,
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  await store.pauseWorkflowRunForWait(
+    run.id,
+    {
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: new Date().toISOString(),
+      message: 'Retry?',
+      pauseId: `pause-${run.id}`,
+      form: 'approval',
+    },
+    { kind: 'started', stepName: 'ask' }
+  );
+  const note = '(not a registered project — showing the whole install)';
+  type Options = Partial<Parameters<typeof workflowAttentionCommand>[3]>;
+  const read = (cwd: string, opts: Options) =>
+    workflowAttentionCommand(host, cwd, undefined, { labels: [], ...opts });
+
+  const reads: Options[] = [
+    {},
+    { countBy: 'project' },
+    { countBy: 'project', since: '1h' },
+    { notices: true, since: '1h' },
+  ];
+  for (const [cwd, opts, scopeFallback] of [
+    [scratch, {}, true],
+    [scratch, { all: true }, false],
+    [scratch, { project: 'idle' }, false],
+    [idle.default_cwd, {}, false],
+  ] as const) {
+    for (const shape of reads) {
+      const { code, json } = await captured(() => read(cwd, { json: true, ...shape, ...opts }));
+      expect(code).toBe(0);
+      expect(json).toMatchObject({
+        ok: true,
+        scopeFallback,
+        ...(scopeFallback ? { scope: { kind: 'all' } } : {}),
+      });
+      const log = spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        expect(await read(cwd, { ...shape, ...opts })).toBe(0);
+        expect(log.mock.calls.flat().includes(note)).toBe(scopeFallback);
+      } finally {
+        log.mockRestore();
+      }
+    }
+  }
+  const listed = await captured(() => read(scratch, { json: true }));
+  expect(listed.json).toMatchObject({ items: [{ run: { id: run.id } }] });
+  const own = await captured(() => read(idle.default_cwd, { json: true }));
+  expect(own.json).toMatchObject({ scope: { project: { codebaseId: idle.id } }, items: [] });
+
+  // stdout stays the stream, so the watch says it on stderr.
+  const errors: string[] = [];
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(((
+    chunk: string,
+    done?: (error?: Error | null) => void
+  ) => {
+    errors.push(String(chunk));
+    done?.();
+    return true;
+  }) as typeof process.stderr.write);
+  try {
+    const quiet = await streamed(
+      () => read(scratch, { json: true, watch: true }),
+      lines => lines.length > 0
+    );
+    expect(quiet.lines).toMatchObject([{ type: 'attention', item: { run: { id: run.id } } }]);
+    expect(errors.join('')).toContain(`${note}\n`);
+    errors.length = 0;
+    const scoped = await streamed(
+      () => read(idle.default_cwd, { json: true, watch: true, protocol: true }),
+      lines => lines.some(line => line.type === 'ready')
+    );
+    expect(scoped.lines.some(line => line.type === 'attention')).toBe(false);
+    expect(errors.join('')).not.toContain(note);
+  } finally {
+    stderr.mockRestore();
+  }
 });
 
 /** The text a long-running command writes until `stopWhen` holds. */
