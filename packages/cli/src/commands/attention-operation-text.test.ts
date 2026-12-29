@@ -172,16 +172,24 @@ describe("an answer to a run's pause", () => {
       store as unknown as OperationTextStore
     );
 
-  test('of a run no waker on the install continues names each waker and the resume', async () => {
-    const text = await answered({
-      kind: 'not_scheduled',
-      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
-      resumeCommand: 'archon workflow resume --run run-1',
-    });
-    expect(text).toContain('archon workflow wake schedule install');
-    expect(text).toContain('archon serve');
-    expect(text).toContain('archon workflow resume --run run-1');
-  });
+  test.each(['not_scheduled', 'waker_unknown'] as const)(
+    'of a run no waker is known to continue (%s) names each waker and the resume',
+    async kind => {
+      const text = await answered({
+        kind,
+        wakeWith: [
+          'archon workflow wake schedule install',
+          'archon serve',
+          'archon workflow wake --watch',
+        ],
+        resumeCommand: 'archon workflow resume --run run-1',
+      });
+      expect(text).toContain(
+        'archon workflow wake schedule install, archon serve, or archon workflow wake --watch (installs nothing and lasts as long as its process)'
+      );
+      expect(text).toContain('archon workflow resume --run run-1');
+    }
+  );
 
   test('of a run no waker continues names only the resume', async () => {
     expect(
