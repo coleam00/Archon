@@ -2789,7 +2789,7 @@ declare module 'archon:script' {
             readonly expectedNodes: number | null;
             readonly gaps: ReadonlyArray<{
               readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
               readonly runId?: string;
             }>;
           };
@@ -2799,7 +2799,7 @@ declare module 'archon:script' {
             readonly expectedNodes: number | null;
             readonly gaps: ReadonlyArray<{
               readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
               readonly runId?: string;
             }>;
           };
@@ -2809,7 +2809,7 @@ declare module 'archon:script' {
             readonly expectedNodes: number | null;
             readonly gaps: ReadonlyArray<{
               readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
               readonly runId?: string;
             }>;
           };
@@ -4266,7 +4266,7 @@ declare module 'archon:script' {
           readonly expectedNodes: number | null;
           readonly gaps: ReadonlyArray<{
             readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
             readonly runId?: string;
           }>;
         };
@@ -4276,7 +4276,7 @@ declare module 'archon:script' {
           readonly expectedNodes: number | null;
           readonly gaps: ReadonlyArray<{
             readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
             readonly runId?: string;
           }>;
         };
@@ -4286,7 +4286,7 @@ declare module 'archon:script' {
           readonly expectedNodes: number | null;
           readonly gaps: ReadonlyArray<{
             readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
+            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'run_not_ended' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
             readonly runId?: string;
           }>;
         };
@@ -4294,7 +4294,7 @@ declare module 'archon:script' {
     };
   };
 
-  /** A page of the project's items with a run started in a window, each as `ItemRead` but for usage coverage and the item's spend. */
+  /** A page of the project's items with a run started in a window, each as `ItemRead` but for the item's spend, and with each run's stored total as its `spend`: for a run that has not ended, null or left from when it last stopped (paused, failed or cancelled). */
   export type ItemWindow = {
     readonly window: {
       readonly since: string;

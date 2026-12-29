@@ -27,8 +27,8 @@
         "../packages/providers/node_modules/@earendil-works/pi-ai/dist/oauth.d.ts"
       ]
     },
-    // Tests here import SDLC pack modules, which import each other with `.ts`
-    // extensions (pack scripts run under Bun with no build step).
+    // `.archon/workflows` extends this config, and pack scripts import each other with
+    // `.ts` extensions: they run under Bun with no build step.
     "allowImportingTsExtensions": true
   },
   "include": [

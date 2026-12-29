@@ -133,8 +133,7 @@ for target_pair in "${TARGETS[@]}"; do
       --version "$VERSION" \
       --commit "$GIT_COMMIT" \
       --web-dist-sha256 "$WEB_DIST_SHA256" \
-      --server-sha256 "$SERVER_SHA256" \
-      --untracked refuse
+      --server-sha256 "$SERVER_SHA256"
     echo "  -> $output"
     if [ "$entry" = 'packages/server/src/bin.ts' ]; then
       SERVER_SHA256="$(compute_sha256 "$output" 2>/dev/null || true)"

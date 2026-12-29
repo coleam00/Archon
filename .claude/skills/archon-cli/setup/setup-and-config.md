@@ -22,8 +22,7 @@ move a working install to a newer release, read "Update Archon" below.
 A run starts only in a registered project. Register a checkout once with
 `archon project add --path <dir>` (add `--folder` for a non-git folder), then pass the
 name, id or key `archon project list` shows as `--project`.
-To set up the SDLC pack on a project, read `../operate/queues.md` ("Setting up the
-pack"): it points at the pack README's setup guide, which is the source of truth.
+To set up the bundled SDLC reference pack on a project, read `../operate/queues.md`.
 
 ## Install
 
@@ -153,7 +152,7 @@ archon auth github                                # GitHub identity via device f
 ## The forge plugin
 
 "Forge" is Archon's connection to the code host (GitHub): pack workflows read and
-write issues and pull requests through a forge plugin. The SDLC pack and the
+write issues and pull requests through a forge plugin. The SDLC reference pack and the
 software factory need it, plus a GitHub credential (`gh auth login`, or `GH_TOKEN`
 or `GITHUB_TOKEN`):
 
@@ -309,7 +308,7 @@ model is Pi's inner `<vendor>/<model>` reference, such as
 binding such as `--model large=pi/minimax/MiniMax-M3`.
 
 ```bash
-archon workflow run --workflow archon-ship --project <project> --branch fix/x --message "..." --config .archon/config.free.yaml
+archon workflow run --workflow <workflow> --project <project> --branch fix/x --message "..." --config .archon/config.free.yaml
 ```
 
 Notes:

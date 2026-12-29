@@ -567,7 +567,7 @@ the same window as the records. No script computes it and the pack keeps no seco
       "name": "sdlc.review_rounds_per_merged_item",
       "op": "count",
       "of": "runs",
-      "runs": { "workflow": ["archon-review"] },
+      "runs": { "workflow": ["sdlc-review"] },
       "items": { "merged": true }
     },
     {

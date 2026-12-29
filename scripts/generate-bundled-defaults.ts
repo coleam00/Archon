@@ -17,13 +17,9 @@ import {
 } from '../packages/workflows/src/defaults/bundle-inventory';
 
 /**
- * What to do with an indexed pack file git does not track. A release refuses it (#1578): it
- * would ship inside a locally built binary while being absent from every other checkout and
- * from CI builds. A test binary embeds the working tree a builder is editing, so a new pack
- * file that is not yet added must not fail the run.
+ * Refuses an indexed pack file git does not track (#1578): it would ship inside a locally
+ * built binary while being absent from every other checkout and from CI builds.
  */
-export type UntrackedPackFiles = 'refuse' | 'embed';
-
 async function assertTrackedPackagedFiles(
   repoRoot: string,
   paths: readonly string[]
@@ -64,19 +60,14 @@ export const BUNDLED_SCRIPT_PACKS: Record<string, BundledScriptPack> = ${JSON.st
 }
 
 /** The embedded-literal source of bundled-data.ts for the packs `repoRoot` indexes. */
-export async function bundledDataSource(
-  repoRoot: string,
-  untracked: UntrackedPackFiles
-): Promise<string> {
+export async function bundledDataSource(repoRoot: string): Promise<string> {
   const packs = await readBundleIndex(
     join(repoRoot, 'packages/workflows/src/defaults/bundle-index.json')
   );
   const files = await collectBundleSources(join(repoRoot, '.archon/workflows'), packs);
-  if (untracked === 'refuse') {
-    await assertTrackedPackagedFiles(
-      repoRoot,
-      files.map(file => file.sourcePath)
-    );
-  }
+  await assertTrackedPackagedFiles(
+    repoRoot,
+    files.map(file => file.sourcePath)
+  );
   return renderFile(await readBundleRecords(files));
 }

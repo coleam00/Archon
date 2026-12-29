@@ -5,7 +5,8 @@ import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
-import { aggregateUsageReports, unknownRunUsageReport } from './run-usage-report';
+import { aggregateUsageReports } from './item-usage-sum';
+import { unknownRunUsageReport } from './run-usage-report';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
 import type { ItemEnd } from './schemas/item-end';
@@ -241,6 +242,7 @@ const source: ItemReadSource = {
     getWorkflowRun: async id => runs.get(id) ?? null,
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
     getWorkflowRunsByIds: async ids => ids.flatMap(id => runs.get(id) ?? []),
+    findChildRuns: async () => [],
     getProjectIdentity: async () => null,
     getProjectByKey: async () => null,
     getItem: async id => (id === item.id ? item : null),

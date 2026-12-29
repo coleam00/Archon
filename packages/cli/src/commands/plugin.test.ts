@@ -10,8 +10,8 @@ import { removeTempTree, skipCompiledBinaryTests, trackTempRoots } from '@archon
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { claudeDescriptor } from '@archon/providers';
 import { pluginCommand } from './plugin';
-import { stagingName, type PluginCommandEnvironment } from './plugin-common';
-import { parsePluginRef } from './plugin-source';
+import { stagingName, type PluginCommandEnvironment } from '@archon/core/plugins/common';
+import { parsePluginRef } from '@archon/core/plugins/source';
 
 // A local stand-in for GitHub: the repository is served over git's dumb HTTP
 // protocol (so `git ls-remote` runs for real), next to the `releases/latest`

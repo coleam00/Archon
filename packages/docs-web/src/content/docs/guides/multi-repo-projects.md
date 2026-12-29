@@ -18,7 +18,7 @@ Register the multi-repo root as a folder project once, then start runs in it by 
 ```bash
 # ~/platform contains auth-service/, billing-service/, ... — with or without git at the root
 archon project add --path ~/platform --folder --name platform     # a folder project
-archon workflow run --workflow archon-investigate --project platform --message "How do these services call each other?"
+archon workflow run --workflow investigate --project platform --message "How do these services call each other?"
 ```
 
 You can also register from chat (the `projectAdd` tool with `folder: true`) or the web console's **Add Project** (choose **Local path**, paste the path and select **Register as a folder project**). These choices work for git roots too. Without the folder choice, a path registers its git repository's root, and a path in no git repository is refused; every surface tells you to choose folder. An existing repo registration is not converted.
@@ -41,7 +41,7 @@ Folder projects intentionally run in the live checkout — `--branch` and `--fro
 
 ```bash
 archon project add --path ~/platform/auth-service --name auth-service      # a real git repo: a normal repo project
-archon workflow run --workflow archon-implement --project auth-service --branch fix-auth --message "Fix the token refresh bug"
+archon workflow run --workflow build-change --project auth-service --branch fix-auth --message "Fix the token refresh bug"
 # → isolated worktree + branch
 ```
 

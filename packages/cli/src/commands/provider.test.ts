@@ -3,7 +3,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import * as paths from '@archon/paths';
 import * as telemetry from '@archon/paths/telemetry';
 import type { PluginInstalledProperties } from '@archon/paths/telemetry-events';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginEnvironment } from '@archon/core/plugins/common';
 const replacePlugin = mock(async (_ref: string, _env: PluginEnvironment) => ({
   kind: 'provider',
   added: true,

@@ -42,8 +42,8 @@ import {
 } from '@archon/chat-contract/descriptor';
 import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
 import { bunTarget } from '@archon/paths/release-asset';
-import type { PluginRef, ResolvedBinarySource } from './plugin-source';
-import { downloadVerifiedAsset, githubRelease } from '../utils/github-release';
+import type { PluginRef, ResolvedBinarySource } from '@archon/core/plugins/source';
+import { downloadVerifiedAsset, githubRelease } from '@archon/core/plugins/github-release';
 import { inspectChatPlugin } from '@archon/core/platforms/inspect-chat-plugin';
 import { publishPlugin } from './publish-plugin';
 import { removeUnlocked } from './unlocked-file';
@@ -53,7 +53,7 @@ import {
   pathExists,
   stagingName,
   type PluginEnvironment,
-} from './plugin-common';
+} from '@archon/core/plugins/common';
 
 async function inspectInstallableProvider(
   stagedBinary: string,
