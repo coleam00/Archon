@@ -9711,6 +9711,102 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/plugins': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The installed plugins, and what an update would install */
+    get: {
+      parameters: {
+        query?: {
+          /** @description Also ask GitHub what an update would install for each plugin */
+          updates?: 'true' | 'false';
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstalledPlugins'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/plugins/marketplace': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The plugins archon.diy lists, each judged for this Archon */
+    get: {
+      parameters: {
+        query?: {
+          /** @description Only plugins with every one of these words, as `archon plugin search` finds them */
+          search?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['PluginMarketplace'];
+          };
+        };
+        /** @description The catalog on archon.diy could not be read */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/runs/{runId}/artifacts': {
     parameters: {
       query?: never;
@@ -26197,6 +26293,80 @@ export interface components {
         file: string;
         reason: string;
         fix: string;
+      }[];
+    };
+    InstalledPlugins: {
+      plugins: {
+        id: string;
+        kind: string;
+        name: string;
+        tag: string | null;
+        commit: string;
+        archon: string | null;
+        update?:
+          | {
+              /** @enum {string} */
+              state: 'current';
+            }
+          | {
+              /** @enum {string} */
+              state: 'available';
+              tag?: string;
+              commit: string;
+            }
+          | {
+              /** @enum {string} */
+              state: 'blocked';
+              reason: string;
+              tag?: string;
+              commit: string;
+            }
+          | {
+              /** @enum {string} */
+              state: 'pinned';
+            }
+          | {
+              /** @enum {string} */
+              state: 'follows-archon';
+            }
+          | {
+              /** @enum {string} */
+              state: 'runs-from-source';
+            }
+          | {
+              /** @enum {string} */
+              state: 'unknown';
+              reason: string;
+            };
+      }[];
+      broken: {
+        id: string;
+        /** @enum {string} */
+        state: 'unavailable' | 'unreadable';
+        message: string;
+      }[];
+      configured: {
+        /** @enum {string} */
+        kind: 'forge' | 'chat';
+        plugin?: string;
+        source?: string;
+        problem?: string;
+      }[];
+    };
+    PluginMarketplace: {
+      generatedAt: string;
+      notice: string;
+      plugins: {
+        id: string;
+        kind: string;
+        name: string;
+        description: string;
+        official: boolean;
+        archived: boolean;
+        archon: string | null;
+        pushedAt: string;
+        compatible: boolean;
+        installCommand: string;
       }[];
     };
     ListArtifactsResponse: {

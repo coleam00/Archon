@@ -1,6 +1,6 @@
 /**
  * What `archon plugin update <id>` would install for each installed plugin, for
- * `archon plugin list --updates`. It resolves through `resolveSource`, the installer's own
+ * `archon plugin list --updates` and the console. It resolves through `resolveSource`, the installer's own
  * lookup, so the answer is current, covers plugins no catalog lists, and cannot disagree
  * with the update it describes. Nothing is downloaded or written, so the checks an install
  * makes on the downloaded files, such as who owns an executable, still happen in `update`.
@@ -10,12 +10,12 @@ import { sourceForgePlugins } from '@archon/forge/host-plugins';
 import { isReleaseBinary, resolveInstallKind } from '@archon/paths/install-kind';
 import type { PluginReceipt } from '@archon/plugin-manifest';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
-import { assertCompatible, assertSameKind, type PluginEnvironment } from './plugin-common';
-import { parsePluginRef, resolveSource } from './plugin-source';
-import { pluginsToUpdate } from './update-plugins';
+import { assertCompatible, assertSameKind, type PluginEnvironment } from './common';
+import { parsePluginRef, resolveSource } from './source';
+import { pluginsToUpdate } from './first-party';
 
 /** `tag` is absent when the update would install a workflow pack's default branch head. */
-interface UpdateTarget {
+export interface UpdateTarget {
   tag?: string;
   commit: string;
 }
@@ -104,29 +104,4 @@ export async function pluginUpdates(
       )
     )
   );
-}
-
-/** The last column of `archon plugin list --updates`. */
-export function updateLabel(update: PluginUpdate): string {
-  switch (update.state) {
-    case 'current':
-      return 'up to date';
-    case 'pinned':
-      return 'pinned';
-    case 'follows-archon':
-      return 'updates with Archon';
-    case 'runs-from-source':
-      return 'not used: this Archon runs it from source';
-    case 'available':
-      return `update installs ${targetLabel(update)}`;
-    case 'blocked':
-      return `update to ${targetLabel(update)} refused: ${update.reason}`;
-    case 'unknown':
-      // A failed git command's reason spans lines; `--json` carries all of it.
-      return `update unknown: ${update.reason.split('\n', 1)[0]}`;
-  }
-}
-
-function targetLabel({ tag, commit }: UpdateTarget): string {
-  return tag ?? commit.slice(0, 12);
 }

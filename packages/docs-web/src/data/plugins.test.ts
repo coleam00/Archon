@@ -304,6 +304,22 @@ test('a failed read of a release file fails the build, and is not the plugin\'s 
   ).rejects.toThrow('HTTP 503');
 });
 
+for (const [missing, reason] of [
+  ['https://raw.githubusercontent.com/', 'has no archon-plugin.json'],
+  ['https://github.com/', 'has no checksums.txt'],
+] as const) {
+  test(`a 404 below ${missing} marks the plugin: ${reason}`, async () => {
+    const { options } = fixture();
+    const plugins = await discoverPlugins({
+      ...options,
+      fetch: async (url, init) =>
+        url.startsWith(missing) ? new Response('', { status: 404 }) : options.fetch(url, init),
+    });
+    const forge = plugins.find(plugin => plugin.manifest.kind === 'forge');
+    expect(forge?.published.problems.join()).toContain(reason);
+  });
+}
+
 test('a repository without a release lists its plugin as not installable', async () => {
   const { options } = fixture();
   const plugins = await discoverPlugins({

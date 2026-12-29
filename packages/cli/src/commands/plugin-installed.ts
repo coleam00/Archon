@@ -4,13 +4,9 @@ import { dirname, join } from 'node:path';
 import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import { isBinaryReceipt } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
-import {
-  configuredChatPlugins,
-  configuredForgePlugins,
-  type ConfiguredPlugin,
-} from './configured-plugins';
-import type { PluginRef } from './plugin-source';
-import { pluginUpdates, updateLabel } from './plugin-updates';
+import type { PluginRef } from '@archon/core/plugins/source';
+import { installedPlugins, type ConfiguredRow } from '@archon/core/plugins/installed';
+import type { PluginUpdate, UpdateTarget } from '@archon/core/plugins/updates';
 import { writeJsonLine } from '../utils/stdout';
 import {
   brokenReceiptNote,
@@ -18,7 +14,7 @@ import {
   type PluginCommandEnvironment,
   type PluginEnvironment,
   stagingName,
-} from './plugin-common';
+} from '@archon/core/plugins/common';
 
 export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Promise<void> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
@@ -45,7 +41,7 @@ export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Prom
 }
 
 /** Makes an ordinary project copy of an installed pack; the copy is the project's from then on. */
-export async function copyPlugin(ref: PluginRef, env: PluginEnvironment): Promise<void> {
+export async function copyPlugin(ref: PluginRef, env: PluginCommandEnvironment): Promise<void> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
   const brokenSelf = broken.find(entry => entry.id === ref.id);
   if (brokenSelf) throw new Error(brokenReceiptNote(brokenSelf));
@@ -64,7 +60,10 @@ export async function copyPlugin(ref: PluginRef, env: PluginEnvironment): Promis
 }
 
 /** Makes an ordinary project copy of a pack this build bundles. */
-export async function copyBundledPack(name: string, env: PluginEnvironment): Promise<void> {
+export async function copyBundledPack(
+  name: string,
+  env: Pick<PluginCommandEnvironment, 'archonVersion' | 'projectDir'>
+): Promise<void> {
   const { readBundledPacks } = await import('@archon/workflows/bundled-scope');
   const packs = await readBundledPacks();
   const files = packs.get(name);
@@ -94,7 +93,7 @@ export async function copyBundledPack(name: string, env: PluginEnvironment): Pro
  */
 export async function copyPackIntoProject(
   name: string,
-  env: PluginEnvironment,
+  env: Pick<PluginCommandEnvironment, 'projectDir'>,
   write: (staging: string) => Promise<void>
 ): Promise<string> {
   const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
@@ -116,25 +115,6 @@ export async function copyPackIntoProject(
   return target;
 }
 
-/** A plugin the config runs from a command, or why it cannot be used. */
-type ConfiguredRow = { kind: 'forge' | 'chat' } & (
-  | ConfiguredPlugin
-  // The config block itself could not be read, so no entry can be named.
-  | { problem: string }
-);
-
-/** A config that cannot be read becomes one row, so the installed plugins are still listed. */
-async function configuredRows(
-  kind: ConfiguredRow['kind'],
-  read: Promise<ConfiguredPlugin[]>
-): Promise<ConfiguredRow[]> {
-  try {
-    return (await read).map(entry => ({ kind, ...entry }));
-  } catch (error) {
-    return [{ kind, problem: (error as Error).message }];
-  }
-}
-
 function configuredLine(row: ConfiguredRow): string {
   if ('problem' in row) {
     const source = 'source' in row ? `${row.source}: ` : '';
@@ -149,55 +129,51 @@ export interface ListOptions {
   updates?: boolean;
 }
 
+/** The last column of `archon plugin list --updates`. */
+export function updateLabel(update: PluginUpdate): string {
+  switch (update.state) {
+    case 'current':
+      return 'up to date';
+    case 'pinned':
+      return 'pinned';
+    case 'follows-archon':
+      return 'updates with Archon';
+    case 'runs-from-source':
+      return 'not used: this Archon runs it from source';
+    case 'available':
+      return `update installs ${targetLabel(update)}`;
+    case 'blocked':
+      return `update to ${targetLabel(update)} refused: ${update.reason}`;
+    case 'unknown':
+      // A failed git command's reason spans lines; `--json` carries all of it.
+      return `update unknown: ${update.reason.split('\n', 1)[0]}`;
+  }
+}
+
+function targetLabel({ tag, commit }: UpdateTarget): string {
+  return tag ?? commit.slice(0, 12);
+}
+
 export async function listPlugins(
   env: PluginCommandEnvironment,
   { json = false, updates = false }: ListOptions = {}
 ): Promise<void> {
-  const scan = await scanReceipts(env.pluginsDir);
-  const { receipts, broken } = scan;
-  const [configured, updateOf] = await Promise.all([
-    Promise.all([
-      configuredRows('forge', configuredForgePlugins(env.configPath)),
-      configuredRows('chat', configuredChatPlugins(env.configPath, env.pluginsDir)),
-    ]).then(rows => rows.flat()),
-    updates ? pluginUpdates(scan, env) : undefined,
-  ]);
-  const brokenRows = broken.map(entry => ({
-    id: entry.id,
-    state: entry.unavailableReason ? 'unavailable' : 'unreadable',
-    message: brokenReceiptNote(entry),
-  }));
+  const { plugins, broken, configured } = await installedPlugins(env, { updates });
   if (json) {
-    await writeJsonLine({
-      plugins: receipts.map(receipt => ({
-        id: receipt.id,
-        kind: receipt.manifest.kind,
-        name: receipt.manifest.name,
-        tag: receipt.tag ?? null,
-        commit: receipt.commit,
-        archon: receipt.manifest.compatibility?.archon ?? null,
-        ...(isBinaryReceipt(receipt) ? { executable: receipt.manifest.executable } : {}),
-        ...(updateOf ? { update: updateOf.get(receipt.id) } : {}),
-      })),
-      broken: brokenRows,
-      configured,
-    });
+    await writeJsonLine({ plugins, broken, configured });
     return;
   }
-  if (receipts.length === 0 && broken.length === 0 && configured.length === 0) {
+  if (plugins.length === 0 && broken.length === 0 && configured.length === 0) {
     console.log('No plugins installed.');
     return;
   }
-  for (const receipt of receipts) {
-    const archon = receipt.manifest.compatibility?.archon ?? 'any';
+  for (const { id, kind, tag, commit, archon, executable, update } of plugins) {
     // A forge refusal names the executable that refused; this ties it to its receipt id.
-    const executable =
-      receipt.manifest.kind === 'forge' ? `  executable ${receipt.manifest.executable}` : '';
-    const update = updateOf?.get(receipt.id);
+    const refusedAs = kind === 'forge' ? `  executable ${executable}` : '';
     console.log(
-      `${receipt.id}  ${receipt.manifest.kind}  ${receipt.tag ?? '-'}  ${receipt.commit.slice(0, 12)}  archon ${archon}${executable}${update ? `  ${updateLabel(update)}` : ''}`
+      `${id}  ${kind}  ${tag ?? '-'}  ${commit.slice(0, 12)}  archon ${archon ?? 'any'}${refusedAs}${update ? `  ${updateLabel(update)}` : ''}`
     );
   }
-  for (const { id, state, message } of brokenRows) console.log(`${id}  ${state}  ${message}`);
+  for (const { id, state, message } of broken) console.log(`${id}  ${state}  ${message}`);
   for (const row of configured) console.log(configuredLine(row));
 }
