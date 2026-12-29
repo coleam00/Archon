@@ -105,7 +105,7 @@ settings:
 
 Land it on the base branch. A run in a worktree, as every stage is, reads the settings there as it starts, with the uncommitted files of your checkout on top. So a new value counts for open pull requests too, and a change that edits the file is judged by the old value until it lands.
 
-Everything else a project has an opinion about is text an agent reads. A stage reads the pack's default in [`.shared/policy/`](.shared/policy), then the project's `.archon/sdlc/policy/<name>.md`, which adds to it and wins where they conflict. The land stage reads the project's `land.md` from the base branch, so a change cannot loosen the policy it lands under. The other stages read the project's files in their own checkout, where the change can have edited them:
+Everything else a project has an opinion about is text an agent reads. A stage reads the pack's default in [`.shared/policy/`](.shared/policy), then the project's `.archon/sdlc/policy/<name>.md`, which adds to it and wins where they conflict. The stages that judge a change, review and land, read the project's `review.md` and `land.md` from the base branch, so a change cannot loosen the policy it is judged by. The project's other files are read in the stage's own checkout:
 
 | Policy | Read by | Says |
 |---|---|---|

@@ -39,7 +39,7 @@ Read past the diff only as far as you need: the changed files, their callers and
 
 ## Severity
 
-The review policy says what is `blocking` and what is a `note`. Read `$PACK_DIR/.shared/policy/review.md`, then the project's `.archon/sdlc/policy/review.md` if it exists.
+The review policy says what is `blocking` and what is a `note`. Read `$PACK_DIR/.shared/policy/review.md`, then the project's, if it exists, from the base branch: `git show origin/$BASE_BRANCH:.archon/sdlc/policy/review.md`. A change is not reviewed under a policy it edited itself.
 
 ## Declare
 

@@ -26,7 +26,7 @@ $INPUTS.answers
 
 ## Check each blocking finding
 
-A blocking finding is a claim. Check its evidence against the code yourself before it sends the change back: open the line it names and follow the path it describes. Then hold it to the review policy: `$PACK_DIR/.shared/policy/review.md`, then the project's `.archon/sdlc/policy/review.md` if it exists. When the evidence or the policy does not carry it, make it a note and say why. When two findings describe one defect, keep one. Do not add findings of your own; the reviewers own that.
+A blocking finding is a claim. Check its evidence against the code yourself before it sends the change back: open the line it names and follow the path it describes. Then hold it to the review policy: `$PACK_DIR/.shared/policy/review.md`, then the project's, if it exists, from the base branch: `git show origin/$BASE_BRANCH:.archon/sdlc/policy/review.md`. A change is not reviewed under a policy it edited itself. When the evidence or the policy does not carry it, make it a note and say why. When two findings describe one defect, keep one. Do not add findings of your own; the reviewers own that.
 
 ## Decide
 

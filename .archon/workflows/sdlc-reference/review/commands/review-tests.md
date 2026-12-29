@@ -22,7 +22,7 @@ $INPUTS.rounds
 
 This checkout is read-only for you. When you need to run something, do it in a detached worktree under `$NODE_SCRATCH_DIR` and remove it when you are done.
 
-Read the review policy: `$PACK_DIR/.shared/policy/review.md`, then the project's `.archon/sdlc/policy/review.md` if it exists. It says which behavior matters, and what is `blocking` and what is a `note`. Coverage percentages are not behavior, and a change with no new test is not a finding by itself.
+Read the review policy: `$PACK_DIR/.shared/policy/review.md`, then the project's, if it exists, from the base branch: `git show origin/$BASE_BRANCH:.archon/sdlc/policy/review.md`. A change is not reviewed under a policy it edited itself. It says which behavior matters, and what is `blocking` and what is a `note`. Coverage percentages are not behavior, and a change with no new test is not a finding by itself.
 
 ## A missing test
 
