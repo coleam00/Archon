@@ -895,7 +895,7 @@ nodes:
 - `duration_ms` starts once, then persists the resulting absolute time. An early manual resume pauses again against the same time; it does not restart the duration.
 - `until` accepts an ISO-8601 timestamp after `$node.output` substitution.
 - `event` requires `deadline_ms`. If no matching signal arrives by the deadline, the node completes with `status: expired`; event waits cannot remain open forever.
-- `attention` is a non-empty question the run needs answered. The message can reference node outputs, enclosing loop scopes (`$LOOP_PREV`) and `$INPUTS`; other workflow variables such as `$ARTIFACTS_DIR` stay literal. It takes an optional `form` and, for some forms, `options`; see [Attention waits](#attention-waits).
+- `attention` is a non-empty question the run needs answered. The message can reference node outputs, enclosing loop scopes (`$LOOP_PREV`), `$INPUTS`, and the run's `$WORKFLOW_ID`, `$ARTIFACTS_DIR` and `$STATE_DIR`, so it can give a command to copy, such as `archon workflow get $WORKFLOW_ID`. Other workflow variables such as `$BASE_BRANCH` stay literal, and [`archon validate workflows`](/reference/cli/#validate-workflows-name) warns about them. It takes an optional `form` and, for some forms, `options`; see [Attention waits](#attention-waits).
 - `duration_ms` and `deadline_ms` are capped at 1000 years so their persisted RFC3339 timestamps always remain executable.
 
 A satisfied time or event wait produces the fixed structured output `{ status, waited_ms, event?, payload? }`. `status` is `satisfied` or `expired`. An attention wait's output is its answer, in the shape its form fixes. Downstream `when:` or `until_bash` wiring can branch without parsing prose. `output_format`, `retry`, and `always_run` cannot be set on a wait; the engine owns its output and continuation lifecycle.
@@ -3408,7 +3408,8 @@ change, or name the file by an absolute path.
 
 Run [`archon validate workflows`](/reference/cli/#validate-workflows-name) to check project
 pack settings before starting a run. It reports invalid values, undeclared names and missing
-files named by `file` settings against each discovered workflow's pack declaration. Required values that an invocation can supply
+files named by `file` settings against each discovered workflow's pack declaration, bundled and
+installed packs included. Required values that an invocation can supply
 are checked only at run start.
 
 Pack folders of the same name in the project, home and bundled scopes share one file, and each
@@ -4403,7 +4404,8 @@ re-deriving it.
 - **Static target only.** `workflow:` requires an exact, case-sensitive workflow name, resolved
   when the node executes: no
   `workflow: $something`. Self-reference and ancestor cycles (`A` → `B` → `A`) are rejected
-  at run time, and the sub-run tree is depth-capped.
+  at run time, and [`archon validate workflows`](/reference/cli/#validate-workflows-name) reports
+  them with the path before a run; the sub-run tree is depth-capped.
 
 ### Fanning out a composed block inside the run (`include:` + `fan_out:`)
 

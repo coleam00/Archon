@@ -12,6 +12,7 @@ import {
 import { discoverWorkflowsWithConfig } from '../packages/workflows/src/workflow-discovery';
 import {
   validateWorkflowResources,
+  workflowCycleIssues,
   type ValidationIssue,
 } from '../packages/workflows/src/validator';
 
@@ -77,6 +78,7 @@ async function validateCorpus(
   const checkedFiles = new Set(findings.map(finding => finding.file));
   // Workflows validate independently; most of each one's cost is resource lookups
   // on disk, so they run concurrently rather than one after another.
+  const cycles = workflowCycleIssues(discovered.workflows.map(entry => entry.workflow));
   const validated = await Promise.all(
     discovered.workflows.map(async ({ workflow, source }) => {
       const file = fileByName.get(workflow.name);
@@ -93,7 +95,7 @@ async function validateCorpus(
         },
         config.assistant
       );
-      return issues
+      return [...issues, ...(cycles.get(workflow.name) ?? [])]
         .filter(issue => issue.level === 'error' || issue.code === 'shell_output_ref')
         .map(issue => ({ file, issue }));
     })

@@ -10,7 +10,9 @@ import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/wor
 import { suggestWorkflowNames } from '@archon/workflows/router';
 import {
   workflowLoadErrorName,
+  workflowSourceSchema,
   type WorkflowLoadError,
+  type WorkflowSource,
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/workflows/pack-graph';
@@ -23,6 +25,7 @@ import {
   discoverAvailableCommands,
   discoverAvailableScripts,
   makeWorkflowResult,
+  workflowCycleIssues,
 } from '@archon/workflows/validator';
 import type {
   ValidationIssue,
@@ -50,7 +53,7 @@ import {
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
 import { packBindingResults } from './validate-pack-bindings';
-import { packSettingsIssues, runSettingsResults } from './validate-pack-settings';
+import { packSettingsIssues, packSettingsResults } from './validate-pack-settings';
 import type { ValidationInstall } from '../utils/validation-install';
 import {
   PLUGIN_MANIFEST_FILE,
@@ -99,8 +102,26 @@ function formatWorkflowResult(result: WorkflowValidationResult): string {
 // Workflow validation command
 // =============================================================================
 
+/** What one call asks to have reported: a workflow, a `--workflow-source`, `--all`, or none. */
+interface ValidateRequest {
+  name: string | undefined;
+  source: string | undefined;
+  all: boolean;
+}
+
 /**
- * Validate all workflows or a specific workflow.
+ * The scopes a call reports, for workflows and load errors alike. Without a name, those whose
+ * files are the author's: a fault in a bundled or installed workflow is not theirs to fix, and
+ * must not fail their project. Under an explicit source, only the source's own.
+ */
+function reportedSources({ name, source, all }: ValidateRequest): readonly WorkflowSource[] {
+  if (source !== undefined) return ['project'];
+  return name || all ? workflowSourceSchema.options : ['project', 'global'];
+}
+
+/**
+ * Validate one workflow by name, or without a name the project's and the Archon home's own
+ * (`reportedSources`); `all` adds the bundled and installed ones.
  * Returns exit code: 0 = all valid, 1 = errors found.
  *
  * `pluginRoot` is the directory whose `archon-plugin.json` is checked: the directory
@@ -121,34 +142,27 @@ export async function validateWorkflowsCommand(
   forgeTrustedEnv: NodeJS.ProcessEnv = process.env,
   pluginRoot: string = cwd,
   source?: string,
-  { userAiPrefs, projectOf }: ValidationInstall = { projectOf: async () => null }
+  { userAiPrefs, projectOf }: ValidationInstall = { projectOf: async () => null },
+  all = false
 ): Promise<PlainExit> {
-  const { results, workflowEntries } = await collectWorkflowResults(
-    cwd,
-    source,
-    userAiPrefs,
-    forgeTrustedEnv
-  );
-  if (source !== undefined && results.length === 0) {
-    const message = `Error: no workflows found in --workflow-source ${source}`;
-    if (json) await writeStdout(`${JSON.stringify({ error: message, source })}\n`);
-    else console.error(message);
-    return 1;
-  }
-
-  let filteredResults = results;
-  if (name) {
-    filteredResults = results.filter(r => r.workflowName === name);
-
-    if (filteredResults.length === 0) {
-      await reportMissingWorkflow(name, results, json, source);
-      return 1;
-    }
-  }
+  const request: ValidateRequest = { name, source, all };
+  const discovery = await discoverForValidation(cwd, request, userAiPrefs);
+  const { workflowEntries, unreported } = discovery;
+  const selected = await selectReported(discovery, request, json);
+  if (selected === undefined) return 1;
+  let results = await collectWorkflowResults(cwd, source, selected, forgeTrustedEnv);
   // A pack's bindings, the manifest, the pack document and the settings a run would use are not
   // workflows, so the name filter does not apply to them.
-  filteredResults.push(
-    ...(await runSettingsResults(cwd, source, projectOf, packGroups(workflowEntries))),
+  const carried = new Set(results.flatMap(({ issues }) => issues.map(issue => issue.message)));
+  results.push(
+    ...(await packSettingsResults(
+      cwd,
+      source,
+      projectOf,
+      packGroups(workflowEntries),
+      unreported.workflows,
+      carried
+    )),
     ...(await packBindingResults(
       source ?? cwd,
       source === undefined ? pluginRoot : undefined,
@@ -157,43 +171,83 @@ export async function validateWorkflowsCommand(
     ...(await manifestResults(source ?? pluginRoot)),
     ...(await packDocumentResults(source ?? pluginRoot, workflowEntries))
   );
-  filteredResults = withDisplayIssues(
-    filteredResults,
-    await packDisplayIssues(source ?? pluginRoot, workflowEntries),
-    name
+  results = withDisplayIssues(
+    results,
+    await packDisplayIssues(source ?? pluginRoot, workflowEntries)
   );
 
-  filteredResults.sort((a, b) => {
+  results.sort((a, b) => {
     const aErrors = a.issues.filter(i => i.level === 'error').length;
     const bErrors = b.issues.filter(i => i.level === 'error').length;
     if (aErrors !== bErrors) return bErrors - aErrors;
     return a.workflowName.localeCompare(b.workflowName);
   });
 
-  const totalErrors = filteredResults.filter(r => !r.valid).length;
-  await writeWorkflowResults(cwd, source, filteredResults, totalErrors, json);
+  const totalErrors = results.filter(r => !r.valid).length;
+  const unchecked = unreported.workflows.length + unreported.loadErrors;
+  await writeWorkflowResults(cwd, source, results, totalErrors, unchecked, json);
 
   return totalErrors > 0 ? 1 : 0;
 }
 
+/** What discovery found, split by what the call reports (`reportedSources`). */
+interface ValidationDiscovery {
+  config: ValidationConfig;
+  /** Every workflow, of every scope: what a `workflow:` target can resolve to. */
+  catalog: readonly WorkflowWithSource[];
+  /** What the checks of a whole pack read: every scope, or only an explicit source's own. */
+  workflowEntries: readonly WorkflowWithSource[];
+  reported: readonly WorkflowWithSource[];
+  /** The reported load errors: of a reported scope, or of none that can be told. */
+  loadErrors: readonly WorkflowLoadError[];
+  /** Left out of a call that names nothing. Empty under an explicit source, which owns its scope. */
+  unreported: { workflows: readonly WorkflowWithSource[]; loadErrors: number };
+}
+
+const reportsNothing = ({ reported, loadErrors }: ValidationDiscovery): boolean =>
+  reported.length === 0 && loadErrors.length === 0;
+
 /**
- * The validation config, the workflows to report and the load errors. Each directory's config
+ * `discovery`, reporting only the workflow the request names. Undefined when there is nothing
+ * to report, a source without workflows or a name that matches none, which is printed here.
+ */
+async function selectReported(
+  discovery: ValidationDiscovery,
+  { name, source }: ValidateRequest,
+  json: boolean | undefined
+): Promise<ValidationDiscovery | undefined> {
+  if (source !== undefined && reportsNothing(discovery)) {
+    const message = `Error: no workflows found in --workflow-source ${source}`;
+    if (json) await writeStdout(`${JSON.stringify({ error: message, source })}\n`);
+    else console.error(message);
+    return undefined;
+  }
+  if (!name) return discovery;
+  const selected = {
+    ...discovery,
+    reported: discovery.reported.filter(({ workflow }) => workflow.name === name),
+    loadErrors: discovery.loadErrors.filter(error => workflowLoadErrorName(error) === name),
+  };
+  if (!reportsNothing(selected)) return selected;
+  await reportMissingWorkflow(name, discovery, json, source);
+  return undefined;
+}
+
+/**
+ * The validation config and the workflows, split by what is reported. Each directory's config
  * is read once, and a malformed one fails here with the loader's error, as a run would.
  *
  * Under an explicit source this is the split a fresh run makes (`prepareWorkflowSource`): the
  * project is discovery's cwd and supplies the config, the source supplies the roots and its own
- * source settings, and only the source's own workflows are reported. Other scopes stay in
- * discovery so source workflows still resolve against them.
+ * source settings. Other scopes stay in discovery so source workflows still resolve against
+ * them.
  */
 async function discoverForValidation(
   cwd: string,
-  source: string | undefined,
+  request: ValidateRequest,
   userAiPrefs: ValidationConfig['userAiPrefs']
-): Promise<{
-  config: ValidationConfig;
-  workflowEntries: readonly WorkflowWithSource[];
-  loadErrors: readonly WorkflowLoadError[];
-}> {
+): Promise<ValidationDiscovery> {
+  const { source } = request;
   const projectConfig = await loadConfig(cwd);
   // The source's own settings decide its commands and roots, as a fresh `workflow try --source` run does.
   const settings = workflowSourceConfigFrom(
@@ -206,55 +260,58 @@ async function discoverForValidation(
   });
   // Discovery reads the config already loaded, so it is not read again.
   const loaded = async () => projectConfig;
-  if (source === undefined) {
-    const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, loaded);
-    return { config, workflowEntries: workflows, loadErrors: errors };
-  }
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     loaded,
-    liveSourceRoots(source, settings)
+    ...(source === undefined ? [] : [liveSourceRoots(source, settings)])
   );
+  const sources = reportedSources(request);
+  const isReported = (scope: WorkflowSource | undefined): boolean =>
+    scope === undefined || sources.includes(scope);
+  const reported = workflows.filter(entry => isReported(entry.source));
+  const loadErrors = errors.filter(error => isReported(error.source));
   return {
     config,
-    workflowEntries: workflows.filter(e => e.source === 'project'),
-    loadErrors: errors,
+    catalog: workflows,
+    workflowEntries: source === undefined ? workflows : reported,
+    reported,
+    loadErrors,
+    unreported:
+      source === undefined
+        ? {
+            workflows: workflows.filter(entry => !isReported(entry.source)),
+            loadErrors: errors.length - loadErrors.length,
+          }
+        : { workflows: [], loadErrors: 0 },
   };
 }
 
+function loadErrorResult(loadError: WorkflowLoadError): WorkflowValidationResult {
+  const located = (loadError.problems ?? []).flatMap(({ nodeId, field, message }) =>
+    field === undefined ? [] : [{ level: 'error' as const, nodeId, field, message }]
+  );
+  const issues: ValidationIssue[] =
+    located.length > 0
+      ? located
+      : [{ level: 'error', field: loadError.errorType, message: loadError.error }];
+  return makeWorkflowResult(workflowLoadErrorName(loadError), issues, loadError.filename);
+}
+
+/** One result per reported load error and workflow of `discovery`. */
 async function collectWorkflowResults(
   cwd: string,
   workflowSource: string | undefined,
-  userAiPrefs: ValidationConfig['userAiPrefs'],
+  { config, catalog, workflowEntries, reported, loadErrors }: ValidationDiscovery,
   forgeTrustedEnv: NodeJS.ProcessEnv
-): Promise<{
-  results: WorkflowValidationResult[];
-  workflowEntries: readonly WorkflowWithSource[];
-}> {
-  const { config, workflowEntries, loadErrors } = await discoverForValidation(
-    cwd,
-    workflowSource,
-    userAiPrefs
-  );
-
-  const results: WorkflowValidationResult[] = [];
+): Promise<WorkflowValidationResult[]> {
+  const results = loadErrors.map(loadErrorResult);
   // Discovered once, and only when some pack declares forge needs: it starts each plugin.
   let forgePlugins: Promise<PluginDiscovery | Error> | undefined;
 
-  for (const loadError of loadErrors) {
-    const located = (loadError.problems ?? []).flatMap(({ nodeId, field, message }) =>
-      field === undefined ? [] : [{ level: 'error' as const, nodeId, field, message }]
-    );
-    const issues: ValidationIssue[] =
-      located.length > 0
-        ? located
-        : [{ level: 'error', field: loadError.errorType, message: loadError.error }];
-    results.push(makeWorkflowResult(workflowLoadErrorName(loadError), issues, loadError.filename));
-  }
-
   const stops = stopIssues(workflowEntries);
   const wakeInputs = wakeInputIssues(workflowEntries);
-  for (const { workflow, source, parseWarnings } of workflowEntries) {
+  const cycles = workflowCycleIssues(catalog.map(entry => entry.workflow));
+  for (const { workflow, source, parseWarnings } of reported) {
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
       ...config,
       // Undefined without a source: the validator then reads commands and scripts from cwd.
@@ -277,11 +334,12 @@ async function collectWorkflowResults(
       }
     }
 
-    issues.push(...(stops.get(workflow.name) ?? []), ...(wakeInputs.get(workflow.name) ?? []));
+    for (const found of [cycles, stops, wakeInputs])
+      issues.push(...(found.get(workflow.name) ?? []));
     results.push(makeWorkflowResult(workflow.name, issues));
   }
 
-  return { results, workflowEntries };
+  return results;
 }
 
 /** The workflows by pack key; a workflow outside a pack is a group of its own. */
@@ -565,11 +623,14 @@ function packForgeIssues(
 
 async function reportMissingWorkflow(
   name: string,
-  results: WorkflowValidationResult[],
+  { reported, loadErrors }: ValidationDiscovery,
   json: boolean | undefined,
   source: string | undefined
 ): Promise<void> {
-  const allNames = results.map(r => r.workflowName);
+  const allNames = [
+    ...loadErrors.map(workflowLoadErrorName),
+    ...reported.map(({ workflow }) => workflow.name),
+  ];
   const similar = suggestWorkflowNames(
     name,
     allNames.map(name => ({ name }))
@@ -598,6 +659,8 @@ async function writeWorkflowResults(
   source: string | undefined,
   results: WorkflowValidationResult[],
   totalErrors: number,
+  /** Bundled and installed workflows this call left out. */
+  unchecked: number,
   json: boolean | undefined
 ): Promise<void> {
   const totalWarnings = results.filter(r => r.issues.some(i => i.level === 'warning')).length;
@@ -627,6 +690,10 @@ async function writeWorkflowResults(
     console.log(
       `\nResults: ${results.length - totalErrors} valid, ${totalErrors} with errors${totalWarnings > 0 ? `, ${totalWarnings} with warnings` : ''}`
     );
+    if (unchecked > 0)
+      console.log(
+        `Not checked: ${unchecked} bundled or installed workflow${unchecked === 1 ? '' : 's'}. Name one to check it, or pass --all.`
+      );
   }
 }
 

@@ -35,6 +35,10 @@ They are also substituted in a node's **AI-configuration text** — `systemPromp
 | `$LOOP_PREV_OUTPUT` | Cleaned output of the previous loop iteration (loop nodes only) | Empty string on the first iteration. Useful for `fresh_context: true` loops that need to reference the prior pass without carrying the full session history |
 | `$LOOP_PREV.<nodeId>.output` | A body node's output from the previous iteration (loop_group body nodes only) | Empty string on iteration 1. `$LOOP_PREV.<nodeId>.output.<field>` accesses structured-output fields with the same strict semantics as `$nodeId.output.field`. In a body `when:`, it is a typed condition reference rather than text substitution. For an `include:` body node, it reads the node the included workflow returns. An id that is not a node of an enclosing body is refused at load. See [Cross-Node Loops](/guides/loop-nodes/#cross-node-loops-with-loop_group) |
 
+### Variables in a wait's question
+
+The question of an [attention wait](/reference/workflow-language/#attention-waits), and its label values, fill `$WORKFLOW_ID`, `$ARTIFACTS_DIR` and `$STATE_DIR`, beside `$nodeId.output`, `$LOOP_PREV` and `$INPUTS`. Every run has these three and a resume keeps them, so the question stays the same while it waits. The other variables in the table stay as written, and [`archon validate workflows`](/reference/cli/#validate-workflows-name) warns about each one. To show another value, print it in an earlier step and use `$<node>.output`. An `event:` name fills none of them.
+
 ### Context Variable Behavior
 
 The three context aliases (`$CONTEXT`, `$EXTERNAL_CONTEXT`, `$ISSUE_CONTEXT`) all resolve to the same value. When no issue context is available, they are replaced with an empty string to avoid sending the literal `$CONTEXT` text to the AI.

@@ -272,6 +272,16 @@ describe('dry-run waits', () => {
     expect(await preview({ wait: { attention: 'Look at $ARGUMENTS' } })).toBe('Look at $ARGUMENTS');
   });
 
+  test("a question previews the run's id where a real run fills it", async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'question-variables',
+        nodes: [{ id: 'ask', wait: { attention: 'See run $WORKFLOW_ID' } }],
+      }),
+    });
+    expect(result.trace.at(-1)?.resolvedText).toBe('See run dry-run');
+  });
+
   test('a stub answers an attention wait and routes on its decision', async () => {
     const workflow = makeTestWorkflow({
       name: 'attention-answer',

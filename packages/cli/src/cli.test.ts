@@ -3126,6 +3126,10 @@ it('validate workflows --workflow-source reports the source and only its workflo
     'name: scripted\ndescription: Scripted\nnodes:\n  - id: probe\n    script: probe\n    runtime: bun\n'
   );
   writeFileSync(join(source, '.archon', 'scripts', 'probe.ts'), 'console.log("probe");\n');
+  writeFileSync(
+    join(source, '.archon', 'workflows', 'staged', 'again.yaml'),
+    'name: again\ndescription: Starts itself\nnodes:\n  - id: rerun\n    workflow: again\n'
+  );
   const cli = (args: string[]) =>
     captureCli([...args, '--workflow-source', source, '--json', '--cwd', repo], {
       ARCHON_HOME: home,
@@ -3135,10 +3139,21 @@ it('validate workflows --workflow-source reports the source and only its workflo
     expect(result.status, result.stdout + result.stderr).toBe(1);
     const report = JSON.parse(result.stdout) as {
       source: string;
-      results: { workflowName: string; valid: boolean; issues: { field: string }[] }[];
+      results: {
+        workflowName: string;
+        valid: boolean;
+        issues: { field: string; message: string }[];
+      }[];
     };
     expect(report.source).toBe(source);
-    expect(report.results.map(r => r.workflowName).sort()).toEqual(['broken', 'scripted']);
+    expect(report.results.map(r => r.workflowName).sort()).toEqual(['again', 'broken', 'scripted']);
+    const again = report.results.find(r => r.workflowName === 'again');
+    expect(again?.issues).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        message: "starts itself through workflow: 'again' -> 'again'",
+      })
+    );
     const broken = report.results.find(r => r.workflowName === 'broken');
     expect(broken?.issues.map(i => i.field)).toEqual(['validation_error']);
     expect(report.results.find(r => r.workflowName === 'scripted')?.valid).toBe(true);

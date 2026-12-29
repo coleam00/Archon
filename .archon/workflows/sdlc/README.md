@@ -46,11 +46,11 @@ If you are an agent doing this for a user:
 
 ```bash
 archon doctor
-archon validate workflows
+archon validate workflows --all
 ```
 
-`doctor` exits 0 when no check fails. `validate workflows` reports every bundled
-workflow as `ok`; it also checks the pack settings from step 6 once they exist. The
+`doctor` exits 0 when no check fails. `validate workflows --all` reports every
+bundled workflow as `ok`; it also checks the pack settings from step 6 once they exist. The
 third command lists the workflow when the pack is available in this checkout.
 
 If `doctor` reports no provider, add one with `archon provider add <claude|codex|pi>`.
@@ -516,7 +516,7 @@ Later changes:
 The setup is complete when all of these hold:
 
 ```bash
-archon validate workflows                                                 # every workflow ok
+archon validate workflows --all                                           # every workflow ok
 git show origin/<default-branch>:.archon/sdlc/policy/maintainers.json    # lists the pack's account
 archon state get work/42                                                  # the item from step 8
 archon workflow attention                                                 # lists what waits for the user
@@ -738,7 +738,8 @@ wait, and no step follows. So each workflow declares its endings:
 - Every other outcome stops the item on purpose. `returns.summary` names the property
   that says why, which the attention queue shows on the stop.
 
-`archon validate workflows` warns `[stops]` for each outcome left stopping. A warning
+`archon validate workflows` warns `[stops]` for each outcome left stopping (`--all` when the
+pack is the bundled one, not a copy in the project). A warning
 that remains is an outcome a person or a later pass has to take.
 
 ### A node's streams are the operator's channel

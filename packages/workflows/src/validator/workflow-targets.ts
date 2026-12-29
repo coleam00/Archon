@@ -1,10 +1,12 @@
 import type { ProviderRegistry } from '@archon/provider-contract';
-import type { DagNode, WorkflowDefinition } from '../schemas';
+import type { DagNode, ResolvedWorkflow, WorkflowDefinition } from '../schemas';
 import { isWorkflowNode } from '../schemas';
 import { BUNDLED_WORKFLOWS, BUNDLED_WORKFLOW_OWNERS } from '../defaults/bundled-defaults';
 import { parseBundledWorkflow } from '../workflow-discovery/scopes';
 import { resolveWorkflowName } from '../router';
 import type { ResourceValidation } from './context';
+import { allNodes, composedBodyNodes } from './nodes';
+import type { ValidationIssue } from './types';
 
 /**
  * Bundled workflow definitions admitted by the supplied registry, parsed once per
@@ -56,4 +58,62 @@ export function validateBundledWorkflowTarget(validation: ResourceValidation, no
       hint: 'A bundled workflow may only reference other bundled workflows (project/global targets are not guaranteed to exist on every install).',
     });
   }
+}
+
+/**
+ * Each `workflow:` node that leads back to its own workflow, as an error by the workflow's
+ * name: starting it would make the run its own ancestor, which `guardChildAncestry` refuses at
+ * run time. `workflows` is the whole discovered catalog, because a way back can pass through
+ * any scope. A target that is not in it is not reported: a run may write its child first.
+ */
+export function workflowCycleIssues(
+  workflows: readonly ResolvedWorkflow[]
+): Map<string, ValidationIssue[]> {
+  const targetsOf = new Map(workflows.map(workflow => [workflow.name, workflowTargets(workflow)]));
+  const issues = new Map<string, ValidationIssue[]>();
+  for (const [name, targets] of targetsOf) {
+    const found = targets.flatMap(({ nodeId, target }): ValidationIssue[] => {
+      const path = shortestPath(targetsOf, target, name);
+      if (path === undefined) return [];
+      return [
+        {
+          level: 'error',
+          nodeId,
+          field: 'workflow',
+          message: `starts itself through workflow: ${[name, ...path].map(step => `'${step}'`).join(' -> ')}`,
+          hint: 'A run refuses this start whenever the node is reached, also behind a when:. Remove a workflow: step on this path, or repeat the work with a loop.',
+        },
+      ];
+    });
+    if (found.length > 0) issues.set(name, found);
+  }
+  return issues;
+}
+
+/** The `workflow:` nodes a run of `workflow` can reach, with the name each starts. */
+function workflowTargets({ nodes }: ResolvedWorkflow): { nodeId: string; target: string }[] {
+  return [...allNodes(nodes), ...composedBodyNodes(nodes)]
+    .filter(isWorkflowNode)
+    .map(node => ({ nodeId: node.id, target: node.workflow }));
+}
+
+/** The names from `from` to `to`, both included, over `workflow:` targets. */
+function shortestPath(
+  targetsOf: ReadonlyMap<string, readonly { target: string }[]>,
+  from: string,
+  to: string
+): string[] | undefined {
+  const visited = new Set([from]);
+  // Grows while it is read: a breadth-first queue of paths.
+  const paths = [[from]];
+  for (const path of paths) {
+    const last = path[path.length - 1];
+    if (last === to) return path;
+    for (const { target } of targetsOf.get(last) ?? []) {
+      if (visited.has(target)) continue;
+      visited.add(target);
+      paths.push([...path, target]);
+    }
+  }
+  return undefined;
 }

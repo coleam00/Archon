@@ -363,7 +363,7 @@ above).
 
    ```bash
    archon validate workflows --workflow-source <pack folder> --cwd <checkout>
-   archon validate workflows --cwd <checkout>
+   archon validate workflows --all --cwd <checkout>
    ```
 
 3. Re-apply the bindings with the same flags as the first apply: `--repo`, and

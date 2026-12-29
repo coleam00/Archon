@@ -396,6 +396,10 @@ in the attention queue until answered, however it was started. To ask after each
 of a repeated body, end a `loop_group` body in the wait (it must be the body's sole
 terminal sink) and read the answer next iteration as `$LOOP_PREV.<wait-id>.output.text`.
 
+The question and label values fill `$WORKFLOW_ID`, `$ARTIFACTS_DIR` and `$STATE_DIR`,
+beside output refs, `$LOOP_PREV` and `$INPUTS`. Any other workflow variable stays literal
+there, and `archon validate workflows` warns about it.
+
 `labels` mean nothing to the engine; they let the user's handler workflows pick the
 pause out of `archon workflow attention --label k=v`.
 
