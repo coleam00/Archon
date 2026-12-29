@@ -1090,3 +1090,11 @@ describe('malformed JSON body', () => {
     expect(loggedText()).not.toContain(marker);
   });
 });
+
+test('the server composes the origin check in front of its routes and the login mount', async () => {
+  const { app } = makeApp();
+  for (const path of ['/api/runs/attention', '/api/auth/status', '/console']) {
+    const response = await app.request(path, { headers: { origin: 'https://evil.example' } });
+    expect(response.status, path).toBe(403);
+  }
+});
