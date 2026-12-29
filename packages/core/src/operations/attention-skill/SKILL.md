@@ -73,7 +73,10 @@ projects; never widen what you act on because a name did not match.
 
 ## Holds
 
-`holdSet` stops new runs from starting until the hold is withdrawn. Runs already running or
+`holdSet` stops new runs from starting until the hold is withdrawn. With `project`, `item` and
+`untilItem` it holds the item only until the item `untilItem` names has landed (its merge is
+recorded, or every part of a work order has landed), and then starts what it kept: use it when
+work on one item has to wait for another, rather than asking someone. Runs already running or
 paused continue; to stop one, `runPause`, `runCancel` or `runAbandon` it through
 `operate_write`. Name the `project` (and
 `item` for one item in it). `install: true` holds the whole install, every new run on it: set
@@ -82,7 +85,7 @@ returns, and withdraw with `holdWithdraw` and that `setId`, so you remove only y
 When `holdSet` answers `alreadySet: true`, the scope was already held: the hold and its `setId`
 belong to whoever set it, so do not withdraw it; tell whoever you work for that the hold you
 needed was someone else's. A withdrawal without a `setId` removes the scope's hold whoever set
-it; its result then says so with `setByOther: true`, and you tell whoever you work for.
+it, but never one set with `untilItem`, which only its `setId` withdraws; its result then says so with `setByOther: true`, and you tell whoever you work for.
 
 ## Reading what an item says
 

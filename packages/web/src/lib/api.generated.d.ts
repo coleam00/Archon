@@ -7207,7 +7207,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it */
+    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. With untilItem the hold on the item ends by itself once that item has landed, and attention asks (unmet_hold) when it no longer can. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it */
     post: {
       parameters: {
         query?: never;
@@ -7248,7 +7248,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /** @description No registered project matches the project named, or it has no item under the untilItem key */
         404: {
           headers: {
             [name: string]: unknown;
@@ -7257,7 +7257,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold or by a condition, or has nothing to withdraw, or items would wait on each other */
         409: {
           headers: {
             [name: string]: unknown;
@@ -7310,7 +7310,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Allow a project or an item through every broader hold that keeps it, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Allow a project or an item through every broader hold that keeps it, but for a hold set with untilItem, which refuses the allow, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7351,7 +7351,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /** @description No registered project matches the project named, or it has no item under the untilItem key */
         404: {
           headers: {
             [name: string]: unknown;
@@ -7360,7 +7360,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold or by a condition, or has nothing to withdraw, or items would wait on each other */
         409: {
           headers: {
             [name: string]: unknown;
@@ -7413,7 +7413,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold, the only way to withdraw one set with untilItem; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7454,7 +7454,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description No registered project matches the project named */
+        /** @description No registered project matches the project named, or it has no item under the untilItem key */
         404: {
           headers: {
             [name: string]: unknown;
@@ -7463,7 +7463,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold or by a condition, or has nothing to withdraw, or items would wait on each other */
         409: {
           headers: {
             [name: string]: unknown;
@@ -11921,6 +11921,7 @@ export interface components {
       | components['schemas']['AttentionQueuePreparationLostItem']
       | components['schemas']['AttentionQueueUnreadableStartItem']
       | components['schemas']['AttentionQueueUndrainedStartItem']
+      | components['schemas']['AttentionQueueUnmetHoldItem']
       | components['schemas']['AttentionQueueDrainFailedItem']
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
@@ -12693,6 +12694,85 @@ export interface components {
         blockerRunId: string | null;
       };
     };
+    /** @description A hold on an item until another item has landed, which can no longer be met: the awaited item ended without a merge, or items wait on each other. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the awaited item can land again or has landed, or the held item is closed. */
+    AttentionQueueUnmetHoldItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unmet_hold';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      hold: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        setId: string | null;
+      };
+      until: {
+        /** @enum {string} */
+        kind: 'item_landed';
+        item: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+      };
+      why: string;
+    };
     /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
     AttentionQueueDrainFailedItem: {
       /**
@@ -13034,6 +13114,7 @@ export interface components {
             | components['schemas']['AttentionQueuePreparationLostItem']
             | components['schemas']['AttentionQueueUnreadableStartItem']
             | components['schemas']['AttentionQueueUndrainedStartItem']
+            | components['schemas']['AttentionQueueUnmetHoldItem']
             | components['schemas']['AttentionQueueDrainFailedItem']
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
@@ -15264,6 +15345,36 @@ export interface components {
             setAt: string;
             reason: string | null;
             setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
           }[];
         }
       | {
@@ -15446,6 +15557,36 @@ export interface components {
                     setAt: string;
                     reason: string | null;
                     setId: string | null;
+                    until:
+                      | {
+                          /** @enum {string} */
+                          kind: 'item_landed';
+                          item: {
+                            id: string;
+                            projectKey: string;
+                            key: string;
+                            title?: string | null;
+                          };
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'unreadable';
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | unknown;
                   }[];
                 }
               | {
@@ -17428,6 +17569,7 @@ export interface components {
               | 'preparation_lost'
               | 'unreadable_start'
               | 'undrained_start'
+              | 'unmet_hold'
               | 'drain_failed'
               | 'usage_limited_start'
               | 'no_waker'
@@ -17517,6 +17659,36 @@ export interface components {
                   scope: 'run';
                   runId: string;
                 };
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
             /** @enum {string} */
             on: 'hold';
           }
@@ -18894,6 +19066,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       };
       alreadySet: boolean;
     };
@@ -18938,6 +19140,21 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'conditional';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'waits_on_itself';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'nothing_to_withdraw';
           message: string;
         }
@@ -18959,6 +19176,14 @@ export interface components {
            * @enum {boolean}
            */
           install: true;
+          reason?: string;
+        }
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item: string;
+          /** @description Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed */
+          untilItem: string;
           reason?: string;
         };
     HoldAllowResult: {
@@ -19031,6 +19256,36 @@ export interface components {
           setAt: string;
           reason: string | null;
           setId: string | null;
+          until:
+            | {
+                /** @enum {string} */
+                kind: 'item_landed';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'unreadable';
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | unknown;
         };
       }[];
       alreadySet: boolean;
@@ -19078,6 +19333,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             }[];
             receiptId: string;
             bindingId: string;
@@ -19130,6 +19415,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             }[];
             requestId: string;
             hostId: string;
@@ -19257,6 +19572,36 @@ export interface components {
             setAt: string;
             reason: string | null;
             setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
           };
           setByOther: boolean;
           allows: {
@@ -19328,6 +19673,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             };
           }[];
           stillHeld: (
@@ -19374,6 +19749,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -19426,6 +19831,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -19575,6 +20010,36 @@ export interface components {
               setAt: string;
               reason: string | null;
               setId: string | null;
+              until:
+                | {
+                    /** @enum {string} */
+                    kind: 'item_landed';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'unreadable';
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | unknown;
             };
           }[];
           stillHeld: (
@@ -19621,6 +20086,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -19673,6 +20168,36 @@ export interface components {
                   setAt: string;
                   reason: string | null;
                   setId: string | null;
+                  until:
+                    | {
+                        /** @enum {string} */
+                        kind: 'item_landed';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'unreadable';
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | unknown;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -19755,7 +20280,7 @@ export interface components {
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item?: string;
-          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
           setId?: string;
         }
       | {
@@ -19764,13 +20289,13 @@ export interface components {
            * @enum {boolean}
            */
           install: true;
-          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
           setId?: string;
         }
       | {
           /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
           run: string;
-          /** @description Withdraw only the scope's hold, and only while its setId is this one */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
           setId?: string;
         };
     HoldListResult: {
@@ -19814,6 +20339,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       allows: {
         target:
@@ -19884,6 +20439,36 @@ export interface components {
           setAt: string;
           reason: string | null;
           setId: string | null;
+          until:
+            | {
+                /** @enum {string} */
+                kind: 'item_landed';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'unreadable';
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | unknown;
         };
       }[];
     };
@@ -20485,6 +21070,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       held: {
         receiptId: string;
@@ -21413,6 +22028,36 @@ export interface components {
         setAt: string;
         reason: string | null;
         setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | unknown;
       }[];
       held: {
         receiptId: string;

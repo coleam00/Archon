@@ -448,6 +448,11 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `scope` is `project` or `item`; `project_key` names the project, and `item_id` the item for an item hold, which also covers every item `part_of` it through active links. One row per project and per item (partial unique indexes), with `set_by`, `set_at` and `reason`
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
 
+- **`remote_agent_until_holds`** - Holds on an item that end by themselves (`archon hold set --item --until-item`, [conditions](/reference/cli/#hold-an-item-until-another-item-has-landed))
+  - `item_id` is the held item, whose hold covers every item `part_of` it. `kind` says what it waits for: `item_landed` waits for the item `awaited_item_id` to land. One row per held and awaited item (a partial unique index), with `set_by`, `set_at` and `reason`; `id` is its set id
+  - No answer is stored: every read judges the row from the recorded merges, ends and links, and a drain or wake pass deletes one it finds met. A `kind` the engine does not know keeps the item held
+  - Binaries older than the table do not read it and admit past these holds
+
 - **`remote_agent_run_holds`** - Run holds the engine sets on an ended run whose host commands it could not confirm stopped ([run holds](/reference/cli/#run-holds))
   - One row per held run (`run_id`, deleted with the run), with `set_id`, `set_by` (`engine`), `set_at` and a `reason` naming what was not confirmed. `archon hold withdraw --run` deletes it
   - Admission and checkout claims count a held run as occupying its resource slots and its checkout, as a live run does. Binaries older than the table do not read it: their admission frees a held run's slots, though not its checkout

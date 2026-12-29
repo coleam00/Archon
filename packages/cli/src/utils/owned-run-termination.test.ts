@@ -197,6 +197,7 @@ posixOnly.each([false, true])(
             setAt: new Date().toISOString(),
             reason: held,
             setId: 'set',
+            until: null,
           };
         },
         failWorkflowRun: async () => {

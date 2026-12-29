@@ -1,5 +1,6 @@
 /**
- * The hold operations: set a hold on the install, a project or an item, allow a project or
+ * The hold operations: set a hold on the install, a project or an item, or a condition on an item
+ * that ends by itself (`untilItem`: once that item has landed), allow a project or
  * item through every broader hold that keeps it, withdraw either or the engine's hold on an
  * ended run (`setRunHold`), and list them. Each is the
  * implementation of its declaration in `./operator-declarations`; the operator table
@@ -16,6 +17,7 @@ import {
   holdAllowSchema,
   holdSchema,
   holdsSchema,
+  describeConditionWithdrawals,
   describeHoldTarget,
   type AllowTarget,
   type HeldStart,
@@ -44,7 +46,10 @@ import { notPermittedRefusalSchema, recordedActorName } from './run-authorizatio
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
+  itemTargetRefusalKinds,
   resolveTargetProject,
+  unknownItemRefusal,
+  unknownItemRefusalSchema,
   unknownProjectRefusalSchema,
 } from './run-target';
 
@@ -56,7 +61,7 @@ export type HoldDeps = QueuedStartDrainDeps & {
   holds: {
     store: Pick<
       IWorkflowStore,
-      'setHold' | 'allowHold' | 'withdrawHold' | 'listHolds' | 'listHeldStarts'
+      'setHold' | 'setItemCondition' | 'allowHold' | 'withdrawHold' | 'listHolds' | 'listHeldStarts'
     >;
     codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
@@ -76,6 +81,12 @@ export const holdRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('held'), message }),
   /** An allow on a scope no broader hold keeps. */
   z.object({ code: z.literal('not_held'), message }),
+  /** An allow past a condition, which no allow excepts: withdraw the condition instead. */
+  z.object({ code: z.literal('conditional'), message }),
+  /** The project has no item under the `untilItem` key. */
+  unknownItemRefusalSchema,
+  /** A condition that would make items wait on each other; the message names each of them. */
+  z.object({ code: z.literal('waits_on_itself'), message }),
   /** A withdrawal of a scope that has no hold and no allow, or whose hold is not the set named. */
   z.object({ code: z.literal('nothing_to_withdraw'), message }),
   inputInvalidRefusalSchema,
@@ -87,18 +98,22 @@ export const holdRefusals = refusalSet({
   schema: holdRefusalSchema,
   kinds: {
     ...projectTargetRefusalKinds,
+    ...itemTargetRefusalKinds,
     not_permitted: 'forbidden',
     allowed: 'conflict',
     held: 'conflict',
     not_held: 'conflict',
+    conditional: 'conflict',
+    waits_on_itself: 'conflict',
     nothing_to_withdraw: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
-    unknown: 'No registered project matches the project named',
+    unknown:
+      'No registered project matches the project named, or it has no item under the untilItem key',
     forbidden: 'Only the operator or an admin may set, allow or withdraw a hold',
     conflict:
-      'The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw',
+      'The holds refuse the request: the scope is allowed, held itself, kept by no broader hold or by a condition, or has nothing to withdraw, or items would wait on each other',
     invalid: 'The request does not fit: the input does not match, or the project name is ambiguous',
   },
 });
@@ -107,9 +122,8 @@ const operation = operationOver<HoldDeps>();
 const { refuse } = holdRefusals;
 
 /** The item in the project, and the items part_of it; the install and a run have no item. */
-const holdItemField = itemKeySchema
-  .optional()
-  .describe('With project: the item in it, and the items part_of it');
+const heldItem = itemKeySchema.describe('With project: the item in it, and the items part_of it');
+const holdItemField = heldItem.optional();
 const projectScope = { project: z.string().min(1), item: holdItemField };
 /** The whole install, named: never the default of a missing project. */
 const installScope = {
@@ -150,7 +164,7 @@ async function projectTarget(
 /** A set's or withdrawal's scope: the whole install only when `install` says so, or a project (and item). */
 async function holdTarget(
   deps: HoldDeps,
-  input: z.output<typeof setHoldInputSchema>
+  input: { install: true } | { project: string; item?: string | undefined }
 ): Promise<Resolved<SetTarget>> {
   if ('install' in input) return { ok: true, target: { scope: 'install' }, project: null };
   return projectTarget(deps, input.project, input.item);
@@ -237,20 +251,64 @@ export const setHoldInputSchema = z.union(
   [
     z.strictObject({ ...projectScope, ...reasonField }),
     z.strictObject({ ...installScope, ...reasonField }),
+    z.strictObject({
+      project: projectScope.project,
+      item: heldItem,
+      untilItem: itemKeySchema.describe(
+        'Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed'
+      ),
+      ...reasonField,
+    }),
   ],
-  { error: 'Name one scope: project (and item in it), or install: true for the whole install.' }
+  {
+    error:
+      'Name one scope: project (and item in it), or install: true for the whole install. untilItem needs project and item.',
+  }
 );
 export const setHoldResultSchema = z.object({ hold: holdSchema, alreadySet: z.boolean() });
 
-/** Hold new runs on the scope; a hold already set is kept as it was (`alreadySet`). */
+/**
+ * Hold the item until `untilItem` has landed. Already so, nothing is held: the hold returned reads
+ * `met` and is not stored.
+ */
+async function setCondition(
+  deps: HoldDeps,
+  input: Extract<z.output<typeof setHoldInputSchema>, { untilItem: string }>,
+  setBy: string
+) {
+  const resolved = await resolveTargetProject(deps.holds.codebases, input.project);
+  if (!resolved.ok) return refuse(resolved.refusal);
+  const { project } = resolved;
+  try {
+    const result = await deps.holds.store.setItemCondition({
+      target: { scope: 'item', projectKey: project.key, key: input.item },
+      awaitedKey: input.untilItem,
+      setBy,
+      reason: input.reason ?? null,
+    });
+    return { ok: true as const, result };
+  } catch (error) {
+    if (error instanceof HoldRefusedError && error.code === 'unknown_item')
+      return refuse(unknownItemRefusal(project, input.untilItem));
+    if (error instanceof HoldRefusedError && error.code === 'waits_on_itself')
+      return refuse({ code: error.code, message: error.message });
+    throw error;
+  }
+}
+
+/**
+ * Hold new runs on the scope, or, with `untilItem`, until that item has landed; a hold already
+ * set is kept as it was (`alreadySet`).
+ */
 const holdSet = operation(operatorDeclarations.holdSet, {
   input: setHoldInputSchema,
   result: setHoldResultSchema,
   refusals: {
     set: holdRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'allowed'],
+    codes: ['unknown_project', 'project_ambiguous', 'allowed', 'unknown_item', 'waits_on_itself'],
   },
   run: async (deps, input, actor, via) => {
+    if ('untilItem' in input) return setCondition(deps, input, recordedActorName(actor, via));
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
     try {
@@ -285,14 +343,14 @@ export const allowHoldResultSchema = z.object({
 
 /**
  * Allow the scope through every broader hold that keeps it, one allow per hold. Nothing
- * changes (`alreadySet`) when it already was.
+ * changes (`alreadySet`) when it already was. No allow excepts a condition (`conditional`).
  */
 const holdAllow = operation(operatorDeclarations.holdAllow, {
   input: allowHoldInputSchema,
   result: allowHoldResultSchema,
   refusals: {
     set: holdRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'held', 'not_held'],
+    codes: ['unknown_project', 'project_ambiguous', 'held', 'not_held', 'conditional'],
   },
   run: async (deps, input, actor, via) => {
     const resolved = await projectTarget(deps, input.project, input.item);
@@ -307,7 +365,10 @@ const holdAllow = operation(operatorDeclarations.holdAllow, {
       });
       return { ok: true, result: { allows, alreadySet, ...(await startOpened(deps, before)) } };
     } catch (error) {
-      if (error instanceof HoldRefusedError && error.code !== 'allowed')
+      if (
+        error instanceof HoldRefusedError &&
+        (error.code === 'held' || error.code === 'not_held' || error.code === 'conditional')
+      )
         return refuse({ code: error.code, message: error.message });
       throw error;
     }
@@ -319,7 +380,9 @@ const setIdField = {
     .string()
     .min(1)
     .optional()
-    .describe("Withdraw only the scope's hold, and only while its setId is this one"),
+    .describe(
+      "Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way"
+    ),
 };
 export const withdrawHoldInputSchema = z.union(
   [
@@ -340,6 +403,27 @@ export const withdrawHoldInputSchema = z.union(
   }
 );
 
+/** Why a withdrawal removed nothing, with each condition on the scope and the call that removes it. */
+async function nothingToWithdraw(
+  deps: HoldDeps,
+  { target, project }: { target: HoldTarget; project: RegisteredProject | null },
+  setId: string | undefined
+): Promise<string> {
+  const scope = describeHoldTarget(target, project);
+  if (setId !== undefined) return `No hold on ${scope} is the set ${setId}; nothing was withdrawn.`;
+  const conditions = (await deps.holds.store.listHolds()).holds.filter(
+    ({ until, target: held }) =>
+      until !== null &&
+      held.scope === 'item' &&
+      target.scope === 'item' &&
+      held.item.projectKey === target.projectKey &&
+      held.item.key === target.key
+  );
+  return conditions.length === 0
+    ? `Nothing is held or allowed on ${scope}.`
+    : `${scope} has no hold or allow of its own. What holds it ends by itself, and is withdrawn only by its setId: ${describeConditionWithdrawals(conditions)}`;
+}
+
 /**
  * What a withdrawal removed: the scope's hold with the allows that excepted it (`hold`), or the
  * scope's allows (`allow`), and what that left. `setByOther` says the hold was set under another
@@ -358,7 +442,7 @@ export const withdrawHoldResultSchema = z.discriminatedUnion('withdrawn', [
 
 /**
  * Withdraw the scope's hold, with the allows that excepted it, or the scope's allows. With
- * `setId`, only the scope's hold, and only while it is that set: the store compares and
+ * `setId`, only the scope's hold or condition that is that set: the store compares and
  * withdraws in one step, so a hold set again by someone else in between is kept.
  */
 const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
@@ -379,10 +463,7 @@ const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
     if (withdrawn.withdrawn === null)
       return refuse({
         code: 'nothing_to_withdraw',
-        message:
-          input.setId === undefined
-            ? `Nothing is held or allowed on ${describeHoldTarget(resolved.target, resolved.project)}.`
-            : `No hold on ${describeHoldTarget(resolved.target, resolved.project)} is the set ${input.setId}; nothing was withdrawn.`,
+        message: await nothingToWithdraw(deps, resolved, input.setId),
       });
     const after = await startOpened(deps, before);
     return {

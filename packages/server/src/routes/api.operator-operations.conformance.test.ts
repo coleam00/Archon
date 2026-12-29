@@ -147,6 +147,8 @@ const REFUSAL_STATUS = {
   allowed: 409,
   held: 409,
   not_held: 409,
+  conditional: 409,
+  waits_on_itself: 409,
   nothing_to_withdraw: 409,
   store_unreadable: 409,
   unknown_vendor: 404,

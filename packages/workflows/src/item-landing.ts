@@ -8,6 +8,7 @@ import type { ResolvedItemLanding } from './schemas/item-landing';
 import { projectSelector } from './schemas/registered-project';
 import type { WorkflowItem } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
+import { ordersOf } from './work-order';
 
 /** The landing branch cannot be told: a row on the way does not read, or two parents disagree. */
 export class ItemLandingUnresolvedError extends RunPreflightRefusedError {
@@ -31,18 +32,15 @@ async function recordedBranch(store: LandingStore, item: WorkflowItem): Promise<
 
 /** The items `item` is part of through an active link. */
 async function parentsOf(store: LandingStore, item: WorkflowItem): Promise<WorkflowItem[]> {
-  const parents: WorkflowItem[] = [];
-  for (const link of await store.listItemLinks(item.id)) {
-    // An unreadable link may be the `part_of` that names the branch; guessing past it
-    // would cut the run from the wrong base.
+  const links = await store.listItemLinks(item.id);
+  // An unreadable link may be the `part_of` that names the branch; guessing past it
+  // would cut the run from the wrong base.
+  for (const link of links)
     if ('type' in link)
       throw new ItemLandingUnresolvedError(
         `Link '${link.linkId}' of item '${item.key}' could not be read, so where the item lands is unknown.`
       );
-    if (link.kind === 'part_of' && link.ended === null && link.from.id === item.id)
-      parents.push(link.to);
-  }
-  return parents;
+  return ordersOf(links, item.id);
 }
 
 /**

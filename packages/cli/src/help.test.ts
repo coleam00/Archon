@@ -842,9 +842,9 @@ Commands:
   event list [--project <id|name|key>] [--data-file <path|->] [--json]
                              List each project's event bindings: what each starts, how it is served, its last read and
                              fault; its fire-only bindings with their command; and the watchers
-  hold set [--project <id|name|key>] [--item <key>] [--install] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
+  hold set [--project <id|name|key>] [--item <key>] [--install] [--until-item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Hold new runs on a --project, an --item in it, or the whole --install;
-                             running runs continue
+                             running runs continue. With --until-item, hold the --item only until that item has landed
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
