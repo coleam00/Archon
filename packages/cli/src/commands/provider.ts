@@ -2,7 +2,7 @@ import { maintainedProviderPluginId } from '@archon/plugin-manifest';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { isMaintainedProvider, MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { replacePlugin } from './plugin-install';
 import { reportInstalled } from './plugin-telemetry';
 

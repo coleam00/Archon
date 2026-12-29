@@ -1,0 +1,162 @@
+/**
+ * `GET /api/plugins` and `GET /api/plugins/marketplace`: what this install has and what
+ * archon.diy lists, the reads `archon plugin list` and `archon plugin search` print. They
+ * change nothing. Plugins are added, updated and removed with the CLI.
+ */
+import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { InstalledPlugins } from '@archon/core/plugins/installed';
+import type { MarketplacePlugin } from '@archon/core/plugins/catalog';
+import {
+  apiError,
+  getLog,
+  getValidatedQuery,
+  jsonError,
+  openApiRouteRegistrar,
+} from './api-route-kit';
+
+const target = {
+  /** Absent when the update would install a workflow pack's default branch. */
+  tag: z.string().optional(),
+  commit: z.string(),
+};
+const pluginUpdateSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('current') }),
+  z.object({ state: z.literal('available'), ...target }),
+  z.object({ state: z.literal('blocked'), reason: z.string(), ...target }),
+  z.object({ state: z.literal('pinned') }),
+  z.object({ state: z.literal('follows-archon') }),
+  z.object({ state: z.literal('runs-from-source') }),
+  z.object({ state: z.literal('unknown'), reason: z.string() }),
+]);
+
+const installedPluginsSchema = z
+  .object({
+    plugins: z.array(
+      z.object({
+        id: z.string(),
+        kind: z.string(),
+        name: z.string(),
+        tag: z.string().nullable(),
+        commit: z.string(),
+        archon: z.string().nullable(),
+        update: pluginUpdateSchema.optional(),
+      })
+    ),
+    broken: z.array(
+      z.object({
+        id: z.string(),
+        state: z.enum(['unavailable', 'unreadable']),
+        message: z.string(),
+      })
+    ),
+    configured: z.array(
+      z.object({
+        kind: z.enum(['forge', 'chat']),
+        plugin: z.string().optional(),
+        source: z.string().optional(),
+        problem: z.string().optional(),
+      })
+    ),
+  })
+  .openapi('InstalledPlugins');
+type InstalledPluginsResponse = z.infer<typeof installedPluginsSchema>;
+
+const marketplaceSchema = z
+  .object({
+    generatedAt: z.string(),
+    plugins: z.array(
+      z.object({
+        id: z.string(),
+        kind: z.string(),
+        name: z.string(),
+        description: z.string(),
+        official: z.boolean(),
+        archived: z.boolean(),
+        archon: z.string().nullable(),
+        pushedAt: z.string(),
+        compatible: z.boolean(),
+        installCommand: z.string(),
+      })
+    ),
+  })
+  .openapi('PluginMarketplace');
+type MarketplaceResponse = z.infer<typeof marketplaceSchema>;
+
+const installedQuerySchema = z.object({
+  updates: z.enum(['true', 'false']).optional().openapi({
+    description: 'Also ask GitHub what an update would install for each plugin',
+  }),
+});
+
+const installedRoute = createRoute({
+  method: 'get',
+  path: '/api/plugins',
+  tags: ['Plugins'],
+  summary: 'The installed plugins, and what an update would install',
+  request: { query: installedQuerySchema },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: installedPluginsSchema } },
+      description: 'OK',
+    },
+    500: jsonError('Server error'),
+  },
+});
+
+const marketplaceRoute = createRoute({
+  method: 'get',
+  path: '/api/plugins/marketplace',
+  tags: ['Plugins'],
+  summary: 'The plugins archon.diy lists, each judged for this Archon',
+  responses: {
+    200: {
+      content: { 'application/json': { schema: marketplaceSchema } },
+      description: 'OK',
+    },
+    503: jsonError('The catalog on archon.diy could not be read'),
+  },
+});
+
+export interface PluginRouteDeps {
+  installed(options: { updates: boolean }): Promise<InstalledPlugins>;
+  marketplace(): Promise<{ generatedAt: string; plugins: MarketplacePlugin[] }>;
+}
+
+/** A plugin the config runs, without its command line, which is the host's business. */
+function configuredRow(
+  row: InstalledPlugins['configured'][number]
+): InstalledPluginsResponse['configured'][number] {
+  if (!('command' in row)) return row;
+  const { command: _command, ...shown } = row;
+  return shown;
+}
+
+export function registerPluginRoutes(app: OpenAPIHono, deps: PluginRouteDeps): void {
+  const registerOpenApiRoute = openApiRouteRegistrar(app);
+
+  registerOpenApiRoute(installedRoute, async c => {
+    const { updates } = getValidatedQuery(c, installedQuerySchema);
+    try {
+      const { plugins, broken, configured } = await deps.installed({ updates: updates === 'true' });
+      const body: InstalledPluginsResponse = {
+        plugins: plugins.map(({ executable: _executable, ...plugin }) => plugin),
+        broken,
+        configured: configured.map(configuredRow),
+      };
+      return c.json(body);
+    } catch (error) {
+      getLog().error({ err: error }, 'plugins.list_failed');
+      return apiError(c, 500, 'Failed to read the installed plugins');
+    }
+  });
+
+  registerOpenApiRoute(marketplaceRoute, async c => {
+    try {
+      const body: MarketplaceResponse = await deps.marketplace();
+      return c.json(body);
+    } catch (error) {
+      getLog().warn({ err: error }, 'plugins.marketplace_failed');
+      return apiError(c, 503, (error as Error).message);
+    }
+  });
+}

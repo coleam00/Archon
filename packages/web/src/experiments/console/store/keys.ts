@@ -62,6 +62,10 @@ export const K = {
   // instead of issuing duplicate /api/health fetches.
   health: 'health' as const,
   providers: 'providers' as const,
+  plugins: 'plugins' as const,
+  /** The same list with what an update would install, which waits on GitHub. */
+  pluginUpdates: 'plugins:updates' as const,
+  pluginMarketplace: 'plugin-marketplace' as const,
   observing: 'observing' as const,
   events: (projectId: string): string => `events:${projectId}`,
   updateCheck: 'update-check' as const,

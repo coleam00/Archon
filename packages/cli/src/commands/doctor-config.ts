@@ -7,7 +7,7 @@ import {
   configuredChatPlugins,
   configuredForgePlugins,
   type ConfiguredPlugin,
-} from './configured-plugins';
+} from '@archon/core/plugins/configured';
 
 /** The config-file view `archon doctor` reports from. */
 export interface ConfigFilesReport {

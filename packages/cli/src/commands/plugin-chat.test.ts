@@ -22,7 +22,7 @@ import { CLIAdapter } from '../adapters/cli-adapter';
 import { GitHubAdapter } from '@archon/adapters';
 import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { pluginCommand } from './plugin';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { installPinnedPlugin } from './plugin-install';
 
 const windows = process.platform === 'win32';

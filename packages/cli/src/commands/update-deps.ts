@@ -26,7 +26,7 @@ import { cliActor } from '../utils/calling-node';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
-import { githubRelease, latestReleaseTag } from '../utils/github-release';
+import { githubRelease, latestReleaseTag } from '@archon/core/plugins/github-release';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createCliStoreReader } from '../utils/command-host';
 import { installUpdateHoldDeps, queuedStartDrainLines } from '../utils/install-hosts';

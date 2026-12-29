@@ -231,13 +231,12 @@ export async function writeInstallDefaults(
   }
 }
 
-async function installSetupProviders(ids: readonly string[], repoPath: string): Promise<void> {
+async function installSetupProviders(ids: readonly string[]): Promise<void> {
   if (!BUNDLED_IS_BINARY) return;
   const pluginsDir = getPluginsPath();
   const result = await providerCommand('add', ids, {
     pluginsDir,
     archonVersion: BUNDLED_VERSION,
-    projectDir: repoPath,
   });
   if (result !== 0)
     throw new Error(

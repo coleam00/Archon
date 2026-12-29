@@ -11,7 +11,7 @@ export async function configuredForgePlugins(configPath: string): Promise<Config
   const [{ hostForgeDiscovery }, { shownKey }, { readForgeBlock }] = await Promise.all([
     import('@archon/forge/host-plugins'),
     import('@archon/forge/plugin-config'),
-    import('@archon/core/config/config-file'),
+    import('../config/config-file'),
   ]);
   const { config } = await hostForgeDiscovery(process.env, {
     readConfig: readForgeBlock,
@@ -44,8 +44,8 @@ export async function configuredChatPlugins(
   pluginsDir: string
 ): Promise<ConfiguredPlugin[]> {
   const [{ readConfiguredChatPlugins }, { loadChatPlugins }] = await Promise.all([
-    import('@archon/core/platforms/configured-chat-plugins'),
-    import('@archon/core/platforms/chat-plugins'),
+    import('../platforms/configured-chat-plugins'),
+    import('../platforms/chat-plugins'),
   ]);
   return (await readConfiguredChatPlugins(configPath, await loadChatPlugins(pluginsDir))).map(
     configured =>

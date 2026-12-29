@@ -20,7 +20,7 @@ import { codexDescriptor } from '@archon/providers';
 import { parseProviderRunModel } from '@archon/provider-contract';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { pluginCommand } from './plugin';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { replacePlugin } from './plugin-install';
 import { captureCli } from '../test-support/command';
 import { readArchonDb } from '../test-support/archon-db';

@@ -6,7 +6,11 @@ import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
 import { assertAbsoluteDefaultCwd } from '@archon/core/db/codebase-path';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { changeMergeState, viewWorkItem } from '@archon/adapters/forge-host';
-import { getArchonHome } from '@archon/paths/archon-paths';
+import { getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
+import { marketplacePlugins } from '@archon/core/plugins/catalog';
+import { installedPlugins } from '@archon/core/plugins/installed';
+import { appVersion } from '../app-version';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
@@ -43,6 +47,7 @@ import { registerMessageRoutes } from './api.messages';
 import { registerObservingRoute } from './api.observing';
 import { registerMetricViewsRoute, registerMetricsRoute } from './api.metrics';
 import { registerPackGraphRoute } from './api.packs';
+import { registerPluginRoutes } from './api.plugins';
 import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
@@ -173,6 +178,15 @@ export function registerApiRoutes(
         packGraphDeps,
         workflowSource === undefined ? {} : { workflowSource }
       ),
+  });
+  const pluginEnvironment = {
+    pluginsDir: getPluginsPath(),
+    configPath: getArchonConfigPath(),
+    archonVersion: appVersion,
+  };
+  registerPluginRoutes(app, {
+    installed: options => installedPlugins(pluginEnvironment, options),
+    marketplace: () => marketplacePlugins(pluginEnvironment),
   });
   registerArtifactRoutes(app);
   registerConfigRoutes(app);

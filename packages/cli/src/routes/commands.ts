@@ -64,18 +64,13 @@ export async function runRemovedContinue({ json }: CliRouteContext): Promise<num
   );
 }
 
-export async function runProvider({
-  subcommand,
-  positionals,
-  cwd,
-}: CliRouteContext): Promise<number> {
+export async function runProvider({ subcommand, positionals }: CliRouteContext): Promise<number> {
   const { providerCommand } = await loadRoute(() => import('../commands/provider'), {
     providers: false,
   });
   return await providerCommand(subcommand, positionals.slice(2), {
     pluginsDir: getPluginsPath(),
     archonVersion: BUNDLED_VERSION,
-    projectDir: cwd,
   });
 }
 

@@ -15,8 +15,8 @@
  *   tree that workflow discovery reads (`plugin-pack.ts`).
  */
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
-import { parsePluginRef } from './plugin-source';
-import type { PluginCommandEnvironment } from './plugin-common';
+import { parsePluginRef } from '@archon/core/plugins/source';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { installPlugin } from './plugin-install';
 import { copyPlugin, listPlugins, removePlugin, type ListOptions } from './plugin-installed';
 import { checkPlugin } from './plugin-check';
