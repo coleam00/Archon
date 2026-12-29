@@ -32,6 +32,7 @@ import { projectSkillSearchRoots } from '@archon/paths/skills';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import { brokenReceiptNote, stagingName } from './plugin-common';
 import { withPluginMutationLock } from './plugin-mutation-lock';
+import type { PlainExit } from '../utils/exit-codes';
 
 /** Write a skill's relative-path→content map under <skillRoot>, creating dirs as needed. */
 function writeSkillFiles(skillRoot: string, files: Record<string, string>): void {
@@ -80,7 +81,7 @@ export async function copyArchonSkill(targetPath: string): Promise<string[]> {
  *
  * Returns an exit code: 0 on success, 1 on failure.
  */
-export async function skillInstallCommand(targetPath: string): Promise<number> {
+export async function skillInstallCommand(targetPath: string): Promise<PlainExit> {
   const absoluteTarget = resolve(targetPath);
 
   if (!existsSync(absoluteTarget)) {
@@ -114,7 +115,7 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
  *
  * Returns an exit code: 0 on success, 1 on failure.
  */
-export async function attentionSkillExportCommand(outDir: string): Promise<number> {
+export async function attentionSkillExportCommand(outDir: string): Promise<PlainExit> {
   try {
     const { ATTENTION_SKILL_NAME, attentionSkillTree } = await import(
       '@archon/core/operations/attention-skill'
@@ -208,7 +209,7 @@ export async function packSkillInstallCommand(
   packId: string,
   targetPath: string,
   pluginsDir: string
-): Promise<number> {
+): Promise<PlainExit> {
   const absoluteTarget = resolve(targetPath);
   if (!existsSync(absoluteTarget)) {
     console.error(`Error: Directory does not exist: ${absoluteTarget}`);
@@ -262,7 +263,7 @@ async function installPackSkill(
   packId: string,
   absoluteTarget: string,
   pluginsDir: string
-): Promise<number> {
+): Promise<PlainExit> {
   const { receipts, broken } = await scanReceipts(pluginsDir);
   const brokenSelf = broken.find(entry => entry.id === packId);
   if (brokenSelf) {

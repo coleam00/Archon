@@ -111,7 +111,6 @@ assistants:
 # Streaming preferences per platform
 streaming:
   slack: batch # 'stream' or 'batch'
-  github: batch
 
 # Chat routes for attention notices (global config only). The platform must be an
 # loaded chat plugin that declares the attentionNotices capability; destination is
@@ -225,10 +224,11 @@ Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: an env valu
 
 So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: at either level it loads as defaults, and reading config never creates one. `~/.archon/config.yaml` appears when you write it, or when Archon saves a setting to it, as `archon ai`, `archon setup` and the console do. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
 
-Two kinds of key load with a warning instead, because an older and a newer Archon may read the same file:
+Three kinds of key load with a warning instead:
 
-- **Unknown keys**, at the top level or inside a block such as `concurrency` or `container`: `unknown key 'concurrency.maxConversationz' is ignored`.
+- **Unknown keys**, at the top level or inside a block such as `concurrency` or `container`, because an older and a newer Archon may read the same file: `unknown key 'concurrency.maxConversationz' is ignored`.
 - **Keys the other file reads**, such as `commands` in `~/.archon/config.yaml` or `streaming` in a repository config: `'commands' is read only from a repository's .archon/config.yaml, not here`.
+- **`streaming` entries for a platform without a streaming setting**: `'streaming.github' has no effect: this platform has no streaming setting`. An entry for a platform this process does not know is not reported, because its chat plugin may be added later.
 
 Keys under `assistants.<provider>` belong to that provider (see above), and `forge:` belongs to the forge plugin host, which checks it when it looks for forge plugins. Neither raises an unknown-key warning. A few blocks refuse an unknown key instead of warning, because a misspelling there would silently change behaviour: `retention`, and every `assistants.<provider>` block of a registered provider.
 
@@ -1078,7 +1078,7 @@ docker run -v /my/data:/.archon ghcr.io/coleam00/archon
 
 ## Streaming Modes
 
-The Slack adapter supports two streaming modes. The server selects its runtime mode from `SLACK_STREAMING_MODE`. `~/.archon/config.yaml` accepts a `streaming` map keyed by platform identifier and exposes merged preferences through the config API; these YAML preferences currently do not control adapter construction. Keys use lowercase kebab-case identifiers of at most 32 characters.
+The `streaming` map in `~/.archon/config.yaml` sets the mode of each chat platform whose plugin declares a streaming setting, such as Slack. The platform's environment variable (`SLACK_STREAMING_MODE`) wins over it. Keys use lowercase kebab-case identifiers of at most 32 characters.
 
 ### Stream Mode
 
@@ -1127,7 +1127,7 @@ SLACK_STREAMING_MODE=batch
 | Platform | Default Mode |
 |----------|-------------|
 | Slack    | `batch` |
-| GitHub   | `batch` |
+| GitHub   | `batch` (always, not configurable) |
 | Web UI   | SSE streaming (always real-time, not configurable) |
 
 ---

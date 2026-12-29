@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, operationTable, refusalSet } from './operation';
 import { declareOperations } from './operation-names';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusals, notPermittedRefusalSchema } from './run-authorization';
 
 export const echoRefusals = refusalSet({
   name: 'TestRefusal',
@@ -15,11 +15,9 @@ export const echoRefusals = refusalSet({
     notPermittedRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { echo_refused: 'conflict', not_permitted: 'forbidden', input_invalid: 'invalid' },
-  described: {
-    conflict: 'The echo refused this value',
-    forbidden: 'Only the operator or an admin may',
-    invalid: 'The input does not fit',
+  byCode: {
+    echo_refused: { kind: 'conflict', meaning: 'The echo refuses this value.' },
+    ...notPermittedRefusals,
   },
 });
 

@@ -42,11 +42,15 @@ import {
   undrainedHosts,
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
-import { notPermittedRefusalSchema, recordedActorName } from './run-authorization';
+import {
+  notPermittedRefusalSchema,
+  notPermittedRefusals,
+  recordedActorName,
+} from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
-  itemTargetRefusalKinds,
+  projectTargetRefusals,
+  itemTargetRefusals,
   resolveTargetProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
@@ -70,24 +74,15 @@ export type HoldDeps = QueuedStartDrainDeps & {
 const message = z.string();
 
 export const holdRefusalSchema = z.discriminatedUnion('code', [
-  /** No registered project has the id, name or project key `project` names. */
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
-  /** Only the operator or an admin may set, allow or withdraw a hold. */
   notPermittedRefusalSchema,
-  /** A hold on a scope an allow opens: withdraw the allow first. */
   z.object({ code: z.literal('allowed'), message }),
-  /** An allow on a scope that is held itself: withdraw its hold instead. */
   z.object({ code: z.literal('held'), message }),
-  /** An allow on a scope no broader hold keeps. */
   z.object({ code: z.literal('not_held'), message }),
-  /** An allow past a condition, which no allow excepts: withdraw the condition instead. */
   z.object({ code: z.literal('conditional'), message }),
-  /** The project has no item under the `untilItem` key. */
   unknownItemRefusalSchema,
-  /** A condition that would make items wait on each other; the message names each of them. */
   z.object({ code: z.literal('waits_on_itself'), message }),
-  /** A withdrawal of a scope that has no hold and no allow, or whose hold is not the set named. */
   z.object({ code: z.literal('nothing_to_withdraw'), message }),
   inputInvalidRefusalSchema,
 ]);
@@ -96,25 +91,40 @@ export type HoldRefusal = z.infer<typeof holdRefusalSchema>;
 export const holdRefusals = refusalSet({
   name: 'HoldRefusal',
   schema: holdRefusalSchema,
-  kinds: {
-    ...projectTargetRefusalKinds,
-    ...itemTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    allowed: 'conflict',
-    held: 'conflict',
-    not_held: 'conflict',
-    conditional: 'conflict',
-    waits_on_itself: 'conflict',
-    nothing_to_withdraw: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown:
-      'No registered project matches the project named, or it has no item under the untilItem key',
-    forbidden: 'Only the operator or an admin may set, allow or withdraw a hold',
-    conflict:
-      'The holds refuse the request: the scope is allowed, held itself, kept by no broader hold or by a condition, or has nothing to withdraw, or items would wait on each other',
-    invalid: 'The request does not fit: the input does not match, or the project name is ambiguous',
+  byCode: {
+    ...projectTargetRefusals,
+    ...itemTargetRefusals,
+    ...notPermittedRefusals,
+    allowed: {
+      kind: 'conflict',
+      meaning:
+        'The project or item is allowed through a broader hold. Withdraw that allow before setting a hold on it.',
+    },
+    held: {
+      kind: 'conflict',
+      meaning:
+        'The project or item is held itself, which an allow does not lift. Withdraw its own hold instead.',
+    },
+    not_held: {
+      kind: 'conflict',
+      meaning:
+        'No broader hold keeps the project or item, so there is nothing to allow it through.',
+    },
+    conditional: {
+      kind: 'conflict',
+      meaning:
+        'A hold set with untilItem keeps the project or item from above, and no allow lets work past one. Withdraw that hold by its setId instead.',
+    },
+    waits_on_itself: {
+      kind: 'conflict',
+      meaning:
+        'Items would wait on each other, so none could start. The message names each of them. Nothing was set.',
+    },
+    nothing_to_withdraw: {
+      kind: 'conflict',
+      meaning:
+        'The scope has no hold or allow of its own, or no hold with the setId named. Without setId, a hold set with untilItem is left in place, and the message names it. Nothing was withdrawn.',
+    },
   },
 });
 

@@ -31,6 +31,7 @@ import {
   printRunDetail,
   readParseWarningEvents,
 } from './workflow-inspect';
+import type { PlainExit } from '../utils/exit-codes';
 
 type WaitingStart = { kind: 'waiting' } & Awaited<ReturnType<typeof describeWaitingStart>>;
 
@@ -39,7 +40,7 @@ async function printRunless(
   target: WaitingStart | MissingTarget,
   runId: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   if (target.kind === 'waiting') {
     if (json) await writeJsonLine(target.json);
     else console.log(target.lines.join('\n'));
@@ -73,7 +74,7 @@ export async function workflowGetCommand(
   cwd?: string,
   rawEvents?: boolean,
   throughput?: boolean
-): Promise<number> {
+): Promise<PlainExit> {
   let target: Extract<RunTarget, { kind: 'run' | 'missing' }> | WaitingStart;
   try {
     const read = await readRunTarget(host, runId, cwd);
@@ -166,7 +167,7 @@ async function writeWorkflowGetJson(
   verbose?: boolean,
   rawEvents?: boolean,
   throughput?: RunThroughput
-): Promise<number> {
+): Promise<PlainExit> {
   // Unlike attention streams, this individual read may include the recorded error.
   const reason = terminalReason(terminalRecord);
   const why = reason.length > 0 ? { reason } : {};

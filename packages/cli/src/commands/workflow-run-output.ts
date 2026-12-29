@@ -18,7 +18,7 @@ import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflow
 import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
-import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
+import { WorkflowRunFailedError } from '../utils/exit-codes';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { runAttentionLines, runStopRecordLines } from '@archon/workflows/attention-text';

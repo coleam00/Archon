@@ -1,14 +1,291 @@
 import { userRoleSchema } from '@archon/core/schemas/user';
-import { operationEntry } from './options';
-import type { HelpGroup } from './types';
+import { groupEntry, operationEntry } from './options';
+import type { CommandHelp, HelpEntry, HelpGroup } from './types';
+
+const userCommands: CommandHelp[] = [
+  {
+    kind: 'command',
+    command: 'user',
+    subcommand: 'list',
+    spec: 'user list',
+    description: 'List user ids, roles, display names and identities',
+    prints: 'tab-separated lines under a header: id, role, display name, identities',
+  },
+  {
+    kind: 'command',
+    command: 'user',
+    subcommand: 'link',
+    spec: 'user link <user-id> <platform>:<platform-user-id> [--move]',
+    description: 'Link an identity to an existing user',
+    prints: 'the user id and the identity, tab-separated',
+    deletes: "with --move, the identity's link to the user that had it",
+    scopedFlags: [{ spec: '--move', description: 'Take the identity from the user that has it' }],
+  },
+  {
+    kind: 'command',
+    command: 'user',
+    subcommand: 'role',
+    spec: `user role <id> <${userRoleSchema.options.join('|')}>`,
+    description: 'Set a user role using the full user id',
+    prints: 'the user id and the new role, tab-separated',
+  },
+];
+
+const eventList = operationEntry(
+  'eventList',
+  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its fire-only bindings with their command; and the watchers"
+);
+
+const eventCommands: CommandHelp[] = [
+  {
+    kind: 'command',
+    command: 'event',
+    subcommand: 'add',
+    spec: 'event add <file> [--source <id>] [--label <name>] [--labellers <login,...>] [--json]',
+    description:
+      'Register an event binding file, such as one pack bindings wrote; one already registered\ntakes the new binding and keeps its settings',
+    prints:
+      'the binding, its source and its file;\nwith --json, { ok, action, ... } with the same facts',
+    scopedFlags: [
+      { spec: '--source <id>', description: 'The event source it belongs to, when several are' },
+      { spec: '--label <name>', description: 'Start on this label instead of its own' },
+      {
+        spec: '--labellers <login,...>',
+        description: 'Only these forge logins start it by adding its label',
+      },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'event',
+    subcommand: 'set',
+    spec: 'event set <binding-id> [--source <id>] [--label <name> | --no-label] [--labellers <login,...> | --no-labellers] [--json]',
+    description: "Change a registered binding's settings",
+    prints:
+      'the binding and its file;\nwith --json, { ok, action, ... } with the same facts and its settings',
+    scopedFlags: [
+      { spec: '--source <id>', description: 'The source of the binding, when two share its id' },
+      { spec: '--label <name>', description: 'Start on this label instead of its own' },
+      {
+        spec: '--labellers <login,...>',
+        description: 'Only these forge logins start it by adding its label',
+      },
+      { spec: '--no-label', description: 'Start on its own label again' },
+      { spec: '--no-labellers', description: 'Drop the limit on who starts it' },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'event',
+    subcommand: 'remove',
+    spec: 'event remove <binding-id> [--source <id>] [--json]',
+    description: 'Remove an event binding; work it already started keeps running',
+    prints:
+      'the binding and the file it removed;\nwith --json, { ok, action, ... } with the same facts',
+    deletes: "the binding's file, with its settings",
+    scopedFlags: [
+      { spec: '--source <id>', description: 'The source of the binding, when two share its id' },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'event',
+    subcommand: 'source add',
+    spec: 'event source add <file> [--json]',
+    description: 'Add an event source from its file',
+    prints: 'the source and its file;\nwith --json, { ok, action, ... } with the same facts',
+  },
+  {
+    kind: 'command',
+    command: 'event',
+    subcommand: 'source set',
+    spec: 'event source set <id> [--every <seconds> | --no-observe] [--config <file>] [--json]',
+    description: 'Change how often an event source is polled, or its config',
+    prints:
+      'the source, how often it is polled and its file;\nwith --json, { ok, action, ... } with the same facts',
+    scopedFlags: [
+      { spec: '--every <seconds>', description: 'Poll it this often (at least 15)' },
+      { spec: '--no-observe', description: 'Do not poll it: only its deliveries start work' },
+      { spec: '--config <file>', description: "The source plugin's config, as JSON" },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'event',
+    subcommand: 'source remove',
+    spec: 'event source remove <id> [--json]',
+    description: 'Remove an event source with no bindings left',
+    prints:
+      'the source and the file it removed;\nwith --json, { ok, action, ... } with the same facts',
+    deletes: "the source's file",
+  },
+  {
+    kind: 'command',
+    command: 'event',
+    subcommand: 'move',
+    spec: 'event move [--from <file>] [--dry-run] [--json]',
+    description:
+      'Move the sources file ARCHON_WEBHOOK_SOURCES names into the files Archon owns, once,\nand stop the install naming it',
+    prints:
+      'the files it moved, each source and binding it added or kept, and what is left for you;\nwith --json, { ok, action, ... } with the same facts',
+    deletes:
+      "no file: it renames the old one to end in .moved. It removes the ARCHON_WEBHOOK_SOURCES line\nfrom the home's .env and the --sources argument from the wake job",
+    scopedFlags: [
+      { spec: '--from <file>', description: 'The file to move, when the install names several' },
+      { spec: '--dry-run', description: 'Print what would move and change nothing' },
+    ],
+  },
+];
+
+/** `trigger` prints JSON whether or not `--json` is given; the flag only moves a failure's error. */
+const ONE_DOCUMENT = 'one JSON document, with or without --json:';
+const ON_FAILURE =
+  ';\nwhen it cannot run, only an error on stderr, or with --json { ok: false, error }';
+
+const triggerCommands: HelpEntry[] = [
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'list',
+    spec: 'trigger list [--limit <1-1000>]',
+    description: 'List recent safe receipt summaries',
+    prints: `${ONE_DOCUMENT} an array of receipts${ON_FAILURE}`,
+    scopedFlags: [{ spec: '--limit <1-1000>', description: 'Max receipts (default 50)' }],
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'fire',
+    spec: 'trigger fire --binding <file> [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority]',
+    description: 'Record a configured start and drain its execution host',
+    prints: `${ONE_DOCUMENT} the receipt with each binding and what became of its start${ON_FAILURE}`,
+    scopedFlags: [
+      { spec: '--binding <file>', description: 'The binding file to fire (required)' },
+      {
+        spec: '--delivery-id <key>',
+        description: 'Deduplicate this delivery within the configured source',
+      },
+      { spec: '--inputs <file>', description: 'Read event input values from a JSON object' },
+      {
+        spec: '--input <name>=<value>',
+        description: 'Set one event input as text; repeat per input. Not also in --inputs',
+      },
+      {
+        spec: '--config <file>',
+        description: "Run these starts on this run config layer, outranking the item's own",
+      },
+      {
+        spec: '--model <name>=<spec>',
+        description: 'Rebind a tier or an @alias for these starts; repeatable',
+      },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'drain',
+    spec: 'trigger drain --host <host-id>',
+    description: 'Prepare persisted bindings and admit eligible queued work',
+    prints: `${ONE_DOCUMENT} { hostId, drained, holds, startedRuns, refusedStarts, error? }${ON_FAILURE}`,
+    scopedFlags: [
+      { spec: '--host <host-id>', description: 'The execution host to drain (required)' },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'add',
+    spec: 'trigger add <file>',
+    description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
+    prints: `${ONE_DOCUMENT} { added: <path> }${ON_FAILURE}`,
+    deletes: 'a trigger file of the same name already there, which it replaces',
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'remove',
+    spec: 'trigger remove <binding-id>',
+    description:
+      'Remove the trigger file with this binding id; work it already started keeps running',
+    prints: `${ONE_DOCUMENT} { removed: <path> }${ON_FAILURE}`,
+    deletes:
+      'the trigger file. An installed timer stays, and trigger schedule remove reads this file, so\nrun that first',
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'check',
+    spec: 'trigger check [--require-bindings]',
+    description: 'Check every trigger binding and installed timer against the workflow it starts',
+    prints: `${ONE_DOCUMENT} each binding, timer and event source with its problems, also when\nthe check fails; why it fails goes to stderr${ON_FAILURE}`,
+    scopedFlags: [
+      {
+        spec: '--require-bindings',
+        description: 'Fail when no run-ended, run-failed or asks-settled binding is registered',
+      },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'inspect',
+    spec: 'trigger inspect <receipt-or-request-id>',
+    description: 'Show causal receipt, disposition, blockers, and recovery guidance',
+    prints: `${ONE_DOCUMENT} the receipt or the request with its run and what blocks it${ON_FAILURE}`,
+  },
+  operationEntry(
+    'triggerRetry',
+    "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
+  ),
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'execute',
+    spec: 'trigger execute <request-id> --host <host-id>',
+    description: 'Explicitly claim and execute an admitted pending request',
+    prints: 'the output of the run, until it ends',
+    scopedFlags: [
+      { spec: '--host <host-id>', description: "The request's execution host (required)" },
+    ],
+  },
+  operationEntry(
+    'triggerWithdraw',
+    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
+  ),
+  operationEntry(
+    'triggerRecoverPreparation',
+    'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+  ),
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'schedule',
+    spec: 'trigger schedule <install|remove|status> --binding <file>',
+    description: "Manage the binding's OS timer (launchd, systemd user timer, Task Scheduler)",
+    prints: `${ONE_DOCUMENT} { bindingId, schedule }, and for remove whether there was a timer,\nfor status the installed job${ON_FAILURE}`,
+    deletes: 'with remove, the timer; the binding file stays',
+    scopedFlags: [
+      { spec: '--binding <file>', description: 'The binding file whose timer it is (required)' },
+      { spec: '--config <file>', description: 'The older spelling of --binding' },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
+    subcommand: 'whoami',
+    spec: 'trigger whoami',
+    description: 'Print the Archon user ID to use as a binding runAsUserId',
+    prints: `${ONE_DOCUMENT} the user and the install's trigger host${ON_FAILURE}`,
+  },
+];
 
 export const operatorHelp: HelpGroup = {
   entries: [
-    {
-      command: 'user',
-      spec: 'user <list|role|link>',
-      description: 'List users, link identities and manage roles as the operator',
-    },
+    groupEntry(
+      'user',
+      'List users, link identities and manage roles as the operator',
+      userCommands
+    ),
     operationEntry(
       'operatorTokenCreate',
       'Create a named operator token for HTTP and MCP callers; it is shown only once'
@@ -29,10 +306,12 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('projectList', 'List registered projects (id, kind, name, key, path)'),
     {
+      kind: 'command',
       command: 'project',
       subcommand: 'config',
-      spec: 'project config <id|name>',
+      spec: 'project config <id|name> [--json]',
       description: "Show a project's merged config with secrets removed (env key names only)",
+      prints: 'the config as YAML; with --json, the same as one JSON document',
     },
     operationEntry(
       'projectAdd',
@@ -49,23 +328,19 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'projectRemove',
-      'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts'
+      'Remove a project and its worktrees; refused while work holds its checkouts'
     ),
-    {
-      command: 'trigger',
-      spec: 'trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>',
-      description: 'Start configured workflows and inspect durable resource admission',
-    },
-    {
-      command: 'event',
-      spec: 'event <list|add|set|remove|source|move>',
-      description:
-        'List and change the event sources and bindings that start work;\na running watcher takes a change on its next pass',
-    },
-    operationEntry(
-      'eventList',
-      "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its fire-only bindings with their command; and the watchers"
+    groupEntry(
+      'trigger',
+      'Start configured workflows and inspect durable resource admission',
+      triggerCommands
     ),
+    groupEntry(
+      'event',
+      'List and change the event sources and bindings that start work;\na running watcher takes a change on its next pass',
+      [eventList, ...eventCommands]
+    ),
+    eventList,
     operationEntry(
       'holdSet',
       'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue. With --until-item, hold the --item only until that item has landed'
@@ -103,11 +378,14 @@ export const operatorHelp: HelpGroup = {
       'Release a provider attempt that ai capacity lists, once you have verified its owner\nprocess is gone'
     ),
     {
+      kind: 'command',
       command: 'pack',
       subcommand: 'graph',
-      spec: 'pack graph <pack>',
+      spec: 'pack graph <pack> [--json]',
       description:
-        "Show a pack's stages, their outcomes and the run-ended arrows between them,\neach active in this install or declared and inactive (--json for the read)",
+        "Show a pack's stages, their outcomes and the run-ended and asks-settled arrows between them,\neach active in this install or declared and inactive",
+      prints:
+        'the stages, groups, arrows and what did not load;\nwith --json, the same as one JSON document',
       scopedFlags: [
         {
           spec: '--workflow-source <dir>',
@@ -116,11 +394,16 @@ export const operatorHelp: HelpGroup = {
       ],
     },
     {
+      kind: 'command',
       command: 'pack',
       subcommand: 'bindings',
-      spec: 'pack bindings <pack>',
+      spec: 'pack bindings <pack> --repo <host>/<owner>/<name> [--json]',
       description:
         "Write a pack's recommended trigger bindings as files for one repository;\nwith --apply, also register them and bring its files and timers in step with the pack. Needs --repo; prints each default it uses",
+      prints:
+        'the values it defaulted, the files it wrote, with --apply each change to triggers, events\nand timers, and what to do next; with --json, { pack, defaulted, written, applied, ... }',
+      deletes:
+        'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
       scopedFlags: [
         { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
         {
@@ -183,15 +466,25 @@ export const operatorHelp: HelpGroup = {
       ],
     },
     {
+      kind: 'command',
       command: 'chat',
       spec: 'chat [--project <id|name|key>] <message>',
       description:
         "Send a message to the orchestrator. It acts on the current folder's registered project,\nunless --project names one",
+      prints:
+        "the agent's reply, then the output of each run the message started, until it ends.\nIt refuses --json",
+      scopedFlags: [
+        { spec: '--project <id|name|key>', description: 'The project the message is about' },
+      ],
     },
     {
+      kind: 'command',
       command: 'setup',
       spec: 'setup [--scope <home|project>]',
       description: 'Interactive setup wizard for credentials and config',
+      prints: 'the questions, then the file it wrote and its backup',
+      deletes:
+        "with --force, every saved value the answers leave out; without it, the saved values you\nchoose to replace. The env file is backed up beside itself first. When you let it add the\nskill, it replaces the project's archon-cli skill folder, as skill add does",
       scopedFlags: [
         {
           spec: '--scope <home|project>',
@@ -201,196 +494,5 @@ export const operatorHelp: HelpGroup = {
       ],
     },
   ],
-  scopedOnly: [
-    {
-      command: 'user',
-      subcommand: 'list',
-      spec: 'user list',
-      description: 'List user ids, roles, display names and identities',
-    },
-    {
-      command: 'user',
-      subcommand: 'link',
-      spec: 'user link <user-id> <platform>:<platform-user-id> [--move]',
-      description: 'Link an identity to an existing user; --move reassigns a conflicting identity',
-    },
-    {
-      command: 'user',
-      subcommand: 'role',
-      spec: `user role <id> <${userRoleSchema.options.join('|')}>`,
-      description: 'Set a user role using the full user id',
-    },
-    {
-      command: 'event',
-      subcommand: 'add',
-      spec: 'event add <file> [--source <id>] [--label <name>] [--labellers <login,...>]',
-      description:
-        'Register an event binding file, such as one pack bindings wrote; one already registered\ntakes the new binding and keeps its settings',
-      scopedFlags: [
-        { spec: '--source <id>', description: 'The event source it belongs to, when several are' },
-        { spec: '--label <name>', description: 'Start on this label instead of its own' },
-        {
-          spec: '--labellers <login,...>',
-          description: 'Only these forge logins start it by adding its label',
-        },
-      ],
-    },
-    {
-      command: 'event',
-      subcommand: 'set',
-      spec: 'event set <binding-id> [--source <id>] [--label <name> | --no-label] [--labellers <login,...> | --no-labellers]',
-      description: "Change a registered binding's settings",
-      scopedFlags: [
-        { spec: '--source <id>', description: 'The source of the binding, when two share its id' },
-        { spec: '--label <name>', description: 'Start on this label instead of its own' },
-        {
-          spec: '--labellers <login,...>',
-          description: 'Only these forge logins start it by adding its label',
-        },
-        { spec: '--no-label', description: 'Start on its own label again' },
-        { spec: '--no-labellers', description: 'Drop the limit on who starts it' },
-      ],
-    },
-    {
-      command: 'event',
-      subcommand: 'remove',
-      spec: 'event remove <binding-id> [--source <id>]',
-      description: 'Remove an event binding; work it already started keeps running',
-      scopedFlags: [
-        { spec: '--source <id>', description: 'The source of the binding, when two share its id' },
-      ],
-    },
-    {
-      command: 'event',
-      subcommand: 'source add',
-      spec: 'event source add <file>',
-      description: 'Add an event source from its file',
-    },
-    {
-      command: 'event',
-      subcommand: 'source set',
-      spec: 'event source set <id> [--every <seconds> | --no-observe] [--config <file>]',
-      description: 'Change how often an event source is polled, or its config',
-      scopedFlags: [
-        { spec: '--every <seconds>', description: 'Poll it this often (at least 15)' },
-        { spec: '--no-observe', description: 'Do not poll it: only its deliveries start work' },
-        { spec: '--config <file>', description: "The source plugin's config, as JSON" },
-      ],
-    },
-    {
-      command: 'event',
-      subcommand: 'source remove',
-      spec: 'event source remove <id>',
-      description: 'Remove an event source with no bindings left',
-    },
-    {
-      command: 'event',
-      subcommand: 'move',
-      spec: 'event move [--from <file>] [--dry-run]',
-      description:
-        'Move the sources file ARCHON_WEBHOOK_SOURCES names into the files Archon owns, once,\nand stop the install naming it',
-      scopedFlags: [
-        { spec: '--from <file>', description: 'The file to move, when the install names several' },
-        { spec: '--dry-run', description: 'Print what would move and change nothing' },
-      ],
-    },
-    {
-      command: 'trigger',
-      subcommand: 'list',
-      spec: 'trigger list [--limit <1-1000>]',
-      description: 'List recent safe receipt summaries (default 50)',
-    },
-    {
-      command: 'trigger',
-      subcommand: 'fire',
-      spec: 'trigger fire --binding <file> [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority]',
-      description: 'Record a configured start and drain its execution host',
-      scopedFlags: [
-        {
-          spec: '--delivery-id <key>',
-          description: 'Deduplicate this delivery within the configured source',
-        },
-        { spec: '--inputs <file>', description: 'Read event input values from a JSON object' },
-        {
-          spec: '--input <name>=<value>',
-          description: 'Set one event input as text; repeat per input. Not also in --inputs',
-        },
-        {
-          spec: '--config <file>',
-          description: "Run these starts on this run config layer, outranking the item's own",
-        },
-        {
-          spec: '--model <name>=<spec>',
-          description: 'Rebind a tier or an @alias for these starts; repeatable',
-        },
-      ],
-    },
-    {
-      command: 'trigger',
-      subcommand: 'drain',
-      spec: 'trigger drain --host <host-id>',
-      description: 'Prepare persisted bindings and admit eligible queued work',
-    },
-    {
-      command: 'trigger',
-      subcommand: 'add',
-      spec: 'trigger add <file>',
-      description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
-    },
-    {
-      command: 'trigger',
-      subcommand: 'remove',
-      spec: 'trigger remove <binding-id>',
-      description:
-        'Remove the trigger file with this binding id; work it already started keeps running',
-    },
-    {
-      command: 'trigger',
-      subcommand: 'check',
-      spec: 'trigger check [--require-bindings]',
-      description: 'Check every trigger binding and installed timer against the workflow it starts',
-      scopedFlags: [
-        {
-          spec: '--require-bindings',
-          description: 'Fail when no run-ended, run-failed or asks-settled binding is registered',
-        },
-      ],
-    },
-    {
-      command: 'trigger',
-      subcommand: 'inspect',
-      spec: 'trigger inspect <receipt-or-request-id>',
-      description: 'Show causal receipt, disposition, blockers, and recovery guidance',
-    },
-    operationEntry(
-      'triggerRetry',
-      "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
-    ),
-    {
-      command: 'trigger',
-      subcommand: 'execute',
-      spec: 'trigger execute <request-id> --host <host-id>',
-      description: 'Explicitly claim and execute an admitted pending request',
-    },
-    operationEntry(
-      'triggerWithdraw',
-      'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
-    ),
-    operationEntry(
-      'triggerRecoverPreparation',
-      'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
-    ),
-    {
-      command: 'trigger',
-      subcommand: 'schedule',
-      spec: 'trigger schedule <install|remove|status> --config <file>',
-      description: "Manage the binding's OS timer (launchd, systemd user timer, Task Scheduler)",
-    },
-    {
-      command: 'trigger',
-      subcommand: 'whoami',
-      spec: 'trigger whoami',
-      description: 'Print the Archon user ID to use as a binding runAsUserId',
-    },
-  ],
+  scopedOnly: [...userCommands, ...eventCommands, ...triggerCommands],
 };

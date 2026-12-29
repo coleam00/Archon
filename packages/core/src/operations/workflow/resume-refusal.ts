@@ -45,7 +45,7 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `checkout_missing`: the run's working path does not exist on this host, though no record
  *   says it was removed. `restartCommand` as for `checkout_released`.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
- *   only a resume by hand continues the run.
+ *   only a resume by hand continues the run, so `runResume` never returns it.
  * `source_unavailable`: the run's stored workflow source (its store entry or its link to it) is
  *   gone. The one refusal after which the run is not unchanged: the resume failed a paused or
  *   running run with stop reason `source_unavailable`, or dropped a failed run's scheduled

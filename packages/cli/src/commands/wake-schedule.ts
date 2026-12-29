@@ -44,6 +44,7 @@ import {
   NativeScheduleUnsupportedError,
   type ScheduledExecutable,
 } from '../triggers/native-schedule';
+import type { PlainExit } from '../utils/exit-codes';
 
 // Owned by the engine (`wake-schedule-commands`), whose `no_waker` attention item names it too.
 export { WAKE_SCHEDULE_INSTALL_COMMAND };
@@ -392,7 +393,10 @@ function parseOperation(args: string[]): Operation {
 }
 
 /** `args` starts at `schedule`. */
-export async function workflowWakeScheduleCommand(args: string[], values: Values): Promise<number> {
+export async function workflowWakeScheduleCommand(
+  args: string[],
+  values: Values
+): Promise<PlainExit> {
   const json = values.json === true;
   try {
     const operation = parseOperation(args);

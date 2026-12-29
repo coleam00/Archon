@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import { runLiveOwnerPath } from '@archon/core/services/run-live-owner';
-import { DETACHED_RUN_FAILED_EXIT_CODE } from './workflow-exit-code';
+import { DETACHED_RUN_FAILED_EXIT_CODE } from './exit-codes';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 
 import {

@@ -3,7 +3,7 @@ import { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { DETACHED_RUN_FAILED_EXIT_CODE } from './workflow-exit-code';
+import { DETACHED_RUN_FAILED_EXIT_CODE } from './exit-codes';
 import {
   DETACHED_RESUME_CONFIRMATION_MS,
   DETACHED_RESUME_RECEIPT_ENV,

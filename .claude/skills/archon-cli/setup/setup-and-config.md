@@ -347,10 +347,12 @@ check`, withdraw the hold (`archon hold withdraw --install`), and resume the run
 release binary also needs its providers added again (`archon provider add <ids>`)
 and its forge plugin updated (`archon plugin update <id>`); the guide says when.
 
-Before updating to a given release, read its page in the "Upgrading" section of the
-docs (https://archon.diy/upgrading/, which lists each release's page). It lists the
-breaking changes that need an action from the operator; do each one it names before
-withdrawing the hold.
+Before updating, run `archon update --dry-run`. It names the upgrading page of each
+release the update crosses, with its address (the `upgrading` field with `--json`). Read
+each one, oldest first: it lists the breaking changes that need an action from the
+operator; do each one it names before withdrawing the hold. When the dry run could not
+look them up, or this Archon has no `archon update`, https://archon.diy/upgrading/ lists
+every page.
 
 ## Project initialization for workflow authoring
 

@@ -11,7 +11,7 @@ import {
 import { ProjectRegistrationError } from '@archon/core/services/registration-remote';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
-import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 import { followStartedRun } from './workflow-run-follow';
 
 /**
@@ -53,7 +53,7 @@ export async function chatCommand(
   operatorDeps: OperatorDeps,
   cwd: string,
   project?: string
-): Promise<number> {
+): Promise<CommandExit<'chat'>> {
   let codebaseId: string | undefined;
   if (project === undefined) {
     codebaseId = await projectOfFolder(host, cwd);
@@ -61,7 +61,7 @@ export async function chatCommand(
     const named = await resolveTargetProject(host.records.codebases, project);
     if (!named.ok) {
       console.error(`Error: ${named.refusal.message}`);
-      return OPERATION_REFUSAL_EXIT;
+      return COMMAND_EXITS.chat.unknownProject.code;
     }
     codebaseId = named.project.codebaseId;
   }
@@ -75,11 +75,12 @@ export async function chatCommand(
     codebaseId,
     onRunStarted: start => started.push(start),
   });
-  let code = outcome === 'failed' ? 1 : 0;
+  let code: CommandExit<'chat'> = outcome === 'failed' ? 1 : 0;
   for (const start of started) {
     const announce = (runId: string): Promise<void> =>
       adapter.sendMessage(conversationId, runStartAnnouncement(adapter, start.workflowName, runId));
-    code = Math.max(code, await followStartedRun(host, start, cwd, announce));
+    const ended = await followStartedRun(host, start, cwd, announce);
+    if (ended > code) code = ended;
   }
   return code;
 }

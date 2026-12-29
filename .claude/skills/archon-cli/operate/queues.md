@@ -304,10 +304,7 @@ To stop new queue runs without cancelling work in flight, hold the project:
 still record their starts, but nothing is admitted until
 `archon hold withdraw --project <name>`, which starts what the hold kept. Running and paused
 runs finish and take answers as usual. `--item issue-<issue>` holds one issue (and the
-items `part_of` it) instead, and `archon hold list` shows every hold. When an issue has to wait for another one,
-`archon hold set --project <name> --item issue-<issue> --until-item issue-<other>` holds it
-until the other has landed and then starts what it kept; attention lists `unmet_hold` when
-the other ended without landing. To move one issue
+items `part_of` it) instead, and `archon hold list` shows every hold. To move one issue
 ahead of ordinary queued starts, run
 `archon item priority-set --project <name> --item issue-<issue>`
 (`archon item priority-withdraw` with the same flags removes it).

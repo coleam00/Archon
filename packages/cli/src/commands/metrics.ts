@@ -30,6 +30,7 @@ import type {
   MetricsReport,
 } from '@archon/workflows/schemas/metric';
 import { writeStderr, writeStdout } from '../utils/stdout';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 export interface MetricsCommandOptions {
   since?: string;
@@ -45,9 +46,6 @@ export interface MetricsCommandOptions {
   project?: string;
   json?: boolean;
 }
-
-// Scripts branch on these, never on message text.
-const EXIT = { ok: 0, usage: 1, unknownSplit: 2, refused: 4 } as const;
 
 type MetricsHost = Pick<CliReaders, 'deps' | 'records'>;
 
@@ -291,7 +289,7 @@ export async function metricsCommand(
     /** Where packs declare item metrics; the project's checkout and config when absent. */
     sourceRoots?: LiveWorkflowSourceRoots;
   } = {}
-): Promise<number> {
+): Promise<CommandExit<'metrics'>> {
   const stdout = io.stdout ?? writeStdout;
   const stderr = io.stderr ?? writeStderr;
   let queried: { report: MetricsReport; project: MetricsProject | null };
@@ -301,8 +299,8 @@ export async function metricsCommand(
     if (!(error instanceof MetricsQueryError || error instanceof MetricsUsageError)) throw error;
     await stderr(`Error: ${error.message}\n`);
     return error instanceof MetricsByModelNodeError || error instanceof MetricsDimensionKeyError
-      ? EXIT.unknownSplit
-      : EXIT.usage;
+      ? COMMAND_EXITS.metrics.unknownSplit.code
+      : 1;
   }
   const { report, project } = queried;
   // Item metrics are per project and have no subject or split, so those filters leave them out.
@@ -324,7 +322,7 @@ async function writeReport(
   json: boolean,
   stdout: typeof writeStdout,
   stderr: typeof writeStderr
-): Promise<number> {
+): Promise<CommandExit<'metrics'>> {
   // Same document form as writeJsonLine, through the injectable stdout.
   await stdout(
     json
@@ -334,7 +332,7 @@ async function writeReport(
   for (const refusal of report.refused) await stderr(`${refusalLine(refusal)}\n`);
   for (const failure of items?.report.errors ?? [])
     await stderr(`error: item metrics of ${failure.pack} (${failure.source}): ${failure.error}\n`);
-  return report.refused.length > 0 ? EXIT.refused : EXIT.ok;
+  return report.refused.length > 0 ? COMMAND_EXITS.metrics.refused.code : 0;
 }
 
 async function queryReport(

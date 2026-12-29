@@ -1055,7 +1055,9 @@ archon hold list
 
 An allow is an exception to the broader holds that keep its scope when it is set, and it ends when the hold it excepts is withdrawn: hold the install again later and the project is held again. See the [CLI reference](/reference/cli/#hold) for the rule that decides which holds keep a start.
 
-A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and only a withdrawal (`archon hold withdraw`, or `POST /api/hold/withdraw`) removes it, unless it was set to end [once another item has landed](#hold-an-item-until-another-one-has-landed). While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
+To hold an item only until another one has landed, add `--until-item <other-key>` to `archon hold set --project <p> --item <key>`. The hold then goes by itself and starts what it kept. A stage can set it from a `bash:` node and end: its next start waits, then goes on in the same checkout.
+
+A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and a withdrawal (`archon hold withdraw`, or `POST /api/hold/withdraw`) removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
 
 - **Timers, `trigger fire`, webhooks and polls.** The receipt is recorded as usual, but its binding is not prepared. It stays pending, so no source is captured and no request is admitted, queued or skipped.
 - **Run-ended and asks-settled hand-offs.** A run that ends while the hold is set finishes normally and writes the start it owes; that start stays pending like a fired one. The same holds for a settlement of asks.
@@ -1070,28 +1072,6 @@ To update Archon, you do not need to wait for running runs to end: a run that en
 `archon hold list`, `archon workflow status`, `archon workflow attention`, `archon trigger list`, the `trigger fire` output and `archon workflow runs --item <key>` say which holds are set, who set them, when and why, and which starts they keep; with `--json` they carry `holds` and the held starts ([CLI reference](/reference/cli/#hold)). Over HTTP, `POST /api/hold/set`, `/api/hold/allow` and `/api/hold/withdraw` set, allow and withdraw, and `GET /api/hold/list` returns the holds and allows ([API reference](/reference/api/#attention-queue)), with the same results and refusals as the CLI.
 
 `archon hold withdraw` drains each host this install serves; a start another hold still keeps stays held, and the withdrawal names that hold ([who drains](#start-a-stage-when-a-run-on-an-item-ends)). Held starts on a host this install does not drain stay held for that host's own drain; the withdrawal names those hosts. A withdrawal over HTTP drains the server's own trigger host at once. Held bindings are prepared in the order they arrived, with the workflow source and run configuration as they are at the withdrawal, and then admitted, queued or skipped by their `overlap` as at any other time. An `overlap: skip` start is therefore skipped only if capacity, its item or its checkout blocks it after the withdrawal, never because of the hold. Requests that were already queued go first, so the held starts do not jump them. Each start is admitted at most once. A frequent timer on an `overlap: queue` binding builds up one start per tick during a long hold; withdraw the ones you do not want while the hold is set, each with `archon trigger withdraw --request <receipt-id>` (`archon workflow status` lists the held starts with their receipts, and `archon workflow runs --item <key>` those of one item). Do it before you withdraw the hold: that withdrawal drains the host, and a start nothing else blocks then runs without stopping in the queue. Every process on the install must run a version that knows the holds it uses: an older one does not read the install hold, and one that predates project and item holds admits past them.
-
-### Hold an item until another one has landed
-
-When work on one item may not go on before another item has landed, hold it until then:
-
-```bash
-archon hold set --project archon --item issue-7 --until-item issue-5 --reason "needs its schema"
-```
-
-Nothing starts on `issue-7`, or on an item `part_of` it, until the merge of `issue-5` is recorded. Then the next pass of the server or of `archon workflow wake` removes the hold and starts what it kept. When `issue-5` ends without a merge, attention lists an `unmet_hold` item that names it and says how to go on.
-
-A stage can set it for its own item when it finds out midway, from a `bash:` or `script:` node on the host, and then end as usual. The keys are written out here; a real stage takes them from its inputs:
-
-```yaml
-nodes:
-  - id: wait-for-schema
-    bash: archon hold set --project archon --item issue-7 --until-item issue-5
-```
-
-The running run is not touched. The start its end causes, such as a [run-ended](#start-a-stage-when-a-run-on-an-item-ends) binding with `checkout: "ended-run"`, is recorded and kept, and its worktree stays in place meanwhile. Once `issue-5` has landed that start goes on in the same checkout, on the same branch. It does not have the change of `issue-5` in it: bringing that in is the stage's own work.
-
-See the [CLI reference](/reference/cli/#hold-an-item-until-another-item-has-landed) for what counts as landed, several conditions on one item, and which conditions are refused.
 
 ## Configure GitHub event starts
 

@@ -10,6 +10,7 @@
  */
 import { powershellString, shellWord } from '@archon/paths/shell-word';
 import type { CommandResult } from './update';
+import type { VersionRange } from './update-pages';
 import type { Command, Step, StepStatus } from './update-report';
 
 /** Thrown to end the update at a step; the report records it. */
@@ -131,6 +132,11 @@ export interface Move {
    * `from` means there.
    */
   resolve(): Promise<void>;
+  /**
+   * The release versions the resolved move goes between; `report.from` and `report.target` can
+   * be commits or kegs. Throws when a version cannot be read.
+   */
+  versions(): Promise<VersionRange>;
   /** Reads only, once there is something to move: refuses what would stop the move itself. */
   ready(): Promise<void>;
   /** Preflight's lines about the move. */

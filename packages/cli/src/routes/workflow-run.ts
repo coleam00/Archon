@@ -6,9 +6,10 @@
 import { resolve } from 'path';
 import { fail } from './context';
 import type { WorkflowCommandRoute } from './workflow';
+import type { CliExit, PlainExit } from '../utils/exit-codes';
 
 /** `workflow run --internal-resume-run <run-id>`: the detached owner a resume starts (`cliContinueRun`). */
-export async function runResumeOwner(route: WorkflowCommandRoute): Promise<number> {
+export async function runResumeOwner(route: WorkflowCommandRoute): Promise<PlainExit> {
   // The run's record names what it continues, so it reads nothing else of its argv.
   await route.commands.cliContinueResumedRun(
     route.values['internal-resume-run'] as string,
@@ -18,7 +19,7 @@ export async function runResumeOwner(route: WorkflowCommandRoute): Promise<numbe
 }
 
 /** `workflow try [--source <dir>]`: `runStart`'s flags, on a start that reads `<dir>` as it is. */
-export async function runWorkflowTry(route: WorkflowCommandRoute): Promise<number> {
+export async function runWorkflowTry(route: WorkflowCommandRoute): Promise<CliExit> {
   const { positionals, values, json, cwd, forgeTrustedEnv } = route;
   if (positionals[2] !== undefined)
     return await fail(
@@ -48,7 +49,7 @@ async function resolveInputFilePaths(
 }
 
 /** `workflow dry-run <name>`: trace a workflow through the simulator; no run is created. */
-export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<number> {
+export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<PlainExit> {
   const { positionals, values, json, cwd, effectiveCwd } = route;
   const workflowName = positionals[2];
   if (workflowName === undefined || positionals[3] !== undefined)
