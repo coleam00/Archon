@@ -1,48 +1,40 @@
 /**
- * Error Formatter
- *
- * Classifies errors and provides user-friendly messages
- * without leaking sensitive information
+ * The chat text for a failure: the error's own words with every credential Archon knows masked.
+ * No word in an error decides whether it is shown. A key only a provider's own login knows
+ * appears as the vendor wrote it: the vendors we checked leave it out or mask it themselves.
  */
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import { TierResolutionError } from '@archon/workflows/model-validation';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
-import { WorkflowAdoptionError } from '../operations/workflow-adoption';
 import type { ProviderFailure } from '@archon/provider-contract';
-import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { formatPublicFailure, publicFailureLine, type PublicSurface } from './public-message';
 
 const SHOWN_EVIDENCE_MAX_CHARS = 600;
-const CREDENTIAL_MARKERS = ['password', 'token', 'secret', 'key='];
 
-/**
- * The vendor's words, unless they carry anything that looks like a credential, cut to a
- * readable length. Shown only; nothing branches on it.
- */
-function shownEvidence(evidence: string): string | undefined {
-  const text = evidence.trim();
-  if (text.length === 0) return undefined;
-  const lower = text.toLowerCase();
-  if (CREDENTIAL_MARKERS.some(marker => lower.includes(marker))) {
-    return undefined;
-  }
+/** The vendor's words, masked before they are cut, so no part of a key across the cut shows. */
+function shownEvidence(evidence: string, credentialValues: readonly string[]): string {
+  const text = redactCredentialText(evidence, { values: credentialValues }).trim();
   return text.length > SHOWN_EVIDENCE_MAX_CHARS
     ? `${text.slice(0, SHOWN_EVIDENCE_MAX_CHARS)}…`
     : text;
 }
 
 /**
- * The chat message for a turn whose provider reported a typed failure. The advice
- * follows the class the provider chose from its SDK's structured signals; the evidence
- * is shown when it is safe to, never read to pick the advice. It is the vendor's own words,
- * which nobody marked public, so public threads get the advice alone.
+ * The chat message for a turn whose provider reported a typed failure. The advice follows the
+ * class the provider chose from its SDK's structured signals; the evidence is shown, never read
+ * to pick the advice. It is the vendor's own words, which nobody marked public, so public
+ * threads get the advice alone. `credentialValues` are the secrets only the turn knows.
  */
-export function formatProviderFailure(failure: ProviderFailure, surface: PublicSurface): string {
+export function formatProviderFailure(
+  failure: ProviderFailure,
+  surface: PublicSurface,
+  credentialValues: readonly string[]
+): string {
   if (surface.capabilities?.publicThreads) return publicFailureLine(providerAdvice(failure, ''));
-  const shown = shownEvidence(failure.evidence);
-  return `⚠️ ${providerAdvice(failure, shown !== undefined ? `: ${shown}` : '')}`;
+  const shown = shownEvidence(failure.evidence, credentialValues);
+  return `⚠️ ${providerAdvice(failure, shown !== '' ? `: ${shown}` : '')}`;
 }
 
 function providerAdvice(failure: ProviderFailure, detail: string): string {
@@ -73,20 +65,20 @@ function providerAdvice(failure: ProviderFailure, detail: string): string {
 }
 
 /**
- * Classify an error and return a user-friendly message
+ * The chat message for a thrown error.
  *
- * @param error - The error to classify
+ * @param error - The error to show
  * @param surface - The surface the message is shown on: spells any command it suggests, and
  *   says whether its threads are public
- * @returns Safe diagnostic, with guidance only for typed errors. On public threads, only what
- *   the error's raiser marked public
+ * @param credentialValues - Secrets only the caller knows, such as a chat turn's env values
+ * @returns The error's message, masked. On public threads, only what the error's raiser marked
+ *   public
  */
 export function classifyAndFormatError(
   error: Error,
-  surface: WorkflowCommandSurface & PublicSurface = {}
+  surface: WorkflowCommandSurface & PublicSurface = {},
+  credentialValues: readonly string[] = []
 ): string {
-  const message = error.message || '';
-
   // A failed terminal write leaves a non-terminal run holding its working path.
   // Resetting the conversation cannot recover it.
   if (error instanceof TerminalStatusWriteError) {
@@ -96,44 +88,17 @@ export function classifyAndFormatError(
     );
   }
 
-  // Tier-resolution failures are authored configuration guidance (the message
-  // names the CLI command, the console panel, and the docs URL): deliver it
-  // verbatim.
-  if (error instanceof TierResolutionError) {
-    return `⚠️ ${message}`;
-  }
-
-  // The two texts above are authored in full and name no path. Any other error may, so from
-  // here on a public thread gets only what the raiser marked public. `UserAiPrefsError` says
-  // so in its class doc: `@archon/workflows` cannot extend core's `PublicMessageError`.
-  if (surface.capabilities?.publicThreads) {
+  // An error's message may name a server path, so a public thread gets only what the raiser
+  // marked public. Two classes in `@archon/workflows`, which cannot extend core's
+  // `PublicMessageError`, say in their class doc that their message is: `TierResolutionError`,
+  // shown in full below, and `UserAiPrefsError`.
+  if (surface.capabilities?.publicThreads && !(error instanceof TierResolutionError)) {
     return formatPublicFailure(
       error,
-      error instanceof UserAiPrefsError ? message : 'Archon could not handle this message.'
+      error instanceof UserAiPrefsError ? error.message : 'Archon could not handle this message.'
     );
   }
 
-  // Adoption refusals are authored user guidance (fail-loud contract in
-  // workflow-adoption.ts): deliver them verbatim instead of erasing them into
-  // the generic fallback below.
-  if (error instanceof WorkflowAdoptionError) {
-    return `⚠️ ${message}`;
-  }
-
-  // Authored reconnect guidance. It names a credential, so the marker check below would
-  // otherwise erase it into "unexpected error".
-  if (error instanceof ConnectedCredentialUnavailableError) {
-    return `⚠️ ${message}`;
-  }
-
-  const lower = message.toLowerCase();
-  if (
-    message.trim().length === 0 ||
-    CREDENTIAL_MARKERS.some(marker => lower.includes(marker)) ||
-    lower.includes('api key')
-  ) {
-    return '⚠️ An unexpected error occurred.';
-  }
-  const safeMessage = redactCredentialValues(message);
-  return `⚠️ Error: ${safeMessage}`;
+  const masked = redactCredentialText(error.message, { values: credentialValues });
+  return `⚠️ ${masked.trim() === '' ? 'An unexpected error occurred.' : masked}`;
 }

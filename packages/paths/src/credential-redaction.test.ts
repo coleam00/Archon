@@ -39,6 +39,15 @@ describe('collectCredentialValues', () => {
       'ghp_realtoken123',
     ]);
   });
+
+  it('knows a credential by its variable name, and leaves a path to one readable', () => {
+    const env = {
+      ARCHON_TURN_CREDENTIAL: 'archon_turn_value',
+      AWS_BEARER_TOKEN_BEDROCK: 'bedrock-key',
+      GOOGLE_APPLICATION_CREDENTIALS: '/srv/adc.json',
+    };
+    expect(collectCredentialValues(env)).toEqual(['archon_turn_value', 'bedrock-key']);
+  });
 });
 
 describe('redactCredentialValues', () => {

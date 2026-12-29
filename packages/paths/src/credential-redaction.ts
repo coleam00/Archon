@@ -4,7 +4,8 @@
  *
  * A value is secret when any of these hold:
  * - a caller passes it for one redaction (a subprocess's own env, a run's protected values);
- * - it was registered with `registerSecret` when Archon minted or selected it;
+ * - it was registered with `registerSecret` when Archon minted or selected it, or read it from
+ *   a credential store;
  * - in text Archon shows or logs, it is the value of a secret-named key in this process's
  *   env, read at redaction time, so an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN,
  *   GITEA_TOKEN, ...) is covered from the moment it is in the env, whichever code loaded it.
@@ -20,8 +21,8 @@
 
 import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
 
-const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
-const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL']);
+const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)$/i;
+const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL', 'AWS_BEARER_TOKEN_BEDROCK']);
 
 /**
  * The env-key prefix a workflow input is delivered under. It lives here because the redactor
@@ -32,17 +33,18 @@ export const INPUT_ENV_PREFIX = 'INPUTS_';
 const REDACTED = '[REDACTED]';
 
 /**
- * A registered token is never this short, and a short registered value would rewrite
- * unrelated text everywhere. The logger applies the same floor to env values, so a short
+ * The shortest value that is secret by where it came from rather than by its key's name. A
+ * registered token is never shorter, and a short value would rewrite unrelated text
+ * everywhere. The logger applies the same floor to env values, so a short
  * value such as `1` or `true` does not rewrite every log line; text redaction masks every
  * nonempty secret-named env value.
  */
-const MIN_PROCESS_SECRET_LENGTH = 8;
+export const MIN_PROCESS_SECRET_LENGTH = 8;
 
 /**
  * Registered values are never evicted: a token can appear in output for as long as anything
- * holds it, and dropping one early would unmask it. Growth is one entry per minted or
- * resolved token, deduplicated. Measured at 5000 entries, the `replaceAll` loop below costs
+ * holds it, and dropping one early would unmask it. Growth is one entry per token minted,
+ * resolved or read from a credential store, deduplicated. Measured at 5000 entries, the `replaceAll` loop below costs
  * about 0.17 ms on a 500-byte line, less than one combined alternation regex.
  */
 const registeredSecrets = new Set<string>();
@@ -71,7 +73,7 @@ function isCredentialEnvKey(key: string, protectedEnvKeys: ReadonlySet<string>):
 
 /**
  * The credential values in `env`: secret-named keys (never a workflow input's `INPUTS_*`),
- * `DATABASE_URL`, and any key in `protectedEnvKeys`, plus `protectedCredentialValues` the
+ * the names in `CREDENTIAL_ENV_KEYS`, and any key in `protectedEnvKeys`, plus `protectedCredentialValues` the
  * caller knows by provenance. Longest first, so a value that contains another is replaced whole.
  */
 export function collectCredentialValues(

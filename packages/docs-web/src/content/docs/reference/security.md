@@ -107,6 +107,8 @@ Archon uses structured logging (Pino) with explicit rules about what is and is n
 - Error messages and types (for debugging)
 - Unauthorized access attempts (with masked user IDs, e.g., `abc***`)
 
+**Errors shown in chat:** a chat error keeps its own words, with every credential Archon knows shown as `[REDACTED]`: stored AI credentials, credentials in its environment, and the project's variables (a value under 8 characters only when the variable's name says it is a secret). A key only a provider's own login knows appears as the vendor wrote it, which is usually not at all or as its last characters. The full error is in the server log, with the credentials Archon knows masked there too.
+
 **Log levels:**
 - Server and `archon serve`: `info` (operational events only)
 - Other CLI commands: `warn` (warnings and errors), on stderr

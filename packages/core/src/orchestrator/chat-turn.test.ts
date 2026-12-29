@@ -301,6 +301,24 @@ describe('stale session ID clearing on error_during_execution', () => {
     }
   );
 
+  test("a failed turn shows the vendor's words, whatever they are", async () => {
+    mockSendQuery.mockImplementationOnce(async function* () {
+      yield {
+        type: 'result',
+        isError: true,
+        failure: { class: 'unknown', evidence: 'max output tokens exceeded' },
+      };
+    });
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual([
+      '⚠️ AI error: max output tokens exceeded. Try /reset if issue persists.',
+    ]);
+  });
+
   test('a failed result on public threads leaves the evidence to the log', async () => {
     mockSendQuery.mockImplementationOnce(async function* () {
       yield {

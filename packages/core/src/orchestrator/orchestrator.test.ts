@@ -364,11 +364,6 @@ mock.module('./prompt-builder', () => ({
   buildOrchestratorSystemAppend: mockBuildOrchestratorSystemAppend,
 }));
 
-// Error/tool formatter mocks
-mock.module('../utils/error-formatter', () => ({
-  classifyAndFormatError: mock((err: Error) => `⚠️ Error: ${err.message}`),
-}));
-
 mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflows,
 }));
@@ -1056,7 +1051,7 @@ describe('orchestrator-agent handleMessage', () => {
         })
       ).toBe('failed');
 
-      expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '⚠️ Error: Database error');
+      expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '⚠️ Database error');
     });
 
     test('handles error during error notification gracefully', async () => {
