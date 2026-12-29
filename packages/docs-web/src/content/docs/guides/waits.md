@@ -101,7 +101,7 @@ nodes:
 - `other: true` (on `select` only) adds a choice with the id `other`, which needs text.
 - `recommendation` is shown before the choices, on `select` and `approval`. An operator can take it with `--recommended`.
 - `labels` are yours. Someone who watches attention can filter by them.
-- `options` and `recommendation` can come from an earlier node: `options: $plan.output.options`. If what that node returned is not a valid list, the wait fails instead of asking.
+- `options` and `recommendation` can come from an earlier node: `options: $plan.output.options`. If what that node returned is not a valid list, the wait fails instead of asking. [A complete example](/guides/agree-or-ask/) builds them from who still objects.
 
 The console, chat and command line refuse an answer the form does not allow.
 

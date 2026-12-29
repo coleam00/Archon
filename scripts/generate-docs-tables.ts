@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Writes the sections of docs pages whose facts the code already declares: what each entry of
- * the Archon home holds (`HOME_ENTRIES`) and who may use each operator operation
- * (`operatorDeclarations`). Each generated section is everything under its heading; the rest of
- * the page is written by hand.
+ * the Archon home holds (`HOME_ENTRIES`), who may use each operator operation
+ * (`operatorDeclarations`), and the example workflows, whose fixtures CI runs. Each generated
+ * section is everything under its heading; the rest of the page is written by hand.
  *
  * Usage:
  *   bun run scripts/generate-docs-tables.ts          # write
@@ -16,6 +16,7 @@ import { operatorDeclarations } from '../packages/core/src/operations/operator-d
 import { HOME_ENTRIES } from '../packages/paths/src/home-backup';
 
 const DOCS = resolve(import.meta.dir, '../packages/docs-web/src/content/docs');
+const EXAMPLES = resolve(import.meta.dir, '../.archon/workflows/examples');
 
 /** `page` with everything between `heading` and the next `## ` heading replaced by `body`. */
 function replaceSection(page: string, heading: string, body: string): string {
@@ -46,10 +47,25 @@ function permissions(): string {
   return `The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. \`archon <command> --help\` also shows what a command deletes and how it can refuse.\n\n${lists}`;
 }
 
+function example(name: string): string {
+  const yaml = readFileSync(join(EXAMPLES, name, `${name}.yaml`), 'utf8');
+  return `\`\`\`yaml\n${yaml.replaceAll('\r\n', '\n').trimEnd()}\n\`\`\``;
+}
+
 const SECTIONS: readonly { page: string; heading: string; body: () => string }[] = [
   { page: 'reference/home.md', heading: '## In a backup', body: () => homeEntries(true) },
   { page: 'reference/home.md', heading: '## Not in a backup', body: () => homeEntries(false) },
   { page: 'reference/security.md', heading: '## Who may use which command', body: permissions },
+  {
+    page: 'guides/checked-answer.md',
+    heading: '## The workflow',
+    body: () => example('checked-answer'),
+  },
+  {
+    page: 'guides/agree-or-ask.md',
+    heading: '## The workflow',
+    body: () => example('agree-or-ask'),
+  },
 ];
 
 if (import.meta.main) {

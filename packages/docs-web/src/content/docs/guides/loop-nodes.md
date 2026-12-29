@@ -72,7 +72,7 @@ Let `until_bash` change nothing but files in `$ARTIFACTS_DIR`. It does not run i
 
 ## When the rounds run out
 
-`max_iterations` is required. Reaching it fails the node. Set `on_exhausted: complete` when running out is a normal ending: the node then completes with the output of the last round, and a later node tests the field that never became true. A round that fails still fails the node.
+`max_iterations` is required. Reaching it fails the node. Set `on_exhausted: complete` when running out is a normal ending: the node then completes with the output of the last round, and a later node tests the field that never became true. [Two agents disagree, then an operator decides](/guides/agree-or-ask/) is a complete example. A round that fails still fails the node.
 
 ## What a loop gives back
 

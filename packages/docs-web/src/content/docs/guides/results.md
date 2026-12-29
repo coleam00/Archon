@@ -77,7 +77,7 @@ A `bash` or `script` node must print exactly one JSON document on stdout. Send a
 
 ## The right shape is not the truth
 
-A schema cannot tell whether an answer is true. When it matters, let the agent quote its source, and let a script check that the quote is in there. That proves only that the words exist: "do not load the good rows" contains "load the good rows". So give a second agent only the question, the answer and the quote, let it say whether the quote proves the answer, and let a script withhold what fails.
+A schema cannot tell whether an answer is true. When it matters, let the agent quote its source, and let a script check that the quote is in there. That proves only that the words exist: "do not load the good rows" contains "load the good rows". So give a second agent only the question, the answer and the paragraph around the quote, let it say whether that proves the answer, and let a script withhold what fails. [A complete example](/guides/checked-answer/) does this in four nodes.
 
 ## Read a field
 
