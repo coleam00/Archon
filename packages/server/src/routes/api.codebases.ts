@@ -24,6 +24,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { createAdminRoute, whoMayUse } from './route-access';
 import { routeWriters } from '../services/route-writers';
 import { toApiCodebase } from './api-serializers';
 import {
@@ -38,6 +39,8 @@ import {
   envVarMutationResponseSchema,
 } from './schemas/codebase.schemas';
 import { codebaseEnvironmentsResponseSchema } from './schemas/config.schemas';
+
+const CHANGE_VARIABLES = 'change project variables';
 
 const listCodebasesRoute = createRoute({
   method: 'get',
@@ -72,6 +75,8 @@ const getCodebaseRoute = createRoute({
 const inspectBaseBranchRoute = createRoute({
   method: 'post',
   path: '/api/codebases/base-branch',
+  // No rule of its own: it writes nothing, but reads a path on this machine the caller names.
+  ...whoMayUse('anyone'),
   tags: ['Codebases'],
   summary: 'Inspect the remote default without registering a project',
   request: {
@@ -105,7 +110,7 @@ const listEnvVarsRoute = createRoute({
   },
 });
 
-const setEnvVarRoute = createRoute({
+const setEnvVarRoute = createAdminRoute(CHANGE_VARIABLES, {
   method: 'put',
   path: '/api/codebases/{id}/env',
   tags: ['Codebases'],
@@ -123,7 +128,7 @@ const setEnvVarRoute = createRoute({
   },
 });
 
-const deleteEnvVarRoute = createRoute({
+const deleteEnvVarRoute = createAdminRoute(CHANGE_VARIABLES, {
   method: 'delete',
   path: '/api/codebases/{id}/env/{key}',
   tags: ['Codebases'],

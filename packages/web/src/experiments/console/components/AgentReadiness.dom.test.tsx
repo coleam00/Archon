@@ -36,8 +36,8 @@ const reads: Record<string, () => unknown> = {
     ],
   }),
   '/api/auth/me/ai-prefs': () => ({}),
+  '/api/operator/whoami': () => ({ by: { declared: 'op' }, byProof: 'declared', role: 'operator' }),
   '/api/auth/providers': () => ({
-    manage: false,
     available: [],
     subscriptionAvailable: [],
     agents: [codexNotChecked],

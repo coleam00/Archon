@@ -19,6 +19,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import { errorSchema } from './schemas/common.schemas';
 import { routeWriters } from '../services/route-writers';
 import { toApiConversation } from './api-serializers';
@@ -72,6 +73,7 @@ const getConversationRoute = createRoute({
 const createConversationRoute = createRoute({
   method: 'post',
   path: '/api/conversations',
+  ...whoMayUse('identified'),
   tags: ['Conversations'],
   summary: 'Create a new conversation',
   request: {
@@ -101,6 +103,7 @@ const createConversationRoute = createRoute({
 const updateConversationRoute = createRoute({
   method: 'patch',
   path: '/api/conversations/{id}',
+  ...whoMayUse('conversationAccess'),
   tags: ['Conversations'],
   summary: 'Update a conversation (title)',
   request: {
@@ -126,6 +129,7 @@ const updateConversationRoute = createRoute({
 const deleteConversationRoute = createRoute({
   method: 'delete',
   path: '/api/conversations/{id}',
+  ...whoMayUse('conversationAccess'),
   tags: ['Conversations'],
   summary: 'Soft-delete a conversation',
   request: { params: conversationIdParamsSchema },
