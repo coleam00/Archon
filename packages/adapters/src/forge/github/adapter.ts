@@ -21,12 +21,13 @@ import * as userDb from '@archon/core/db/users';
 import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
-import { formatPublicFailure, PublicMessageError } from '@archon/core/utils/public-message';
+import { redactCredentialText, redactCredentialValues } from '@archon/paths/credential-redaction';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
 import { getLog } from './log';
 import { signalCheckRunWaits } from './check-run-signal';
 import { BOT_RESPONSE_MARKER, CommentDelivery, buildConversationId } from './comment-delivery';
+import { hideServerPaths, readProjectFolders } from './server-paths';
 import { ensureRepoReady } from './repository-readiness';
 import { getOrCreateCodebaseForRepo } from './registration';
 import {
@@ -48,7 +49,6 @@ const PROJECT_LOOKUP_FAILED = 'Archon could not find or register the project for
 export class GitHubAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
-    publicThreads: true,
   } as const;
   /**
    * PAT-mode Octokit: a singleton constructed at startup. Null in App mode —
@@ -186,7 +186,8 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Send a message to a GitHub issue or PR.
+   * Send a message to a GitHub issue or PR, the one way this adapter posts. Anyone may read the
+   * thread, so credentials and this server's folders are hidden here, whoever wrote the text.
    * Splits long messages into paragraph-based chunks.
    * Throws on failure so caller can handle appropriately.
    */
@@ -195,7 +196,10 @@ export class GitHubAdapter implements IPlatformAdapter {
     message: string,
     _metadata?: MessageMetadata
   ): Promise<void> {
-    await this.comments.send(conversationId, message);
+    await this.comments.send(
+      conversationId,
+      await hideServerPaths(redactCredentialValues(message))
+    );
   }
 
   /**
@@ -213,9 +217,10 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Start the adapter (no-op for webhook-based adapter)
+   * Start the adapter. Webhooks drive it, so it only learns the project folders its posts hide.
    */
   async start(): Promise<void> {
+    await readProjectFolders();
     getLog().info('github.webhook_adapter_ready');
   }
 
@@ -531,7 +536,7 @@ export class GitHubAdapter implements IPlatformAdapter {
       await linkConversationToCodebase(conversationId, codebase.id, repoPath);
       return true;
     } catch (error) {
-      // The public text leaves the path out, so the log names it.
+      // The posted text hides the path, so the log names it.
       await this.reportFailure(
         conversationId,
         error,
@@ -544,8 +549,8 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Log a failure in full and post what may be public about it to the thread: the error's own
-   * public message, else `failed`, the sentence for the step.
+   * Log a failure in full and post it to the thread: `failed`, the sentence for the step, then
+   * the error's own message.
    */
   private async reportFailure(
     conversationId: string,
@@ -557,7 +562,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     const err = toError(error);
     getLog().error({ err, ...context, conversationId }, event);
     try {
-      await this.sendMessage(conversationId, formatPublicFailure(err, failed));
+      await this.sendMessage(conversationId, `⚠️ ${failed} ${redactCredentialText(err.message)}`);
     } catch (sendError) {
       getLog().error(
         { err: toError(sendError), conversationId },
@@ -603,8 +608,9 @@ async function linkConversationToCodebase(
         'github.conversation_codebase_link_failed'
       );
       // Re-throw as this is a critical setup step
-      const message = 'Failed to set up GitHub conversation - please try again.';
-      throw new PublicMessageError(message, { cause: updateError, publicMessage: message });
+      throw new Error('Failed to set up GitHub conversation - please try again.', {
+        cause: updateError,
+      });
     }
     throw updateError;
   }

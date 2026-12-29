@@ -34,16 +34,7 @@ export type GitError =
   | { code: 'permission_denied'; path: string }
   | { code: 'branch_not_found'; branch: string }
   | { code: 'no_space'; path: string }
-  | {
-      code: 'unknown';
-      /** The full failure for private surfaces and logs; may name server paths. */
-      message: string;
-      /**
-       * Git's own reason, in a form known to hold no server path, so it may be shown in public.
-       * Absent when git's text is in no such form.
-       */
-      publicReason?: string;
-    };
+  | { code: 'unknown'; message: string };
 
 /** Workspace sync mode */
 export type WorkspaceSyncMode = 'fast-forward' | 'fetch-only' | 'reset';

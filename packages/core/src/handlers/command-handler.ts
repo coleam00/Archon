@@ -14,7 +14,6 @@ import {
   handleRemoveProject,
   handleSetProject,
 } from '../orchestrator/project-commands';
-import type { ReplyText } from '../utils/public-message';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
 import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
@@ -67,8 +66,8 @@ export type ChatCommandRoute = { readonly name: string } & (
 export type ChatCommand = ChatCommandHelp & ChatCommandRoute;
 
 /** A project command's reply; these report success and refusal alike as text. */
-async function projectReply(reply: Promise<ReplyText>): Promise<CommandReply> {
-  return { success: true, ...(await reply) };
+async function projectReply(reply: Promise<string>): Promise<CommandReply> {
+  return { success: true, message: await reply };
 }
 
 /**
