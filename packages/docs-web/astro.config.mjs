@@ -46,6 +46,8 @@ const foldedPageRedirects = {
   '/getting-started/overview/': '/getting-started/quick-start/',
   '/guides/authoring-workflows/': '/reference/workflow-language/',
   '/guides/attention-queue/': '/getting-started/operate/',
+  '/guides/sdlc-operations/': '/getting-started/sdlc-factory/',
+  '/guides/sdlc-metrics/': '/guides/metrics/',
 };
 
 export default defineConfig({
@@ -124,7 +126,7 @@ export default defineConfig({
         starlightLlmsTxt({
           description:
             'Archon is a factory builder: YAML workflows run by AI agents, scripts and your decisions.',
-          details: `Archon runs multi-step workflows written in YAML. Agents judge, code computes, and a run pauses as an attention item when it needs your decision. The bundled sdlc pack takes an issue to a merged pull request through intake, a build queue and a merge queue. Repository runs work in their own git worktree. Runs start from the CLI, the Web UI or a chat platform.`,
+          details: `Archon runs multi-step workflows written in YAML. Agents judge, code computes, and a run pauses as an attention item when it needs your decision. The bundled sdlc-reference pack takes a labelled issue to a merged pull request in five stages and teaches how to build a pack. Repository runs work in their own git worktree. Runs start from the CLI, the Web UI or a chat platform.`,
 
           // No exclusions - include all Starlight docs for maximum sitemap coverage
           exclude: [],

@@ -379,7 +379,7 @@ above).
    archon pack bindings <pack> --repo <host>/<owner>/<name> [<the same flags>] --apply
    ```
 
-   `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an
+   `<pack>` is the pack's folder name (`sdlc-reference`), or `<owner>.<name>` for an
    installed pack; the output names the copy it read. A file belongs to the
    apply when its `pack` field names the same pack and repository. The apply:
 

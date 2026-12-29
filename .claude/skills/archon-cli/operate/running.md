@@ -156,11 +156,10 @@ YAML lists each input with its default and meaning. An input without a default i
 required, and an undeclared name is refused.
 
 ```bash
-archon workflow run --workflow archon-intake --project <project> --input number=42 --no-follow
+archon workflow run --workflow archon-triage --project <project> --item issue-42 --input issue=42 --no-follow
 ```
 
-Inputs and a message can be combined. The SDLC pack's queues take inputs, and the
-build queue also reads a message that says what to build; `queues.md` lists them.
+Inputs and a message can be combined.
 
 ## Monitoring
 
@@ -210,9 +209,7 @@ wait B` sleeps on A while B pauses unattended).
 **Status is not verdict.** A `completed` run can carry a negative `outcome`. Read it
 with `get --json`, find the report under `leave_behind.artifactFiles`, and use a
 separate `get --verbose --json` call for node summaries. Read the report before
-telling the user what the run concluded. For the bundled SDLC workflows the report
-may list discoveries: findings outside the run's scope. The run records them but
-files nothing; `archon-discoveries` decides and files them (see `queues.md`).
+telling the user what the run concluded.
 
 ## Continuing finished work
 

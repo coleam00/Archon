@@ -43,16 +43,29 @@ Docker, source installs and older x64 CPUs without AVX2 are covered in [Installa
 
 ## 3. Run a workflow
 
-In any git repository, register it as a project once, then start a run in it:
+A workflow is a YAML file in your repository. Save this one as `.archon/workflows/investigate.yaml`:
+
+```yaml
+name: investigate
+description: Answer a question about this repository with evidence. Changes nothing.
+mutates_checkout: false
+nodes:
+  - id: investigate
+    prompt: |
+      Answer this question about the repository: $ARGUMENTS
+      Trace it through the code until you can prove the answer, and cite the files.
+```
+
+Register the repository as a project once, then start a run in it:
 
 ```bash
 cd your-project
 archon project add --path . --name your-project
 archon workflow list
-archon workflow run --workflow archon-investigate --project your-project --message "Why does the login test fail?"
+archon workflow run --workflow investigate --project your-project --message "Why does the login test fail?"
 ```
 
-`archon-investigate` traces the question through your code until it can prove the answer, and leaves the repository as it found it. The CLI follows the run in your terminal until it ends with its report. Ctrl-C stops following and leaves the run running.
+The CLI follows the run in your terminal until it ends with its report. Ctrl-C stops following and leaves the run running.
 
 ## 4. Read the result
 
@@ -86,7 +99,7 @@ Solution steering is optional and goes last. Leave it out and the run chooses it
 A brief worth running:
 
 ```bash
-archon workflow run --workflow archon-ship --project your-project --branch fix/upload-timeout --no-follow --message "$(cat <<'BRIEF'
+archon workflow run --workflow build-change --project your-project --branch fix/upload-timeout --no-follow --message "$(cat <<'BRIEF'
 Problem: uploads over ~8 MB fail with a 504 after 30s. The proxy read timeout is
 30s and the upload handler streams to disk before responding.
 
@@ -106,10 +119,10 @@ BRIEF
 )"
 ```
 
-`archon-ship` takes an issue or request to a reviewed pull request. It reaches GitHub through the forge plugin, so run `archon plugin add coleam00/Archon/plugins/forge-github` first; your `gh auth login` (or `GH_TOKEN`) is the credential it uses. `--no-follow` returns once the start is admitted or queued, with its run id, instead of following the run to its end; `archon workflow wait <run-id>` waits for it later.
+`build-change` is the workflow you write in [Build your first workflow](/getting-started/first-workflow/). `--no-follow` returns once the start is admitted or queued, with its run id, instead of following the run to its end; `archon workflow wait <run-id>` waits for it later.
 
 ## Next steps
 
 - [Build your first workflow](/getting-started/first-workflow/)
-- [The SDLC factory](/getting-started/sdlc-factory/): the bundled software factory, from issue to merge
+- [Software factory](/getting-started/sdlc-factory/): from issue to merged pull request
 - [Configuration](/getting-started/configuration/): project settings and environment variables

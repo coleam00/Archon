@@ -27,7 +27,7 @@ nodes:
     context: fresh
 ```
 
-The bundled `sdlc` pack in [`.archon/workflows/sdlc/`](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc) is the largest working example. To start from it, copy the whole pack folder: its workflows include each other and share modules in `sdlc/.shared/`. A same-named workflow in your `.archon/workflows/` overrides the bundled one.
+The bundled [`sdlc-reference` pack](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference) is a working example written to be read. To start from it, copy the whole pack folder: its workflows share files in `.shared/`. A same-named workflow in your `.archon/workflows/` overrides the bundled one.
 
 ## File Location
 
@@ -2354,7 +2354,7 @@ own. The composing workflow contributes ordering and gates; it does not reach in
 ```yaml
 nodes:
   - id: pr
-    include: archon-pr
+    include: open-pr
 
   # Inlines every node from archon-review, attached after pr.
   - id: review
@@ -4785,7 +4785,7 @@ A workflow that is being replaced stays runnable during a deprecation window and
 
 ```yaml
 deprecated:
-  message: Switch to the sdlc pack instead.
+  message: Switch to acme/review instead.
 ```
 
 The field never changes execution. Every run start announces, on each surface the run reports to and in the run's event trace, that the workflow will be removed in an upcoming release. The notice carries the message and both ways out: switch to the replacement, or copy the workflow file into your project `.archon/workflows/` or global `~/.archon/workflows/` to keep using it. A copy without the field has no notice.
