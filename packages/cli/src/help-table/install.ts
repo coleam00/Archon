@@ -51,7 +51,7 @@ export const installHelp: HelpGroup = {
       kind: 'command',
       command: 'doctor',
       spec: 'doctor',
-      description: 'Verify installed provider diagnostics, DB, and adapters',
+      description: 'Verify installed provider diagnostics, DB, holds, and adapters',
       prints: 'one line per check, then how many failed',
     },
     {
