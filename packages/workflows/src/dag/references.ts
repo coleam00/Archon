@@ -462,12 +462,11 @@ function missingNodeOutputRef(
   escapedForBash: boolean,
   requiredContext?: RequiredOutputRefContext
 ): string {
-  // A `.field` ref that resolves to no output (for example, a programmatically
-  // constructed definition that bypassed discovery, or a real producer whose
-  // output is unavailable on this execution path) fails the consuming node loudly,
-  // matching the strict
-  // no-silent-drop posture for known-producer field access below. The whole-text
-  // `$id.output` form stays lenient ('') by default as a long-documented surface.
+  // The loader refuses a reference to a node that is not upstream, so this is reached
+  // only by a definition built in code that skipped the loader, or by a run admitted
+  // before the loader refused it. A `.field` ref fails the consuming node loudly,
+  // matching the strict no-silent-drop posture for known-producer field access below.
+  // The whole-text `$id.output` form stays lenient ('') so an admitted run goes on.
   // `until_bash` opts into requiredContext because empty text would become an
   // input to a completion decision rather than merely missing display text.
   if (field) {

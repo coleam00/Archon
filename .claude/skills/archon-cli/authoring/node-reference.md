@@ -244,8 +244,8 @@ apart by the loop's own completion field.
 ```
 
 Body is sealed (no external `depends_on`); outer outputs reach bodies via
-`$nodeId.output`. In a `loop_group` body, `$LOOP_PREV.<body-id>.output` reads the
-previous iteration: prompts text-substitute it, while `when:` conditions resolve it
+`$nodeId.output` when the group depends on that node. In a `loop_group` body,
+`$LOOP_PREV.<body-id>.output` reads the previous iteration: prompts text-substitute it, while `when:` conditions resolve it
 as a typed condition reference. A failed body node fails the group immediately.
 
 ### approval: removed
@@ -405,7 +405,8 @@ concurrently.
 
 **Data flow**: declared values carry scalars, artifacts carry documents:
 
-- `$nodeId.output`: whole text of an upstream node; unknown/skipped producer → `''`
+- `$nodeId.output`: whole text of an upstream node; skipped producer → `''`. A node that is
+  not upstream (in `depends_on`, directly or through others) is a load error
 - `$nodeId.output.field`: strict JSON access: missing key **fails the consumer**
   (never silent-empty); declared-optional field resolves to `''`
 - `with:` bindings: prompt/command files read bound values as

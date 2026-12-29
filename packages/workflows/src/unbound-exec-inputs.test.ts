@@ -179,7 +179,7 @@ nodes:
 ${body}
 `,
       'configured-input-prefix.yaml',
-      new Set(['INPUTS_PROJECT_SETTING'])
+      { configuredEnvNames: new Set(['INPUTS_PROJECT_SETTING']) }
     );
     expect(result.error).toBeNull();
     expect(result.workflow).not.toBeNull();
