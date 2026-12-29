@@ -355,6 +355,7 @@ export async function runEvent({
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<PlainExit> {
   const { getArchonHome } = await import('@archon/paths');
   const { updateFromCommandLine } = await import('../commands/update-entry');
+  const { getArchonVersion } = await import('../commands/version');
   return await updateFromCommandLine(
     values,
     getArchonHome(),
@@ -364,7 +365,7 @@ export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): P
       // the directory the CLI loaded its environment from (cli.ts).
       execPath: realpathSync(process.execPath),
       isBinary: BUNDLED_IS_BINARY,
-      version: BUNDLED_VERSION,
+      version: await getArchonVersion(),
       cwd: realpathSync(process.cwd()),
     },
     async archon => {

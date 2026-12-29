@@ -2,7 +2,6 @@
  * `archon plugin search`: finds plugins in the marketplace's catalog. Only search reads the
  * catalog; add and update resolve from GitHub, so they work when archon.diy does not.
  */
-import { describeIssues } from '@archon/plugin-manifest';
 import {
   PLUGIN_CATALOG_URL,
   UNVETTED_PLUGIN_NOTICE,
@@ -12,9 +11,8 @@ import {
 } from '@archon/plugin-manifest/catalog';
 import { acceptsArchon } from '@archon/plugin-manifest/release';
 import type { PluginEnvironment } from './plugin-common';
+import { readSiteJson } from '../utils/site-json';
 import { writeJsonLine } from '../utils/stdout';
-
-const FETCH_TIMEOUT_MS = 15_000;
 
 export interface SearchOptions {
   json?: boolean;
@@ -23,25 +21,14 @@ export interface SearchOptions {
 }
 
 async function fetchCatalog(url: string): Promise<PluginCatalog> {
-  let body: unknown;
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    body = await response.json();
+    return await readSiteJson('the plugin catalog', url, pluginCatalogSchema);
   } catch (error) {
     throw new Error(
-      `Could not read the plugin catalog ${url}: ${(error as Error).message}. ` +
-        'archon plugin add <owner/repo[/path]> works without it.',
+      `${(error as Error).message}. archon plugin add <owner/repo[/path]> works without it.`,
       { cause: error }
     );
   }
-  const parsed = pluginCatalogSchema.safeParse(body);
-  if (!parsed.success) {
-    throw new Error(
-      `This Archon cannot read the plugin catalog ${url}: ${describeIssues(parsed.error)}`
-    );
-  }
-  return parsed.data;
 }
 
 /** Every word appears somewhere in the plugin's id, name, kind or description. */
