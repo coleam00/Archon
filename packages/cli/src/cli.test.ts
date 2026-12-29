@@ -111,7 +111,7 @@ it('plugin install is refused with the usage line naming add', async () => {
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toStartWith('Usage: archon plugin ');
-    expect(result.stderr).toContain('add <owner/repo[/path][@tag]>');
+    expect(result.stderr).toContain('add <folder|owner/repo[/path][@tag]>');
   } finally {
     await removeTempTree(root);
   }
