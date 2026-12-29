@@ -66,7 +66,7 @@ import type { PlainExit } from '../utils/exit-codes';
 // =============================================================================
 
 function formatIssue(issue: ValidationIssue, indent = '    '): string {
-  const prefix = issue.level === 'error' ? 'ERROR' : 'WARNING';
+  const prefix = issue.level.toUpperCase();
   const nodeStr = issue.nodeId ? ` Node '${issue.nodeId}':` : '';
   let line = `${indent}${prefix} [${issue.field}]${nodeStr} ${issue.message}`;
   if (issue.hint) {
@@ -327,16 +327,20 @@ function wakeInputIssues(entries: readonly WorkflowWithSource[]): Map<string, Va
   return issues;
 }
 
-/** One warning per included workflow whose run-owned fields this workflow drops and does not set. */
+/**
+ * One line per included workflow whose run-owned fields this workflow drops and does not set.
+ * Not a warning: what applies instead is often right, and a workflow cannot state that it
+ * wants no `resource` or `budget`, so a warning could never be settled.
+ */
 function includeIssues({
   workflow,
   droppedByIncludes = [],
 }: WorkflowWithSource): ValidationIssue[] {
   return droppedByIncludes.map(({ block, fields }) => ({
-    level: 'warning',
+    level: 'info',
     field: 'include',
     message: `includes '${block}' and ignores its ${fields.map(({ field }) => field).join(', ')}, which only the workflow being run can set. In a run of '${workflow.name}', ${fields.map(({ field, unset }) => `${field} ${unset}`).join('; ')}`,
-    hint: `Set ${fields.length === 1 ? 'it' : 'each'} on '${workflow.name}' to what its own runs should use, or start '${block}' from a \`workflow:\` node, which runs it under its own settings.`,
+    hint: `Nothing to do if that is right for '${workflow.name}'. If its runs need something else, set that on '${workflow.name}'.`,
   }));
 }
 

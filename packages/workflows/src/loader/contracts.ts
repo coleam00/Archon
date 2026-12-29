@@ -341,6 +341,10 @@ const RUN_BUDGET_SUPPORTS_KIND: Record<AuthoredNode['kind'], boolean> = {
   compose_fan_out: false,
 };
 
+/** The shapes `RUN_BUDGET_SUPPORTS_KIND` rules out, in words for an author. */
+export const RUN_BUDGET_LIMITS =
+  'loops, workflow: child runs and fan-out are not supported under a run budget';
+
 /**
  * Reject node shapes whose work or spend the run budget does not yet count.
  *
@@ -357,7 +361,7 @@ export function validateRunBudgetShape(
   const node = workflow.nodes.find(n => !RUN_BUDGET_SUPPORTS_KIND[n.kind]);
   if (node === undefined) return null;
   const shape = node.kind === 'compose_fan_out' ? 'include with fan_out' : node.kind;
-  return `Workflow declares budget: but node '${node.id}' is a ${shape} node, whose work and spend the run budget does not count yet (loops, workflow: child runs and fan-out are not supported under a run budget). Remove budget: or restructure the workflow without that node.`;
+  return `Workflow declares budget: but node '${node.id}' is a ${shape} node, whose work and spend the run budget does not count yet (${RUN_BUDGET_LIMITS}). Remove budget: or restructure the workflow without that node.`;
 }
 
 /**

@@ -330,7 +330,7 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
-  test('warns once per included workflow of the fields an include drops', async () => {
+  test('tells once per included workflow what an include drops, without a warning', async () => {
     const host = {
       ...makeTestWorkflowWithSource({ name: 'host', nodes: [{ id: 'run', bash: 'true' }] }),
       droppedByIncludes: [
@@ -350,12 +350,13 @@ describe('validateWorkflowsCommand', () => {
       const output = JSON.parse(String(write.mock.calls[0]?.[0]));
       expect(output.results[0].issues).toEqual([
         expect.objectContaining({
-          level: 'warning',
+          level: 'info',
           field: 'include',
           message:
             "includes 'block' and ignores its mutates_checkout, resource, which only the workflow being run can set. In a run of 'host', mutates_checkout is true; resource holds no slot",
         }),
       ]);
+      expect(output.summary.warnings).toBe(0);
     } finally {
       write.mockRestore();
     }

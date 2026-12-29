@@ -1,0 +1,138 @@
+---
+title: Sessions
+description: Read this when an agent node should remember an earlier conversation, or must not.
+category: guides
+area: workflows
+audience: [user, operator]
+sidebar:
+  order: 16
+---
+
+A session is the conversation an agent has with its provider: what it read, said and did. By default an agent node continues the session of the agent node before it. `context:` on the node changes that.
+
+```yaml
+name: build-and-review
+description: Build a change, review it with fresh eyes, then let the builder fix it
+nodes:
+  - id: build
+    prompt: Implement this change and commit it. $ARGUMENTS
+  - id: review
+    depends_on: [build]
+    context: fresh
+    prompt: Review the last commits on this branch. List what is wrong.
+  - id: fix
+    depends_on: [review]
+    context: { resume: build }
+    prompt: |
+      A reviewer found these problems. Fix them.
+      $review.output
+```
+
+`review` sees only the code. `fix` continues where `build` stopped, and still knows why it did what it did.
+
+## Choose
+
+| `context:` | The node starts with | Use it for |
+|---|---|---|
+| not set | the session of the agent node before it. In a parallel layer, a new one | short chains of steps |
+| `fresh` | a new session | a reviewer, or any judgment that must not lean on earlier reasoning |
+| `{ resume: <node> }` | a copy of that node's session | going back to an earlier conversation |
+| `same` | this node's own last session | a node that works in rounds, or again on the same item |
+| `shared` | as when not set, also at the start of an included workflow. An error in a parallel layer | continuing the caller's conversation in an included workflow |
+
+A session costs tokens each time it is continued. What the next node needs to know is often better passed as [data](/reference/variables/): it is shorter, you can see it, and it survives a lost session.
+
+Details of the default: the node must run on the same provider as the one before, else it starts new. Nodes that run [in parallel](/guides/order-and-conditions/) start new, and so does the next node after them. The first agent node of an included workflow starts new.
+
+**The default does not survive a pause or a resume.** After a `wait:`, a usage limit or `archon workflow resume`, the next node starts new, without a warning. If it must remember, name the node: `{ resume: <node> }` is kept.
+
+## Go back to a named node
+
+`context: { resume: build }` copies the session `build` ended with. The original stays as it is, so several nodes can resume the same one.
+
+- The named node must be an agent node or a `loop` that runs before this one. It may also be an `include`, which stands for the node that it returns.
+- Both nodes must run on the same provider.
+- **It never falls back to a new session.** If the session is gone, the node fails.
+- When two nodes in a row resume `build`, the second continues what the first left. When they run in parallel, each gets its own copy, and a later node that resumes `build` sees neither of them.
+
+## Continue the node's own session
+
+`context: same` is for a node that runs more than once:
+
+```yaml
+name: until-ready
+description: Build, check, and let the builder correct its own work
+nodes:
+  - id: rounds
+    loop_group:
+      max_iterations: 4
+      until_bash: 'result=$check.output; [ "$result" = PASS ]'
+      nodes:
+        - id: build
+          context: same
+          prompt: |
+            Implement this change. $ARGUMENTS
+            The last check said: $LOOP_PREV.check.output
+        - id: check
+          depends_on: [build]
+          bash: if npm test >&2; then echo PASS; else echo FAIL; fi
+```
+
+The node continues, in this order: its session from the round before; else the last session that this node of this workflow had on the same [item](/guides/items-and-stages/), in any run; else a new one.
+
+If the node now runs on another provider or model, it starts new and the run says so. Do not use `same` for a reviewer: it tends to defend what it said before.
+
+A `loop` with one prompt continues its own session from round to round. Set `fresh_context: true` in the loop to start each round new.
+
+## Remember across the runs of a chat
+
+`persist_session: true` on an agent node, or `persist_sessions: true` on the workflow, continues the node's session when the same workflow is started again **from the same chat**.
+
+A run from the command line belongs to no chat, so there it does nothing, unless you name one with `--conversation <id>`. For work on an issue, use `context: same`.
+
+Two runs at the same time each work on a copy. The one that ends last is what the next run continues. `context: fresh` on a node switches this off for the node, and a node cannot have both `same` and `persist_session`.
+
+## Continue a caller's session in an included workflow
+
+An included workflow cannot name the caller's nodes. Declare an input for the session:
+
+```yaml
+name: address-review
+description: Continue the caller's builder to fix review findings
+inputs:
+  builder: { session: true }
+  findings: { required: true }
+nodes:
+  - id: fix
+    context: { resume: $INPUTS.builder }
+    prompt: Fix these findings. $INPUTS.findings
+```
+
+The caller passes the node's id, not a reference to its output:
+
+```yaml
+- id: address
+  include: address-review
+  depends_on: [review]
+  with: { builder: build, findings: $review.output }
+```
+
+Such a workflow runs only through `include:`, and not with `fan_out`.
+
+## When a session is gone
+
+A provider can lose a session, for example when its files were deleted or the run continues on another machine.
+
+- **Claude and Pi:** the node starts new and the run shows a warning.
+- **Codex:** the node fails, and fails again on every try.
+- **`{ resume: <node> }`:** the node fails, on every provider.
+
+To forget the saved sessions of `same` and `persist_session`, so that the next run starts new:
+
+```bash
+archon workflow reset-sessions --workflow <name> --scope <conversation-id>
+archon workflow reset-sessions --workflow <name> --scope item:<item-id>
+archon workflow reset-sessions --workflow <name> --all-scopes
+```
+
+To make a lost session harmless, let the node write what it learned to a file, and tell the next node to read it.

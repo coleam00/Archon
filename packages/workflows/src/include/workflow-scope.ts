@@ -18,6 +18,7 @@ import {
   cloneNodeWithEngineMetadata,
 } from '../compiled-command';
 import { providerInvocation } from '../dag/capability-preflight';
+import { RUN_BUDGET_LIMITS } from '../loader/contracts';
 import { attachAuthoredWorkflowModel } from '../node-model-resolution';
 
 /**
@@ -195,7 +196,7 @@ const RUN_OWNED_FIELDS: Record<RunOwnedField, { default?: boolean; unset: string
     unset:
       "is left to the start and the project's config, and a container run asks before it writes back",
   },
-  budget: { unset: 'sets no ceiling' },
+  budget: { unset: `sets no ceiling (${RUN_BUDGET_LIMITS})` },
   mutates_checkout: {
     default: true,
     unset: 'is true, so runs that share a checkout wait for each other',
@@ -212,8 +213,8 @@ const RUN_OWNED_FIELDS: Record<RunOwnedField, { default?: boolean; unset: string
  *
  * A field `workflow` sets itself is left out even when the values differ: what the including
  * workflow states is the run's own decision, as a node's own value is in the collapse above.
- * Reporting a difference would leave a workflow that writes to its checkout and includes a
- * read-only block no way to clear the finding but a false `mutates_checkout: false`.
+ * Reporting a difference would tell a workflow that writes to its checkout and includes a
+ * read-only block that it is ignoring something, when it has decided.
  */
 export function droppedByIncludes(
   workflow: WorkflowDefinition,
