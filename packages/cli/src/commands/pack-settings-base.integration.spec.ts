@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import {
@@ -158,12 +158,15 @@ describe('a stage on an open change', () => {
       'docs/policy.md': 'be kind\n',
     });
 
-    const [, rules] = await settledRuns(fixture, 2);
+    const [build, rules] = await settledRuns(fixture, 2);
 
     expect(rules).toMatchObject({ workflow_name: 'rules', status: 'failed' });
     const error = String(metadata(rules).error);
     expect(error).toContain(`${SETTINGS} (on origin/main at ${commit.slice(0, 12)})`);
-    expect(error).toContain(join(rules?.working_path ?? '', 'docs/policy.md'));
+    // The refused run records no checkout of its own; the build's is the one it was given.
+    // The value keeps the slashes it was written with, on Windows too.
+    expect(build?.working_path).toBeTruthy();
+    expect(error).toContain(`(${build?.working_path}${sep}docs/policy.md)`);
     expect(error).not.toContain('workflow-source');
   });
 });
