@@ -16,6 +16,8 @@ import {
 } from '@archon/core/workflows/run-settled-delivery';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
+import { startOfRequest } from '@archon/core/workflows/start-state';
+import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -62,6 +64,7 @@ import {
 } from './trigger-receipt';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
+import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 
 const log = createLogger('cli.trigger');
@@ -69,6 +72,7 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
   return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
 }
 
+/** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's failures. */
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
@@ -250,11 +254,17 @@ async function triggerFire(
   await writeFiredReceipt(host, receipt.receiptId);
 }
 
+/**
+ * Drains one host and prints one JSON document: each start it refused, and the cause of its
+ * failure when a later drain can still clear one. Either makes it exit 1. Starting work is all
+ * this command does, and no later drain prepares or names a refused start, so it is reported
+ * here with what starts it again.
+ */
 async function triggerDrain(
   host: WorkflowHost,
   options: TriggerOptions,
   dispatch: TriggerDispatch
-): Promise<void> {
+): Promise<number | void> {
   if (!options.host) throw new Error('Usage: archon trigger drain --host <configured-host>');
   const { holds } = await host.deps.store.listHolds();
   // A start a hold keeps is not admitted; the drain starts the rest.
@@ -262,16 +272,24 @@ async function triggerDrain(
     process.stderr.write(
       `Holds are set (${describeHolds(holds)}); the drain starts only what no hold keeps. See archon hold list.\n`
     );
-  try {
-    await drainHost(host, options.host, dispatch);
-  } catch (error) {
-    // Worded as the cause the drain records for attention, not the error's count-only message,
-    // and with the starts it refused, which that record leaves out.
-    throw new Error(`The drain of host ${options.host} failed: ${hostDrainCause(error)}`, {
-      cause: error,
-    });
-  }
-  await writeJsonLine({ hostId: options.host, drained: true, holds });
+  const { refusedStarts, failures } = queuedStartDrainOf(
+    await drainHosts(host, [options.host], dispatch)
+  );
+  for (const { lines } of refusedStarts)
+    process.stderr.write(`Draining host ${options.host}: ${lines.join('\n  ')}\n`);
+  // One host fails at most once. Worded as the cause the drain records for attention.
+  const [failure] = failures;
+  const error = failure && hostDrainCause(failure.error);
+  if (error !== undefined)
+    process.stderr.write(`The drain of host ${options.host} failed: ${error}\n`);
+  await writeJsonLine({
+    hostId: options.host,
+    drained: error === undefined,
+    holds,
+    refusedStarts,
+    ...(error === undefined ? {} : { error }),
+  });
+  if (error !== undefined || refusedStarts.length > 0) return 1;
 }
 
 async function triggerExecute(
@@ -396,6 +414,9 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
         : null;
   await writeJsonLine({
     ...value,
+    // Where the start stands now, which the request's own `status` does not say once a drain
+    // sent it back to preparation.
+    ...(await startOfRequest(host.deps.store.getStartReceipt, value)),
     requestedBy: await requestedBy(host, value.launch.run.metadata),
     usageLimit: await heldForUsageLimit(host, value),
     run: runId
@@ -515,8 +536,8 @@ export async function cliTriggerCommand(
 }
 
 /**
- * Runs one `archon trigger` action. `check` returns its exit status after printing its report;
- * every other action returns nothing and throws on failure.
+ * Runs one `archon trigger` action. `check` and `drain` return their exit status after printing
+ * their report; every other action returns nothing and throws on failure.
  */
 export async function triggerCommand(
   host: WorkflowHost,

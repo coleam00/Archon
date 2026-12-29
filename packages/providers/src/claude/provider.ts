@@ -50,6 +50,7 @@ import { sessionPreview, systemPromptText, truncateToolOutput } from '@archon/pr
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { buildContainerSpawn } from './container-spawn';
+import { anthropicApiKeySource } from './credential-env';
 import { checkClaudeNativeAuth, listClaudeModels } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
@@ -136,7 +137,7 @@ export function buildRequestSubprocessEnv(
     for (const key of CLOUD_SELECTOR_KEYS) env[key] = '0';
     // Native settings env otherwise overwrites the delivered identity.
     env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST = '1';
-  } else if (env.CLAUDE_API_KEY && !env.ANTHROPIC_API_KEY && !env.CLAUDE_CODE_OAUTH_TOKEN) {
+  } else if (anthropicApiKeySource(env) === 'CLAUDE_API_KEY') {
     env.ANTHROPIC_API_KEY = env.CLAUDE_API_KEY;
     getLog().debug('claude.api_key_mirrored');
   }

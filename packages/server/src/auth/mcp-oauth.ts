@@ -149,6 +149,30 @@ export function isOAuthProviderPath(path: string): boolean {
 }
 
 /**
+ * The steps of a hosted client's sign-in that can refuse it, by path. `login` is any sign-in or
+ * sign-up; it concerns a client only when it resumes that client's authorization.
+ */
+const OAUTH_CLIENT_ENDPOINTS = {
+  '/api/auth/oauth2/register': 'register',
+  '/api/auth/oauth2/authorize': 'authorize',
+  '/api/auth/sign-in/email': 'login',
+  '/api/auth/sign-up/email': 'login',
+  '/api/auth/oauth2/consent': 'consent',
+  '/api/auth/oauth2/token': 'token',
+} as const;
+export type OAuthClientEndpoint =
+  (typeof OAUTH_CLIENT_ENDPOINTS)[keyof typeof OAUTH_CLIENT_ENDPOINTS];
+
+const ENDPOINT_BY_PATH = new Map<string, OAuthClientEndpoint>(
+  Object.entries(OAUTH_CLIENT_ENDPOINTS)
+);
+
+/** Which of those steps `path` is, or null. */
+export function oauthClientEndpoint(path: string): OAuthClientEndpoint | null {
+  return ENDPOINT_BY_PATH.get(path) ?? null;
+}
+
+/**
  * `request` as Better Auth must see it: an OAuth-provider request (the discovery documents,
  * `/api/auth/oauth2/*`) is moved onto the public origin, any other request is returned as it
  * came. Better Auth derives the issuer, every endpoint URL and the base its handlers check

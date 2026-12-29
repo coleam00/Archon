@@ -1,6 +1,18 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import {
+  link,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  stat,
+  unlink,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { isPathInside } from '@archon/paths';
 import {
   currentProcessOwner,
   isOwnerProvablyGone,
@@ -18,6 +30,12 @@ const queues = new Map<string, Promise<void>>();
 let joining: Promise<unknown> = Promise.resolve();
 /** `lock` and `lock.break` paths this module linked but then failed to remove. */
 const stranded = new Set<string>();
+/**
+ * Store roots whose file-store lock this async context currently holds. Both the caller's
+ * spelling and the resolved realpath are recorded, so a locked read skips the Windows ENOENT
+ * retry without resolving symlinks on every read.
+ */
+const heldLocks = new AsyncLocalStorage<ReadonlySet<string>>();
 
 export class FileStoreLockHeldError extends Error {
   constructor(
@@ -72,11 +90,96 @@ interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;
 }
-const systemClock: Clock = { now: () => Date.now(), sleep: ms => Bun.sleep(ms) };
+/** Measures waits only, so it must not follow the wall clock, which can be set back. */
+const systemClock: Clock = { now: () => performance.now(), sleep: ms => Bun.sleep(ms) };
 
 export async function renameReplacing(source: string, target: string): Promise<number> {
   const { retries } = await retryWindowsHandles('rename', target, () => rename(source, target));
   return retries;
+}
+
+export interface ReplacedReadResult {
+  value: string | undefined;
+  /** Transient Windows ENOENT retries while another process replaced the file. */
+  missingRetries: number;
+}
+
+export interface ReadReplacedFileOptions {
+  /** How long ENOENT is retried on Windows, 100 ms by default. Zero disables ENOENT retries. */
+  deadlineMs?: number;
+  clock?: Clock;
+}
+
+const missingDeadlineMs = 100;
+const missingRetryDelaysMs = [1, 2, 5, 10] as const;
+
+function holdsLockFor(path: string): boolean {
+  const roots = heldLocks.getStore();
+  if (!roots) return false;
+  for (const root of roots) if (isPathInside(root, path)) return true;
+  return false;
+}
+
+async function parentDirectoryExists(path: string): Promise<boolean> {
+  try {
+    return (await stat(dirname(path))).isDirectory();
+  } catch (error) {
+    if (hasCode(error, 'ENOENT') || hasCode(error, 'ENOTDIR')) return false;
+    return true;
+  }
+}
+
+async function tryReadText(path: string): Promise<string | undefined> {
+  try {
+    return (await retryWindowsHandles('read', path, () => readFile(path, 'utf8'))).value;
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return undefined;
+    throw error;
+  }
+}
+
+async function canRetryMissingRead(
+  path: string,
+  missingRetries: number,
+  elapsedMs: number,
+  deadlineMs: number
+): Promise<boolean> {
+  if (process.platform !== 'win32' || elapsedMs >= deadlineMs || holdsLockFor(path)) return false;
+  if (missingRetries > 0) return true;
+  return parentDirectoryExists(path);
+}
+
+/**
+ * Read a file that another process may replace via {@link renameReplacing}.
+ *
+ * On Windows, renaming over an existing file can briefly leave a window in which opening the
+ * target name reports ENOENT. Off Windows, ENOENT returns undefined at once. On Windows, an
+ * unlocked read whose parent directory exists retries ENOENT briefly (100 ms elapsed-time bound)
+ * so concurrent readers observe the old or new whole file rather than a false miss, while a
+ * truly missing document still returns undefined without a long wait.
+ */
+export async function readReplacedFile(
+  path: string,
+  { deadlineMs = missingDeadlineMs, clock = systemClock }: ReadReplacedFileOptions = {}
+): Promise<ReplacedReadResult> {
+  const startedAt = clock.now();
+  let missingRetries = 0;
+  for (;;) {
+    const value = await tryReadText(path);
+    if (value !== undefined) {
+      if (missingRetries > 0) {
+        log.debug({ path, missingRetries }, 'file_store.windows_missing_read_retry');
+      }
+      return { value, missingRetries };
+    }
+    const elapsedMs = clock.now() - startedAt;
+    if (!(await canRetryMissingRead(path, missingRetries, elapsedMs, deadlineMs))) {
+      return { value: undefined, missingRetries };
+    }
+    const step = missingRetryDelaysMs[missingRetries] ?? 10;
+    missingRetries++;
+    await clock.sleep(Math.min(step, deadlineMs - elapsedMs));
+  }
 }
 
 async function remove(path: string): Promise<void> {
@@ -359,10 +462,15 @@ export async function withFileStoreLock<T>(
   await previous;
   try {
     const release = await acquire(key, timeoutMs, clock);
+    const lockedRoots = new Set(heldLocks.getStore());
+    lockedRoots.add(root);
+    lockedRoots.add(key);
     let result: T;
     try {
-      await sweepScratch(key);
-      result = await operation();
+      result = await heldLocks.run(lockedRoots, async () => {
+        await sweepScratch(key);
+        return operation();
+      });
     } catch (error) {
       try {
         await release();

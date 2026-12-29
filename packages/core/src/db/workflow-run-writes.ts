@@ -681,6 +681,22 @@ export async function countRunEventsPastRetention(
 const POSITION = /^(events|archive):(0|[1-9][0-9]*)$/;
 
 /**
+ * The rows one batch deletes from `table`: `$1` is the window in days, and the batch is the
+ * rows after `event_order` `$2` up to `$3`. SQLite without `ANALYZE` statistics would search
+ * the events table by `event_type`, so every batch would read every provider event while it
+ * holds the write lock. The archive's one index is `event_order`, so it needs no name.
+ */
+export function disposableEventBatchSql(table: EventTable): string {
+  const dialect = getDialect();
+  const index =
+    table === 'remote_agent_workflow_events' ? dialect.indexedBy('idx_workflow_events_order') : '';
+  return `SELECT ${table}.id, ${table}.event_order
+     FROM ${table}${index} CROSS JOIN remote_agent_workflow_runs
+    WHERE ${table}.event_order > $2 AND ${table}.event_order <= $3
+      AND ${disposableRunEvents(table)}${dialect.rowLock('remote_agent_workflow_runs')}`;
+}
+
+/**
  * One batch of event retention: the next `limit` rows of the events table, and then of the
  * archive, by `event_order` from `after`, of which it deletes those the rule above matches.
  * Bounding the rows examined, not only those deleted, keeps each transaction short however
@@ -721,10 +737,7 @@ export async function deleteRunEventsPastRetention(
           next: table === 'remote_agent_workflow_events' ? 'archive:0' : null,
         };
       const rows = await query<{ id: string; event_order: string | number }>(
-        `SELECT ${table}.id, ${table}.event_order
-           FROM ${table} CROSS JOIN remote_agent_workflow_runs
-          WHERE ${table}.event_order > $2 AND ${table}.event_order <= $3
-            AND ${disposableRunEvents(table)}${getDialect().rowLock('remote_agent_workflow_runs')}`,
+        disposableEventBatchSql(table),
         [olderThanDays, from, last]
       );
       let deleted = 0;

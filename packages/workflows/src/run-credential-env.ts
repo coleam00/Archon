@@ -24,7 +24,11 @@ import {
   StoredCredentialDeliveryError,
   type PreparedRunAiConfiguration,
 } from './run-preflight';
-import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-token-policy';
+import {
+  GITHUB_TOKEN_KEYS,
+  resolveGithubTokenOverrides,
+  type UserGithubIdentity,
+} from './utils/github-token-policy';
 import {
   type GitHubTokenProject,
   formatGitCredential,
@@ -105,11 +109,35 @@ type WorkflowGithubCodebase =
 export type UnselectedGitHubGit = 'inherit' | 'refuse';
 
 /**
- * The run's GitHub identity over `environment`: its user's token or scrub, else the App's
- * installation token for the project. The user comes first because either answer replaces
- * the App token: an App that is down, or not installed on the repository, must not stop a
- * run that does not use it. An App the run does need still fails it.
+ * The run's GitHub identity: its user's token or scrub, else the App's installation token for
+ * the project. The user comes first because either answer replaces the App token: an App that
+ * is down, or not installed on the repository, must not stop a run that does not use it. An
+ * App the run does need still fails it. `envVars` is what the run's env already sets.
  */
+export async function resolveRunGithubIdentity(
+  deps: WorkflowGithubDeps,
+  codebase: WorkflowGithubCodebase | undefined,
+  userId: string | undefined,
+  envVars: Record<string, string> | undefined,
+  options: { unselectedGitHubGit: UnselectedGitHubGit }
+): Promise<{
+  user: UserGithubIdentity['kind'];
+  env: Record<string, string>;
+  protectedKeys: string[];
+}> {
+  const user = await resolveUserGithubEnvForWorkflow(deps, userId);
+  const bot =
+    user.kind === 'none'
+      ? await resolveAppGithubEnv(deps, codebase, envVars, options.unselectedGitHubGit)
+      : { env: {}, protectedKeys: [] };
+  return {
+    user: user.kind,
+    env: { ...bot.env, ...user.env },
+    protectedKeys: [...bot.protectedKeys, ...user.protectedKeys],
+  };
+}
+
+/** {@link resolveRunGithubIdentity} layered over `environment`. */
 export async function resolveWorkflowGithubEnvironment(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined,
@@ -117,22 +145,18 @@ export async function resolveWorkflowGithubEnvironment(
   environment: WorkflowEnvironment,
   options: { unselectedGitHubGit: UnselectedGitHubGit }
 ): Promise<WorkflowEnvironment> {
-  const user = await resolveUserGithubEnvForWorkflow(deps, userId);
-  // The scrub sets GH_TOKEN too, to ''. Unset means the user step chose no identity: per-user
-  // GitHub is off, the run has no user, or the org fallback is on.
-  const bot =
-    user.env.GH_TOKEN === undefined
-      ? await resolveAppGithubEnv(deps, codebase, environment.envVars, options.unselectedGitHubGit)
-      : { env: {}, protectedKeys: [] };
+  const identity = await resolveRunGithubIdentity(
+    deps,
+    codebase,
+    userId,
+    environment.envVars,
+    options
+  );
   return {
     ...environment,
-    envVars: { ...environment.envVars, ...bot.env, ...user.env },
+    envVars: { ...environment.envVars, ...identity.env },
     protectedEnvKeys: [
-      ...new Set([
-        ...(environment.protectedEnvKeys ?? []),
-        ...bot.protectedKeys,
-        ...user.protectedKeys,
-      ]),
+      ...new Set([...(environment.protectedEnvKeys ?? []), ...identity.protectedKeys]),
     ],
   };
 }
@@ -282,16 +306,15 @@ function resolveGithubCliShimEnv(
 }
 
 /**
- * A user's GitHub identity overrides (see {@link resolveGithubTokenOverrides}): their token
- * and git helper, the scrub when they have none, or `{}` with per-user GitHub off or no
- * user. A token lookup that fails resolves as no token, so it scrubs.
+ * A user's GitHub identity (see {@link resolveGithubTokenOverrides}). A token lookup that
+ * fails resolves as no token, so it scrubs.
  */
-export async function resolveUserGithubIdentityEnv(
+export async function resolveUserGithubIdentity(
   deps: Pick<WorkflowDeps, 'isPerUserGitHubEnabled' | 'getUserGithubToken'>,
   userId: string | undefined
-): Promise<Record<string, string>> {
+): Promise<UserGithubIdentity> {
   const perUserEnabled = deps.isPerUserGitHubEnabled?.() ?? false;
-  if (!perUserEnabled) return {};
+  if (!perUserEnabled) return { kind: 'none', env: {} };
   let userToken: string | undefined;
   if (userId && deps.getUserGithubToken) {
     try {
@@ -307,16 +330,16 @@ export async function resolveUserGithubIdentityEnv(
  * Resolve per-user GitHub credentials and commit author for a run. When per-user mode is on
  * and the run has an originating user, this routes `gh`/`git push` through the
  * user's personal token — or scrubs the org/bot token when they haven't
- * connected (see {@link resolveGithubTokenOverrides}). Returns {} (no opinion)
+ * connected (see {@link resolveGithubTokenOverrides}). Its env is {} (no opinion)
  * for server-initiated runs and solo installs, leaving the bot env untouched.
  */
 async function resolveUserGithubEnvForWorkflow(
   deps: WorkflowGithubDeps,
   userId: string | undefined
-): Promise<{ env: Record<string, string>; protectedKeys: string[] }> {
+): Promise<UserGithubIdentity & { protectedKeys: string[] }> {
   const perUserEnabled = deps.isPerUserGitHubEnabled?.() ?? false;
-  if (!perUserEnabled) return { env: {}, protectedKeys: [] };
-  const env = await resolveUserGithubIdentityEnv(deps, userId);
+  if (!perUserEnabled) return { kind: 'none', env: {}, protectedKeys: [] };
+  const { kind, env } = await resolveUserGithubIdentity(deps, userId);
   // GH_CONFIG_DIR and GIT_CONFIG_PARAMETERS redirect config (the scrub's, or a connected
   // user's git helper, which reads GH_TOKEN at run time); they are not secrets.
   // Protecting them would redact their values from every node's output.
@@ -329,7 +352,7 @@ async function resolveUserGithubEnvForWorkflow(
       protectedKeys.push('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL');
     }
   }
-  return { env, protectedKeys };
+  return { kind, env, protectedKeys };
 }
 
 /**

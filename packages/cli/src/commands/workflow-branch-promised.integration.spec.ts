@@ -176,6 +176,28 @@ describe('a --branch start on a promised worktree', () => {
         },
       ],
     });
+    // So does the id the start was queued under, though its request reads `withdrawn`.
+    const [queuedAs] = fixture.rows<{ id: string }>(
+      "SELECT id FROM remote_agent_resource_start_requests WHERE resource_key = 'build'"
+    );
+    const oldId = queuedAs?.id ?? '';
+    const got = await fixture.cli(route.get, ['workflow', 'get', oldId, '--json']);
+    expect(got.exitCode).toBe(1);
+    const answer = JSON.parse(got.stdout) as { message: string };
+    expect(answer).toMatchObject({
+      error: 'not_found',
+      start: { status: 'refused', receiptId: receipt?.receipt_id },
+    });
+    expect(answer.message).toStartWith('The start was refused: ');
+    expect(answer.message).toContain(`run ${asking?.id.slice(0, 8)}`);
+    const request = await fixture.cli(route.trigger, ['trigger', 'inspect', oldId]);
+    expect(JSON.parse(request.stdout)).toMatchObject({
+      status: 'withdrawn',
+      receiptId: receipt?.receipt_id,
+      bindingId: 'build-on-promised',
+      sentBack: true,
+      start: { status: 'refused', refused: { refusal: { checkoutHeld } } },
+    });
     const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--json']);
     expect(JSON.parse(attention.stdout).items).toContainEqual(
       expect.objectContaining({

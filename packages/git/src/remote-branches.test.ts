@@ -11,8 +11,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { getDefaultBranch } from './branch';
+import { RemoteUnreadableError } from './errors';
 import * as exec from './exec';
 import { inspectRemoteBranch, inspectRemoteDefaultBranch } from './remote-branches';
+import { fetchBranch } from './repo';
 import { toBranchName, toRepoPath } from './types';
 
 const trackTempRoot = trackTempRoots();
@@ -110,5 +112,17 @@ describe('remote branch reads', () => {
     const read = await inspectRemoteBranch(target(local), 'foo');
     expect(read.status).toBe('unavailable');
     if (read.status === 'unavailable') expect(read.evidence).toContain('exited with code 128');
+  });
+
+  test("a fetch from an unreadable remote says so, with the fetch's own failure once", async () => {
+    const { local } = cloneWithRemote();
+    git(local, 'remote', 'set-url', 'origin', join(local, 'missing.git'));
+    const error = await fetchBranch(toRepoPath(local), 'origin', toBranchName('main')).catch(
+      (caught: unknown) => caught
+    );
+    if (!(error instanceof RemoteUnreadableError)) throw error;
+    expect(error).toMatchObject({ kind: 'unclassified', code: 128 });
+    expect(error.message.split('does not appear to be a git repository')).toHaveLength(2);
+    expect(error.message.split('(exit code 128)')).toHaveLength(2);
   });
 });

@@ -188,6 +188,18 @@ export function applyEnvOverrides(
 }
 
 /**
+ * The install's own default assistant: `defaultAssistant` in ~/.archon/config.yaml, then
+ * DEFAULT_AI_ASSISTANT in `env`. It decides which of the two is in use, for the loader and for
+ * `archon setup`, and does not check that the provider is registered.
+ */
+export function installDefaultAssistant(
+  globalConfig: GlobalConfig | undefined,
+  env: NodeJS.ProcessEnv
+): string | undefined {
+  return globalConfig?.defaultAssistant || env.DEFAULT_AI_ASSISTANT || undefined;
+}
+
+/**
  * DEFAULT_AI_ASSISTANT is a fallback default: only applies when no config file
  * has explicitly set the assistant. An explicit save via the Web UI (or a repo
  * .archon/config.yaml) takes precedence over the env var.
@@ -198,9 +210,9 @@ function applyEnvAssistant(
   globalConfig?: GlobalConfig,
   repoConfig?: RepoConfig
 ): void {
-  const hasExplicitConfig =
-    Boolean(globalConfig?.defaultAssistant) || Boolean(repoConfig?.assistant);
-  if (!hasExplicitConfig) {
+  const envInUse =
+    !repoConfig?.assistant && installDefaultAssistant(globalConfig, process.env) === envAssistant;
+  if (envInUse) {
     if (isRegisteredProvider(envAssistant)) {
       config.assistant = envAssistant;
     } else {

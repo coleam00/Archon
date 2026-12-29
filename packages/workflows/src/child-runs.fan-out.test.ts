@@ -670,6 +670,7 @@ nodes:
       user_message: 'goal',
       working_path: cwd,
     });
+    await store.failWorkflowRun(parentRun.id, 'interrupted');
     store.events.push({
       workflow_run_id: parentRun.id,
       event_type: 'node_completed',
@@ -756,6 +757,7 @@ nodes:
       user_message: 'goal',
       working_path: cwd,
     });
+    await store.failWorkflowRun(parentRun.id, 'interrupted');
     store.events.push({
       workflow_run_id: parentRun.id,
       event_type: 'node_completed',
@@ -826,6 +828,7 @@ nodes:
       user_message: 'goal',
       working_path: cwd,
     });
+    await store.failWorkflowRun(parentRun.id, 'interrupted');
     store.events.push({
       workflow_run_id: parentRun.id,
       event_type: 'node_completed',

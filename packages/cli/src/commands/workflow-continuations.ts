@@ -14,7 +14,6 @@ import type { EndedOutcome, SettledOutcome } from '@archon/core/workflows/contin
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
-import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -25,8 +24,12 @@ import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { writeStdout } from '../utils/stdout';
-import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
-import { drainInstallHosts } from '../utils/install-hosts';
+import {
+  drainFailureReasons,
+  type QueuedStartDrain,
+  queuedStartDrainOf,
+} from '@archon/core/operations/queued-start-drain';
+import { drainHosts, drainInstallHosts } from '../utils/install-hosts';
 
 import { startRetentionLoop } from './wake-retention';
 import {
@@ -34,10 +37,9 @@ import {
   lastPassRecorder,
   recordWakeStartFailure,
   wakeJobChange,
-  envChange,
-  envChanged,
-  watchedEnv,
-  type WatchedEnvFile,
+  inputChange,
+  watchedInputs,
+  type WatchedInput,
   type WakeWatchStop,
   type FollowedWakeJob,
 } from './wake-job';
@@ -427,14 +429,15 @@ async function reportObserved(
 /**
  * Hand the starts observation recorded to their executors, host by host. A met wait is
  * closed when its receipt is recorded, so a later pass never observes it again: a host
- * whose drain fails stays owed and is drained again on this process's next pass. Every wake
- * pass also drains the hosts this install's trigger files name (`wakePass`), but a source
- * binding's host is named in the source configuration and may be in no trigger file, so
- * observation drains its own. A drain that leaves a start queued at capacity succeeds, and
- * a run that frees the slot may end in a process that does not drain this host, such as
- * this watch's own resume. So each pass also owes the hosts of the label starts it observes
- * again: while the label is on its item, a start queued at capacity is admitted on the pass
- * after its slot frees, in this watch or in one started after it.
+ * whose drain fails stays owed and is drained again on this loop's next pass. One whose
+ * drain only refused starts is not owed: another drain does nothing for them, so each is
+ * reported with what starts it again, and the pass is not ok.
+ *
+ * `owed` only makes this quick. The host is one `installHosts` names, so any later wake pass or
+ * run end on this install drains it, also after a restart. But a wake pass awaits the runs it
+ * resumed, so the next one may be long in coming, and this loop does not wait for them. For the
+ * same reason each pass also owes the hosts of the label starts it observes again: a start
+ * queued at capacity is then admitted on the pass after its slot frees.
  */
 async function drainOwed(
   host: WorkflowHost,
@@ -445,23 +448,39 @@ async function drainOwed(
 ): Promise<boolean> {
   let ok = true;
   for (const hostId of [...owed]) {
-    try {
-      await drainResourceStartHost({
-        ...host,
-        hostId,
-        startAdmitted: requestId => observation.dispatch(requestId, hostId),
-      });
-      owed.delete(hostId);
-    } catch (drainError) {
-      ok = false;
-      const error = `host '${hostId}' drain failed: ${errorMessage(drainError)}`;
-      const hint = `A running watch retries it on its next pass; otherwise run archon trigger drain --host ${hostId}.`;
-      errors.push(error);
-      if (json) await writeJsonLine({ ok, action: 'observe', drain: hostId, error, hint });
-      else console.error(`observe: ${error}. ${hint}`);
-    }
+    const { refusedStarts, failures } = queuedStartDrainOf(
+      await drainHosts(host, [hostId], observation.dispatch)
+    );
+    if (failures.length === 0) owed.delete(hostId);
+    if (failures.length === 0 && refusedStarts.length === 0) continue;
+    ok = false;
+    errors.push(
+      ...refusedStarts.map(({ lines }) => lines.join('; ')),
+      ...failures.map(({ error }) => `${drainFailed(hostId)}: ${error}`)
+    );
+    await reportOwedDrain(hostId, refusedStarts, failures[0], json);
   }
   return ok;
+}
+
+const drainFailed = (hostId: string): string => `host '${hostId}' drain failed`;
+
+/** Each start an owed host's drain refused, then its failure: only that names another drain. */
+async function reportOwedDrain(
+  hostId: string,
+  refusedStarts: QueuedStartDrain['refusedStarts'],
+  failure: QueuedStartDrain['failures'][number] | undefined,
+  json: boolean
+): Promise<void> {
+  const hint = `The next wake pass on this install drains it again; archon trigger drain --host ${hostId} does it now.`;
+  if (json) {
+    const failed = failure && { error: `${drainFailed(hostId)}: ${failure.error}`, hint };
+    await writeJsonLine({ ok: false, action: 'observe', drain: hostId, refusedStarts, ...failed });
+    return;
+  }
+  for (const { lines } of refusedStarts) console.error(`observe: ${lines.join('\n  ')}`);
+  if (failure)
+    console.error(`observe: ${drainFailed(hostId)}. ${hint}\n  The cause: ${failure.error}`);
 }
 
 /** What the two loops of one `wake` share: whether it is stopping, and a sleep stop ends. */
@@ -478,10 +497,10 @@ interface WakeControl {
   moved(): boolean;
   /**
    * Whether the watch must stop for a file it follows: the wake job was removed or replaced,
-   * or an env file it loaded changed; reported and stopped as above. The
-   * job starts a new watcher on its interval, which loads the files again. A watch that
-   * follows no job is not restarted by anything, so it does not stop on an env change: it
-   * warns once per change, naming the file, and keeps the env it loaded.
+   * or an env file or plugin it loaded changed; reported and stopped as above. The
+   * job starts a new watcher on its interval, which loads them again. A watch that
+   * follows no job is not restarted by anything, so it does not stop on such a change: it
+   * warns once per change, naming the path, and keeps what it loaded.
    */
   watchedChanged(): Promise<boolean>;
 }
@@ -490,7 +509,7 @@ interface WakeControl {
 function wakeControl(
   loaded: string | undefined,
   job: FollowedWakeJob | undefined,
-  env: WatchedEnvFile[],
+  inputs: WatchedInput[],
   json: boolean
 ): { control: WakeControl; stop: () => void } {
   let stopped = false;
@@ -515,8 +534,8 @@ function wakeControl(
       moved: () => moved,
       watchedChanged: async () => {
         if (changed) return true;
-        const file = envChange(env);
-        const change = job && wakeJobChange(job, file);
+        const input = inputChange(inputs);
+        const change = job && wakeJobChange(job, input);
         if (change) {
           changed = true;
           stop();
@@ -524,17 +543,19 @@ function wakeControl(
           else console.log(`wake: ${change.stop} (${change.path}), stopping`);
           return true;
         }
-        if (file === undefined) return false;
-        // No job follows this watch to restart it. The changed file becomes the baseline
+        if (input === undefined) return false;
+        // No job follows this watch to restart it. The changed input becomes the baseline
         // before any await, so the two loops, which both check, warn once for this change, and
-        // the next change to the file warns again.
-        env[env.findIndex(entry => entry.path === file.path)] = file;
+        // its next change warns again.
+        inputs[inputs.findIndex(entry => entry.path === input.path)] = input;
         if (json) {
-          const { stop: warning, path } = envChanged(file);
+          const { stop: warning, path } = input;
           await writeJsonLine({ ok: true, action: 'wake', warning, path });
         } else
           console.log(
-            `wake: env changed (${file.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
+            input.stop === 'env_changed'
+              ? `wake: env changed (${input.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
+              : `wake: plugins changed (${input.path}); this watch keeps the ones it loaded at start, restart it to load the new ones`
           );
         return false;
       },
@@ -703,7 +724,7 @@ async function wake(
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
   const record = lastPassRecorder(job);
-  const { control, stop } = wakeControl(loaded, job, watchedEnv(values.watch === true), json);
+  const { control, stop } = wakeControl(loaded, job, watchedInputs(values.watch === true), json);
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   let ok = true;
@@ -745,7 +766,7 @@ async function wake(
 /**
  * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
  * only when it is told to stop (a signal, or for the installed job's watch its job removed or
- * replaced, or its env file changed), which is not a failure: its failed passes are in its record.
+ * replaced, or its env file or a plugin changed), which is not a failure: its failed passes are in its record.
  * A one-shot wake exits 1 when its pass failed.
  */
 function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {

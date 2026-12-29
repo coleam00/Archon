@@ -12,7 +12,8 @@ import * as codebaseDb from '../../db/codebases';
 import type { CommandReply, CommandResult, Conversation } from '../../types';
 import { getLog } from './log';
 import { REMOVED_WORKFLOW_SUBCOMMANDS, findRemoved, removedCommandReply } from './removed';
-import { failureReply } from '../../utils/public-message';
+import { projectDirectoryRefusal, type DirectoryCheck } from '../../utils/conversation-directory';
+import { failureReply, type ReplyText } from '../../utils/public-message';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 
 /** One `/workflow <subcommand>` invocation: its arguments and who sent it from where. */
@@ -51,12 +52,12 @@ export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
     name: 'list',
     aliases: ['ls'],
     summary: 'Show available workflows',
-    handler: ({ conversation }) => listWorkflows(conversation),
+    handler: ({ conversation, surface }) => listWorkflows(conversation, surface),
   },
   {
     name: 'reload',
     summary: 'Reload workflow definitions',
-    handler: ({ conversation }) => reloadWorkflows(conversation),
+    handler: ({ conversation, surface }) => reloadWorkflows(conversation, surface),
   },
   {
     name: 'run',
@@ -109,8 +110,12 @@ export async function handleWorkflowCommand(
     : workflowUsage(input);
 }
 
-async function listWorkflows(conversation: Conversation): Promise<CommandReply> {
-  const workflowCwd = await resolveWorkflowCwd(conversation);
+async function listWorkflows(
+  conversation: Conversation,
+  surface: WorkflowCommandSurface
+): Promise<CommandReply> {
+  const { cwd: workflowCwd, refusal } = await resolveWorkflowCwd(conversation, surface);
+  if (refusal) return { success: false, ...refusal };
   let workflowEntries: readonly WorkflowWithSource[];
   let errors: readonly WorkflowLoadError[];
   try {
@@ -140,10 +145,8 @@ async function listWorkflows(conversation: Conversation): Promise<CommandReply> 
       // Keys the engine silently drops (#2213). Rendered inline with the
       // workflow rather than in a trailer so the author sees which of their
       // workflows is affected without cross-referencing.
-      for (const warning of parseWarnings ?? []) {
-        msg += `  ⚠️ ${warning}\n`;
-      }
-      msg += '\n';
+      const warnings = (parseWarnings ?? []).map(warning => `  ⚠️ ${warning}\n`);
+      msg += `${warnings.join('')}\n`;
     }
   }
 
@@ -161,8 +164,12 @@ async function listWorkflows(conversation: Conversation): Promise<CommandReply> 
   return { success: true, message: msg };
 }
 
-async function reloadWorkflows(conversation: Conversation): Promise<CommandReply> {
-  const workflowCwd = await resolveWorkflowCwd(conversation);
+async function reloadWorkflows(
+  conversation: Conversation,
+  surface: WorkflowCommandSurface
+): Promise<CommandReply> {
+  const { cwd: workflowCwd, refusal } = await resolveWorkflowCwd(conversation, surface);
+  if (refusal) return { success: false, ...refusal };
   try {
     const { workflows: reloadedWorkflows, errors: reloadErrors } =
       await discoverWorkflowsWithConfig(workflowCwd, loadConfig);
@@ -214,16 +221,34 @@ function workflowUsage(input: WorkflowCommand): CommandReply {
   };
 }
 
-/** The part of a conversation that decides where its workflows are discovered. */
-type WorkflowScope = Pick<Conversation, 'codebase_id' | 'cwd'>;
-
-/** Workflow commands work with or without a project context. */
-async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> {
+/**
+ * The directory a conversation's workflows and commands are read from, with or without a
+ * project context, or the reply that refuses to read them.
+ *
+ * `/workflow` keeps the default check, which lets a removed `cwd` override pass while the
+ * project's directory is there, so bundled and home workflows still start. The project's own
+ * workflows are not found then: discovery looks for them in the removed directory.
+ */
+export async function resolveWorkflowCwd(
+  conversation: Conversation,
+  surface: WorkflowCommandSurface,
+  refusalOf: DirectoryCheck = projectDirectoryRefusal
+): Promise<{ cwd: string; refusal?: undefined } | { cwd?: undefined; refusal: ReplyText }> {
   const codebase = conversation.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
+  const refusal = refusalOf(conversation, codebase, surface);
+  if (refusal) return { refusal };
   const cwd = codebase ? (conversation.cwd ?? codebase.default_cwd) : getArchonWorkspacesPath();
-  return (await resolveWorkflowSourceRoot(cwd)) ?? cwd;
+  try {
+    return { cwd: (await resolveWorkflowSourceRoot(cwd)) ?? cwd };
+  } catch (error) {
+    // A live linked worktree reads its source from the project's directory, so when that is
+    // gone the override does not help: check the project as if there were none.
+    const projectGone = projectDirectoryRefusal({ ...conversation, cwd: null }, codebase, surface);
+    if (projectGone) return { refusal: projectGone };
+    throw error;
+  }
 }
 
 /**
@@ -231,14 +256,15 @@ async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> 
  * as its message. Chat reaches this through `/workflow run`.
  */
 export async function startWorkflow(
-  conversation: WorkflowScope,
+  conversation: Conversation,
   workflowName: string,
   workflowArgs: string,
   force: boolean,
   surface: WorkflowCommandSurface
 ): Promise<CommandResult> {
   const cmd = (command: string): string => spellWorkflowChatCommand(surface, command);
-  const workflowCwd = await resolveWorkflowCwd(conversation);
+  const { cwd: workflowCwd, refusal } = await resolveWorkflowCwd(conversation, surface);
+  if (refusal) return { success: false, ...refusal };
 
   getLog().debug(
     { workflowName, args: workflowArgs, cwd: workflowCwd },
@@ -291,7 +317,11 @@ export async function startWorkflow(
               .map(name => `  - ${name}`)
               .join('\n')}`
           : ''
-      }\n\nUse ${cmd('list')} to see available workflows.`,
+      }\n\nUse ${cmd('list')} to see available workflows.${
+        conversation.codebase_id === null && surface.projectChoice !== undefined
+          ? `\n\nThis chat has no project, so no project's own workflows were searched. ${surface.projectChoice}`
+          : ''
+      }`,
     };
   }
 

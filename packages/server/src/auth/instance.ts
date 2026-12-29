@@ -39,6 +39,7 @@ import {
   type McpOAuthTokenAuthMethod,
 } from './mcp-oauth';
 import { mcpOAuthClientExpiry } from './mcp-oauth-client-expiry';
+import { withLoggedFetchFailure } from './mcp-oauth-refusals';
 import { CLIENT_ADDRESS_HEADER } from './client-address';
 
 const log = createLogger('web-auth');
@@ -161,7 +162,7 @@ function mcpOAuthPlugins(
   });
   const providerPlugin: BetterAuthPlugin = provider;
   const cimdPlugin: BetterAuthPlugin = cimd({
-    fetchClientMetadataResource,
+    fetchClientMetadataResource: withLoggedFetchFailure(fetchClientMetadataResource),
     metadataProfile: 'mcp-2026-07-28',
   });
   return [

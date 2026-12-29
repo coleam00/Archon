@@ -189,7 +189,9 @@ export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
 export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReachedBy>();
 export const mockInspectRemoteBranch = mock<typeof Git.inspectRemoteBranch>();
+export const mockIsWorktreeRegistered = mock<typeof Git.isWorktreeRegistered>();
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
@@ -215,6 +217,7 @@ mock.module('@archon/git', () => ({
     return choice.kind === 'remote' ? choice.name : null;
   },
   inspectRemoteBranch: mockInspectRemoteBranch,
+  isWorktreeRegistered: mockIsWorktreeRegistered,
   isBranchMerged: mockIsBranchMerged,
   isPatchEquivalent: mockIsPatchEquivalent,
   localBranchExists: mockLocalBranchExists,
@@ -433,6 +436,7 @@ export function resetCleanupMocks(): void {
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));
   mockChooseRemote.mockReset().mockResolvedValue({ kind: 'remote', name: 'origin' });
   mockInspectRemoteBranch.mockReset().mockResolvedValue({ status: 'available', exists: false });
+  mockIsWorktreeRegistered.mockReset().mockResolvedValue(true);
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);
   mockLocalBranchExists.mockReset().mockResolvedValue(true);

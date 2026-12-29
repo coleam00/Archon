@@ -897,7 +897,7 @@ async function prepareAdmittedResourceSubmission(
   const execution = await executionLane(host, {
     run,
     ...base,
-    startCommit: await definitionsStartCommit(run, codebase, base.baseOverride, base.remoteEnv),
+    startCommit: await definitionsStartCommit(run, codebase, base),
     codebase,
     cwd: launch.execution.cwd,
     platformType: platform.getPlatformType(),

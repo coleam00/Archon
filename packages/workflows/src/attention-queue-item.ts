@@ -2,7 +2,7 @@
  * The attention queue item's schema: one variant per kind, each named for the API, and the
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
-import { openRestartSchema } from './schemas/start-acceptance';
+import { reportedOpenRestartSchema } from './schemas/start-acceptance';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
@@ -389,7 +389,7 @@ const runFailedItemSchema = z
      * The restart of the run that waits or runs now (`openRestarts`); absent when none does.
      * While it is set, restarting the run again answers with this one.
      */
-    openRestart: openRestartSchema.optional(),
+    openRestart: reportedOpenRestartSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
@@ -411,13 +411,14 @@ const refusedStartItemSchema = z
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.
      * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
      * start, shown once per binding; any later start of that binding, a retry included, closes it.
+     * An operator's start on no item is shown by itself, and only its retry closes it.
      */
     start: refusedStartSchema,
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried.',
   });
 
 const preparationLostItemSchema = z

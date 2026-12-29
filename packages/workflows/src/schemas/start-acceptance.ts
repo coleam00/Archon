@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { withdrawCommand } from '../trigger-commands';
 import type { SourceReceiptAcceptance } from './resource-start';
 
 /**
@@ -18,6 +19,22 @@ export type StartStanding = z.infer<typeof startStandingSchema>;
  */
 export const openRestartSchema = startStandingSchema.extend({ receiptId: z.string() });
 export type OpenRestart = z.infer<typeof openRestartSchema>;
+
+/**
+ * An open restart as a surface reports it: `withdrawCommand` drops it while its start still
+ * waits, and is absent once its run is admitted, which no withdraw takes.
+ */
+export const reportedOpenRestartSchema = openRestartSchema.extend({
+  withdrawCommand: z.string().optional(),
+});
+export type ReportedOpenRestart = z.infer<typeof reportedOpenRestartSchema>;
+
+/** The one place that decides whether an open restart can be withdrawn, and by which id. */
+export function reportOpenRestart(restart: OpenRestart): ReportedOpenRestart {
+  return restart.status === 'admitted'
+    ? restart
+    : { ...restart, withdrawCommand: withdrawCommand(restart.runId ?? restart.receiptId) };
+}
 
 /** Another start on the item was recorded since the caller read it, so its receipt was not. */
 export class ItemStartsMovedError extends Error {
@@ -42,6 +59,11 @@ export interface IStartAcceptanceStore {
   acceptStartReceipt(
     input: SourceReceiptAcceptance
   ): Promise<{ receiptId: string; replay: boolean }>;
+  /**
+   * Record whether the caller of start `receiptId` is owed its outcome: it is when it was
+   * answered before the start settled, until it is shown the refusal. `listRefusedStarts` reads it.
+   */
+  recordAnswerOwed(receiptId: string, owed: boolean): Promise<void>;
   /**
    * The open restart of each run in `runIds` that has one, by the restarted run's id: its
    * binding is still owed a preparation (`OWED_START_BINDING_STATUSES`), whether or not its
@@ -68,4 +90,13 @@ export interface IStartAcceptanceStore {
     input: SourceReceiptAcceptance,
     startsSeen: number
   ): Promise<{ receiptId: string; replay: boolean }>;
+}
+
+/** `openRestarts` as a surface reports each one. */
+export async function readOpenRestarts(
+  store: Pick<IStartAcceptanceStore, 'openRestarts'>,
+  runIds: readonly string[]
+): Promise<ReadonlyMap<string, ReportedOpenRestart>> {
+  const open = await store.openRestarts(runIds);
+  return new Map([...open].map(([runId, restart]) => [runId, reportOpenRestart(restart)]));
 }

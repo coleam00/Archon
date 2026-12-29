@@ -34,9 +34,9 @@ export interface SetupConfig {
     piApiKeyEnvVars?: readonly string[];
     /** True when the user chose Pi's own login (`pi /login`) over a key */
     piLogin?: boolean;
+    /** The install default after this run, kept or chosen. Undefined when no provider was
+     *  selected, which leaves the saved default alone. */
     defaultAssistant: string | undefined;
-    /** Gates the config.yaml write so an empty selection preserves the saved default. */
-    defaultAssistantSelected?: boolean;
     /** Default CHAT model for the default assistant — written to
      *  ~/.archon/config.yaml as `assistants.<defaultAssistant>.model` (#1999).
      *  Unset when the user keeps the SDK default. For Pi it is the model

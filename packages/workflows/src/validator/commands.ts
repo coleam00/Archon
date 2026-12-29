@@ -1,12 +1,16 @@
-import { join } from 'path';
-import { getCommandFolderSearchPaths, getHomeCommandsPath, findCommandFiles } from '@archon/paths';
+import { getHomeCommandsPath } from '@archon/paths';
 import type { DagNode } from '../schemas';
 import { isAgentNode, isLoopNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
 import { parsePackagedResourceReference } from '../packaged-workflow';
 import { liveSourceRoots } from '../workflow-source';
-import { commandProblem, resolveCommand, type CommandResolution } from '../command-resolution';
+import {
+  commandProblem,
+  listCommands,
+  resolveCommand,
+  type CommandResolution,
+} from '../command-resolution';
 import type { ResourceValidation } from './context';
 import type { CommandValidationResult, ValidationConfig, ValidationIssue } from './types';
 import { getLog } from './log';
@@ -19,35 +23,18 @@ export async function discoverAvailableCommands(
   cwd: string,
   config?: ValidationConfig
 ): Promise<string[]> {
-  const names = new Set<string>();
-
-  // Each scope is walked 1 subfolder deep (matches the workflows/scripts
-  // discovery convention — supports `defaults/` grouping, rejects deeper nesting).
-
-  // 1. Repo search paths
-  const searchPaths = getCommandFolderSearchPaths(config?.commandFolder);
-  for (const folder of searchPaths) {
-    const dirPath = join(cwd, folder);
-    const files = await findCommandFiles(dirPath);
-    for (const { commandName } of files) {
-      names.add(commandName);
-    }
+  const { commands, unreadable } = await listCommands(liveSourceRoots(cwd), {
+    commandFolder: config?.commandFolder,
+  });
+  if (unreadable !== undefined) {
+    // A broken home folder must not take down the project's own commands.
+    if (unreadable.scope === 'project') throw unreadable.cause;
+    getLog().warn(
+      { err: unreadable.cause, path: getHomeCommandsPath() },
+      'commands.home_discovery_failed'
+    );
   }
-
-  // 2. Home-scoped commands (~/.archon/commands/) — personal helpers reusable across repos.
-  // ENOENT already returns []; we only catch other errors (EACCES/EPERM/EIO) so a broken
-  // home-scope doesn't take down repo discovery.
-  const homePath = getHomeCommandsPath();
-  try {
-    const homeCommands = await findCommandFiles(homePath);
-    for (const { commandName } of homeCommands) {
-      names.add(commandName);
-    }
-  } catch (err) {
-    getLog().warn({ err, path: homePath }, 'commands.home_discovery_failed');
-  }
-
-  return [...names].sort();
+  return commands.map(({ name }) => name).sort();
 }
 
 /**

@@ -1,4 +1,4 @@
-import { GitFailure } from './errors';
+import { GitFailure, RemoteUnreadableError } from './errors';
 import { gitCredentialOptions, sanitizeGitError } from './credentials';
 import { inspectRemoteBranch, ConfiguredBaseBranchNotFoundError } from './remote-branches';
 import { existsSync } from 'fs';
@@ -31,9 +31,10 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Fetch `branch` into its remote-tracking ref, and prove absence when the fetch fails: a
- * probe that shows the remote does not have the branch throws the typed
- * `ConfiguredBaseBranchNotFoundError`; any other failure propagates as it is.
+ * Fetch `branch` into its remote-tracking ref, and probe the remote when the fetch fails: one
+ * that does not have the branch throws the typed `ConfiguredBaseBranchNotFoundError`, and one
+ * that cannot be read a `RemoteUnreadableError` with the fetch's own message and kind. Any
+ * other failure propagates as it is.
  */
 export async function fetchBranch(
   repoPath: RepoPath,
@@ -62,6 +63,8 @@ export async function fetchBranch(
     });
     if (inspection?.status === 'available' && !inspection.exists)
       throw new ConfiguredBaseBranchNotFoundError(branch, remote, undefined, { cause: error });
+    if (inspection?.status === 'unavailable' && error instanceof GitFailure)
+      throw new RemoteUnreadableError(error.kind, error.message, error);
     throw error;
   }
 }
@@ -182,13 +185,16 @@ export async function syncWorkspace(
   options?: {
     mode?: WorkspaceSyncMode;
     remote?: string;
-    /** What the fetch authenticates with; this process's env when unset. */
+    /**
+     * What every remote read (default-branch detection, the fetch) authenticates with; this
+     * process's env when unset.
+     */
     env?: NodeJS.ProcessEnv;
   }
 ): Promise<WorkspaceSyncResult> {
   const mode = options?.mode ?? 'fast-forward';
   const remote = options?.remote ?? 'origin';
-  const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote));
+  const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote, options?.env));
 
   await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 

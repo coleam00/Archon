@@ -16,7 +16,7 @@ import {
 } from '../orchestrator/project-commands';
 import type { ReplyText } from '../utils/public-message';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
-import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
+import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
 import { REMOVED_CHAT_COMMANDS, findRemoved, removedCommandReply } from './commands/removed';
@@ -74,7 +74,8 @@ async function projectReply(reply: Promise<ReplyText>): Promise<CommandReply> {
 /**
  * Every chat command the router accepts, in `/help` order within each group.
  * Routing, dispatch and `/help` read this table, so a command added here is
- * routed, run and advertised at once.
+ * routed, run and advertised at once. `/help` leaves out a `choosesProject` command on a
+ * surface where it can choose nothing.
  */
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
@@ -99,11 +100,13 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     args: '<id|name>',
     summary: 'Bind this conversation to a registered project',
     group: 'projects',
+    choosesProject: true,
     phase: 'conversation',
     // Takes the full Conversation: it updates by the DB primary key
     // (conversation.id, not the platform conversation id) and needs the prior
     // cwd/isolation state for the detach note.
-    handler: ({ message, conversation }) => projectReply(handleSetProject(message, conversation)),
+    handler: ({ message, conversation, surface }) =>
+      projectReply(handleSetProject(message, conversation, surface)),
   },
   {
     name: 'detach-project',
@@ -119,17 +122,17 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'commands',
-    summary: 'List the commands registered for this project',
+    summary: "List this project's command files and the shared ones in ~/.archon/commands",
     group: 'projects',
     phase: 'conversation',
-    handler: ({ conversation }) => listRegisteredCommands(conversation),
+    handler: ({ conversation, surface }) => listProjectCommands(conversation, surface),
   },
   {
     name: 'init',
     summary: "Create the .archon folder in this conversation's project",
     group: 'projects',
     phase: 'conversation',
-    handler: ({ conversation }) => handleInitCommand(conversation),
+    handler: ({ conversation, surface }) => handleInitCommand(conversation, surface),
   },
   {
     name: 'status',

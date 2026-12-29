@@ -4,7 +4,7 @@
  * orchestrator-agent.ts stays the public entry and calls in here; the dispatch phases live
  * under `./dispatch/`.
  */
-import { spellWorkflowChatCommand } from '@archon/workflows/deps';
+import { spellProjectChoice } from '@archon/workflows/deps';
 import type { StartActor } from '../operations/run-authorization';
 import type { IPlatformAdapter, Conversation, Codebase, WorkflowRequest } from '../types';
 import * as codebaseDb from '../db/codebases';
@@ -71,7 +71,7 @@ export async function handleWorkflowRunCommand(
   if (codebases.length === 0) {
     await platform.sendMessage(
       conversationId,
-      'No projects registered. Ask me to set up a project first.'
+      `No projects registered. ${platform.projectChoice ?? 'Ask me to set up a project first.'}`
     );
     return;
   }
@@ -80,6 +80,6 @@ export async function handleWorkflowRunCommand(
   const projectList = codebases.map(c => `- ${c.name}`).join('\n');
   await platform.sendMessage(
     conversationId,
-    `Which project should this workflow run on?\n\n${projectList}\n\nReply with the project name, or choose one with \`/setproject <name>\` and then use: ${spellWorkflowChatCommand(platform, `run ${request.definition.name} "${request.args}"`)}`
+    `Which project should this workflow run on?\n\n${projectList}\n\n${spellProjectChoice(platform, `run ${request.definition.name} "${request.args}"`)}`
   );
 }

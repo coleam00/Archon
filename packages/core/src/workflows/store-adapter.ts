@@ -60,7 +60,11 @@ import {
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
-import { acceptStartReceipt, countItemStartReceipts } from '../db/start-receipt-writes';
+import {
+  acceptStartReceipt,
+  countItemStartReceipts,
+  recordAnswerOwed,
+} from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import {
@@ -329,7 +333,7 @@ async function bindingProject(cwd: string): Promise<Codebase | null> {
  * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
  * listed, not one the item moved on from, one that work on the item holds, or one an end holds
  * over. One whose item does not resolve has no standing and is listed, as is one that names no
- * item, which the reader lists per binding (`listStoredRefusedStarts`). The project is the
+ * item, which `listStoredRefusedStarts` alone decides. The project is the
  * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
@@ -463,6 +467,7 @@ export function createWorkflowStore(): IWorkflowStore {
     refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
+    recordAnswerOwed,
     openRestarts: runIds => resourceStarts.openRestarts(runIds),
     listStartReceipts: resourceStarts.listStartReceipts,
     listPendingStartBindings: resourceStarts.listPendingStartBindings,

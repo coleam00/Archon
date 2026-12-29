@@ -18,7 +18,7 @@ export function ghTokenKeysForHost(
 /**
  * Set to `1` on an env that carries a run's resolved GitHub identity before the run has a
  * `WORKFLOW_ID`: the Archon CLI the engine spawns with it (the start-time forge check, a
- * `trigger execute` child), and the git the engine runs as the run's user (`remoteReadEnv`).
+ * `trigger execute` child), and the git the engine runs as the run's user (`remoteReadIdentity`).
  * `carriesRunGitHubIdentity` reads it.
  */
 export const RUN_GITHUB_IDENTITY_HANDOFF_ENV = 'ARCHON_RUN_GITHUB_IDENTITY';

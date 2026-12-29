@@ -127,6 +127,7 @@ export function createReceiptOperations(
     return {
       ...inspection,
       ...(refusal === undefined ? {} : { refusal }),
+      requestId,
       requestStatus,
       withdrawn: startWithdrawn({ withdrawnAt, requestStatus }),
       disposition: request && request.status !== 'withdrawn' ? disposition(request) : null,

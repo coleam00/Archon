@@ -14,7 +14,9 @@ import {
   createMockPlatform,
   dagOptions,
   deliveredMessages,
+  isEngineHousekeepingCall,
   makeWorkflowRun,
+  spyOnNodeExec,
 } from '../test-utils';
 import type { setupIncludeExpansionTests } from './composition-include-resume';
 
@@ -320,6 +322,21 @@ export function registerBoundaryReportingTests(
           ).toBe(true);
         }
       });
+      // The subject is when the engine reports, so no shell and no git starts.
+      const outputs = new Map([
+        ['printf go', 'go'],
+        ['echo entry', 'entry\n'],
+        ['echo ran', 'ran\n'],
+        ['echo continue', 'continue\n'],
+      ]);
+      const execSpy = spyOnNodeExec().mockImplementation(async (command, args, options) => {
+        if (isEngineHousekeepingCall([command, args])) return { stdout: '', stderr: '' };
+        const script = options?.input ?? '';
+        if (script === 'false') throw Object.assign(new Error('exit 1'), { code: 1 });
+        const stdout = outputs.get(script);
+        if (stdout === undefined) throw new Error(`Unexpected script: ${script}`);
+        return { stdout, stderr: '' };
+      });
       const errors = spyOn(getLog(), 'error');
       errors.mockClear();
       try {
@@ -415,6 +432,7 @@ export function registerBoundaryReportingTests(
         ]);
         expect(reports()).toHaveLength(2);
       } finally {
+        execSpy.mockRestore();
         errors.mockRestore();
       }
     });

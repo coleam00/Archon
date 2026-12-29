@@ -4,14 +4,18 @@ import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { runStatusLabel } from '../lib/run-status';
 import { toRun, type Run } from '../primitives/run';
+import { detailFixture } from '../primitives/run.test-fixtures';
 import { RunActionBar } from './RunActionBar';
 
 const { mount, settle } = await installDom();
 
 let answer: () => Response;
-globalThis.fetch = Object.assign(async (): Promise<Response> => answer(), {
-  preconnect: globalThis.fetch.preconnect,
-});
+// A resume reads the run before it is sent; `answer` is what the action itself gets.
+globalThis.fetch = Object.assign(
+  async (input: RequestInfo | URL): Promise<Response> =>
+    String(input).startsWith('/api/workflows/runs/') ? Response.json(detailFixture) : answer(),
+  { preconnect: globalThis.fetch.preconnect }
+);
 
 let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
@@ -552,8 +556,82 @@ test('a paused run no process executes is ended from the same bar, by the abando
   );
   try {
     await press(container, 'Abandon');
-    expect(requests).toEqual(['/api/run/abandon']);
+    // It asks the server for the run's open restart first, which the confirmation names.
+    expect(requests).toEqual(['/api/workflows/runs/paused-run', '/api/run/abandon']);
   } finally {
     globalThis.fetch = send;
   }
+});
+
+const receiptId = 'receipt-1';
+const withdraw = 'archon trigger withdraw --request';
+const pendingRestart = {
+  receiptId,
+  status: 'pending',
+  runId: null,
+  withdrawCommand: `${withdraw} receipt-1`,
+} as const;
+const queuedRestart = {
+  receiptId,
+  status: 'queued',
+  runId: 'run-2',
+  withdrawCommand: `${withdraw} run-2`,
+} as const;
+const admittedRestart = { receiptId, status: 'admitted', runId: 'run-2' } as const;
+
+test.each([
+  ['no open restart', undefined, true, null, null],
+  ['a pending restart', pendingRestart, false, 'receipt receipt-1', null],
+  ['a queued restart', queuedRestart, false, 'run-2', null],
+  ['an admitted restart', admittedRestart, false, 'run-2', '/console/r/run-2'],
+] as const)(
+  'a failed run with %s offers Resume only without one, and names the one it has',
+  async (_, open_restart, resume, name, href) => {
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar
+          run={toRun({
+            id: 'failed-run',
+            workflow_name: 'deliver',
+            codebase_id: null,
+            status: 'failed',
+            started_at: '2026-12-07T10:00:00.000Z',
+            open_restart,
+          })}
+        />
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    const { container } = mounted;
+    expect(hasResume(container)).toBe(resume);
+    expect(hasAbandon(container)).toBe(true);
+    if (name === null) expect(container.textContent).not.toContain('restart');
+    else expect(container.textContent).toContain(name);
+    const command =
+      open_restart !== undefined && 'withdrawCommand' in open_restart
+        ? open_restart.withdrawCommand
+        : undefined;
+    if (command === undefined) expect(container.textContent).not.toContain(withdraw);
+    else expect(container.textContent).toContain(command);
+    expect(container.querySelector('a')?.getAttribute('href') ?? null).toBe(href);
+  }
+);
+
+test('a run paused at a provider limit keeps Resume while a restart of it is open', async () => {
+  const limited = pausedRun({
+    attention: {
+      kind: 'usage_limit',
+      runId: 'paused-run',
+      nodeId: 'implement',
+      resumeAt: '2026-12-07T15:00:00.000Z',
+    },
+    open_restart: admittedRestart,
+  });
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={limited} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  expect(hasResume(mounted.container)).toBe(true);
 });

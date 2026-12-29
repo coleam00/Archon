@@ -27,6 +27,7 @@ export const codebaseRowSchema = z.object({
    * been renamed or moved since; its identity is derived from its name and path.
    */
   storage_key: z.string().nullable(),
+  /** No longer written or read: older versions sharing the store still require the key. */
   commands: z.record(z.string(), z.object({ path: z.string(), description: z.string() })),
   created_at: z.date(),
   updated_at: z.date(),

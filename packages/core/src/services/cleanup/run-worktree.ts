@@ -14,7 +14,6 @@ import {
   isGeneratedTaskBranch,
   readWorktreeBranchCreated,
   readWorktreeCreationId,
-  WorktreeLeftoverError,
   type IIsolationStore,
 } from '@archon/isolation';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
@@ -29,6 +28,7 @@ import {
 } from '@archon/git';
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { deleteBranchAt } from '@archon/git/delete-branch';
+import { sameDirectory } from '@archon/paths/canonical-path';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as codebaseDb from '../../db/codebases';
 import type * as envUsersDb from '../../db/isolation-env-users';
@@ -260,7 +260,10 @@ async function pathExists(path: WorktreePath): Promise<boolean> {
   }
 }
 
-/** A run without a creation proof: nothing is removed, and a checkout it may have used is reported. */
+/**
+ * A run without a creation proof: nothing is removed, and a checkout it may have used is
+ * reported, unless it is the project's own, which is meant to stay.
+ */
 async function unprovenCheckoutRelease(
   run: WorkflowRun,
   readers: RemovalReaders
@@ -268,6 +271,15 @@ async function unprovenCheckoutRelease(
   if (isContainerRun(run)) return { warnings: [] };
   const codebase = run.codebase_id ? await readers.getCodebase(run.codebase_id) : null;
   if (codebase?.kind === 'folder') return { warnings: [] };
+  // A path whose canonical form cannot be read (a link loop, an unreadable parent) is not known
+  // to be the project's own checkout, so the warning stays.
+  if (
+    codebase &&
+    run.working_path &&
+    (await sameDirectory(run.working_path, codebase.default_cwd).catch(() => false))
+  ) {
+    return { warnings: [] };
+  }
   return {
     warnings: run.working_path
       ? [
@@ -298,6 +310,20 @@ export async function isOwnedWorktreeReleased(
   const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
   if (!codebase) return false;
   return !(await isWorktreeRegistered(toRepoPath(codebase.default_cwd), path));
+}
+
+/**
+ * The branch `isolationComplete` finds the worktree this run created by, or undefined when no
+ * active isolation record matches its creation proof. A failed read throws.
+ */
+export async function readOwnedWorktreeBranch(
+  run: WorkflowRun,
+  store: IIsolationStore
+): Promise<string | undefined> {
+  const proof = readOwnedWorktree(run.metadata);
+  if (!proof) return undefined;
+  const env = await store.getById(proof.envId);
+  return proofMatches(env, run, proof) && env.status === 'active' ? env.branch_name : undefined;
 }
 
 /**
@@ -333,13 +359,8 @@ export async function reclaimRunWorktree(
     return await reclaimOwnedWorktree(run, store, readers);
   } catch (err) {
     const proof = readOwnedWorktree(run.metadata);
-    // A leftover Git no longer tracks cannot be finished by a retry; its message says so.
-    const next =
-      err instanceof WorktreeLeftoverError
-        ? ''
-        : `. Fix the cause and retry ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`;
     throw new Error(
-      `Could not release worktree for run ${run.id}, environment ${proof?.envId ?? '(unaccounted)'}, checkout ${run.working_path ?? '(missing)'}: ${(err as Error).message}${next}`,
+      `Could not release worktree for run ${run.id}, environment ${proof?.envId ?? '(unaccounted)'}, checkout ${run.working_path ?? '(missing)'}: ${(err as Error).message}. Fix the cause and retry ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`,
       { cause: err }
     );
   }

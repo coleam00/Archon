@@ -94,6 +94,8 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     gnupg \
     gosu \
+    # PID 1: reaps the orphans of cancelled runs, which would stay zombies otherwise
+    tini \
     postgresql-client \
     # ripgrep + jq: expected by Claude Code / Codex agents (rg is their default
     # code-search tool; jq powers JSON handling in bash workflow nodes) — see #1836
@@ -214,4 +216,4 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
 # Default port (matches .env.example PORT=3000)
 EXPOSE 3000
 
-ENTRYPOINT ["docker-entrypoint.sh"]
+ENTRYPOINT ["tini", "--", "docker-entrypoint.sh"]

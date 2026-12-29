@@ -7,7 +7,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { bootstrapProjectConfig, configureDocsPath, setupCommand } from './setup';
 import { aiDefaultCommand } from './ai';
-import { registerPiProvider } from '@archon/providers/in-process';
+import { registerInProcessProviders, registerPiProvider } from '@archon/providers/in-process';
 import { clearRegistry, getRegisteredProviders, registerProvider } from '@archon/providers';
 import { collectAIConfig } from './setup-ai';
 import * as setupAi from './setup-ai';
@@ -337,6 +337,185 @@ describe('setup provider selection', () => {
   );
 });
 
+describe('setup default assistant on a rerun', () => {
+  const DEFAULT_QUESTION = 'Which should be the default AI assistant?';
+  let root: string;
+  let home: string;
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'archon-setup-default-'));
+    home = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+  });
+  afterEach(async () => {
+    mock.restore();
+    if (savedHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = savedHome;
+    await removeTempTree(root);
+  });
+
+  interface Question {
+    message: string;
+    options: { value: string; hint?: string }[];
+    initialValue?: string;
+  }
+
+  /**
+   * Runs setup, answering the default question with `pick`, or with Enter when it is
+   * undefined. `ask` selects the providers in the wizard's question instead of the option.
+   * Returns the exit code and every select question shown.
+   */
+  async function rerun(
+    providers: string[],
+    { pick, force, ask }: { pick?: string; force?: boolean; ask?: boolean } = {}
+  ): Promise<{ code: number; questions: Question[]; defaultQuestion: Question | undefined }> {
+    const questions: Question[] = [];
+    spyOn(prompts, 'select').mockImplementation((async (question: Question) => {
+      questions.push(question);
+      const { message } = question;
+      if (message === DEFAULT_QUESTION)
+        return pick ?? question.initialValue ?? question.options[0].value;
+      if (message === 'What would you like to do?') return 'update';
+      if (message.startsWith('How do you want to authenticate with Claude')) return 'global';
+      if (message.startsWith('Which Pi backend')) return 'xai';
+      if (message.startsWith('How do you want Pi to authenticate')) return 'piLogin';
+      if (message.startsWith('Default chat model for')) return '__keep__';
+      throw new Error(`Unexpected prompt: ${message}`);
+    }) as typeof prompts.select);
+    spyOn(prompts, 'multiselect').mockImplementation((async (question: { message: string }) =>
+      question.message.startsWith('Which AI provider') ? providers : []) as never);
+    spyOn(prompts, 'confirm').mockResolvedValue(false);
+    spyOn(prompts, 'text').mockResolvedValue('');
+    spyOn(prompts, 'note').mockImplementation(() => undefined);
+    spyOn(prompts, 'cancel').mockImplementation(() => undefined);
+    spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+    spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
+    const originalCollect = collectAIConfig;
+    spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
+      originalCollect(
+        options,
+        async () => registerInProcessProviders(),
+        async () => []
+      )
+    );
+    const code = await setupCommand({
+      repoPath: root,
+      inheritedEnv: {},
+      force,
+      ...(ask ? {} : { providers }),
+    });
+    return {
+      code,
+      questions,
+      defaultQuestion: questions.find(q => q.message === DEFAULT_QUESTION),
+    };
+  }
+
+  const CODEX_CONFIG =
+    'defaultAssistant: codex\nassistants:\n  codex:\n    model: my-codex-model\n';
+  const readConfig = (): unknown => Bun.YAML.parse(readFileSync(join(home, 'config.yaml'), 'utf8'));
+  const expectDefault = (id: string): void => {
+    expect(readConfig()).toMatchObject({ defaultAssistant: id });
+    expect(parseDotenv(readFileSync(join(home, '.env'), 'utf8')).DEFAULT_AI_ASSISTANT).toBe(id);
+  };
+  const chatModelQuestions = (questions: Question[]): string[] =>
+    questions.map(q => q.message).filter(m => m.startsWith('Default chat model for'));
+
+  it.each([
+    ['--providers', false],
+    ['the provider question', true],
+  ])('Enter keeps the saved default when only Claude is selected through %s', async (_n, ask) => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+
+    const { code, questions, defaultQuestion } = await rerun(['claude'], { ask });
+
+    expect(code).toBe(0);
+    expectDefault('codex');
+    expect(readConfig()).toMatchObject({ assistants: { codex: { model: 'my-codex-model' } } });
+    expect(defaultQuestion?.initialValue).toBe('codex');
+    expect(defaultQuestion?.options.map(({ value, hint }) => [value, hint])).toEqual([
+      ['codex', 'current default'],
+      ['claude', undefined],
+    ]);
+    expect(chatModelQuestions(questions)).toEqual([]);
+  });
+
+  it('picking the selected provider changes the default in both files', async () => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+    writeFileSync(join(home, '.env'), 'DEFAULT_AI_ASSISTANT=codex\n');
+
+    const { code, questions } = await rerun(['claude'], { pick: 'claude' });
+
+    expect(code).toBe(0);
+    expectDefault('claude');
+    expect(chatModelQuestions(questions)).toEqual([
+      expect.stringContaining('Default chat model for claude?'),
+    ]);
+  });
+
+  it.each([
+    ['no saved default', undefined],
+    ['the same saved default', 'defaultAssistant: claude\n'],
+  ])('one selected provider is the default without a question, with %s', async (_n, config) => {
+    if (config) writeFileSync(join(home, 'config.yaml'), config);
+
+    const { code, defaultQuestion } = await rerun(['claude']);
+
+    expect(code).toBe(0);
+    expectDefault('claude');
+    expect(defaultQuestion).toBeUndefined();
+  });
+
+  it('offers the config.yaml default when the env file names another one', async () => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+    writeFileSync(join(home, '.env'), 'DEFAULT_AI_ASSISTANT=claude\n');
+
+    const { code, defaultQuestion } = await rerun(['claude']);
+
+    expect(code).toBe(0);
+    expect(defaultQuestion?.initialValue).toBe('codex');
+    expectDefault('codex');
+  });
+
+  it('keeps a default saved only in the env file, also under --force', async () => {
+    writeFileSync(join(home, '.env'), 'DEFAULT_AI_ASSISTANT=codex\n');
+
+    expect((await rerun(['claude'], { force: true })).code).toBe(0);
+
+    expectDefault('codex');
+  });
+
+  it('offers a saved default that is not among several selected providers', async () => {
+    writeFileSync(join(home, 'config.yaml'), CODEX_CONFIG);
+
+    const { code, defaultQuestion } = await rerun(['claude', 'pi']);
+
+    expect(code).toBe(0);
+    expect(defaultQuestion?.options.map(o => o.value)).toEqual(['codex', 'claude', 'pi']);
+    expectDefault('codex');
+    // The Pi model chosen in this run is saved although Pi is not the default.
+    expect(readConfig()).toMatchObject({
+      assistants: { pi: { model: expect.stringMatching(/^xai\//) } },
+    });
+  });
+
+  it('stops before the credential questions when config.yaml does not load', async () => {
+    const config = 'defaultAssistant: codex\ntiers:\n  bad: 3\n';
+    const env = 'CLAUDE_API_KEY=old-key\n';
+    writeFileSync(join(home, 'config.yaml'), config);
+    writeFileSync(join(home, '.env'), env);
+
+    const { code, questions } = await rerun(['claude']);
+
+    expect(code).toBe(1);
+    expect(questions.map(q => q.message)).toEqual(['What would you like to do?']);
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(config);
+    expect(readFileSync(join(home, '.env'), 'utf8')).toBe(env);
+  });
+});
+
 describe('setup docs path target', () => {
   it('writes the docs path into the project the skill was installed in', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-setup-docs-'));
@@ -412,7 +591,6 @@ describe('setup with a Pi login over a saved key', () => {
       piApiKeyEnvVar: 'XAI_API_KEY',
       piLogin: true,
       defaultAssistant: 'pi',
-      defaultAssistantSelected: true,
       defaultModel: 'xai/grok-4.7',
     });
     // Setup-mode question first (an env file exists), then the saved-key question.
@@ -698,6 +876,309 @@ describe('setup with a Pi login over a key it cannot remove', () => {
   });
 });
 
+describe('setup with a Claude credential that another one overrides', () => {
+  const TYPED = 'typed-claude-credential';
+  const OTHER = 'other-claude-credential';
+  const SHELL = 'your shell environment';
+  type ClaudeAnswer = 'apiKey' | 'oauthToken' | 'global';
+  let root: string;
+  let homeFile: string;
+  let projectFile: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'archon-setup-claude-key-'));
+    homeFile = join(root, 'home', '.env');
+    projectFile = join(root, 'repo', '.archon', '.env');
+    mkdirSync(join(root, 'home'), { recursive: true });
+    mkdirSync(join(root, 'repo', '.archon'), { recursive: true });
+  });
+  afterEach(async () => {
+    await removeTempTree(root);
+  });
+
+  /** Runs setup with one Claude answer and returns its warnings about the credential in use. */
+  async function runClaudeSetup({
+    answer = 'apiKey',
+    replaceSaved = true,
+    piKey,
+    ...options
+  }: {
+    answer?: ClaudeAnswer;
+    scope?: 'home' | 'project';
+    force?: boolean;
+    inheritedEnv?: NodeJS.ProcessEnv;
+    piKey?: string;
+    /** The answer to the question whether typed answers replace different saved values. */
+    replaceSaved?: boolean;
+  } = {}): Promise<string[]> {
+    const savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = join(root, 'home');
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    const spies = [
+      warning,
+      spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]),
+      spyOn(setupAi, 'collectAIConfig').mockResolvedValue({
+        claude: true,
+        claudeAuthType: answer,
+        ...(answer === 'apiKey' ? { claudeApiKey: TYPED } : {}),
+        ...(answer === 'oauthToken' ? { claudeOauthToken: TYPED } : {}),
+        codex: false,
+        pi: piKey !== undefined,
+        ...(piKey === undefined ? {} : { piApiKey: piKey, piApiKeyEnvVar: 'ANTHROPIC_API_KEY' }),
+        defaultAssistant: undefined,
+      }),
+      spyOn(prompts, 'select').mockResolvedValue('add'),
+      spyOn(prompts, 'multiselect').mockImplementation((async (question: {
+        message: string;
+        initialValues?: unknown[];
+      }) =>
+        question.message.includes('already has different values') && replaceSaved
+          ? question.initialValues
+          : []) as typeof prompts.multiselect),
+      spyOn(prompts, 'confirm').mockResolvedValue(false),
+      spyOn(prompts, 'note').mockImplementation(() => undefined),
+    ];
+    try {
+      expect(
+        await setupCommand({ repoPath: join(root, 'repo'), inheritedEnv: {}, ...options })
+      ).toBe(0);
+      return warning.mock.calls
+        .map(([message]) => message)
+        .filter(message => message.startsWith('Claude will '));
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
+    }
+  }
+
+  /** One warning that opens with `headline` and lists exactly `inTheWay`, key by key. */
+  function expectWarning(
+    warnings: string[],
+    headline: string,
+    inTheWay: Record<string, string[]>
+  ): void {
+    expect(warnings).toHaveLength(1);
+    const [warning = ''] = warnings;
+    expect(warning).toStartWith(headline);
+    const listed: Record<string, string[]> = {};
+    let places: string[] = [];
+    for (const line of warning.split('\n')) {
+      if (line.startsWith('  - ')) places.push(line.slice(4));
+      else if (line.endsWith(' in:')) listed[line.split(' ')[0] ?? ''] = places = [];
+    }
+    expect(listed).toEqual(inTheWay);
+    expect(warning).toContain('remove each key above from every place listed');
+    expect(warning).not.toContain(TYPED);
+    expect(warning).not.toContain(OTHER);
+  }
+
+  function expectAnthropicKeyWarning(warnings: string[], places: string[]): void {
+    expectWarning(
+      warnings,
+      'Claude will use ANTHROPIC_API_KEY, not the Claude API key you entered.',
+      { ANTHROPIC_API_KEY: places }
+    );
+    expect(warnings[0]).toContain('Or set ANTHROPIC_API_KEY to the key you entered');
+  }
+
+  it('names a different saved ANTHROPIC_API_KEY as the key Claude will use, and keeps it', async () => {
+    writeFileSync(homeFile, `CLAUDE_API_KEY=expired\nANTHROPIC_API_KEY=${OTHER}\n`);
+    expectAnthropicKeyWarning(await runClaudeSetup(), [homeFile]);
+    expect(parseDotenv(readFileSync(homeFile, 'utf8'))).toMatchObject({
+      CLAUDE_API_KEY: TYPED,
+      ANTHROPIC_API_KEY: OTHER,
+    });
+  });
+
+  it('warns when the same run is given a different Anthropic key for Pi', async () => {
+    expectAnthropicKeyWarning(await runClaudeSetup({ piKey: OTHER }), [homeFile]);
+    expect(parseDotenv(readFileSync(homeFile, 'utf8'))).toMatchObject({
+      CLAUDE_API_KEY: TYPED,
+      ANTHROPIC_API_KEY: OTHER,
+    });
+  });
+
+  it.each(['home', 'project'] as const)(
+    "warns about a key in the other scope's file, writing the %s file",
+    async scope => {
+      const otherFile = scope === 'home' ? projectFile : homeFile;
+      writeFileSync(otherFile, `ANTHROPIC_API_KEY=${OTHER}\n`);
+      expectAnthropicKeyWarning(await runClaudeSetup({ scope }), [otherFile]);
+    }
+  );
+
+  it('warns about an inherited key, listing every place that sets one', async () => {
+    const inheritedEnv = { ANTHROPIC_API_KEY: OTHER };
+    expectAnthropicKeyWarning(await runClaudeSetup({ inheritedEnv }), ['your shell environment']);
+    writeFileSync(homeFile, `ANTHROPIC_API_KEY=${OTHER}\n`);
+    expectAnthropicKeyWarning(await runClaudeSetup({ inheritedEnv }), [
+      'your shell environment',
+      homeFile,
+    ]);
+  });
+
+  const API_KEY = 'the Claude API key you entered';
+  const OAUTH_TOKEN = 'the Claude OAuth token you entered';
+  const LOGIN = 'your `claude /login` session';
+  it.each<{
+    name: string;
+    answer: ClaudeAnswer;
+    scope?: 'home' | 'project';
+    shell?: Record<string, string>;
+    /** Content of the env file of the scope setup is not writing. */
+    otherFile?: string;
+    headline: string;
+    inTheWay: Record<string, ('shell' | 'otherFile')[]>;
+  }>([
+    {
+      name: 'an API key under an OAuth token in the shell',
+      answer: 'apiKey',
+      shell: { CLAUDE_CODE_OAUTH_TOKEN: OTHER },
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['shell'] },
+    },
+    {
+      name: "an API key under an OAuth token in the project's file",
+      answer: 'apiKey',
+      otherFile: `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['otherFile'] },
+    },
+    {
+      name: "a project's API key under an OAuth token in the home file",
+      answer: 'apiKey',
+      scope: 'project',
+      otherFile: `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['otherFile'] },
+    },
+    {
+      name: 'an API key under both an OAuth token and ANTHROPIC_API_KEY in the shell',
+      answer: 'apiKey',
+      shell: { CLAUDE_CODE_OAUTH_TOKEN: OTHER, ANTHROPIC_API_KEY: OTHER },
+      headline: `Claude will use ANTHROPIC_API_KEY, not ${API_KEY}.`,
+      inTheWay: { ANTHROPIC_API_KEY: ['shell'], CLAUDE_CODE_OAUTH_TOKEN: ['shell'] },
+    },
+    {
+      name: "an API key under a different one in the project's file",
+      answer: 'apiKey',
+      otherFile: `CLAUDE_API_KEY=${OTHER}\n`,
+      headline: `Claude will use a different CLAUDE_API_KEY, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+    {
+      name: "an OAuth token under a different one in the project's file",
+      answer: 'oauthToken',
+      otherFile: `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`,
+      headline: `Claude will use a different CLAUDE_CODE_OAUTH_TOKEN, not ${OAUTH_TOKEN}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['otherFile'] },
+    },
+    {
+      name: "a login under an API key in the project's file",
+      answer: 'global',
+      otherFile: `CLAUDE_API_KEY=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_API_KEY, not ${LOGIN}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+    {
+      name: 'a login under an OAuth token in the shell',
+      answer: 'global',
+      shell: { CLAUDE_CODE_OAUTH_TOKEN: OTHER },
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${LOGIN}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['shell'] },
+    },
+    {
+      name: "a project's login under an API key in the home file",
+      answer: 'global',
+      scope: 'project',
+      otherFile: `CLAUDE_API_KEY=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_API_KEY, not ${LOGIN}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+    {
+      name: 'an OAuth token under ANTHROPIC_API_KEY',
+      answer: 'oauthToken',
+      shell: { ANTHROPIC_API_KEY: OTHER },
+      headline: `Claude will use ANTHROPIC_API_KEY, not ${OAUTH_TOKEN}.`,
+      inTheWay: { ANTHROPIC_API_KEY: ['shell'] },
+    },
+    {
+      name: "an API key blanked by the project's file",
+      answer: 'apiKey',
+      otherFile: 'CLAUDE_API_KEY=\n',
+      headline: `Claude will not use ${API_KEY}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+  ])(
+    'warns about $name',
+    async ({ answer, scope = 'home', shell = {}, otherFile, headline, inTheWay }) => {
+      const otherPath = scope === 'home' ? projectFile : homeFile;
+      if (otherFile !== undefined) writeFileSync(otherPath, otherFile);
+      const warnings = await runClaudeSetup({ answer, scope, inheritedEnv: shell });
+      expectWarning(
+        warnings,
+        headline,
+        Object.fromEntries(
+          Object.entries(inTheWay).map(([key, places]) => [
+            key,
+            places.map(place => (place === 'shell' ? SHELL : otherPath)),
+          ])
+        )
+      );
+      if (otherFile === undefined) return;
+      expect(readFileSync(otherPath, 'utf8')).toBe(otherFile);
+      expect(warnings[0]?.includes(`${projectFile} applies only in that project.`)).toBe(
+        scope === 'home'
+      );
+    }
+  );
+
+  it.each<{ name: string; project?: string; options: Parameters<typeof runClaudeSetup>[0] }>([
+    {
+      name: "the project's file holds the same OAuth token",
+      project: `CLAUDE_CODE_OAUTH_TOKEN=${TYPED}\n`,
+      options: { answer: 'oauthToken' },
+    },
+    {
+      name: 'ANTHROPIC_API_KEY holds the typed key beside an OAuth token',
+      options: { inheritedEnv: { ANTHROPIC_API_KEY: TYPED, CLAUDE_CODE_OAUTH_TOKEN: OTHER } },
+    },
+    {
+      name: 'the home file it writes overrides a different key in the shell',
+      options: { inheritedEnv: { CLAUDE_API_KEY: OTHER } },
+    },
+    { name: 'a login has no credential beside it', options: { answer: 'global' } },
+  ])('says nothing when $name', async ({ project, options }) => {
+    if (project !== undefined) writeFileSync(projectFile, project);
+    expect(await runClaudeSetup(options)).toEqual([]);
+  });
+
+  it.each(['apiKey', 'global'] as const)(
+    'says nothing when the operator keeps a saved OAuth token over the %s answer',
+    async answer => {
+      writeFileSync(homeFile, `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`);
+      expect(await runClaudeSetup({ answer, replaceSaved: false })).toEqual([]);
+      expect(parseDotenv(readFileSync(homeFile, 'utf8')).CLAUDE_CODE_OAUTH_TOKEN).toBe(OTHER);
+    }
+  );
+
+  it.each([
+    ['holds the same key', `ANTHROPIC_API_KEY=${TYPED}\n`, {}],
+    ['is not set', 'CUSTOM_SETTING=keep\n', {}],
+    ['is blank', 'ANTHROPIC_API_KEY=\n', {}],
+    ['is dropped by --force', `ANTHROPIC_API_KEY=${OTHER}\n`, { force: true }],
+    [
+      'stands beside a saved Claude key the operator keeps',
+      `CLAUDE_API_KEY=saved\nANTHROPIC_API_KEY=${OTHER}\n`,
+      { replaceSaved: false },
+    ],
+  ])('says nothing when ANTHROPIC_API_KEY %s', async (_case, saved, options) => {
+    writeFileSync(homeFile, saved);
+    expect(await runClaudeSetup(options)).toEqual([]);
+  });
+});
+
 describe('setup model preferences', () => {
   it('persists the Pi model before writing the default assistant and chat model', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-setup-models-'));
@@ -711,7 +1192,6 @@ describe('setup model preferences', () => {
       pi: true,
       piModel: 'anthropic/claude-haiku-4-5',
       defaultAssistant: 'claude',
-      defaultAssistantSelected: true,
       defaultModel: 'sonnet',
     });
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
@@ -754,7 +1234,6 @@ describe('setup skill install', () => {
       codex: false,
       pi: false,
       defaultAssistant: 'claude',
-      defaultAssistantSelected: true,
     });
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
     const confirm = spyOn(prompts, 'confirm').mockImplementation(async options =>

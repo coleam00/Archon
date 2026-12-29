@@ -101,8 +101,12 @@ describe('git utilities', () => {
       );
       for (const setting of ['--base', 'worktree.baseBranch', 'default_branch'])
         await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.toThrow(setting);
+      // The remote answered, so this is not a remote that could not be read.
+      await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.not.toBeInstanceOf(
+        git.RemoteUnreadableError
+      );
     });
-    test('a failed remote query reports the exit code and stderr', async () => {
+    test('a failed remote query reports the exit code and stderr once, with no base-branch advice', async () => {
       execSpy.mockImplementation(async (_cmd, args) => {
         if (args.includes('ls-remote'))
           throw Object.assign(new Error('Command failed: git ls-remote'), {
@@ -112,9 +116,10 @@ describe('git utilities', () => {
         return output('.git');
       });
       const error = await git.getDefaultBranch(repo('/workspace/repo')).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(Error);
+      expect(error).toBeInstanceOf(git.RemoteUnreadableError);
       expect(String(error)).toContain('exited with code 128');
-      expect(String(error)).toContain('fatal: repository not found');
+      expect(String(error).split('fatal: repository not found')).toHaveLength(2);
+      expect(String(error)).not.toContain('--base');
     });
     test('a remote read stopped by the time limit reports a timeout, not an exit', async () => {
       execSpy.mockImplementation(async (_cmd, args) => {

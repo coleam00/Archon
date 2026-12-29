@@ -24,7 +24,7 @@ mock.module('../../db/connection', () => ({
 }));
 const isolationDb = await import('../../db/isolation-environments');
 const { claimPendingWorkflowRun } = await import('../../db/workflows');
-const { reclaimRunWorktree } = await import('./run-worktree');
+const { readOwnedWorktreeBranch, reclaimRunWorktree } = await import('./run-worktree');
 let root: string;
 let repo: string;
 let codebaseId: string;
@@ -123,6 +123,17 @@ afterAll(async () => {
 });
 
 describe('owned worktree release policy', () => {
+  test('the branch of a run is read only from an active record its proof matches', async () => {
+    expect(await readOwnedWorktreeBranch(run, store)).toBe('fixture');
+    const recreated = { envId: env.id, creationId: randomUUID() };
+    expect(
+      await readOwnedWorktreeBranch({ ...run, metadata: { owned_worktree: recreated } }, store)
+    ).toBeUndefined();
+    await reclaimRunWorktree(run, store);
+    expect(await status()).toBe('destroyed');
+    expect(await readOwnedWorktreeBranch(run, store)).toBeUndefined();
+  });
+
   test('keeps an owned worktree whose originating platform is no longer registered', async () => {
     await db.query(
       "UPDATE remote_agent_isolation_environments SET created_by_platform = 'removed-chat' WHERE id = $1",
@@ -153,6 +164,14 @@ describe('owned worktree release policy', () => {
       warnings: [expect.stringContaining('no valid proof')],
     });
     expect(existsSync(env.working_path)).toBe(true);
+  });
+
+  test("a run in the project's own checkout keeps it without a warning", async () => {
+    run.metadata = {};
+    run.working_path = repo;
+    expect(await reclaimRunWorktree(run, store)).toEqual({ warnings: [] });
+    expect(existsSync(repo)).toBe(true);
+    expect(destroy).not.toHaveBeenCalled();
   });
 
   test('a record write failure before removal keeps the checkout', async () => {

@@ -259,6 +259,8 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_fired_source_column_failed',
     apply: addFiredSourceColumn,
   },
+  // Required: the attention listing reads the column.
+  { kind: 'required', scope: 'schema', apply: addAnswerOwedColumn },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
   // Last: its triggers name the columns earlier steps may have added.
   {
@@ -826,6 +828,12 @@ function addRetriesReceiptColumn(db: Database): void {
 function addFiredSourceColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipts').has('fired_source'))
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN fired_source TEXT');
+}
+
+// Whether a start's caller is still owed its outcome; see migrations/000_combined.sql.
+function addAnswerOwedColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipts').has('answer_owed'))
+    db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN answer_owed INTEGER');
 }
 
 // Which set of the install hold a row or an allow means; see migrations/000_combined.sql.

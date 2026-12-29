@@ -30,7 +30,7 @@ if (command === 'metadata') {
                 'resolve',
                 'checks.state',
                 ...(mode === 'normalized-resolve' ? ['repo.labels.list'] : []),
-                ...(mode === 'access' ? ['pr.view'] : []),
+                ...(mode === 'access' || mode === 'no-login' ? ['pr.view'] : []),
                 ...(mode === 'branch-heads' ? ['checks.commit'] : []),
               ],
         token_env: mode === 'token' || mode === 'access' ? ['TEST_FORGE_TOKEN'] : [],
@@ -138,6 +138,17 @@ if (mode === 'environment') {
       JSON.stringify({ operationId: input.operationId, ok: true, result: { op: input.op, value } })
     );
     process.exit(0);
+  }
+  if (mode === 'no-login') {
+    // A plugin that declares no variable, reads its own login and finds none.
+    process.stdout.write(
+      JSON.stringify({
+        operationId: input.operationId,
+        ok: false,
+        error: { kind: 'no_credential', message: 'not logged in' },
+      })
+    );
+    process.exit(1);
   }
   if (mode === 'access') {
     // A forge that accepts only the token `accepted`, and has no repository `missing/repo`.

@@ -29,7 +29,7 @@
       "@archon/paths"
     ],
     "packages/cli/src/commands/auth.test.ts": ["@archon/core/db/users"],
-    "packages/cli/src/commands/chat.test.ts": ["@archon/core", "@archon/paths"],
+    "packages/cli/src/commands/chat.test.ts": ["@archon/core"],
     "packages/cli/src/commands/doctor-dispatch.test.ts": [
       "@archon/core",
       "@archon/core/db/codebases"
@@ -823,13 +823,11 @@
       "findCodebaseByPathPrefix",
       "findCodebaseByRepoUrl",
       "getCodebase",
-      "getCodebaseCommands",
       "listCodebaseClaims",
       "listCodebaseRegistrations",
       "moveCodebase",
       "renameCodebase",
       "updateCodebase",
-      "updateCodebaseCommands",
       "withRegistrationLock"
     ],
     "packages/core/src/db/connection.ts": [
@@ -1192,7 +1190,6 @@
     "packages/isolation/src/index.ts": [
       "ContainerBackend",
       "MissingProjectDirectoryError",
-      "WorktreeLeftoverError",
       "WorktreePostCreateError",
       "WorktreeProvider",
       "WorktreeRegistrationChangedError",

@@ -10,6 +10,7 @@ import {
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
+import { reportOpenRestart } from './schemas/start-acceptance';
 
 const CHAT = {};
 const ID = 'run-1';
@@ -394,11 +395,20 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
   test('while a restart is open, abandon says it leaves that restart to run', () => {
     const abandon =
       'or abandon the failed run, which clears this and leaves that restart to run: archon workflow abandon --run run-9';
-    const lines = (status: 'queued' | 'admitted') =>
+    const lines = (status: 'pending' | 'queued' | 'admitted') =>
       attentionItemWithoutRunLines({
         ...runFailed({ error: 'boom' }, 'record'),
-        openRestart: { receiptId: 'receipt-1', status, runId: 'run-10' },
+        openRestart: reportOpenRestart({
+          receiptId: 'receipt-1',
+          status,
+          runId: status === 'pending' ? null : 'run-10',
+        }),
       }).slice(2, -2);
+    expect(lines('pending')).toEqual([
+      'a restart of it is recorded as receipt receipt-1 and waits for its host to prepare it: archon trigger inspect receipt-1',
+      'to drop that restart: archon trigger withdraw --request receipt-1',
+      abandon,
+    ]);
     expect(lines('queued')).toEqual([
       'a restart of it is queued as run-10, which clears this once it starts: archon workflow get run-10',
       'to drop that restart: archon trigger withdraw --request run-10',

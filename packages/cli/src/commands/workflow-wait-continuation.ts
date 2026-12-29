@@ -54,27 +54,32 @@ export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefi
 export const WAIT_CONTINUATION_POLL_MS = 5_000;
 
 /**
- * Whether the store lists `run` as due although its usage-limit wait is before its reset: a
- * switch of credential default released the limit. Any other run is answered without a read.
+ * Whether the store lists `run` as due for a wake pass now. It owns that rule, including when a
+ * refused continuation may be tried again.
  */
-export async function usageLimitReleasedEarly(
-  host: WorkflowHost,
-  run: WorkflowRun
-): Promise<boolean> {
-  if (pausedUsageLimitWait(run) === undefined) return false;
+export async function listedAsDue(host: WorkflowHost, run: WorkflowRun): Promise<boolean> {
   try {
-    // The whole list: this run could sit past the default page.
+    // The whole list: this run could sit past the default page. `Date.now()` is the clock the
+    // callers judge the wait's deadline by.
     const due = await host.deps.store.listDueWorkflowContinuations(
-      new Date(),
+      new Date(Date.now()),
       Number.MAX_SAFE_INTEGER
     );
     return due.some(({ id }) => id === run.id);
   } catch (error) {
-    // This process may be the run's only waker, so a failed read must not end its wait for the
-    // reset. The next poll asks again.
-    getLog().warn({ err: error as Error, runId: run.id }, 'cli.usage_limit_release_read_failed');
+    // This process may be the run's only waker, so a failed read must not end its wait. The next
+    // poll asks again.
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.due_continuations_read_failed');
     return false;
   }
+}
+
+/**
+ * Whether the store lists `run` as due although its usage-limit wait is before its reset: a
+ * switch of credential default released the limit. Any other run is answered without a read.
+ */
+async function usageLimitReleasedEarly(host: WorkflowHost, run: WorkflowRun): Promise<boolean> {
+  return pausedUsageLimitWait(run) !== undefined && (await listedAsDue(host, run));
 }
 
 /**

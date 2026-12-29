@@ -32,6 +32,7 @@ import { pauseAnswer, pauseAnswerLines, queueItemPause } from '@archon/workflows
 import type {
   AttentionAnswerer,
   AttentionAnswererProof,
+  WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
 import { claimHolderText, claimText } from '@archon/workflows/schemas/attention-claim';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
@@ -67,6 +68,20 @@ function pauseLines(
   ];
 }
 
+/** The commands that move on a run whose owner is gone, for its item and for a follow of it. */
+export function ownerLostMoves(
+  runId: string,
+  status: WorkflowRunStatus,
+  stopRequested: boolean
+): string {
+  const abandon = spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId);
+  // Resuming would undo the stop it was asked for.
+  if (stopRequested) return `end it once its processes are gone: ${abandon}`;
+  // A pending sub-run never started, so there is nothing to resume.
+  if (status === 'pending') return `end it: ${abandon}`;
+  return `continue it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or end it: ${abandon}`;
+}
+
 /** What an item a run holds says under its heading line. */
 function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): string[] {
   const { run } = item;
@@ -92,18 +107,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
           lead,
           `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
-      if (item.stopRequested !== undefined)
-        return [
-          lead,
-          `end it once its processes are gone: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
-        ];
-      // A pending sub-run never started, so there is nothing to resume.
-      if (item.observedStatus === 'pending')
-        return [lead, `end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`];
-      return [
-        lead,
-        `continue it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
-      ];
+      return [lead, ownerLostMoves(run.id, item.observedStatus, item.stopRequested !== undefined)];
     }
   }
 }
@@ -316,6 +320,11 @@ function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): s
   }
 }
 
+/** What moves a run on whose owner is gone, as one sentence. */
+function ownerLostCommands(runId: string): string {
+  return `Show more with ${command(`get ${runId}`)}, continue it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
+}
+
 /** The text for one stream line; none for a bookmark. */
 export function attentionStreamText(
   line: Exclude<AttentionStreamLine, { type: 'error' }>,
@@ -341,8 +350,7 @@ export function attentionStreamText(
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const held = line.item == null ? '' : ` It still holds item ${line.item}.`;
       return [
-        `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} ` +
-          `Show more with ${command(`get ${line.runId}`)}, continue it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', line.runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', line.runId)}.`,
+        `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} ${ownerLostCommands(line.runId)}`,
       ];
     }
     case 'ready':

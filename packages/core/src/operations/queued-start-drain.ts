@@ -4,7 +4,7 @@
  * run end or wake pass. Raising a resource's limit needs it, and so does withdrawing a hold.
  *
  * Each surface fills it with the drain it already runs: the CLI drains the hosts its
- * install's trigger files name (`drainInstallHosts`), a server its own host. A start queued
+ * install covers (`drainInstallHosts`), a server its own host. A start queued
  * for any other host waits for that host's own drain.
  *
  * This module also owns how a drain is reported, so every surface reports it the same:

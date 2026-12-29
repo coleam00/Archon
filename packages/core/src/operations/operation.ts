@@ -539,15 +539,24 @@ export type TableDeps<T extends OperationTable> = Intersection<DepsOf<T[keyof T]
 /**
  * `raw` as `operation`'s input, or the `input_invalid` refusal naming what does not match.
  * Every surface parses through it, so a malformed input is refused the same way everywhere.
+ * `missing` is the ways to complete an input that left keys out, each the keys still to give:
+ * one way for a flat input, one per open variant for a choice, none when no key is left out.
+ * It is for a surface that has its own words for a key; `invokeOperation` does not return it.
  */
 export function parseOperationInput<Schema extends z.ZodType>(
   operation: { input: Schema },
   raw: unknown
-): { ok: true; input: z.output<Schema> } | RefusedOutcome<InputInvalidRefusal> {
+):
+  | { ok: true; input: z.output<Schema> }
+  | (RefusedOutcome<InputInvalidRefusal> & { missing: string[][] }) {
   const parsed = operation.input.safeParse(raw);
   return parsed.success
     ? { ok: true, input: parsed.data }
-    : { ok: false, refusal: inputInvalid(parsed.error, raw) };
+    : {
+        ok: false,
+        refusal: inputInvalid(parsed.error, raw),
+        missing: missingKeys(parsed.error, raw),
+      };
 }
 
 /** The value at `path` in `raw`, or undefined where any step of it is absent. */
@@ -570,6 +579,31 @@ function missingIssue(issue: z.core.$ZodIssue, raw: unknown): boolean {
     issue.path.length > 0 &&
     valueAt(raw, issue.path) === undefined
   );
+}
+
+/**
+ * The ways to complete `raw`, as `parseOperationInput` returns them. A variant that does not
+ * take a key `raw` has is not a way; one that leaves nothing out was the caller's choice with a
+ * wrong value, so there is nothing to add. Unlike `missingIssue`, a literal left out counts:
+ * the caller still has to give its key. A `custom` issue does not say its key is absent.
+ */
+function missingKeys(error: z.ZodError, raw: unknown): string[][] {
+  const choice = error.issues.find(
+    issue => issue.code === 'invalid_union' && issue.path.length === 0
+  );
+  const variants = choice?.code === 'invalid_union' ? choice.errors : [error.issues];
+  const ways = variants
+    .filter(
+      issues => !issues.some(({ code, path }) => code === 'unrecognized_keys' && path.length === 0)
+    )
+    .map(issues => {
+      const absent = issues.filter(
+        ({ code, path }) =>
+          code !== 'custom' && path.length === 1 && valueAt(raw, path) === undefined
+      );
+      return [...new Set(absent.map(({ path }) => String(path[0])))];
+    });
+  return ways.some(way => way.length === 0) ? [] : ways;
 }
 
 /**
@@ -662,7 +696,7 @@ export async function invokeOperation<Op extends AnyOperation>(
   if (!modelMayCall(operation) && readsIntoModel(via))
     return { ok: false, refusal: surfaceUnsupportedRefusal(operation) as RefusalOf<Op> };
   const parsed = parseOperationInput<Op['input']>(operation, raw);
-  if (!parsed.ok) return parsed;
+  if (!parsed.ok) return { ok: false, refusal: parsed.refusal };
   const input = prepare === undefined ? parsed.input : await prepare(parsed.input);
   return own.run(deps, input, actor, via);
 }

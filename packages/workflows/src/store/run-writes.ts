@@ -7,6 +7,7 @@ import {
   type CancelledByNodeMetadata,
   type RunCancelReason,
 } from '../schemas/run-terminal-reason';
+import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
@@ -187,7 +188,7 @@ export function sourceReleaseMetadata(
   };
   return {
     [SOURCE_RELEASE_METADATA_KEY]: record,
-    continuation_retry_at: release.retryAt,
+    [CONTINUATION_RETRY_METADATA_KEY]: release.retryAt,
     [PAUSE_CAUSE_METADATA_KEY]: 'source_release' satisfies PauseCause,
   };
 }

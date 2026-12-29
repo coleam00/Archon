@@ -40,6 +40,7 @@ import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
 import { cliWriters } from '../utils/cli-writers';
 import { getArchonConfigPath } from '@archon/paths';
+import { claudeEnvCredential } from '@archon/providers/claude/credential-env';
 import { archonEnvFiles, repoScopeRefusal } from '@archon/paths/env-loader';
 import { parse as parseDotenv } from 'dotenv';
 import { copyArchonSkill } from './skill';
@@ -56,6 +57,11 @@ import { reconcilePiCredential } from './setup-pi-credential';
 import { settleSavedAnswers } from './setup-saved-answers';
 import {
   checkExistingConfig,
+  claudeCredentialAnswer,
+  claudeCredentialsInTheWay,
+  conflictingAnswers,
+  effectiveEnv,
+  envLayers,
   type ExistingConfig,
   formatExistingConfigSummary,
   generateEnvContent,
@@ -198,6 +204,8 @@ async function runSetup(options: SetupOptions): Promise<void> {
     await collectPlatformCredentials(config, platforms, target);
   }
   const writeResult = await writeConfiguration(config, target, agreedKeys, s);
+  // Before the later steps, which can still end setup with the credential already saved.
+  warnOverriddenClaudeCredential(config.ai, target);
 
   await writeInstallDefaults(config.ai);
   await writePiModelPreference(config.ai);
@@ -367,18 +375,15 @@ async function writeConfiguration(
   s: ReturnType<typeof spinner>
 ): Promise<ReturnType<typeof writeScopedEnv>> {
   const { scope, force, repoPath, targetEnvPath } = target;
-  const githubAuth = await reconcileGitHubAuth(config, target);
-  const decision = await settleSavedAnswers(config, target, [
-    ...agreedKeys,
-    ...githubAuth.replaceKeys,
-  ]);
+  const githubKeys = await reconcileGitHubAuth(config, target);
+  const decision = await settleSavedAnswers(config, target, [...agreedKeys, ...githubKeys]);
 
   s.start('Writing configuration...');
 
   let writeResult: ReturnType<typeof writeScopedEnv>;
   try {
     const envContent = generateEnvContent(config);
-    assertEffectiveGitHubAuth(config, envContent, target, githubAuth.otherGitHubEnv, decision);
+    assertEffectiveGitHubAuth(config, envContent, target, decision);
     writeResult = writeScopedEnv(envContent, { scope, repoPath, force, decision });
   } catch (error) {
     s.stop('Failed to write configuration');
@@ -396,7 +401,7 @@ async function writeConfiguration(
 /**
  * Save the chosen Pi model through the global config writer when Pi is not the default
  * assistant; as the default, `writeInstallDefaults` already saved it with the default.
- * `collectPiConfig` already stopped setup when the file does not load, so a refusal here
+ * `loadInstallConfigOrStop` already stopped setup when the file does not load, so a refusal here
  * comes from the write itself (a provider cap admission would refuse, YAML that cannot be
  * patched, I/O). It only warns, since the env file is already written.
  */
@@ -423,6 +428,49 @@ function reportEnvWrite(writeResult: ReturnType<typeof writeScopedEnv>): void {
   if (writeResult.backupPath) {
     log.info(`Backup written to ${writeResult.backupPath}`);
   }
+}
+
+/**
+ * Say so when the Claude credential the operator just gave is not the one Claude will use, and
+ * where the others are set. It only reports: the shell, the other scope's file and a key Pi also
+ * reads are the operator's to change. Names and places only, never values.
+ */
+function warnOverriddenClaudeCredential(ai: SetupConfig['ai'], target: SetupTarget): void {
+  const answer = claudeCredentialAnswer(ai);
+  if (!answer) return;
+  // The written file holds what every earlier question settled. It still contradicts the answer
+  // only when the operator chose to keep the saved credential.
+  const written = readEnvFile(target.targetEnvPath);
+  if (conflictingAnswers([answer], written).length > 0) return;
+
+  const layers = envLayers(target, written);
+  const inTheWay = claudeCredentialsInTheWay(layers, target.targetEnvPath, answer);
+  if (inTheWay.length === 0) return;
+
+  const ownKey = answer.entries[0]?.[0];
+  const given = ownKey ? `the ${answer.label} you entered` : 'your `claude /login` session';
+  const inUse = claudeEnvCredential(effectiveEnv(layers));
+  const headline = inUse
+    ? `Claude will use ${inUse === ownKey ? 'a different ' : ''}${inUse}, not ${given}.`
+    : `Claude will not use ${given}.`;
+  const saved = ownKey ? ` It is saved as ${ownKey} in ${target.targetEnvPath}.` : '';
+  const blocks = inTheWay.map(
+    ({ key, places }) =>
+      `${key} ${key === ownKey ? 'has another value, or a blank one,' : 'is set'} in:\n` +
+      places.map(place => `  - ${place}`).join('\n')
+  );
+  const advice = [`To use ${given}, remove each key above from every place listed for it.`];
+  if (inTheWay.some(({ key }) => key === 'ANTHROPIC_API_KEY')) {
+    if (ownKey === 'CLAUDE_API_KEY') {
+      advice.push('Or set ANTHROPIC_API_KEY to the key you entered in every place that sets it.');
+    }
+    advice.push('Pi also reads ANTHROPIC_API_KEY for its Anthropic models.');
+  }
+  const projectFile = target.scope === 'home' ? archonEnvFiles(target.repoPath).repo : undefined;
+  if (projectFile && inTheWay.some(({ places }) => places.includes(projectFile))) {
+    advice.push(`${projectFile} applies only in that project.`);
+  }
+  log.warning([`${headline}${saved}`, ...blocks, ...advice].join('\n'));
 }
 
 function configuredProviderNames(ai: SetupConfig['ai']): string[] {

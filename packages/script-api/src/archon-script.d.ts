@@ -3506,6 +3506,7 @@ declare module 'archon:script' {
         readonly status: 'admitted' | 'queued' | 'pending';
         readonly runId: string | null;
         readonly receiptId: string;
+        readonly withdrawCommand?: string;
       };
     } | {
       readonly kind: 'refused_start';
@@ -4946,6 +4947,7 @@ declare module 'archon:script' {
           readonly status: 'admitted' | 'queued' | 'pending';
           readonly runId: string | null;
           readonly receiptId: string;
+          readonly withdrawCommand?: string;
         };
       } | {
         readonly kind: 'refused_start';
@@ -5775,7 +5777,8 @@ declare module 'archon:script' {
    * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
    * is set for a write and says whether it was refused, applied but unverified, or left
    * with an unknown outcome; never retry a write past an unknown outcome. `retryAt` is when
-   * a `rate_limited` limit ends, when the forge reported it.
+   * a `rate_limited` limit ends, when the forge reported it. The message ends with the
+   * operator's next step when the host gives one, as it does for a missing credential.
    */
   export class ForgeError extends Error {
       readonly op: keyof ForgeOperations;

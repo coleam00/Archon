@@ -6,6 +6,7 @@ import {
   START_EXECUTOR_METADATA_KEY,
   UNOWNED_REDISPATCH_METADATA_KEY,
 } from '../schemas/run-metadata';
+import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
 import { failureEventData, prepareWorkflowRunFailure } from '../workflow-run-failure';
 import { isAutomaticClaim, liveUnknownOutcomes } from '../unknown-outcome';
 import { FileStoreUnsupportedError } from './errors';
@@ -52,7 +53,6 @@ import {
   sourceReleaseMetadata,
   cancellationMetadata,
   executionClaim,
-  EXECUTION_CLAIM_METADATA_KEY,
   currentExecutionOwner,
   sourceReleasedEvent,
   operatorPauseRequestWrite,
@@ -60,7 +60,6 @@ import {
   runStopRequestWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
-import { STOP_REQUEST_METADATA_KEY } from '../schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
   isResumableRunStatus,
@@ -363,7 +362,8 @@ export function createTransactionView(
     ...createTransactionReads(runs, events, getCodebase),
     deferWorkflowContinuation: async (id, retryAt, cursor) => {
       const run = runs.get(id);
-      if (run && resumeCursorMatches(run, cursor)) run.metadata.continuation_retry_at = retryAt;
+      if (run && resumeCursorMatches(run, cursor))
+        run.metadata[CONTINUATION_RETRY_METADATA_KEY] = retryAt;
     },
     answerAttentionWait: async (id, write) => {
       const run = runs.get(id);
@@ -676,15 +676,6 @@ export function createTransactionView(
       )
         throw new Error('Not an engine-cancelled fan-out child');
       assertRunFilesNotRetired(run);
-      run.status = 'running';
-      run.completed_at = null;
-      run.active_phase_started_at = new Date();
-      run.metadata[EXECUTION_CLAIM_METADATA_KEY] = crypto.randomUUID();
-      run.metadata[EXECUTION_OWNER_METADATA_KEY] = currentExecutionOwner();
-      run.last_activity_at = run.active_phase_started_at;
-      delete run.metadata[CANCELLED_REASON_METADATA_KEY];
-      Reflect.deleteProperty(run.metadata, STOP_REQUEST_METADATA_KEY);
-      Reflect.deleteProperty(run.metadata, TOOL_CALL_ATTENTION_METADATA_KEY);
       for (let index = events.length - 1; index >= 0; index--) {
         const event = events[index];
         if (
@@ -694,8 +685,7 @@ export function createTransactionView(
         )
           events.splice(index, 1);
       }
-      record({ workflow_run_id: id, event_type: 'workflow_resumed' });
-      return structuredClone(run);
+      return resumeRun(run, record);
     },
     releaseRunForUnreadableSource: async (id, release, beforePublish) => {
       const run = row(id);

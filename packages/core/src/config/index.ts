@@ -4,6 +4,7 @@
 
 export * from './config-types';
 export * from './config-loader';
+export { installDefaultAssistant } from './config-merge';
 export { toSafeProjectConfig } from './safe-project-config';
 export {
   ConfigParseError,

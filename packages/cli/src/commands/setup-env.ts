@@ -15,6 +15,7 @@ import {
 import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import { CODEX_SETUP_ENV, readCodexSetupEnv } from '@archon/providers/codex/setup-env';
 import { hasInstallCredentialEnv } from '@archon/provider-contract';
+import { claudeEnvCredential } from '@archon/providers/claude/credential-env';
 import { descriptor as claudeDescriptor } from '@archon/providers/claude/descriptor';
 import { descriptor as codexDescriptor } from '@archon/providers/codex/descriptor';
 import {
@@ -22,7 +23,7 @@ import {
   getRepoArchonEnvPath as pathsGetRepoArchonEnvPath,
 } from '@archon/paths';
 import { archonEnvFiles } from '@archon/paths/env-loader';
-import type { GitHubConfig, SetupConfig, SlackConfig } from './setup-shared';
+import type { GitHubConfig, SetupConfig, SetupTarget, SlackConfig } from './setup-shared';
 import { platformNames, SETUP_PLATFORMS } from './setup-platform-selection';
 import { PI_BACKENDS, piBackendEnvVar } from './setup-provider-auth';
 
@@ -133,8 +134,12 @@ class EnvDocument {
   }
 
   answer(label: string, entries: readonly EnvEntry[], exclusive: readonly string[] = []): void {
-    this.lines.push(...entries);
-    this.answers.push({ label, entries, exclusive });
+    this.add({ label, entries, exclusive });
+  }
+
+  add(answer: EnvAnswer): void {
+    this.lines.push(...answer.entries);
+    this.answers.push(answer);
   }
 }
 
@@ -201,23 +206,37 @@ function buildEnv(config: SetupConfig, saved: Readonly<Record<string, string>>):
 /** Archon reads both, so a second one saved beside the answer could still be the one in use. */
 const CLAUDE_CREDENTIAL_KEYS = ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] as const;
 
+/**
+ * The Claude credential the operator gave: one entry for a typed credential, none for
+ * `claude /login`. Undefined when they gave none.
+ */
+export function claudeCredentialAnswer(ai: SetupConfig['ai']): EnvAnswer | undefined {
+  if (!ai.claude) return undefined;
+  const exclusive = CLAUDE_CREDENTIAL_KEYS;
+  if (ai.claudeAuthType === 'global') {
+    return { label: 'Claude login (`claude /login`)', entries: [], exclusive };
+  }
+  if (ai.claudeAuthType === 'apiKey' && ai.claudeApiKey) {
+    return { label: 'Claude API key', entries: [['CLAUDE_API_KEY', ai.claudeApiKey]], exclusive };
+  }
+  if (ai.claudeAuthType === 'oauthToken' && ai.claudeOauthToken) {
+    return {
+      label: 'Claude OAuth token',
+      entries: [['CLAUDE_CODE_OAUTH_TOKEN', ai.claudeOauthToken]],
+      exclusive,
+    };
+  }
+  return undefined;
+}
+
 function addClaudeEnv(env: EnvDocument, ai: SetupConfig['ai']): void {
   if (!ai.claude) {
     env.line('# Claude not configured', '');
     return;
   }
-  if (ai.claudeAuthType === 'global') {
-    env.line('# Claude: uses your `claude /login` session');
-    env.answer('Claude login (`claude /login`)', [], CLAUDE_CREDENTIAL_KEYS);
-  } else if (ai.claudeAuthType === 'apiKey' && ai.claudeApiKey) {
-    env.answer('Claude API key', [['CLAUDE_API_KEY', ai.claudeApiKey]], CLAUDE_CREDENTIAL_KEYS);
-  } else if (ai.claudeAuthType === 'oauthToken' && ai.claudeOauthToken) {
-    env.answer(
-      'Claude OAuth token',
-      [['CLAUDE_CODE_OAUTH_TOKEN', ai.claudeOauthToken]],
-      CLAUDE_CREDENTIAL_KEYS
-    );
-  }
+  if (ai.claudeAuthType === 'global') env.line('# Claude: uses your `claude /login` session');
+  const credential = claudeCredentialAnswer(ai);
+  if (credential) env.add(credential);
   if (ai.claudeBinaryPath) {
     env.answer('Claude executable path', [['CLAUDE_BIN_PATH', ai.claudeBinaryPath]]);
   }
@@ -362,6 +381,97 @@ export function otherScopeEnvPath(scope: 'home' | 'project', repoPath: string): 
   const { user, repo } = archonEnvFiles(repoPath);
   if (repo === undefined) return undefined;
   return scope === 'home' ? repo : user;
+}
+
+/** One place Archon's env comes from. */
+interface EnvLayer {
+  /** How the place is named to the operator; an env file is named by its path. */
+  place: string;
+  env: Readonly<Record<string, string | undefined>>;
+}
+
+/**
+ * The places Archon's env comes from, in the order `loadArchonEnv` applies them: a later one
+ * wins. `written` stands for the content of the file setup writes, so a caller can ask about
+ * content that is not on disk yet.
+ */
+export function envLayers(
+  {
+    scope,
+    repoPath,
+    targetEnvPath,
+    inheritedEnv,
+  }: Pick<SetupTarget, 'scope' | 'repoPath' | 'targetEnvPath' | 'inheritedEnv'>,
+  written: Readonly<Record<string, string>> = readEnvFile(targetEnvPath)
+): EnvLayer[] {
+  const target: EnvLayer = { place: targetEnvPath, env: written };
+  const otherPath = otherScopeEnvPath(scope, repoPath);
+  const other: EnvLayer[] =
+    otherPath === undefined ? [] : [{ place: otherPath, env: readEnvFile(otherPath) }];
+  return [
+    { place: 'your shell environment', env: inheritedEnv },
+    ...(scope === 'project' ? [...other, target] : [target, ...other]),
+  ];
+}
+
+/** The env Archon ends up with once `layers` are applied; a blank value overrides too. */
+export function effectiveEnv(layers: readonly EnvLayer[]): NodeJS.ProcessEnv {
+  return Object.fromEntries(layers.flatMap(({ env }) => Object.entries(env)));
+}
+
+/** An env key that keeps the operator's Claude credential out of use, and where to remove it. */
+interface CredentialInTheWay {
+  key: string;
+  places: string[];
+}
+
+/**
+ * Every env key to remove, and from where, before Claude uses the credential in `answer`,
+ * which setup saved in `targetPlace`. Empty when Claude already uses it. Removing one can
+ * expose the next, so each is taken out of the layers before asking the provider's rule again.
+ */
+export function claudeCredentialsInTheWay(
+  layers: readonly EnvLayer[],
+  targetPlace: string,
+  answer: EnvAnswer
+): CredentialInTheWay[] {
+  const [ownKey, ownValue] = answer.entries[0] ?? [];
+  const env = effectiveEnv(layers);
+  const inUse = claudeEnvCredential(env);
+  // By value: the same key under another name is still the operator's.
+  if (inUse && env[inUse]?.trim() === ownValue?.trim()) return [];
+
+  const inTheWay: CredentialInTheWay[] = [];
+  let rest = layers;
+  const takeOut = (key: string, from: readonly EnvLayer[]): void => {
+    inTheWay.push({ key, places: from.map(({ place }) => place) });
+    rest = rest.map(layer =>
+      from.includes(layer)
+        ? {
+            place: layer.place,
+            env: Object.fromEntries(Object.entries(layer.env).filter(([name]) => name !== key)),
+          }
+        : layer
+    );
+  };
+
+  // The operator's own key loses only to a later place, where a blank value overrides it too.
+  if (ownKey && env[ownKey]?.trim() !== ownValue?.trim()) {
+    const target = layers.findIndex(({ place }) => place === targetPlace);
+    takeOut(
+      ownKey,
+      layers.slice(target + 1).filter(layer => layer.env[ownKey] !== undefined)
+    );
+  }
+  for (;;) {
+    const key = claudeEnvCredential(effectiveEnv(rest));
+    if (key === undefined || key === ownKey) return inTheWay;
+    // Every place, not only the winning one: removing that one exposes the next.
+    takeOut(
+      key,
+      rest.filter(layer => layer.env[key])
+    );
+  }
 }
 
 /**
