@@ -1,6 +1,7 @@
 /**
- * Firing a binding: the one way a trigger file's start is recorded because somebody asked for
- * it, by `archon trigger fire` or by an operation that finds the file itself (`itemOrder`).
+ * Firing a binding: the one way a trigger file's start is recorded by itself, because somebody
+ * asked for it (`archon trigger fire`), an operation found the file (`itemOrder`), or its clock
+ * time came (`clock-rules`).
  * It checks the file's binding, settles the item the start is on, and accepts the receipt;
  * draining the host the receipt names is the caller's.
  */
@@ -27,7 +28,9 @@ import {
 } from '../services/codebase-checkout-resolver';
 import type { WorkflowHost } from './host-store';
 import { findOrRegisterCodebase } from './resource-start-host';
+import type { ClockTime } from './clock-times';
 import { triggerRevision } from './run-ended';
+import { deliveryReceiptId } from './seen-markers';
 import { firedSource } from './trigger-files';
 
 /** A fire that cannot be recorded as asked, with why. Nothing was recorded or started. */
@@ -63,6 +66,11 @@ export interface BindingFire {
    * decided (`IStartAcceptanceStore`); `ItemStartsMovedError` when it no longer has.
    */
   startsSeen?: number;
+  /**
+   * The time of the file's `clock` the fire is for. It names the delivery, and the input
+   * `clock.input` names receives it; `eventInputs` and `deliveryId` are not read.
+   */
+  clockTime?: ClockTime;
   /** The run and node the fire comes from, known to this store; null for a fire from outside a run. */
   caller: { runId: string; nodePath: string } | null;
 }
@@ -209,6 +217,40 @@ export async function fireItemKey(fire: {
   return boundItemKey({ ...config, item: config.item }, fire.eventInputs ?? {});
 }
 
+const digestOf = (value: string): string => createHash('sha256').update(value).digest('hex');
+
+/** What a fire's receipt is told apart by, when it happened, and the event inputs it brings. */
+function occurrenceOf({ config, clockTime, eventInputs, deliveryId }: BindingFire): {
+  receipt: Pick<SourceReceiptInput, 'id' | 'contentDigest' | 'occurredAt'> & {
+    deliveryId: string | null;
+  };
+  eventInputs: BindingFire['eventInputs'];
+} {
+  if (clockTime === undefined)
+    return {
+      receipt: {
+        id: randomUUID(),
+        deliveryId: deliveryId ?? null,
+        contentDigest: digestOf(
+          JSON.stringify(deliveryId === undefined ? config : (eventInputs ?? {}))
+        ),
+        occurredAt: null,
+      },
+      eventInputs,
+    };
+  const input = config.clock?.input;
+  return {
+    receipt: {
+      id: deliveryReceiptId(config.sourceInstanceId, clockTime.deliveryId),
+      deliveryId: clockTime.deliveryId,
+      // The time alone: two hosts whose files name other inputs still start it once.
+      contentDigest: digestOf(clockTime.deliveryId),
+      occurredAt: clockTime.instant,
+    },
+    eventInputs: input === undefined ? undefined : { [input]: clockTime.scheduledFor },
+  };
+}
+
 /**
  * Record the fire's start as a receipt, or replay the one its delivery already has.
  * @throws FireRefusedError when it cannot be recorded as asked.
@@ -217,7 +259,9 @@ export async function fireBinding(
   host: FireHost,
   fire: BindingFire
 ): Promise<{ receiptId: string; replay: boolean; acceptance: SourceReceiptAcceptance }> {
-  const { file, config, eventInputs, deliveryId, caller, startsSeen } = fire;
+  const { file, config, caller, startsSeen } = fire;
+  const { receipt: occurrence, eventInputs } = occurrenceOf(fire);
+  const { deliveryId } = occurrence;
   const { store } = host.deps;
   assertOwnCheckout(file, config);
   // The started run and an operator can follow the chain from the run that fired.
@@ -232,7 +276,7 @@ export async function fireBinding(
   // because receipts are never deleted: retention would let a vanished receipt pass
   // here as an unvalidated first acceptance.
   const recorded =
-    deliveryId !== undefined &&
+    deliveryId !== null &&
     (await store.hasStartReceiptForDelivery(config.sourceInstanceId, deliveryId));
   if (!recorded) await assertKnownRunAsUser(host, config);
   const startOverrides = await fire.startOverrides?.(recorded);
@@ -248,14 +292,9 @@ export async function fireBinding(
   const priority = await firePriority(host, fire.priority === true, recorded, itemKey, cwd);
   const acceptance: SourceReceiptAcceptance = {
     receipt: {
-      id: randomUUID(),
+      ...occurrence,
       sourceInstanceId: config.sourceInstanceId,
-      deliveryId: deliveryId ?? null,
-      contentDigest: createHash('sha256')
-        .update(JSON.stringify(deliveryId === undefined ? config : (eventInputs ?? {})))
-        .digest('hex'),
       receivedAt: new Date().toISOString(),
-      occurredAt: null,
       sourceActor,
       ...(itemKey === undefined ? {} : { itemKey }),
       ...(priority ? { priority: true as const } : {}),

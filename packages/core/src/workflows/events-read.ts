@@ -1,7 +1,8 @@
 /**
  * The one read of an install's events, behind `archon event list`, its API route and
  * `archon trigger check`: every owned source and event binding by project, with the workflow
- * it starts, how it is served, when it was last read and what is wrong with it; the fire-only
+ * it starts, how it is served, when it was last read and what is wrong with it; the clock rules with
+ * their next and last time; the fire-only
  * trigger files with the command that starts each; and the watchers that run them. It loads
  * each source's plugin to ask what its bindings are, and starts and records nothing.
  */
@@ -12,6 +13,7 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-provenance';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import { shellWord } from '@archon/paths/shell-word';
 import {
   eventBindingSettingsSchema,
@@ -42,9 +44,11 @@ import {
   readEventWatchers,
   type RecordedEventWatcher,
 } from './event-watchers';
+import { type ClockRule, type ClockStanding, clockRules } from './clock-rules';
 import { type BundledSourcePlugins, pluginSourceDigest } from './load-source-plugin';
 import { oldSourcesNotices, oldSourcesUses, type OldSourcesUse } from './old-event-sources';
-import { getTriggersPath, readFireOnlyBindings } from './trigger-files';
+import { deliveryReceiptId } from './seen-markers';
+import { getTriggersPath, readClockBindings, readFireOnlyBindings } from './trigger-files';
 import { readWakeLastPass, wakerPassPath } from './wake-last-pass';
 
 const repoSchema = z.object({ host: z.string(), path: z.string() });
@@ -93,6 +97,29 @@ const fireBindingSchema = z.object({
   command: z.string(),
 });
 
+const listedClockRuleSchema = z.object({
+  bindingId: z.string(),
+  file: z.string(),
+  workflow: z.string(),
+  cwd: z.string(),
+  pack: triggerProvenanceSchema.nullable(),
+  /** The zone the rule's times are in; both times below are on its clock, with their offset. */
+  timeZone: z.string(),
+  next: z.string(),
+  last: z.object({
+    scheduledFor: z.string(),
+    /**
+     * `recorded`: its start is recorded, whatever became of it. `before_rule`: the file was added or
+     * changed after it, so it starts nothing. `owed`: it has no start yet; a watcher records it.
+     */
+    standing: z.enum(['recorded', 'before_rule', 'owed'] satisfies ClockStanding[]),
+    /** When its start was recorded, and the receipt; null when no pass recorded it. */
+    recordedAt: z.string().nullable(),
+    receiptId: z.string().nullable(),
+  }),
+});
+export type ListedClockRule = z.infer<typeof listedClockRuleSchema>;
+
 export const eventsReadSchema = z.object({
   directory: z.string(),
   sources: z.array(
@@ -113,6 +140,8 @@ export const eventsReadSchema = z.object({
     z.object({
       project: z.object({ id: z.string(), name: z.string() }).nullable(),
       events: z.array(listedEventBindingSchema),
+      /** The trigger files with `clock` that read; one that does not is in attention. */
+      clocks: z.array(listedClockRuleSchema),
       fires: z.array(fireBindingSchema),
     })
   ),
@@ -141,6 +170,8 @@ export interface EventsReadDeps {
   /** What an `archon:` module names on this host. */
   bundled: BundledSourcePlugins;
   codebases: Parameters<typeof resolveCodebaseForPath>[1];
+  /** Where a clock rule's start is looked up. */
+  store: Pick<IWorkflowStore, 'hasStartReceiptForDelivery' | 'getStartReceipt'>;
 }
 
 const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] => [
@@ -329,9 +360,32 @@ function listedBinding(
   };
 }
 
+/** A clock rule as it is listed. A start fired by hand under the time's delivery id has no id to read. */
+async function listedClockRule(
+  { file, last, standing, next }: ClockRule,
+  store: EventsReadDeps['store']
+): Promise<ListedClockRule> {
+  const receiptId = deliveryReceiptId(file.sourceInstanceId, last.deliveryId);
+  const receipt = standing === 'recorded' ? await store.getStartReceipt(receiptId) : null;
+  const { bindingId, launch } = file.binding;
+  return {
+    ...{ bindingId, file: file.file, workflow: launch.workflowName, cwd: launch.cwd },
+    pack: file.pack ?? null,
+    timeZone: file.clock.timeZone,
+    next: next.scheduledFor,
+    last: {
+      scheduledFor: last.scheduledFor,
+      standing,
+      recordedAt: receipt?.receivedAt ?? null,
+      receiptId: receipt === null ? null : receiptId,
+    },
+  };
+}
+
 /** `entries` by the project registered at each one's checkout, unregistered ones last. */
 async function byProject(
   events: readonly ListedEventBinding[],
+  clocks: readonly ListedClockRule[],
   fires: EventsRead['projects'][number]['fires'],
   codebases: EventsReadDeps['codebases']
 ): Promise<EventsRead['projects']> {
@@ -351,11 +405,17 @@ async function byProject(
       resolved.set(cwd ?? '', found);
     }
     const project = await found;
-    const group = groups.get(project?.id ?? null) ?? { project, events: [], fires: [] };
+    const group = groups.get(project?.id ?? null) ?? {
+      project,
+      events: [],
+      clocks: [],
+      fires: [],
+    };
     groups.set(project?.id ?? null, group);
     return group;
   };
   for (const event of events) (await groupOf(event.cwd)).events.push(event);
+  for (const clock of clocks) (await groupOf(clock.cwd)).clocks.push(clock);
   for (const fire of fires) (await groupOf(fire.cwd)).fires.push(fire);
   return [...groups.values()].sort((a, b) =>
     a.project === null || b.project === null
@@ -373,6 +433,12 @@ export async function readEvents(
   const files = await readEventFiles();
   const watchers = await readEventWatchers();
   const reads = latestBindingReads(watchers.map(({ watcher }) => watcher));
+  const { bindings: clockFiles } = await readClockBindings(getTriggersPath());
+  const clocks = await Promise.all(
+    (await clockRules(deps.store, clockFiles, new Date())).map(rule =>
+      listedClockRule(rule, deps.store)
+    )
+  );
   const fires = (await readFireOnlyBindings(getTriggersPath())).map(({ file, config }) => ({
     bindingId: config.binding.bindingId,
     file,
@@ -398,6 +464,7 @@ export async function readEvents(
     ),
     projects: await byProject(
       files.bindings.map(file => listedBinding(file, set, reads, watchers)),
+      clocks,
       fires,
       deps.codebases
     ),

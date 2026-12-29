@@ -382,7 +382,7 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], refusedStarts: [], failures: [] };
         },
         capacity: { store },
-        events: { bundled: {}, codebases: records.codebases },
+        events: { bundled: {}, codebases: records.codebases, store },
         endedRuns: { store },
         runCleanup: { store },
         triggerRepairs: { store },

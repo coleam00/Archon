@@ -33,7 +33,7 @@ const userCommands: CommandHelp[] = [
 
 const eventList = operationEntry(
   'eventList',
-  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its fire-only bindings with their command; and the watchers"
+  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its clock rules with their next and last time; its fire-only bindings with\ntheir command; and the watchers"
 );
 
 const eventCommands: CommandHelp[] = [
@@ -197,7 +197,7 @@ const triggerCommands: HelpEntry[] = [
     subcommand: 'add',
     spec: 'trigger add <file> [--json]',
     description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
-    prints: `${ONE_DOCUMENT} { added: <path> }${ON_FAILURE}`,
+    prints: `${ONE_DOCUMENT} { added: <path> }, with clock: { next, timeZone } for a clock rule${ON_FAILURE}`,
     deletes: 'a trigger file of the same name already there, which it replaces',
   },
   {

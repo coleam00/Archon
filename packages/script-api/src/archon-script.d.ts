@@ -3933,6 +3933,35 @@ declare module 'archon:script' {
         readonly fix: string;
       }>;
     } | {
+      readonly kind: 'overdue_clock';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly rules: ReadonlyArray<{
+        readonly bindingId: string;
+        readonly sourceInstanceId: string;
+        readonly file: string;
+        readonly workflow: string;
+        readonly hostId: string;
+        readonly scheduledFor: string;
+        readonly timeZone: string;
+      }>;
+      readonly watched: boolean;
+      readonly startWith: ReadonlyArray<string>;
+    } | {
       readonly kind: 'event_sources';
       readonly ref: string;
       readonly project: {
@@ -5511,6 +5540,35 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+      } | {
+        readonly kind: 'overdue_clock';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly rules: ReadonlyArray<{
+          readonly bindingId: string;
+          readonly sourceInstanceId: string;
+          readonly file: string;
+          readonly workflow: string;
+          readonly hostId: string;
+          readonly scheduledFor: string;
+          readonly timeZone: string;
+        }>;
+        readonly watched: boolean;
+        readonly startWith: ReadonlyArray<string>;
       } | {
         readonly kind: 'event_sources';
         readonly ref: string;

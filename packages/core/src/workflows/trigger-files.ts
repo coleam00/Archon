@@ -1,12 +1,13 @@
 /**
- * Reading the trigger files that hold run-ended, run-failed, asks-settled and order bindings,
+ * Reading the trigger files that hold run-ended, run-failed, asks-settled, clock and order bindings,
  * from `ARCHON_HOME/triggers` only. Every file is read on its own (`readTriggerFiles`), so a file
  * that does not read never stops a reader of the others: it is reported as an
  * `UnreadTriggerFile`, naming the file, why, and the command that fixes it. Readers are views
- * of that one read: the `on` bindings (`readOnBindings`), the bindings an operator orders items
- * through (`readOrderBindings`), and the files by start and host (`readStartFiles`).
+ * of that one read: the `on` bindings (`readOnBindings`), the clock rules (`readClockBindings`),
+ * the bindings an operator orders items through (`readOrderBindings`), and the files by start and
+ * host (`readStartFiles`).
  */
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
@@ -18,6 +19,7 @@ import {
   type RunFailedTrigger,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
+import type { ClockTrigger } from '@archon/workflows/schemas/clock-trigger';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { shellWord } from '@archon/paths/shell-word';
 
@@ -61,6 +63,19 @@ export interface AsksSettledBinding extends OnBindingFile {
   asksSettled: AsksSettledTrigger;
 }
 
+/** A trigger file whose binding starts at times of day (see `clock-rules`). */
+export interface ClockBinding extends OnBindingFile {
+  /** The whole file, which a fire of it takes. */
+  config: TriggerConfig;
+  clock: ClockTrigger;
+  /**
+   * Since when the rule counts: when the file last changed (`ctime`). An add, a replacement, an
+   * edit and a move into the directory all set it, where a move keeps an old `mtime`; a restart
+   * does not.
+   */
+  since: Date;
+}
+
 export type OnBinding = RunEndedBinding | RunFailedBinding | AsksSettledBinding;
 
 /** The three `on` forms, by the key a file spells each with. */
@@ -97,14 +112,16 @@ export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boole
   return on?.workflowName === undefined || on.workflowName === workflowName;
 }
 
+/** What starts a file, by the key it names; `unknown` when it is not JSON and names nothing. */
+type TriggerForm = 'on' | 'clock' | 'other' | 'unknown';
+
 /** One file of the directory as read: its config and `on` binding, or why it does not read. */
 type TriggerFileRead = { file: string; value: unknown } & (
   | { config: TriggerConfig; binding: OnBinding | undefined }
   | {
-      /** Set when the schema read and only its `on` does not (see `onBindingOf`). */
+      /** Set when the schema read and only its launch directory or `on` does not. */
       config: TriggerConfig | undefined;
-      /** Whether the file is a JSON object with `on`, or one with no form a reader can tell. */
-      onFile: boolean;
+      form: TriggerForm;
       error: TriggerFileError;
       unread: UnreadTriggerFile;
     }
@@ -151,24 +168,32 @@ async function readTriggerFile(file: string): Promise<TriggerFileRead | undefine
       `Trigger file ${file} is not readable JSON: ${(error as Error).message}`,
       { cause: error }
     );
-    // A file that is not JSON names no form, so it may be one with `on`.
-    return unreadFile(file, undefined, true, unreadable, undefined);
+    return unreadFile(file, undefined, 'unknown', unreadable, undefined);
   }
-  const onFile = isRecord(value) && 'on' in value;
+  const form = formOf(value);
   const parsed = triggerConfigSchema.safeParse(value);
   if (!parsed.success)
-    return unreadFile(file, undefined, onFile, invalidFile(file, parsed.error), value);
+    return unreadFile(file, undefined, form, invalidFile(file, parsed.error), value);
   try {
+    // Nobody is there to see a start of these refused, so the file is refused as it is read.
+    if (form !== 'other') assertAbsoluteCwd(file, parsed.data);
     return { file, value, config: parsed.data, binding: onBindingOf(file, parsed.data) };
   } catch (error) {
-    return unreadFile(file, parsed.data, onFile, error as TriggerFileError, value);
+    return unreadFile(file, parsed.data, form, error as TriggerFileError, value);
   }
+}
+
+/** A file that names both `on` and `clock` does not read, and is reported once, as one with `on`. */
+function formOf(value: unknown): TriggerForm {
+  if (!isRecord(value)) return 'other';
+  if ('on' in value) return 'on';
+  return 'clock' in value ? 'clock' : 'other';
 }
 
 function unreadFile(
   file: string,
   config: TriggerConfig | undefined,
-  onFile: boolean,
+  form: TriggerForm,
   error: TriggerFileError,
   value: unknown
 ): TriggerFileRead {
@@ -176,7 +201,7 @@ function unreadFile(
     file,
     value,
     config,
-    onFile,
+    form,
     error,
     unread: { file, reason: error.message, fix: fileFix(file, value), loose: looseIdentity(value) },
   };
@@ -273,8 +298,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * The trigger files of a directory with `on`, as the readers of a run's end, failure or
  * settled asks and `trigger check` read them: `exists` is false only for a missing directory.
  * `bindings` are the files that read, in file-name order. `unread` are the files that do not:
- * every one with `on` or with no form a reader can tell, such as one that is not JSON. A JSON
- * object without `on` is a schedule or fire-only file, whose own readers report it. Two files
+ * every one with `on`, and one that is not JSON, which names no form. A JSON object without `on`
+ * is a clock, schedule or fire-only file, whose own readers report it. Two files
  * that share a `sourceInstanceId` are both unread, each naming the other.
  */
 export interface OnBindings {
@@ -287,51 +312,97 @@ export interface OnBindings {
 export async function readOnBindings(directory: string): Promise<OnBindings> {
   const files = await readTriggerFiles(directory);
   if (files === undefined) return { exists: false, bindings: [], unread: [] };
-  // In file-name order: the files with `on` that read, and those that may have `on` but do not.
+  // The files with `on` that read, and those that may have `on` but do not.
   const read = files.flatMap((entry): (OnBinding | UnreadTriggerFile)[] => {
-    if ('unread' in entry) return entry.onFile ? [entry.unread] : [];
+    if ('unread' in entry)
+      return entry.form === 'on' || entry.form === 'unknown' ? [entry.unread] : [];
     return entry.binding ? [entry.binding] : [];
   });
-  const bySource = new Map<string, OnBinding[]>();
+  return {
+    exists: true,
+    ...withOwnSources('on', read, binding => ({
+      on: { kind: onKind(binding), workflowName: onWorkflowName(binding) },
+    })),
+  };
+}
+
+/**
+ * Every clock rule in `directory`, in file-name order, and the files with `clock` that do not
+ * read: broken, or two that share a `sourceInstanceId`. A file that is not JSON names no form, so
+ * `readOnBindings` alone reports it. Errors listing the directory throw as `readTriggerFiles` says.
+ */
+export async function readClockBindings(
+  directory: string
+): Promise<{ bindings: ClockBinding[]; unread: UnreadTriggerFile[] }> {
+  const read: (ClockBinding | UnreadTriggerFile)[] = [];
+  for (const entry of (await readTriggerFiles(directory)) ?? []) {
+    if ('unread' in entry) {
+      if (entry.form === 'clock') read.push(entry.unread);
+      continue;
+    }
+    const { file, config } = entry;
+    const { clock, sourceInstanceId, binding, pack } = config;
+    if (clock === undefined) continue;
+    // After the text: a file replaced in between then counts from too late, never from too early.
+    const since = await changedAt(file);
+    if (since === undefined) continue;
+    const own = { file, sourceInstanceId, binding, ...(pack === undefined ? {} : { pack }) };
+    read.push({ ...own, config, clock, since });
+  }
+  return withOwnSources('clock', read, () => ({}));
+}
+
+/** When a listed file last changed, or undefined when it is gone, as `readListedFile` reads it. */
+async function changedAt(file: string): Promise<Date | undefined> {
+  try {
+    return (await stat(file)).ctime;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/**
+ * `read` with each binding that shares its `sourceInstanceId` with another as an unread file,
+ * naming the other. The files of one form (`key`) make a receipt's delivery id from the run or
+ * the time, without the file, so two with one source would collide on it and the second start
+ * would replay as the first. Which one was meant cannot be known.
+ */
+function withOwnSources<B extends OnBindingFile>(
+  key: 'on' | 'clock',
+  read: readonly (B | UnreadTriggerFile)[],
+  loose: (binding: B) => Pick<UnreadTriggerFile['loose'], 'on'>
+): { bindings: B[]; unread: UnreadTriggerFile[] } {
+  const bySource = new Map<string, B[]>();
   for (const entry of read)
     if (!('loose' in entry))
       bySource.set(entry.sourceInstanceId, [
         ...(bySource.get(entry.sourceInstanceId) ?? []),
         entry,
       ]);
-  const result: OnBindings = { exists: true, bindings: [], unread: [] };
+  const result: { bindings: B[]; unread: UnreadTriggerFile[] } = { bindings: [], unread: [] };
   for (const entry of read) {
-    const shared = 'loose' in entry ? undefined : sharedSource(entry, bySource);
-    if ('loose' in entry) result.unread.push(entry);
-    else if (shared) result.unread.push(shared);
-    else result.bindings.push(entry);
+    if ('loose' in entry) {
+      result.unread.push(entry);
+      continue;
+    }
+    const { file, sourceInstanceId, binding } = entry;
+    const sharing = (bySource.get(sourceInstanceId) ?? []).filter(other => other !== entry);
+    if (sharing.length === 0) result.bindings.push(entry);
+    else
+      result.unread.push({
+        file,
+        reason: `Trigger file ${file} shares sourceInstanceId '${sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with ${key} needs its own`,
+        fix: `${bindingFix(entry)}, or give one of them another sourceInstanceId`,
+        loose: {
+          bindingId: binding.bindingId,
+          sourceInstanceId,
+          hostId: binding.hostId,
+          ...loose(entry),
+        },
+      });
   }
   return result;
-}
-
-/**
- * `binding` as an unread file when another file with `on` shares its `sourceInstanceId`.
- * Every form makes a receipt's delivery id from the run (and a linked start's from its
- * holder) without the file, so two files with one source would collide on it and the second
- * start would replay as the first. Which one was meant cannot be known.
- */
-function sharedSource(
-  binding: OnBinding,
-  bySource: ReadonlyMap<string, OnBinding[]>
-): UnreadTriggerFile | undefined {
-  const sharing = (bySource.get(binding.sourceInstanceId) ?? []).filter(other => other !== binding);
-  if (sharing.length === 0) return undefined;
-  return {
-    file: binding.file,
-    reason: `Trigger file ${binding.file} shares sourceInstanceId '${binding.sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with on needs its own`,
-    fix: `${bindingFix(binding)}, or give one of them another sourceInstanceId`,
-    loose: {
-      bindingId: binding.binding.bindingId,
-      sourceInstanceId: binding.sourceInstanceId,
-      hostId: binding.binding.hostId,
-      on: { kind: onKind(binding), workflowName: onWorkflowName(binding) },
-    },
-  };
 }
 
 function onKind(binding: OnBinding): OnKind {
@@ -390,17 +461,17 @@ export async function readOrderBindings(
 }
 
 /**
- * The files in `directory` nothing starts by itself: no `on`, no schedule. They are fired by an
+ * The files in `directory` nothing starts by itself: no `on`, no schedule, no clock. They are fired by an
  * operator, a run or an order. A file that does not read is `trigger check`'s to report.
  */
 export async function readFireOnlyBindings(
   directory: string
 ): Promise<{ file: string; config: TriggerConfig }[]> {
-  return ((await readTriggerFiles(directory)) ?? []).flatMap(entry =>
-    'unread' in entry || entry.config.on !== undefined || entry.config.schedule !== undefined
-      ? []
-      : [{ file: entry.file, config: entry.config }]
-  );
+  return ((await readTriggerFiles(directory)) ?? []).flatMap(entry => {
+    if ('unread' in entry) return [];
+    const { on, schedule, clock } = entry.config;
+    return (on ?? schedule ?? clock) ? [] : [{ file: entry.file, config: entry.config }];
+  });
 }
 
 /** Every run-failed binding in `directory`, and the unread files that may be one. */
@@ -427,7 +498,7 @@ export async function readAsksSettledBindings(
 
 /**
  * The hosts the trigger files name now: every distinct `binding.hostId` named by a trigger
- * file in `directory`, whatever its form (`on`, `schedule` or fire-only), in file-name order.
+ * file in `directory`, whatever its form (`on`, `clock`, `schedule` or fire-only), in file-name order.
  * Which hosts this install drains, these, the ones event bindings name and the ones a removed
  * file named, is `installHosts`'s decision. A host known only from queued work in a shared
  * store is another machine's, so it is never read from the store. A file that does not read is
@@ -548,14 +619,17 @@ export async function readUnknownTriggerKeys(
   });
 }
 
-/** A parsed trigger file as a binding with `on`, or undefined when it has none. */
-function onBindingOf(file: string, config: TriggerConfig): OnBinding | undefined {
-  const { on, sourceInstanceId, binding, pack } = config;
-  if (!on) return undefined;
+function assertAbsoluteCwd(file: string, { binding }: TriggerConfig): void {
   if (!isAbsolute(binding.launch.cwd))
     throw new TriggerFileError(
       `Trigger file ${file} is invalid: binding.launch.cwd must be absolute`
     );
+}
+
+/** A parsed trigger file as a binding with `on`, or undefined when it has none. */
+function onBindingOf(file: string, config: TriggerConfig): OnBinding | undefined {
+  const { on, sourceInstanceId, binding, pack } = config;
+  if (!on) return undefined;
   // The schema holds exactly one of the three.
   const read = { file, sourceInstanceId, binding, ...(pack === undefined ? {} : { pack }) };
   if (on.runEnded) return { ...read, runEnded: on.runEnded };

@@ -43,7 +43,12 @@ import {
   type WatchedInput,
   type FollowedWakeJob,
 } from './wake-job';
-import { eventSetReporter, oweMergedStarts, type WakeObservation } from './wake-event-set';
+import {
+  eventSetReporter,
+  oweClockStarts,
+  oweMergedStarts,
+  type WakeObservation,
+} from './wake-event-set';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 function writeJsonLine(value: unknown): Promise<void> {
@@ -319,7 +324,8 @@ async function owedStarts(
 }
 
 /**
- * One observation pass: read the pull requests held items wait for, report what changed in the
+ * One observation pass: start the clock times that came, read the pull requests held items wait
+ * for, report what changed in the
  * set and each source, then hand on the starts it owes.
  */
 async function observePass(
@@ -330,8 +336,9 @@ async function observePass(
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
-  // First and apart from the sources: it needs none, and one that fails does not stop it.
-  let ok = await oweMergedStarts(host.deps.store, observation, owed, json, errors);
+  // First and apart from the sources: they need none, and one that fails does not stop them.
+  let ok = await oweClockStarts(observation, owed, json, errors);
+  ok = (await oweMergedStarts(host.deps.store, observation, owed, json, errors)) && ok;
   const reports = await observation.observer.pass(new Date());
   ok = (await reportSet(errors)) && ok;
   for (const observed of reports) {

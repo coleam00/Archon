@@ -19,7 +19,7 @@ import { causeChain } from './config-problems';
 import type { EventSet, LoadedSource } from './event-set';
 import { redeliverMappingRefusals } from './retry-start';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
-import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
+import { labelSeenMarker, seenMarkerAcceptance, deliveryReceiptId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
@@ -226,7 +226,7 @@ export function createWebhookSourceHost(
       const labels = [];
       for (const read of reads.labels) {
         const marker = await dependencies.getReceipt(
-          seenMarkerId(sourceInstanceId, labelSeenMarker(read))
+          deliveryReceiptId(sourceInstanceId, labelSeenMarker(read))
         );
         labels.push({ ...read, seenSince: marker === null ? null : marker.occurredAt });
       }
@@ -238,7 +238,7 @@ export function createWebhookSourceHost(
         passStartedAt,
         forge,
         marker: read =>
-          dependencies.getReceipt(seenMarkerId(sourceInstanceId, openedSeenMarker(read))),
+          dependencies.getReceipt(deliveryReceiptId(sourceInstanceId, openedSeenMarker(read))),
       });
       let observation: SourceObservation;
       try {

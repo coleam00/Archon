@@ -576,7 +576,11 @@ export async function cliOperatorDeps(
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
-    events: { bundled: bundledSourcePlugins, codebases: host.records.codebases },
+    events: {
+      bundled: bundledSourcePlugins,
+      codebases: host.records.codebases,
+      store: host.deps.store,
+    },
     endTurns: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,

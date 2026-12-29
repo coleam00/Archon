@@ -9,7 +9,7 @@ sidebar:
   order: 10
 ---
 
-Native schedules, GitHub events, and Standard Webhooks deliveries start ordinary governed workflow runs through triggers. A trigger binding selects the workflow, execution user, inputs, execution host, shared resource, and overlap policy. The schedule or webhook decides when to request a start; it does not bypass workflow validation, provider configuration, isolation, or resource admission.
+Clock times, native schedules, GitHub events, and Standard Webhooks deliveries start ordinary governed workflow runs through triggers. A trigger binding selects the workflow, execution user, inputs, execution host, shared resource, and overlap policy. The clock, schedule or webhook decides when to request a start; it does not bypass workflow validation, provider configuration, isolation, or resource admission.
 
 Schedules and event bindings are deployment configuration. They do not belong in workflow YAML.
 
@@ -185,7 +185,7 @@ nodes:
 
 `intervalSeconds` is required and has no default. `runAtLoad` is also required. Set it to `true` to request one start when the scheduler loads the job, at install and at each login, or `false` to wait for the first interval.
 
-`schedule` itself is optional. A configuration without it is a [fire-only binding](#start-a-binding-only-with-trigger-fire).
+A `schedule` counts an interval. To start work at a time of day, use [`clock`](#start-at-a-clock-time) instead. A configuration without either is a [fire-only binding](#start-a-binding-only-with-trigger-fire).
 
 Test the binding once before installing it:
 
@@ -205,7 +205,7 @@ A tick's environment holds what the scheduler gives every job, plus that working
 
 ### Check bindings after an update
 
-Run `archon trigger check` after a pack or engine update. It reads every binding file in `ARCHON_HOME/triggers`, and every timer `schedule install` installed for this `ARCHON_HOME`, wherever the timer's config file is: it reads the job definitions the scheduler holds, so a timer installed with `--config` pointing outside the triggers directory is checked too. It reports a binding whose started workflow is missing or does not load, or does not declare an input the binding passes, and a timer or [`on` binding](#start-a-stage-when-a-run-on-an-item-ends) that lacks a required input, by the same validation a start runs, against the definitions a start without an item reads: the binding's base branch as fetched now by the binding's run-as user, with the launch checkout's uncommitted changes on top (see [where a run reads its definitions](/reference/configuration/#where-a-run-reads-archonconfigyaml)). When the base's remote cannot be read, the problem's `fix` says how to restore the read; it does not remove the binding. A [fire-only binding](#start-a-binding-only-with-trigger-fire) missing a required input is not reported, because `trigger fire --inputs` may supply it. A timer whose config file is gone or invalid fails every tick, so check reports it with the scheduler command that removes the job by hand. These bindings are listed under `bindings`, each with its `timer` (the installed job's definition file, or null), and each file with `on` that does not read under `unread`, with why and the command that fixes it; the command exits nonzero when any binding has a problem or any file does not read. Check starts nothing and changes no binding. A check with no problems does not mean a stage will start: `directoryExists` and `counts` say whether `ARCHON_HOME/triggers` exists and how many run-ended, run-failed and asks-settled bindings it holds, and stderr says in one line when there are none. That case exits 0; pass `--require-bindings` when this install relies on bindings to start its next stages, and the check fails instead.
+Run `archon trigger check` after a pack or engine update. It reads every binding file in `ARCHON_HOME/triggers`, and every timer `schedule install` installed for this `ARCHON_HOME`, wherever the timer's config file is: it reads the job definitions the scheduler holds, so a timer installed with `--config` pointing outside the triggers directory is checked too. It reports a binding whose started workflow is missing or does not load, or does not declare an input the binding passes, and a timer, [clock rule](#start-at-a-clock-time) or [`on` binding](#start-a-stage-when-a-run-on-an-item-ends) that lacks a required input, by the same validation a start runs, against the definitions a start without an item reads: the binding's base branch as fetched now by the binding's run-as user, with the launch checkout's uncommitted changes on top (see [where a run reads its definitions](/reference/configuration/#where-a-run-reads-archonconfigyaml)). When the base's remote cannot be read, the problem's `fix` says how to restore the read; it does not remove the binding. A [fire-only binding](#start-a-binding-only-with-trigger-fire) missing a required input is not reported, because `trigger fire --inputs` may supply it. A timer whose config file is gone or invalid fails every tick, so check reports it with the scheduler command that removes the job by hand. These bindings are listed under `bindings`, each with its `timer` (the installed job's definition file, or null), and each file with `on` that does not read under `unread`, with why and the command that fixes it; the command exits nonzero when any binding has a problem or any file does not read. Check starts nothing and changes no binding. A check with no problems does not mean a stage will start: `directoryExists` and `counts` say whether `ARCHON_HOME/triggers` exists and how many run-ended, run-failed and asks-settled bindings it holds, and stderr says in one line when there are none. That case exits 0; pass `--require-bindings` when this install relies on bindings to start its next stages, and the check fails instead.
 
 After an engine update, also preview each pack you apply: `archon pack bindings <pack> --repo <host/owner/name> --run-as <user-id> --apply --dry-run`, with the same `--host`, `--cwd` and `--out` your apply uses. A dry run needs `--run-as`; `archon trigger whoami` prints your user ID. `trigger check` does not read `--out`; the dry run lists every file and event binding the apply would add, replace, rewrite or remove, those you edited and it would keep, and refuses, naming the fields, a hand-written event binding that differs from the pack's ([`pack bindings --apply`](/reference/cli/#pack-bindings)).
 
@@ -245,6 +245,63 @@ On Windows, the task runs as the logged-on user, so it runs only while that user
 
 For plain schedules, use the trigger workflow to read the current source state when it runs. To report identified items from an external system, use the [polling recipe](#poll-a-system-that-cannot-send-webhooks). Do not depend on one invocation for every wall-clock interval.
 
+## Start at a clock time
+
+A trigger file with `clock` starts its workflow at times of day. It needs no job of its own: Archon's own waker starts it. Create `weekday-report.json` outside the triggers directory:
+
+```json
+{
+  "version": 1,
+  "sourceInstanceId": "weekday-report",
+  "binding": {
+    "bindingId": "weekday-report",
+    "bindingRevision": null,
+    "hostId": "build-host-1",
+    "runAsUserId": "0a1b2c3d4e5f",
+    "resource": "weekday-report",
+    "overlap": "queue",
+    "launch": {
+      "cwd": "/Users/alice/work/widgets",
+      "workflowName": "weekday-report",
+      "inputs": {},
+      "isolation": { "kind": "default" }
+    }
+  },
+  "clock": {
+    "at": "08:00",
+    "days": "weekdays",
+    "timeZone": "Europe/Stockholm",
+    "input": "scheduled_for"
+  }
+}
+```
+
+`archon trigger whoami` prints your `hostId` (under `triggerHost`) and `runAsUserId`. Then add the file, which prints the next time, and check it:
+
+```bash
+archon trigger add weekday-report.json
+archon trigger check
+```
+
+- `at` is a time as `"HH:MM"`, or a list of them: `["07:00", "13:30"]`.
+- `days` is `"daily"`, `"weekdays"` (Monday to Friday), a list of weekdays such as `["monday", "thursday"]`, or one day of the month: `{ "monthDay": 1 }` to `28`, or `{ "monthDay": "last" }`.
+- `timeZone` is an IANA name such as `Europe/Stockholm` or `UTC`. An offset such as `+01:00` is refused, because it would ignore the clock changes.
+- `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
+
+`clock` stands with none of `schedule`, `on`, `item` and `order`. Everything in `binding` works as in any trigger file: `overlap`, capacity and [holds](#hold-all-new-starts-on-an-install) apply to a clock start as to any other.
+
+**What must run.** `archon serve`, also with `--no-wake`, or [`archon workflow wake`](/reference/cli/#workflow-wake): the job `archon workflow wake schedule install` installs, a `--watch` of your own, or a one-shot wake you schedule, which starts what is due when it runs. A running watch or server starts a time within seconds. With several of them running, also on several hosts that share one database, each time starts once, as long as the files name the same `sourceInstanceId` and the same `timeZone`. `archon serve` starts only the rules on the hosts it drains, [the install's trigger host](#the-installs-trigger-host) and its adopted IDs; the wake starts every rule in the directory.
+
+**A missed time starts once, late.** When nothing ran at 08:00, the first pass afterwards starts it. When several times passed, only the last one starts. There is no limit on how late, so a workflow for which the time matters takes `input`, compares it with the time now and decides.
+
+**A new or changed rule starts nothing for a time already past.** A rule counts from its file's last change: adding, replacing, editing or moving the file, and also a changed owner or permission. So a time that was missed and not yet started is dropped when you change the file, and a home restored from a backup starts nothing from before the restore. `trigger add` leaves a file that already holds the same text as it is, so a container can add its files at every start.
+
+**When the clocks change.** A time the clocks skip starts when they change: 02:30 on that night starts at 03:00. A time that comes twice starts once, the first time.
+
+**Is it alive?** [`archon event list`](/reference/cli/#event) shows each rule's next and last time with the zone, and when the last start was recorded. A time that has no start five minutes later is listed in `archon workflow attention` as `overdue_clock`, with the command that helps. Nobody is told while the machine is off.
+
+An Archon from before `clock` reads such a file as fire-only, starts nothing for it and warns in `archon trigger check`.
+
 ## Drive the same commands from another scheduler
 
 Use this on a host with no scheduler `schedule install` supports, or when you prefer your own. `schedule install` on such a host prints the exact command to schedule by hand. Configure the scheduler to run the same one-shot command with an absolute executable path, an absolute config path, the configured working directory, `ARCHON_HOME`, and a `PATH` that contains the tools your workflows run, such as `bun`, `uv`, `gh`, and provider CLIs:
@@ -263,7 +320,7 @@ The host scheduler owns login, sleep, wake, missed-time, and credential-loading 
 
 ## Start a binding only with `trigger fire`
 
-A binding file without `schedule` or `on` is fire-only: no clock or run starts it. A workflow node, a script or an operator starts it with `archon trigger fire --binding <file>`, and the start goes through the same receipt, resource admission, capacity, overlap policy and deduplication as a scheduled one. Use it for a workflow that other runs start, such as a follow-up a run requests when it finishes. A fire from inside a node records the requesting run on the receipt (see [preparation and retained records](#preparation-and-retained-records)).
+A binding file without `schedule`, `clock` or `on` is fire-only: no clock or run starts it. A workflow node, a script or an operator starts it with `archon trigger fire --binding <file>`, and the start goes through the same receipt, resource admission, capacity, overlap policy and deduplication as a scheduled one. Use it for a workflow that other runs start, such as a follow-up a run requests when it finishes. A fire from inside a node records the requesting run on the receipt (see [preparation and retained records](#preparation-and-retained-records)).
 
 ```json
 {
