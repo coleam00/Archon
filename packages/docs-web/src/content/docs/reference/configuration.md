@@ -663,8 +663,8 @@ worktree:
 - An entry that names the repository root itself, such as `.` or `./`, fails the config load, naming its position: it would copy the whole repository, `.env` included. One that comes back to the root through its parent, such as `../<checkout name>`, fails worktree creation the same way, before any git work. List the files or directories instead.
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
-- Per-entry failures are isolated — one bad entry won't abort the rest. Non-ENOENT failures (permissions, disk full) are surfaced as warnings on the environment.
-- Path-traversal attempts (entries resolving outside the repo root, or absolute paths on a different drive) are rejected — the entry is logged and skipped.
+- Per-entry failures are isolated — one bad entry won't abort the rest. The run started in the new worktree reports each other failure (permissions, disk full) as a [notice](/getting-started/operate/#notices-what-the-work-did).
+- Path-traversal attempts (entries resolving outside the repo root, or absolute paths on a different drive) are rejected — the entry is skipped and reported the same way.
 
 **Interaction with `worktree.path`:** The copy step runs identically (and is still a no-op with no `copyFiles`) whether worktrees live under `~/.archon/workspaces/<owner>/<repo>/worktrees/` (default) or inside the repo at `<repoRoot>/<worktree.path>/` (repo-local). Both layouts get the same gitignored-file treatment.
 
@@ -684,15 +684,15 @@ worktree:
 
 **Shared state.** Every worktree and the canonical checkout read and write the same linked directory. Two runs writing the same cache at once can corrupt it or see each other's data, and deleting the content from any worktree deletes it for all of them. Link only data whose tool tolerates several concurrent writers, and copy the rest.
 
-**The path must be ignored as a file.** Git sees a symlink as a file, so an ignore pattern with a trailing slash (`.serena/cache/`) matches the canonical directory but not the link. Write the pattern without the slash (`.serena/cache`), or ignore a parent directory (`.serena/`). After creating each link Archon asks git whether it is ignored. A link git would show in `git status` is removed and logged as a warning, because an agent that commits everything would otherwise commit an absolute symlink into the repository.
+**The path must be ignored as a file.** Git sees a symlink as a file, so an ignore pattern with a trailing slash (`.serena/cache/`) matches the canonical directory but not the link. Write the pattern without the slash (`.serena/cache`), or ignore a parent directory (`.serena/`). The rule must be committed on the branch the worktree is cut from, and pushed when there is a remote. After creating each link Archon asks git whether it is ignored. A link git would show in `git status` is removed, and the run says so in a notice, because an agent that commits everything would otherwise commit an absolute symlink into the repository.
 
 **Semantics:**
 
 - Each entry is a path relative to the repo root; a trailing slash is ignored. The link points at the absolute path of the same entry in the canonical repo.
 - An entry missing from the canonical repo is created there as an empty directory first, so the first run's tool writes into the shared directory. List a file only if it already exists.
-- A path that already exists in the new worktree (a checked-out path, an earlier link) is left as it is and logged.
+- A path that already exists in the new worktree (such as a checked-out path) is left as it is, and the run reports that the entry was not linked.
 - Links are made after `copyFiles` and before `postCreate`, so setup commands write through them.
-- Per-entry failures and path-traversal attempts are logged and skipped; worktree creation goes on, as with `copyFiles`.
+- An entry whose link fails, that leaves the repo, or that is an absolute path is skipped; worktree creation goes on, and the run reports it in a notice, as with `copyFiles`.
 - A `linkFiles` path may not also be in `copyFiles`, inside a copied path, or contain one (copying runs first and would put a real directory where the link belongs). Every entry must be a non-empty string that does not name the repository root itself. In the project's `.archon/config.yaml`, a blank entry, a copy/link overlap, or an entry that names the root of every checkout (`.`, `./`, `a/..`) fails config loading with an error naming the config file. Only an entry that comes back to the root from a particular checkout, such as `../` followed by the checkout's own directory name, passes config loading; worktree creation refuses it before any git work, with an error that names the entry but no config file.
 - Destroying a worktree removes the link, not the canonical content.
 - Windows refuses `linkFiles`: worktree creation fails with an error that says so, before any git work. Without elevated rights the only directory link Windows offers is a junction, and Git for Windows treats a junction as a real directory, so `git worktree remove` or a `git clean -fdx` in the worktree would walk into it and delete the shared content in the canonical repo. Use `copyFiles` there, or set `linkFiles: []` in the project to turn off a global list.
