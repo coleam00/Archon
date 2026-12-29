@@ -20,8 +20,19 @@ import {
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { engineChangedSinceLoad } from './engine-fingerprint';
 
+/**
+ * A start handed to an executor. An admitted request's id is its run's id. The run goes
+ * on in its own process, so this says nothing about how far it got.
+ */
+export interface StartedRun {
+  runId: string;
+  hostId: string;
+}
+
 export interface InstallHostsDrain {
   hostIds: string[];
+  /** Each start these drains handed off, also on a host whose drain then failed. */
+  startedRuns: StartedRun[];
   /** Each start these drains refused, whether or not that failed its host's drain. */
   refusedStarts: RefusedStartFields[];
   /** One per host whose drain failed, and one per trigger file that did not read (no host). */
@@ -31,15 +42,34 @@ export interface InstallHostsDrain {
 type DispatchStart = (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
 
 /**
+ * How an admitted start of `hostId` is handed to `dispatch`, recorded in `startedRuns` once it
+ * took it: the one place a CLI process records a run it started, for a drain and for the starts
+ * an ended run caused (`startWrittenStarts`). A rejection records nothing.
+ */
+export function recordedHandOff(
+  dispatch: DispatchStart,
+  hostId: string,
+  startedRuns: StartedRun[]
+): (requestId: string) => Promise<StartedExecutor | null> {
+  return async requestId => {
+    const executor = await dispatch(requestId, hostId);
+    startedRuns.push({ runId: requestId, hostId });
+    return executor;
+  };
+}
+
+/**
  * Drain each of `hostIds`, one after another, handing each admitted start to `dispatch`.
  * Admission is the store's, so capacity is checked there and nowhere else. One host's failure
- * does not keep the others from draining; every failure, and every refused start, is returned.
+ * does not keep the others from draining; every failure, every refused start and every start
+ * `dispatch` took is returned. One whose `dispatch` rejects is its host's failure, not a start.
  */
 export async function drainHosts(
   host: WorkflowHost,
   hostIds: string[],
   dispatch: DispatchStart
 ): Promise<InstallHostsDrain> {
+  const startedRuns: StartedRun[] = [];
   const refusedStarts: RefusedStartFields[] = [];
   const failures: InstallHostsDrain['failures'] = [];
   for (const hostId of hostIds) {
@@ -47,7 +77,7 @@ export async function drainHosts(
       await drainResourceStartHost({
         ...host,
         hostId,
-        startAdmitted: requestId => dispatch(requestId, hostId),
+        startAdmitted: recordedHandOff(dispatch, hostId, startedRuns),
         startRefused: start => void refusedStarts.push(start),
         // A resident process (a wake watch) updated under it leaves a failed preparation
         // pending for a process on the installed engine.
@@ -57,7 +87,7 @@ export async function drainHosts(
       failures.push({ hostId, error });
     }
   }
-  return { hostIds, refusedStarts, failures };
+  return { hostIds, startedRuns, refusedStarts, failures };
 }
 
 /** Drain every host `installHosts` names; a trigger file that did not read is a failure too. */
