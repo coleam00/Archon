@@ -13446,6 +13446,12 @@ export interface components {
         | {
             /** @enum {string} */
             kind: 'pull_request_unreadable';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            } | null;
           }
         | {
             /** @enum {string} */

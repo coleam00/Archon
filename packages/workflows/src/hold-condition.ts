@@ -75,11 +75,10 @@ const cannot = (why: string, cause: UnmetHoldCause): ConditionRead => ({
 });
 const waitsOnEachOther = (why: string): ConditionRead =>
   cannot(why, { kind: 'waits_on_each_other' });
-/** Not met yet; `asks` when a failed read of a pull request needs a person first. */
-const notYet = (why: string, asks: boolean): ConditionRead => ({
+const notYet = (why: string, cause: UnmetHoldCause | null): ConditionRead => ({
   answer: 'not_yet',
   why,
-  cause: asks ? { kind: 'pull_request_unreadable' } : null,
+  cause,
 });
 
 /**
@@ -104,9 +103,11 @@ async function readItemLanded(facts: ConditionFacts, item: WorkflowItem): Promis
   const loop = await loopThrough(facts, [item]);
   if (loop !== null) return waitsOnEachOther(loop);
   const failed = await failedReadsOf(facts, item);
+  // One at a time: once the first is repaired, the next read names another that still asks.
+  const asking = failed.find(({ asks }) => asks);
   return notYet(
     [why, ...failed.map(({ text }) => text)].join('; '),
-    failed.some(({ asks }) => asks)
+    asking === undefined ? null : { kind: 'pull_request_unreadable', item: asking.of }
   );
 }
 
@@ -114,16 +115,17 @@ async function readItemLanded(facts: ConditionFacts, item: WorkflowItem): Promis
 async function failedReadsOf(
   facts: ConditionFacts,
   item: WorkflowItem
-): Promise<{ text: string; asks: boolean }[]> {
+): Promise<{ of: WorkflowItem; text: string; asks: boolean }[]> {
   const reads = await facts.failedChangeReads();
   if (reads.size === 0) return [];
-  return (await readUnmerged(facts.store, item)).flatMap(({ id, key }) => {
-    const read = reads.get(id);
+  return (await readUnmerged(facts.store, item)).flatMap(of => {
+    const read = reads.get(of.id);
     if (read === undefined) return [];
     const { kind, message, asks } = read.failure;
     return [
       {
-        text: `the change of ${key}, ${read.change}, could not be read: ${message}`,
+        of,
+        text: `the change of ${of.key}, ${read.change}, could not be read: ${message}`,
         asks: asks && isRepairableChangeRead(kind),
       },
     ];
@@ -140,16 +142,21 @@ async function readPullRequestMerged(
   if (loop !== null) return waitsOnEachOther(loop);
   const { failure } = last;
   const again = failure === null ? '' : `, and could not be read again: ${failure.message}`;
+  const unreadable: UnmetHoldCause | null =
+    failure?.asks === true ? { kind: 'pull_request_unreadable', item: null } : null;
   // While reads need a repair, Archon would not notice a reopen, so the repair comes first.
   if (last.state === 'closed')
-    return cannot(`the pull request was closed without merging${again}`, {
-      kind: failure?.asks === true ? 'pull_request_unreadable' : 'pull_request_closed',
-    });
-  if (last.state === 'open')
-    return notYet(`the pull request is open${again}`, failure?.asks === true);
-  return failure === null
-    ? notYet('the pull request has not been read yet', false)
-    : notYet(`the pull request could not be read: ${failure.message}`, failure.asks);
+    return cannot(
+      `the pull request was closed without merging${again}`,
+      unreadable ?? { kind: 'pull_request_closed' }
+    );
+  if (last.state === 'open') return notYet(`the pull request is open${again}`, unreadable);
+  return notYet(
+    failure === null
+      ? 'the pull request has not been read yet'
+      : `the pull request could not be read: ${failure.message}`,
+    unreadable
+  );
 }
 
 /** The items the pull request is the change of, recorded under the awaited URL or the forge's. */

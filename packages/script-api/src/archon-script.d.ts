@@ -3774,6 +3774,12 @@ declare module 'archon:script' {
         readonly kind: 'pull_request_closed';
       } | {
         readonly kind: 'pull_request_unreadable';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        } | null;
       } | {
         readonly kind: 'waits_on_each_other';
       };
@@ -5347,6 +5353,12 @@ declare module 'archon:script' {
           readonly kind: 'pull_request_closed';
         } | {
           readonly kind: 'pull_request_unreadable';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          } | null;
         } | {
           readonly kind: 'waits_on_each_other';
         };

@@ -80,7 +80,7 @@ export function unmetHoldLines(item: UnmetHoldQueueItem): string[] {
  * What repairs the cause, then the way out for when it cannot be repaired. Withdrawing starts the
  * held work, so where the wait itself may be a mistake, the correction comes before it.
  */
-function remedyLines({ item, project, hold, until, cause }: UnmetHoldQueueItem): string[] {
+function remedyLines({ item, project, hold, cause }: UnmetHoldQueueItem): string[] {
   const inProject = `--project ${shellWord(project?.codebaseId ?? item.projectKey)}`;
   const spell = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
   const stopWaiting = `stop waiting, which starts the held work: ${withdrawHoldCommand(hold)}`;
@@ -98,10 +98,15 @@ function remedyLines({ item, project, hold, until, cause }: UnmetHoldQueueItem):
     case 'pull_request_unreadable':
       return [
         "repair what the first line says, and check the URL and that the project's credential can see the repository: Archon reads the pull request again by itself, at most 15 minutes later",
-        until.kind === 'item_landed'
-          ? `if the first line names the wrong change of an item, record the right one: archon item change-record ${inProject} --item <that item> --change <url>`
-          : `if the URL is wrong, hold the item on the right one before you withdraw this hold: archon hold set ${inProject} --item ${shellWord(item.key)} --until-pull-request <url>`,
-        `if the pull request is wrong or gone, ${stopWaiting}`,
+        ...(cause.item === null
+          ? [
+              `if the URL is wrong, hold the item on the right one before you withdraw this hold: archon hold set ${inProject} --item ${shellWord(item.key)} --until-pull-request <url>`,
+              `if the pull request is wrong or gone, ${stopWaiting}`,
+            ]
+          : [
+              `if the URL is the wrong change of ${cause.item.key}, record the right one: archon item change-record ${inProject} --item ${shellWord(cause.item.key)} --change <url>`,
+              `if ${cause.item.key} has no pull request to wait for any more, ${stopWaiting}`,
+            ]),
       ];
     case 'waits_on_each_other':
       return [

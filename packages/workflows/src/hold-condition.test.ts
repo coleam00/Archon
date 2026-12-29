@@ -363,7 +363,7 @@ describe('readCondition', () => {
   const down = { kind: 'no_credential', message: 'no token' };
   const failing = (asks: boolean): Partial<PullRequestRead> => ({ failure: { ...down, asks } });
   const closed = { kind: 'pull_request_closed' };
-  const unreadable = { kind: 'pull_request_unreadable' };
+  const unreadable = { kind: 'pull_request_unreadable', item: null };
   const pullRequests: [string, Partial<PullRequestRead>, Record<string, unknown>][] = [
     ['not read yet', {}, { answer: 'not_yet', cause: null }],
     ['open', { state: 'open' }, { answer: 'not_yet', cause: null }],
@@ -400,7 +400,7 @@ describe('readCondition', () => {
     expect(await judge({ ...facts, reads: { '#1': failing(true) } }, ['a', 'b'])).toEqual({
       answer: 'not_yet',
       why: 'b is open: its part q is open; the change of q, #1, could not be read: no token',
-      cause: { kind: 'pull_request_unreadable' },
+      cause: { kind: 'pull_request_unreadable', item: item('q') },
     });
     // A change that is no pull request lands by a recorded merge: nothing is there to repair.
     const failure = { kind: 'not_a_pull_request', message: 'an issue', asks: true };

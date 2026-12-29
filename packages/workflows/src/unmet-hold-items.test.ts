@@ -48,9 +48,12 @@ const cases: [UnmetHoldQueueItem['until'], UnmetHoldQueueItem['cause']][] = [
     { kind: 'item_ended', item: item('part') },
   ],
   [forPullRequest, { kind: 'pull_request_closed' }],
-  [forPullRequest, { kind: 'pull_request_unreadable' }],
-  // The unreadable one is the recorded change of the awaited item.
-  [{ kind: 'item_landed', item: item('other') }, { kind: 'pull_request_unreadable' }],
+  [forPullRequest, { kind: 'pull_request_unreadable', item: null }],
+  // The recorded change of a part of the awaited order.
+  [
+    { kind: 'item_landed', item: item('order') },
+    { kind: 'pull_request_unreadable', item: item('part') },
+  ],
   [{ kind: 'item_landed', item: item('other') }, { kind: 'waits_on_each_other' }],
 ];
 test.each(cases)(
@@ -72,17 +75,17 @@ test('the item to work on again is the one that ended, not the order it is part 
   expect(lines[2]).toEndWith('run --workflow <workflow> --project acme --item part');
 });
 
-test('a wrong pull request is corrected where it was named: on the hold, or on the awaited item', () => {
-  const remedy = (until: UnmetHoldQueueItem['until']) =>
-    unmetHoldLines(unmet(until, { kind: 'pull_request_unreadable' })).join('\n');
+test('a wrong pull request is corrected where it was named: on the hold, or on the item whose change it is', () => {
+  const remedy = (until: UnmetHoldQueueItem['until'], of: ReturnType<typeof item> | null) =>
+    unmetHoldLines(unmet(until, { kind: 'pull_request_unreadable', item: of })).join('\n');
   const set = 'archon hold set --project acme --item held --until-pull-request <url>';
-  const record = 'archon item change-record --project acme';
-  const named = remedy(forPullRequest);
+  const record = 'archon item change-record --project acme --item part --change <url>';
+  const named = remedy(forPullRequest, null);
   // Withdrawing starts the held work, so the right wait is set before it.
   expect(named.indexOf(set)).toBeGreaterThan(-1);
   expect(named.indexOf(set)).toBeLessThan(named.indexOf(WITHDRAW));
-  expect(named).not.toContain(record);
-  const recorded = remedy({ kind: 'item_landed', item: item('other') });
+  expect(named).not.toContain('change-record');
+  const recorded = remedy({ kind: 'item_landed', item: item('order') }, item('part'));
   expect(recorded).toContain(record);
   expect(recorded).not.toContain(set);
 });
