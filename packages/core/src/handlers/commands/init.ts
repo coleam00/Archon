@@ -27,7 +27,10 @@ export async function handleInitCommand(
   if (!initCwd) {
     return {
       success: false,
-      message: `No project selected. Pick one with /setproject <name>; to register a new one first, ${REGISTER_PROJECT_HINT}.`,
+      message: `No project selected. ${
+        surface.projectChoice ??
+        `Pick one with /setproject <name>; to register a new one first, ${REGISTER_PROJECT_HINT}.`
+      }`,
     };
   }
 

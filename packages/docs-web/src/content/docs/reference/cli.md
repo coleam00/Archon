@@ -5159,6 +5159,7 @@ The conversation acts on one registered project:
 - Without it, the project is the registered one the current folder is in. A linked worktree belongs to its repository's project, and the chat uses that project's registered checkout and its workflows, not the worktree's.
 - A folder that matches several registered projects is refused with exit code 1; name one with `--project`.
 - In a folder of no registered project, the chat has none, and nothing is registered. It can still answer questions, and the reply to `/workflow run` says how to choose a project.
+- `/setproject` cannot choose the project here, because each call is a new conversation. It changes nothing and says to use `--project`.
 
 ```bash
 archon chat "What does the orchestrator do?"

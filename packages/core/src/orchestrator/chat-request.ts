@@ -422,7 +422,11 @@ export async function prepareChatTurnRequest(
     codebases,
     workflows,
     caps.nativeTools ? 'tools' : 'cli',
-    { member: input.turnCredential !== undefined, mayAdmin: input.mayAdmin }
+    {
+      member: input.turnCredential !== undefined,
+      mayAdmin: input.mayAdmin,
+      projectChoice: platform.projectChoice,
+    }
   );
   const requestOptions: SendQueryOptions = withUserCredentials(
     {

@@ -5,7 +5,7 @@
  * a started run is recorded and handed off, and never executed or followed.
  */
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
@@ -101,6 +101,18 @@ function startedRun(): { workflow: string; project: string } | null {
   );
 }
 
+/** The project the last chat's conversation is bound to. */
+function latestChatProject(): { codebase_id: string | null } | null {
+  return readArchonDb(home, db =>
+    db
+      .query<{ codebase_id: string | null }, []>(
+        `SELECT codebase_id FROM remote_agent_conversations
+          WHERE platform_conversation_id LIKE 'cli-chat-%' ORDER BY rowid DESC LIMIT 1`
+      )
+      .get()
+  );
+}
+
 test("from a registered project's subfolder, starts that project's workflow", async () => {
   const result = await chat('/workflow run alpha-only', join(folder('alpha'), 'src'));
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
@@ -128,14 +140,8 @@ test.each([
     expect(result.stdout).toContain('--project <id|name|key>');
     expect(result.stdout).not.toContain('/setproject');
     expect(result.stdout).not.toContain('Reply with');
+    expect(latestChatProject()).toEqual({ codebase_id: null });
     readArchonDb(home, db => {
-      const latest = db
-        .query<{ codebase_id: string | null }, []>(
-          `SELECT codebase_id FROM remote_agent_conversations
-            WHERE platform_conversation_id LIKE 'cli-chat-%' ORDER BY rowid DESC LIMIT 1`
-        )
-        .get();
-      expect(latest).toEqual({ codebase_id: null });
       const names = db
         .query<{ name: string }, []>('SELECT name FROM remote_agent_codebases ORDER BY name')
         .all();
@@ -143,3 +149,21 @@ test.each([
     });
   }
 );
+
+test('from an unregistered folder, /init names --project and creates nothing', async () => {
+  const archonFolder = join(folder('outside'), '.archon');
+  const before = readdirSync(archonFolder);
+  const result = await chat('/init', folder('outside'));
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).toContain('--project <id|name|key>');
+  expect(result.stdout).not.toContain('/setproject');
+  expect(readdirSync(archonFolder)).toEqual(before);
+});
+
+test('/setproject claims no choice, binds nothing and names --project', async () => {
+  const result = await chat('/setproject alpha', folder('outside'));
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).not.toContain('Project set to');
+  expect(result.stdout).toContain('--project <id|name|key>');
+  expect(latestChatProject()).toEqual({ codebase_id: null });
+});
