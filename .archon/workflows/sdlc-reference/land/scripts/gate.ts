@@ -27,6 +27,15 @@ const proof: Facts['proof'] = validation
   ? { by: 'command', ...validation }
   : { by: 'checks', checks: readChecks() };
 
+// No check shows on this draft. The project may skip checks on drafts or have none at all, and
+// a wait for checks that never come tells the operator nothing. So take it out of draft now and
+// let the node's `retry` read again: a check that starts is waited for, none is a problem.
+const isUnseen = proof.by === 'checks' && !proof.checks.runsPending && !proof.checks.units.length;
+if (view.pr.state === 'open' && view.pr.is_draft && isUnseen) {
+  forge('pr.ready', { ref });
+  throw new Error(`No check shows on ${url} yet.`);
+}
+
 const decision = decide({
   pr: { ...view.pr, head },
   baseBranch: process.env.BASE_BRANCH ?? '',

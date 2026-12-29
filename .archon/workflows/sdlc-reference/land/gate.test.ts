@@ -15,7 +15,10 @@ const unit = (result: Unit['result'], state: Unit['state']): Unit => ({
   state,
 });
 
-function checks(units: Unit[], more: Partial<Checks> = {}): Facts['proof'] {
+function checks(
+  units: Unit[],
+  more: Partial<Checks> = {}
+): Extract<Facts['proof'], { by: 'checks' }> {
   const counts = { total: units.length, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 };
   const summary = { state: units[0]?.state ?? ('none' as const), counts };
   const required = { units: [], summary: { state: 'none' as const, counts } };
@@ -34,9 +37,19 @@ const facts = (change: Partial<Facts> = {}, pr: Partial<Facts['pr']> = {}): Fact
   ...change,
 });
 const answer = (option: string) => [{ answer: { option } }];
+/** A land run that asked about these problems, and an operator answered `land`. */
+const asked = (problems: string[], head = HEAD): Facts['landings'][number] => ({
+  result: { outcome: 'ask', head, problems },
+  asks: answer('land'),
+});
 
 test('a reviewed, green, clean pull request is ready and still waits for an operator', () => {
-  expect(decide(facts())).toEqual({ state: 'ready', problems: [], operator_approved: false });
+  expect(decide(facts())).toEqual({
+    state: 'ready',
+    problems: [],
+    operator_approved: false,
+    accepted: [],
+  });
 });
 
 test.each<[string, Facts]>([
@@ -72,8 +85,7 @@ test('waits for checks that run, and for the checks a draft may have skipped', (
 });
 
 test('an answer counts only for the commit it was given on', () => {
-  const landed = (head: string) =>
-    decide(facts({ landings: [{ result: { outcome: 'ask', head }, asks: answer('land') }] }));
+  const landed = (head: string) => decide(facts({ landings: [asked([], head)] }));
   expect(landed(HEAD).operator_approved).toBe(true);
   expect(landed(OLD).operator_approved).toBe(false);
 
@@ -81,6 +93,46 @@ test('an answer counts only for the commit it was given on', () => {
     decide(facts({ reviews: [{ result: { outcome: 'ask', head }, asks: answer('take-as-is') }] }));
   expect(taken(HEAD).state).toBe('ready');
   expect(taken(OLD).state).toBe('blocked');
+});
+
+test.each<[string, Facts['proof']]>([
+  ['a failed check', checks([unit('failure', 'red')])],
+  ['no checks', checks([])],
+  ['unknown required checks', checks([unit('success', 'green')], { required: null })],
+  ['a failed project command', { by: 'command', passed: false, head: HEAD }],
+])('`land` settles an ask about %s', (_, proof) => {
+  const { problems } = decide(facts({ proof }));
+  expect(problems).toHaveLength(1);
+  expect(decide(facts({ proof, landings: [asked(problems)] }))).toEqual({
+    state: 'ready',
+    problems: [],
+    operator_approved: true,
+    accepted: problems,
+  });
+  expect(decide(facts({ proof, landings: [asked(problems, OLD)] })).state).toBe('blocked');
+});
+
+test('`land` accepts only what the ask was about', () => {
+  // Asked when no check had run, then one failed.
+  const failed = checks([unit('failure', 'red')]);
+  const before = decide(facts({ proof: checks([]) })).problems;
+  expect(decide(facts({ proof: failed, landings: [asked(before)] })).state).toBe('blocked');
+  // Accepted, but another check still runs: wait for it.
+  const running = checks([unit('failure', 'red'), unit(null, 'pending')]);
+  const accepted = [asked(decide(facts({ proof: failed })).problems)];
+  expect(decide(facts({ proof: running, landings: accepted })).state).toBe('waiting');
+});
+
+test.each<[string, Partial<Facts>, Partial<Facts['pr']>]>([
+  ['a closed pull request', {}, { state: 'closed' }],
+  ['a wrong base branch', {}, { base: 'release' }],
+  ['a conflict', { mergeable: 'conflict' }, {}],
+  ['an unreviewed head', { reviews: [] }, {}],
+])('`land` never settles %s', (_, change, pr) => {
+  const { problems } = decide(facts(change, pr));
+  expect(problems).toHaveLength(1);
+  const again = decide(facts({ ...change, landings: [asked(problems)] }, pr));
+  expect(again).toMatchObject({ state: 'blocked', problems, accepted: [] });
 });
 
 test('a pull request someone merged already is merged, whatever else holds', () => {

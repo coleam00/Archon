@@ -11,8 +11,8 @@ export type Checks = Pick<
 >;
 
 /** One completed run in a `history_of` input: what it returned, and how its asks were answered. */
-export interface Round<Outcome extends string> {
-  result: { outcome: Outcome; head: string } | null;
+export interface Round<Outcome extends string, More = unknown> {
+  result: ({ outcome: Outcome; head: string } & More) | null;
   asks: { answer: { option: string | null } | null }[];
 }
 
@@ -23,7 +23,7 @@ export interface Facts {
   /** What proves the change: the forge's checks at its head, or the project's own command. */
   proof: { by: 'checks'; checks: Checks } | { by: 'command'; passed: boolean; head: string };
   reviews: Round<'approve' | 'return' | 'replan' | 'ask'>[];
-  landings: Round<'merged' | 'waiting' | 'return' | 'ask'>[];
+  landings: Round<'merged' | 'waiting' | 'return' | 'ask', { problems: string[] }>[];
 }
 
 export interface Decision {
@@ -37,16 +37,16 @@ export interface Decision {
   problems: string[];
   /** An operator answered `land` to an ask about exactly this head. */
   operator_approved: boolean;
+  /** Problems with the proof that still hold, but that the operator was asked about and accepted. */
+  accepted: string[];
 }
 
 export function decide(facts: Facts): Decision {
   const { pr, reviews, landings } = facts;
-  const operator_approved = answered(
-    landings.filter(run => run.asks.length > 0).at(-1),
-    pr.head,
-    'land'
-  );
-  if (pr.state === 'merged') return { state: 'merged', problems: [], operator_approved };
+  const asked = landings.filter(run => run.asks.length > 0).at(-1);
+  const operator_approved = answered(asked, pr.head, 'land');
+  if (pr.state === 'merged')
+    return { state: 'merged', problems: [], operator_approved, accepted: [] };
 
   const problems: string[] = [];
   if (pr.state === 'closed') problems.push('The pull request is closed without being merged.');
@@ -61,10 +61,14 @@ export function decide(facts: Facts): Decision {
       `No review approved its head ${pr.head}. The last review looked at ${review?.result?.head ?? 'nothing'}.`
     );
 
+  // An operator may accept a change that is not proved, but only what the ask told them: a
+  // check that failed since is a new problem. Nothing above can be accepted.
   const proof = judgeProof(facts);
-  problems.push(...proof.problems);
-  if (problems.length > 0) return { state: 'blocked', problems, operator_approved };
-  return { state: proof.pending ? 'waiting' : 'ready', problems, operator_approved };
+  const known = operator_approved ? (asked?.result?.problems ?? []) : [];
+  const accepted = proof.problems.filter(problem => known.includes(problem));
+  problems.push(...proof.problems.filter(problem => !known.includes(problem)));
+  const state = problems.length > 0 ? 'blocked' : proof.pending ? 'waiting' : 'ready';
+  return { state, problems, operator_approved, accepted };
 }
 
 /** Every ask the run left about this head was answered with `option`. */
@@ -81,25 +85,21 @@ function judgeProof({ pr, proof }: Facts): { problems: string[]; pending: boolea
     else if (!proof.passed) problems.push('The validation command failed at its head.');
     return { problems, pending: false };
   }
-  const { units, summary, required, requiredUnknownReason, approvalPending, runsPending } =
-    proof.checks;
-  const red = units.filter(unit => unit.state === 'red').map(unit => unit.unit.name);
-  if (red.length > 0) return { problems: [`Checks failed: ${red.join(', ')}.`], pending: false };
-  if (approvalPending)
-    return { problems: ['A check waits for a maintainer to approve its run.'], pending: false };
+  const { units, required, requiredUnknownReason, approvalPending, runsPending } = proof.checks;
+  const problems = units
+    .filter(unit => unit.state !== 'green' && unit.state !== 'pending')
+    .map(unit => `The check ${unit.unit.name} is ${unit.state}.`);
+  if (approvalPending) problems.push('A check waits for a maintainer to approve its run.');
   if (required === null)
-    return {
-      problems: [
-        `The forge could not say which checks are required: ${requiredUnknownReason ?? 'no reason given'}.`,
-      ],
-      pending: false,
-    };
+    problems.push(
+      `The forge could not say which checks are required: ${requiredUnknownReason ?? 'no reason given'}.`
+    );
   // Many projects skip checks on a draft. The script takes a draft out of draft, so what
   // counts is what the checks say after that.
-  const unfinished = [summary.state, required.summary.state].includes('pending');
-  if (pr.is_draft || unfinished || runsPending) return { problems: [], pending: true };
+  const unfinished = [...units, ...(required?.units ?? [])].some(unit => unit.state === 'pending');
+  const pending = pr.is_draft || unfinished || runsPending === true;
   // A skipped check counts as green on the forge, but it tested nothing.
-  if (summary.state !== 'green' || !units.some(unit => unit.result === 'success'))
-    return { problems: ['No check that ran proves the change.'], pending: false };
-  return { problems: [], pending: false };
+  if (problems.length === 0 && !pending && !units.some(unit => unit.result === 'success'))
+    problems.push('No check that ran proves the change.');
+  return { problems, pending };
 }

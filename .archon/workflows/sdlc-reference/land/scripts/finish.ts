@@ -7,7 +7,9 @@ const gate = JSON.parse(input('gate'));
 // Empty when the gate left nothing to judge and the judge was skipped.
 const judge = JSON.parse(input('judge') || 'null');
 const { pull_request, head, ref } = gate;
-const nothing = { pull_request, head, report: '', asks: [], waits: [] };
+// The next gate reads `problems` back, to know what an answer to this run's ask was about.
+const problems = [...gate.problems, ...gate.accepted];
+const nothing = { pull_request, head, problems, report: '', asks: [], waits: [] };
 
 if (gate.state === 'merged') {
   emit({ ...nothing, outcome: 'merged', summary: `${pull_request} is already merged.` });

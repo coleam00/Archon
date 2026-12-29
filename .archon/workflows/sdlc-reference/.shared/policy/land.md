@@ -5,9 +5,11 @@ the land stage reads this file first and the project's after it, and where they
 conflict, the project's line wins.
 
 The land stage's gate is not policy. A script checks it, and nothing here can loosen it: the
-latest review approved the pull request's head (or an operator took it as it is there), it
-targets the base branch, it merges cleanly, and it is proved at that head. This policy
-decides what happens once the gate holds.
+pull request is open and targets the base branch, it merges cleanly, the latest review
+approved its head (or an operator took it as it is there), and its checks prove that head.
+Only an operator can settle the last one without proof, by answering `land` to an ask that
+names the checks. That holds for that commit and those checks. This policy decides what
+happens once the gate holds.
 
 ## Ask before every merge
 

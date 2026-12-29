@@ -4,7 +4,7 @@ Decide whether this pull request merges now, goes back to its builder, or needs 
 
 ## What the gate found
 
-A script just read the pull request, its review and its checks. `head` is the commit all of this is about, and `problems` lists what stops a merge:
+A script just read the pull request, its review and its checks. `head` is the commit all of this is about, `problems` lists what stops a merge, and `accepted` lists what an operator already accepted at this commit:
 
 $gate.output
 
@@ -30,15 +30,16 @@ Use `archon forge` for every read, with the `ref` above. `archon forge <operatio
   - a check failed because of the change: read its log with `checks.logs`, or `$ARTIFACTS_DIR/validate.log` when the project's own command failed, and quote the lines that show it;
   - an open thread raises a defect in what the change touches: give the thread's link.
 - **ask**, when an operator has to decide:
-  - a check failed in code the change does not touch, no check proves the change, or it targets the wrong branch;
+  - the change is not proved and the builder cannot fix that: a check failed in code the change does not touch, a check could not run or be read, or none exists. When none exists, say that the pack's setting `validate_command` gives the project one. A `land` answer accepts the checks named in the question and merges;
+  - it is closed or targets the wrong branch. No stage can change that, and neither can `land` alone: say in the question what to do on the forge first, then to answer `land`, or to answer `stop`. Do not recommend `send-back`;
   - nothing is wrong, but the policy asks before this merge and `operator_approved` is false. Recommend what you would do.
 - **merge**, only when `state` is `ready`, no open thread raises a defect, and either the policy lets this change merge without asking or `operator_approved` is true. An approval holds only at the commit it was given on; `operator_approved` already accounts for that.
 
-With `ask`, read `$PACK_DIR/.shared/policy/asks.md` (and the project's `.archon/sdlc/policy/asks.md` if it exists) and write each decision as it says. This stage declares its own options (`land`, `send-back`, `stop`), so write none: recommend one by its id. Name the head commit in the question, because a `land` answer approves exactly that commit.
+With `ask`, read `$PACK_DIR/.shared/policy/asks.md` (and the project's `.archon/sdlc/policy/asks.md` if it exists) and write each decision as it says. This stage declares its own options (`land`, `send-back`, `stop`), so write none: recommend one by its id. Name the head commit and every entry of `problems` in the question: a `land` answer approves exactly that commit and accepts its unproved checks.
 
 ## Report
 
-Write `$ARTIFACTS_DIR/land.md`: what the gate found, what the threads and the policy say, and for a `return`, what the builder must fix and the evidence. The builder reads it when the change comes back.
+Write `$ARTIFACTS_DIR/land.md`: what the gate found, what an operator accepted, what the threads and the policy say, and for a `return`, what the builder must fix and the evidence. The builder reads it when the change comes back.
 
 ## Declare
 

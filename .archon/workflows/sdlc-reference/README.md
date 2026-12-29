@@ -63,6 +63,8 @@ Open [`land/archon-land.yaml`](land/archon-land.yaml). It is the only stage with
 3. **`judge`** (`command:`) is the agent. It reads what a script cannot decide: whether an open thread raises a real defect, whether the change caused a failed check, and what the land policy says. When the gate leaves nothing to judge, its `when:` skips it and no model is paid.
 4. **`finish`** (`script:`) acts. It merges at exactly the commit the gate read, and refuses a `merge` the gate did not find ready.
 
+When a change is not proved, say because a check failed in code it does not touch, the agent asks. The run's result carries the `problems` it asked about. An operator who answers `land` accepts those problems at that commit, and the next gate lets them pass. A check that failed since is a new problem and blocks again. A conflict, a wrong base branch or a missing review always blocks.
+
 Around the nodes:
 
 - **`inputs`**: `history_of: archon-review` gives every review of the item, with its asks and their answers. No binding passes it along.
@@ -127,6 +129,8 @@ A forge plugin serves the repository's host. For github.com:
 archon plugin add coleam00/Archon/plugins/forge-github
 ```
 
+**No CI?** The land stage merges what the pull request's checks prove. A project without any sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says no check proves the change.
+
 `validate workflows` warns `[stops]` on `ask`, `waiting` and `not_triaged`. That is intended: a stage that ends there without leaving an ask or a wait should stop the item and show in attention.
 
 ### 2. Run one issue by hand
@@ -137,7 +141,7 @@ archon workflow run --workflow archon-triage --project <project> --item issue-<n
 archon workflow runs --item issue-<n>
 ```
 
-Start each next stage the same way. Review and land work on the build's branch: add `--adopt <build run id>`. See and answer what a stage asks:
+Start each next stage the same way. Review and land work on the build's branch: add `--adopt <build run id>`. When land ends `waiting`, run it again once the checks have finished. See and answer what a stage asks:
 
 ```bash
 archon workflow attention

@@ -2,8 +2,9 @@
 # no answer of a model can merge what the gate did not pass.
 gate:
   state: blocked
-  problems: ['Checks failed: unit.']
+  problems: ['The check unit is red.']
   operator_approved: true
+  accepted: []
   pull_request: https://forge.example/acme/widgets/pull/7
   ref: { repo: { host: forge.example, path: acme/widgets }, number: 7 }
   head: '1111111111111111111111111111111111111111'
