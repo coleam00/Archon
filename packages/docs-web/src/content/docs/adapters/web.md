@@ -66,6 +66,9 @@ The project rail is the main navigation surface:
 - **Metrics** at `/console/metrics` shows the [metrics](/guides/metrics/) workflows
   recorded across projects; a project's Metrics tab at
   `/console/p/:projectId/metrics` scopes them to that project.
+- **Plugins** at `/console/plugins` shows the installed plugins, what an update would
+  install, and the [marketplace](https://archon.diy/plugins/). It changes nothing: copy the
+  `archon plugin` command it offers and run it on the machine Archon runs on.
 - **Settings** at `/console/settings` manages assistant defaults, model tiers,
   aliases, provider credentials, system status, GitHub identity, and alerts.
 
