@@ -62,6 +62,7 @@ describe('an operator pause inside a fan-out', () => {
       await opened.updateWorkflowRunMetadataIfRunning(parent ?? event.workflow_run_id, {
         operator_pause: request,
       });
+      await writeFile(join(cwd, 'asked'), '');
     };
     const persist = opened.persistWorkflowEvent.bind(opened);
     opened.persistWorkflowEvent = async event => {
@@ -128,9 +129,16 @@ describe('an operator pause inside a fan-out', () => {
     return completed && JSON.parse(String(completed.data.node_output));
   };
 
-  /** A list over `items` whose item `boom` fails, as sub-runs or inside the parent run. */
+  /**
+   * A list over `items` whose item `boom` fails, as sub-runs or inside the parent run. Parallel
+   * items run until the pause is asked for: one that ended before would rightly free its slot.
+   */
   async function writeList(kind: 'workflow' | 'include', items: string[], maxParallel: number) {
     const value = kind === 'workflow' ? '"$ARGUMENTS"' : '$INPUTS.item';
+    const untilAsked =
+      maxParallel > 1
+        ? `for _ in $(seq 200); do [ -f ${join(cwd, 'asked')} ] && break; sleep 0.05; done`
+        : ':';
     await writeWorkflow(
       'one',
       `${kind === 'include' ? 'inputs:\n  item:\n    type: string\n    required: true\n' : ''}nodes:
@@ -138,6 +146,7 @@ describe('an operator pause inside a fan-out', () => {
     bash: |
       item=${value}
       echo "$item" >> ${join(cwd, 'ran')}
+      ${untilAsked}
       if [ "$item" = boom ]; then exit 3; fi
       printf 'did:%s' "$item"
 `

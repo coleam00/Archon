@@ -3390,7 +3390,7 @@ A [usage error](#operator-operation-input), such as a flag left out, exits `1`.
 
 ### `workflow resume`
 
-Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. A paused run [asked to stop](#workflow-cancel) resumes only once no process on this host holds it any more: the resume clears the stop request, and a question nobody answered is asked again. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
+Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, loop round or list item, as if it had not stopped. A paused run [asked to stop](#workflow-cancel) resumes only once no process on this host holds it any more: the resume clears the stop request, and a question nobody answered is asked again. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
 
 ```bash
 archon workflow resume --run <run-id> [--json]
