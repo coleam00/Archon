@@ -57,7 +57,7 @@ nodes:
   });
 
   test('workflow input fallback is explicit in the consuming prompt', () => {
-    const consumer = yamlFenceAfter('An input default does not fall back');
+    const consumer = yamlFenceAfter('An input without `from: message` does not fall back');
     expectWorkflowToLoad(`
 name: input-fallback-example
 description: Validate the documented input fallback prompt
