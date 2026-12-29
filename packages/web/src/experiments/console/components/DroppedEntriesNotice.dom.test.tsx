@@ -29,7 +29,12 @@ const reads: Record<string, () => unknown> = {
     await readGate;
     return prefs;
   },
-  '/api/operator/whoami': () => ({ by: { declared: 'op' }, byProof: 'declared', role: 'operator' }),
+  '/api/operator/whoami': () => ({
+    by: { declared: 'op' },
+    byProof: 'declared',
+    role: 'operator',
+    mayAdmin: true,
+  }),
   '/api/auth/providers': () => ({
     available: [],
     subscriptionAvailable: [],

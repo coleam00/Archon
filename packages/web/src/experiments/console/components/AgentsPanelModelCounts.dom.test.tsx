@@ -29,7 +29,12 @@ const backend = (vendor: string): AgentCredentialStatus => ({
 });
 
 const reads: Record<string, () => unknown> = {
-  '/api/operator/whoami': () => ({ by: { declared: 'op' }, byProof: 'declared', role: 'operator' }),
+  '/api/operator/whoami': () => ({
+    by: { declared: 'op' },
+    byProof: 'declared',
+    role: 'operator',
+    mayAdmin: true,
+  }),
   '/api/auth/providers': () => ({
     available: [],
     subscriptionAvailable: [],

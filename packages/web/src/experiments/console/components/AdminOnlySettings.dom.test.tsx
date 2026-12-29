@@ -3,7 +3,6 @@ import { act, type ReactElement } from 'react';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import type { Whoami } from '../skills';
 import { AliasesPanel } from './AliasesPanel';
 import { AssistantConfigPanel } from './AssistantConfigPanel';
 import { EnvVarsDialog } from './EnvVarsDialog';
@@ -11,7 +10,8 @@ import { ModelTiersPanel } from './ModelTiersPanel';
 
 const { dom, mount, settle } = await installDom();
 
-let role: Whoami['role'];
+/** What the server answers about the caller; the console decides from nothing else. */
+let mayAdmin: boolean;
 let patches: string[];
 let unmount: (() => Promise<void>) | undefined;
 
@@ -31,7 +31,7 @@ const reads: Record<string, () => unknown> = {
   '/api/auth/me/ai-prefs': () => prefs,
   '/api/auth/providers': () => ({ available: [], subscriptionAvailable: [], agents: [] }),
   '/api/codebases/p/env': () => ({ keys: ['API_URL'] }),
-  '/api/operator/whoami': () => ({ by: null, byProof: null, role }),
+  '/api/operator/whoami': () => ({ by: null, byProof: null, role: null, mayAdmin }),
 };
 
 globalThis.fetch = Object.assign(
@@ -115,7 +115,7 @@ test.each([
 ] as const)(
   '%s: a member reads the settings without the controls the operator has',
   async (_name, panel, controls, field) => {
-    role = 'operator';
+    mayAdmin = true;
     const operator = await open(panel);
     for (const control of controls) expect(buttons(operator)).toContain(control);
     if (field) expect(input(operator, field).closest('fieldset:disabled')).toBeNull();
@@ -123,7 +123,7 @@ test.each([
     await unmount?.();
 
     clearCache();
-    role = 'member';
+    mayAdmin = false;
     const member = await open(panel);
     for (const control of controls) expect(buttons(member)).not.toContain(control);
     if (field) expect(input(member, field).closest('fieldset:disabled')).not.toBeNull();
@@ -133,7 +133,7 @@ test.each([
 );
 
 test('a member still saves their own settings', async () => {
-  role = 'member';
+  mayAdmin = false;
   for (const [panel, label, save, path] of [
     [<ModelTiersPanel key="t" />, 'large model', 'Save changes', '/api/auth/me/ai-prefs/tiers'],
     [<AliasesPanel key="a" />, 'Model', 'Save changes', '/api/auth/me/ai-prefs/aliases'],

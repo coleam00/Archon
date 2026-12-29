@@ -32,7 +32,12 @@ const reads: Record<string, () => unknown> = {
     ],
   }),
   '/api/auth/me/ai-prefs': () => prefs,
-  '/api/operator/whoami': () => ({ by: { declared: 'op' }, byProof: 'declared', role: 'operator' }),
+  '/api/operator/whoami': () => ({
+    by: { declared: 'op' },
+    byProof: 'declared',
+    role: 'operator',
+    mayAdmin: true,
+  }),
   '/api/auth/providers': () => ({
     available: [],
     subscriptionAvailable: [],

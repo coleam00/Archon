@@ -20616,6 +20616,7 @@ export interface components {
       byProof: 'token' | 'declared' | null;
       /** @enum {string|null} */
       role: 'operator' | 'admin' | 'member' | null;
+      mayAdmin: boolean;
       person?: {
         name: string | null;
         email: string | null;
