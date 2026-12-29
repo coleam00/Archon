@@ -1,3 +1,4 @@
+import type { ItemAct } from '../schemas/item-act';
 import { expect } from 'bun:test';
 import type { AttentionAnswerWrite, IWorkflowStore, RunOwnerLease } from '../store';
 import type { ToolCallAttention, WorkflowWaitContext, WorkflowRun } from '../schemas/workflow-run';
@@ -137,3 +138,11 @@ export async function rejection(promise: Promise<unknown>): Promise<unknown> {
   }
   throw new Error('Expected the store operation to reject');
 }
+
+/** An operator's act no run made, for a write that records who did it. */
+export const OPERATOR_ACT: ItemAct = {
+  via: 'cli',
+  by: { declared: 'ana' },
+  byProof: null,
+  fromRun: null,
+};

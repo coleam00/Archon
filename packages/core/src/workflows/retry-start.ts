@@ -21,6 +21,7 @@ import {
   type StartGrant,
 } from '@archon/workflows/schemas/start-grant';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
+import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
@@ -55,8 +56,8 @@ import { rebuildStart, retryStartFile } from './waiting-start';
  * What a retry did. `retried`: its receipt is written (or was, on a `replay`), with the
  * acceptance this call built, and `snapshot` when the start was accepted as recorded rather
  * than checked against its trigger file. Otherwise nothing was written: the receipt is
- * unknown, the binding was not refused, several were and none was named, or the start cannot
- * be retried.
+ * unknown, the binding was not refused or its refused start was withdrawn, several were and none
+ * was named, or the start cannot be retried.
  */
 export type RetryRefusedStartResult =
   | {
@@ -203,7 +204,8 @@ async function grantable(
 /**
  * Write the retry `acceptance`, with `grant` when it makes its one start (`acceptGrantedRetry`);
  * a retry refused again before its start, at the hand-off, carries none. A grant the store
- * refuses (`StartGrantRefusedError`) writes nothing and is `not_grantable`.
+ * refuses (`StartGrantRefusedError`) writes nothing and is `not_grantable`, and a start withdrawn
+ * since it was read (`RefusedStartWithdrawnError`) is `not_refused`, as when read so.
  */
 async function writeRetry(
   store: WorkflowHost['deps']['store'],
@@ -213,13 +215,15 @@ async function writeRetry(
 ): Promise<RetryRefusedStartResult> {
   const retried = (written: { receiptId: string; replay: boolean }, granted: boolean) =>
     ({ kind: 'retried', ...written, ...fields, acceptance, granted }) as const;
-  if (grant === undefined || acceptance.outcome !== 'matched')
-    return retried(await store.acceptStartReceipt(acceptance), false);
   try {
+    if (grant === undefined || acceptance.outcome !== 'matched')
+      return retried(await store.acceptStartReceipt(acceptance), false);
     return retried({ ...(await store.acceptGrantedRetry(acceptance, grant)), replay: false }, true);
   } catch (error) {
     if (error instanceof StartGrantRefusedError)
       return { kind: 'not_grantable', message: error.message };
+    if (error instanceof RefusedStartWithdrawnError)
+      return { kind: 'not_refused', message: error.message };
     throw error;
   }
 }
@@ -380,11 +384,27 @@ function matched(
   });
 }
 
+/** Says that the start asked for, the one named or the receipt's only one, was refused and then withdrawn. */
+function withdrawnRefusal(
+  receipt: StartReceiptInspection,
+  bindingId: string | undefined
+): NotRetried | undefined {
+  const [asked, ...others] = receipt.bindings.filter(
+    entry => bindingId === undefined || entry.bindingId === bindingId
+  );
+  if (asked === undefined || others.length > 0) return undefined;
+  if (!asked.withdrawn || asked.refusal === undefined) return undefined;
+  const { message } = new RefusedStartWithdrawnError(receipt.id, asked.bindingId);
+  return { kind: 'not_refused', message };
+}
+
 /** The refused binding a retry is for: the one named, or the receipt's only refused one. */
 function refusedBinding(
   receipt: StartReceiptInspection,
   bindingId: string | undefined
 ): StartBindingInspection | NotRetried {
+  const dropped = withdrawnRefusal(receipt, bindingId);
+  if (dropped) return dropped;
   const statuses = [
     ...receipt.bindings.map(entry => `binding ${entry.bindingId} is ${entry.status}`),
     ...receipt.damagedBindings.map(entry => `binding ${entry.bindingId} does not read`),

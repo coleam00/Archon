@@ -14,6 +14,7 @@ import { reportItemMetrics } from '@archon/workflows/item-metrics';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG } from '@archon/workflows/workflow-source';
 import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
+import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import {
   OPERATOR_START_SOURCE_ACTOR,
@@ -22,6 +23,7 @@ import {
 import * as codebaseDb from './codebases';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
+import { withdrawStart } from '../workflows/withdraw-start';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { refusalStanding } from './refused-starts';
 
@@ -937,6 +939,54 @@ test.each([
     expect(metrics.items).toBe(1);
   }
 );
+
+test('withdrawing a refused start on no item takes it off the stop of the run that caused it, which stays', async () => {
+  const causing = await store().createWorkflowRun({
+    workflow_name: 'deliver',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-0',
+  });
+  await store().claimPendingWorkflowRun(causing.id);
+  await store().completeWorkflowRun(causing.id, { duration_ms: 1 });
+  const actor = { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id };
+  const { receiptId, bindingId, ...owned } = await claimed(intent(), actor, {});
+  await store().failStartBindingPreparation({
+    ...{ receiptId, bindingId, ...owned },
+    error: 'launch_preparation_failed',
+    refusal: 'no_default_provider',
+  });
+  const stop = async () => {
+    const [run] = await store().listStoppedItemRuns();
+    if (run === undefined || 'type' in run) throw new Error('the causing run stopped no item');
+    return [run.id, readItemStopped(run.metadata)?.refused?.map(entry => entry.receiptId)];
+  };
+  expect(await stop()).toEqual([causing.id, [receiptId]]);
+  const act = { via: 'cli', by: null, byProof: null, fromRun: null };
+  expect(await withdrawStart(store(), act, receiptId)).toMatchObject({ from: 'refused' });
+  expect(await stop()).toEqual([causing.id, undefined]);
+  expect(await refused()).toEqual([]);
+});
+
+test('a refused start on an item is not withdrawn when its project cannot be looked up', async () => {
+  const { receiptId, ...owned } = await claimed(intent());
+  await store().failStartBindingPreparation({
+    ...{ receiptId, ...owned },
+    error: 'launch_preparation_failed',
+    refusal: 'no_default_provider',
+  });
+  const before = await store().getStartReceipt(receiptId);
+  const lookup = spyOn(codebaseDb, 'findCodebaseByDefaultCwd').mockRejectedValue(
+    new Error('the database went away')
+  );
+  try {
+    const act = { via: 'cli', by: null, byProof: null, fromRun: null };
+    await expect(withdrawStart(store(), act, receiptId)).rejects.toThrow('went away');
+  } finally {
+    lookup.mockRestore();
+  }
+  expect(await store().getStartReceipt(receiptId)).toEqual(before);
+});
 
 test('one listing resolves a checkout once, however many starts in it are preparing or refused', async () => {
   for (const itemKey of ['issue-1', 'issue-2']) await claimed(intent(), null, { itemKey });

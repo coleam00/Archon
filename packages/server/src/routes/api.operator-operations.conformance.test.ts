@@ -35,6 +35,7 @@ const REFUSAL_STATUS = {
   not_withdrawable: 409,
   unknown_start: 404,
   not_queued: 409,
+  stops_item: 409,
   preparing: 409,
   owner_changed: 409,
   not_event_wait: 400,

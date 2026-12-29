@@ -1,7 +1,7 @@
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
 export type * from './store/hand-off';
-import type { IStartWithdrawalStore } from './store/start-withdrawal';
+import type { IStartWithdrawalStore, StartWithdrawn } from './store/start-withdrawal';
 export * from './store/start-withdrawal';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
@@ -136,18 +136,17 @@ export type ResourceCapacityOverride = (resource: string) => Promise<number | un
  */
 export const DIRECT_START_HOST_ID = 'direct-start';
 
-export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
-  /** The request that is its one disposition now, never one sent back to preparation. Not stored. */
-  requestId: string | null;
-  requestStatus: ResourceStartRequestInspection['status'] | null;
-  disposition: ResourceStartDisposition | null;
-  /** The start was withdrawn before it ran (`startWithdrawn`). */
-  withdrawn: boolean;
-  /** Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`). */
-  refusal?: BindingRefusal;
-  /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
-  retriedBy: string | null;
-};
+export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> &
+  StartWithdrawn & {
+    /** The request that is its one disposition now, never one sent back to preparation. Not stored. */
+    requestId: string | null;
+    requestStatus: ResourceStartRequestInspection['status'] | null;
+    disposition: ResourceStartDisposition | null;
+    /** Why the binding was refused (`bindingRefusalSchema`), kept when its start was withdrawn since. */
+    refusal?: BindingRefusal;
+    /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
+    retriedBy: string | null;
+  };
 
 export interface StartReceiptInspection {
   id: string;

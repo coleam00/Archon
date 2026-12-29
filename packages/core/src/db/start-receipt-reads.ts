@@ -7,7 +7,11 @@
  */
 import { z } from 'zod';
 import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
-import { startWithdrawn, validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
+import {
+  startWithdrawalSchema,
+  startWithdrawn,
+  validateStartReceiptLimit,
+} from '@archon/workflows/resource-start-store';
 import type {
   DamagedStartReceipt,
   PendingStartBindingInspection,
@@ -34,6 +38,7 @@ import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
 import type { OpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
+import { actRead } from './item-act';
 import { storedStartCause } from './item-step';
 import { isNotAUuid } from './not-a-uuid';
 import type { TransactionQuery } from './resource-slots';
@@ -174,12 +179,30 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     requestStatus,
     disposition: requestDisposition,
     withdrawn: startWithdrawn({ withdrawnAt: row.withdrawn_at, requestStatus }),
+    ...withdrawalOf(row),
     retriedBy: textOrNull(row.retried_by),
     ...refusalOf(row.refusal),
   };
 }
 
-/** The typed refusal a rejected binding recorded; left out when it does not read. */
+/** Who withdrew the binding's start; left out when the row names no withdrawal or it does not read. */
+function withdrawalOf(row: Record<string, unknown>): Pick<StartBindingInspection, 'withdrawal'> {
+  if (row.withdrawn_at == null || row.withdrawn_via == null) return {};
+  const withdrawal = startWithdrawalSchema.safeParse(
+    actRead({
+      created_at: row.withdrawn_at as string | Date,
+      via: String(row.withdrawn_via),
+      by_declared: textOrNull(row.withdrawn_by_declared),
+      by_user_id: textOrNull(row.withdrawn_by_user_id),
+      by_proof: textOrNull(row.withdrawn_by_proof),
+      from_run_id: textOrNull(row.withdrawn_from_run_id),
+      from_node_path: textOrNull(row.withdrawn_from_node_path),
+    })
+  );
+  return withdrawal.success ? { withdrawal: withdrawal.data } : {};
+}
+
+/** The typed refusal a refused binding recorded; left out when it does not read. */
 function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal'> {
   if (stored == null) return {};
   const refusal = storedBindingRefusalSchema.safeParse(parseStoredJson(stored));
