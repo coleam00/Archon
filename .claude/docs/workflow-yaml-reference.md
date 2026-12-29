@@ -63,7 +63,7 @@ Workflows are YAML files discovered from `.archon/workflows/` (recursively) plus
 name: my-workflow
 description: Sequential execution example
 steps:
-  - command: sdlc-plan
+  - command: my-plan
   - command: my-implement
     clearContext: true
   - parallel:

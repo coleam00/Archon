@@ -28,4 +28,4 @@ Short paragraphs, plain words, one name for each thing. A prompt says what good 
 
 ## Tests
 
-`gate.test.ts` holds the rule that guards the merge. The two fixtures hold what a wrong model answer must not break. The wiring is checked by `archon validate workflows`, `archon pack bindings` and `archon trigger check`, and an agent's judgment by real issues. Nothing tests a prompt's wording or the shape of the YAML.
+`gate.test.ts` holds the rules that guard the merge, including what a wrong model answer must not do. The fixture shows a dry run of a path that needs no agent. The wiring is checked by `archon validate workflows`, `archon pack bindings` and `archon trigger check`, and an agent's judgment by real issues. Nothing tests a prompt's wording or the shape of the YAML.

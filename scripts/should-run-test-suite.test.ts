@@ -532,7 +532,7 @@ describe('workspace test selection', () => {
     'packages/core/src/index.ts',
     '.archon/scripts/__tests__/x.test.ts',
     '.github/workflows/test.yml',
-  ])('runs for %s', file => {
+  ])('counts %s', file => {
     expect(shouldRunWorkspaceTests(['scripts/should-run-test-suite.ts', file], inputs)).toBe(true);
   });
 
@@ -582,12 +582,12 @@ describe('workspace test selection', () => {
   });
 });
 
-describe('pack test selection', () => {
+describe('pack selection', () => {
   const track = trackTempRoots();
   const REPO_ROOT = resolve(import.meta.dir, '..');
   const runner = packRunnerInputs(REPO_ROOT);
 
-  test('derives the root scripts that run the workflow fixtures', () => {
+  test('derives the root scripts that run the checks', () => {
     for (const file of [
       'scripts/validate.ts',
       'scripts/repo-tests.ts',
@@ -609,7 +609,7 @@ describe('pack test selection', () => {
     'packages/paths/src/archon-paths.ts',
     'scripts/test-preload.ts',
     'scripts/bun-test-command.ts',
-  ])('runs for %s', file => {
+  ])('counts %s', file => {
     expect(shouldRunPackTests(['README.md', file], runner)).toBe(true);
   });
 
@@ -619,48 +619,13 @@ describe('pack test selection', () => {
     'scripts/should-run-test-suite.ts',
     '.archon/scripts/NOTES.md',
     '.archon/commands/NOTES.md',
-  ])('skips for %s', file => {
+  ])('leaves out %s', file => {
     expect(shouldRunPackTests([file], runner)).toBe(false);
   });
 
-  test('the script decides a pull request from its diff', () => {
-    const repo = track(mkdtempSync(join(tmpdir(), 'pack-decision-')));
-    gitIn(repo, 'init', '-q', '-b', 'main');
-    gitIn(repo, 'config', 'user.email', 'test@example.com');
-    gitIn(repo, 'config', 'user.name', 'Test');
-    mkdirSync(join(repo, '.archon/scripts'), { recursive: true });
-    mkdirSync(join(repo, 'packages/core'), { recursive: true });
-    writeFileSync(join(repo, '.archon/scripts/queue.ts'), '');
-    writeFileSync(join(repo, 'packages/core/db.ts'), '');
-    gitIn(repo, 'add', '.');
-    gitIn(repo, 'commit', '-q', '-m', 'seed');
-    const base = gitIn(repo, 'rev-parse', 'HEAD');
-
-    const decide = (file: string, mode: string): string => {
-      gitIn(repo, 'checkout', '-q', '-B', 'change', base);
-      writeFileSync(join(repo, file), 'changed\n');
-      gitIn(repo, 'commit', '-q', '-am', `change ${file}`);
-      const head = gitIn(repo, 'rev-parse', 'HEAD');
-      const result = runDecision(
-        track,
-        'pull_request',
-        { pull_request: { base: { sha: base }, head: { sha: head } } },
-        repo,
-        [mode]
-      );
-      expect(result.exitCode).toBe(0);
-      return result.stdout;
-    };
-
-    expect(decide('.archon/scripts/queue.ts', '--pack-fixtures')).toBe('true');
-    expect(decide('packages/core/db.ts', '--pack-fixtures')).toBe('false');
-  });
-
   test.each([
-    ['--pack-fixtures', { 'pack-fixtures': 'true' }, 'true'],
-    ['--pack-fixtures', {}, 'false'],
-    [undefined, { 'pack-fixtures': 'false' }, 'true'],
-    ['--workspace-tests', { 'pack-fixtures': 'false' }, 'true'],
+    [undefined, { 'windows-full-suite': 'false' }, 'true'],
+    ['--workspace-tests', { 'windows-full-suite': 'false' }, 'true'],
     ['--full-matrix', {}, 'true'],
     ['--windows-full-suite', {}, 'false'],
     ['--windows-full-suite', { 'windows-full-suite': 'true' }, 'true'],
@@ -681,17 +646,17 @@ describe('pack test selection', () => {
   });
 
   test('a dispatch input that is not a boolean is fatal', () => {
-    expect(() => dispatchDecision('pack-fixtures', { inputs: { 'pack-fixtures': 'yes' } })).toThrow(
-      'not a boolean'
-    );
-    expect(dispatchDecision('pack-fixtures', { inputs: { 'pack-fixtures': true } })).toBe(true);
+    const asked = (value: unknown) =>
+      dispatchDecision('scheduled-tests', { inputs: { 'scheduled-tests': value } });
+    expect(() => asked('yes')).toThrow('not a boolean');
+    expect(asked(true)).toBe(true);
   });
 
   test('every opt-in mode has the boolean dispatch input of its name in test.yml', () => {
     const workflow = Bun.YAML.parse(
       readFileSync(resolve(REPO_ROOT, '.github/workflows/test.yml'), 'utf8')
     ) as { on: { workflow_dispatch: { inputs: Record<string, unknown> } } };
-    for (const mode of ['pack-fixtures', 'windows-full-suite', 'scheduled-tests']) {
+    for (const mode of ['windows-full-suite', 'scheduled-tests']) {
       expect(workflow.on.workflow_dispatch.inputs[mode]).toMatchObject({
         type: 'boolean',
         default: false,
@@ -770,7 +735,7 @@ describe('what a pull request leaves to the push', () => {
       gitIn(repo, 'commit', '-q', '-am', `change ${file}`);
       const head = gitIn(repo, 'rev-parse', 'HEAD');
       return Object.fromEntries(
-        [...MODES, '--pack-fixtures'].map(mode => {
+        MODES.map(mode => {
           const result = runDecision(
             track,
             'pull_request',
@@ -790,7 +755,6 @@ describe('what a pull request leaves to the push', () => {
       '--scheduled-tests': 'false',
       '--docker-build': 'false',
       '--serve-binary': 'false',
-      '--pack-fixtures': 'false',
     });
     expect(decide('Dockerfile')).toEqual({
       '--full-matrix': 'false',
@@ -798,7 +762,6 @@ describe('what a pull request leaves to the push', () => {
       '--scheduled-tests': 'false',
       '--docker-build': 'true',
       '--serve-binary': 'false',
-      '--pack-fixtures': 'false',
     });
     expect(decide('.github/workflows/test.yml')).toEqual({
       '--full-matrix': 'true',
@@ -806,7 +769,6 @@ describe('what a pull request leaves to the push', () => {
       '--scheduled-tests': 'true',
       '--docker-build': 'true',
       '--serve-binary': 'true',
-      '--pack-fixtures': 'true',
     });
   });
 });
@@ -821,7 +783,7 @@ describe('a scheduled run', () => {
   const HEAD = 'dev-head';
   const RUNS = `actions/workflows/test.yml/runs?event=schedule&head_sha=${HEAD}&status=completed`;
   const RUN_URL = 'https://github.com/coleam00/Archon/actions/runs/9';
-  const SCHEDULED_MODES: Mode[] = ['windows-full-suite', 'scheduled-tests', 'pack-fixtures'];
+  const SCHEDULED_MODES: Mode[] = ['windows-full-suite', 'scheduled-tests'];
   const OTHER_MODES: Mode[] = ['suite', 'workspace', 'full-matrix', 'docker-build', 'serve-binary'];
 
   const coverage = (answer: unknown) =>

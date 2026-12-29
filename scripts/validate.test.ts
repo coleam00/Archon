@@ -13,7 +13,7 @@ import { VALIDATE_CHECKS, parseOnly, selectChecks, runCheckCommands } from './va
 const track = trackTempRoots();
 
 describe('validate check selection', () => {
-  test('defaults include formatting and omit fixtures', () => {
+  test('defaults include formatting and the workflow fixtures', () => {
     expect(selectChecks([]).map(check => check.id)).toEqual([
       'cli-import-boundary',
       'package-edges',
@@ -28,6 +28,7 @@ describe('validate check selection', () => {
       'cli-tests',
       'core-tests',
       'script-tests',
+      'workflow-fixtures',
     ]);
     expect(selectChecks(['workflow-fixtures', 'format']).map(check => check.id)).toEqual([
       'format',
@@ -166,27 +167,6 @@ describe('validate check selection', () => {
       runsSet: true,
     });
   });
-
-  test.each([['workflow-fixtures', 'run-pack-fixtures']])(
-    '%s runs in CI only when the %s decision selects it',
-    (check, output) => {
-      // An unconditional `--only <check>` would put the slow fixture check back on every PR.
-      const workflow = Bun.YAML.parse(
-        readFileSync(resolve(import.meta.dir, '../.github/workflows/test.yml'), 'utf8')
-      ) as { jobs: Record<string, { steps?: { if?: string; run?: string }[] }> };
-      const steps = Object.values(workflow.jobs)
-        .flatMap(job => job.steps ?? [])
-        .filter(step =>
-          [...(step.run ?? '').matchAll(/bun run validate --only (\S+)/g)].some(match =>
-            match[1].split(',').includes(check)
-          )
-        );
-      expect(steps.length).toBeGreaterThan(0);
-      for (const step of steps) {
-        expect(step.if ?? '').toContain(`needs.changes.outputs.${output} == 'true'`);
-      }
-    }
-  );
 
   test('the checks run every shard of the test plan and name no other', () => {
     const planned = VALIDATE_CHECKS.flatMap(check => check.commands).flatMap(command =>

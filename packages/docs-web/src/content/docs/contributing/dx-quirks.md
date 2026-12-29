@@ -106,7 +106,7 @@ cd packages/paths && bun run test src/skills.test.ts
 ```
 
 From the repo root, a test selector under `packages/<name>/`, `scripts/` or
-`.archon/scripts/` chooses the working directory. Option values stay unchanged, even
+`.archon/workflows/` chooses the working directory. Option values stay unchanged, even
 when they look like test paths. Paths naming several packages run one package at a time
 and stop at the first failed package. An argument that names no owner fails instead of
 running the suite.

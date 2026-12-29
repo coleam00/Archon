@@ -20,18 +20,18 @@ Use `archon forge` for every read, with the `ref` above. `archon forge <operatio
 
   $INPUTS.answers
 
-- The land policy: the pack's default at `$PACK_DIR/.shared/policy/land.md`, then the project's, if it exists. Where they differ, the project's wins. Read the project's from the base branch, with `git show origin/$BASE_BRANCH:.archon/sdlc/policy/land.md`, so that a change cannot loosen the policy it lands under.
+- The land policy: the pack's default at `$PACK_DIR/.shared/policy/land.md`, then the project's, if it exists. Where they differ, the project's wins. Read the project's from the base branch, after `git fetch origin`, with `git show origin/$BASE_BRANCH:.archon/sdlc/policy/land.md`, so that a change cannot loosen the policy it lands under.
 
 ## Decide
 
 - **return**, when the builder can fix what is wrong:
   - it conflicts with the base branch: ask the builder to merge `$BASE_BRANCH` in;
   - its head moved past the review: the builder takes the new commits in, and the review sees them;
-  - a check failed because of the change: read its log with `checks.logs`, or `$ARTIFACTS_DIR/validate.log` when the project's own command failed, and quote the lines that show it;
+  - a check failed because of the change: read its log with `checks.logs`, which takes the kind, name and id the problem gives, or `$ARTIFACTS_DIR/validate.log` when the project's own command failed, and quote the lines that show it;
   - an open thread raises a defect in what the change touches: give the thread's link.
 - **ask**, when an operator has to decide:
-  - the change is not proved and the builder cannot fix that: a check failed in code the change does not touch, a check could not run or be read, or nothing in `proved_by` builds or tests the project (a secret scan does not). When nothing does, say that the pack's setting `validate_command` gives the project one. A `land` answer accepts the checks named in the question and merges;
-  - it is closed or targets the wrong branch. No stage can change that, and neither can `land` alone: say in the question what to do on the forge first, then to answer `land`, or to answer `stop`. Do not recommend `send-back`;
+  - the change is not proved, the builder cannot fix that, and `operator_approved` is false or `problems` names something new: a check failed in code the change does not touch, a check could not run or be read, or nothing in `proved_by` builds or tests the project (a secret scan does not). When nothing does, say that the pack's setting `validate_command` gives the project one. A `land` answer accepts the checks named in the question and merges;
+  - it is closed, it targets the wrong branch, a CI run waits for approval, or the forge cannot say when its checks finish. No stage can change that, and neither can `land` alone: say in the question what to do or wait for on the forge first, then to answer `land`, or to answer `stop`. Do not recommend `send-back`;
   - nothing is wrong, but the policy asks before this merge and `operator_approved` is false. Recommend what you would do.
 - **merge**, only when `state` is `ready`, no open thread raises a defect, and either the policy lets this change merge without asking or `operator_approved` is true. An approval holds only at the commit it was given on; `operator_approved` already accounts for that.
 

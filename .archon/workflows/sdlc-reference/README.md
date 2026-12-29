@@ -59,11 +59,11 @@ land -waiting-> (its checks finish) -> land
 Open [`land/sdlc-land.yaml`](land/sdlc-land.yaml). It is the only stage with code, because a wrong merge cannot be taken back. Its four nodes:
 
 1. **`validate`** (`bash:`) runs the project's own command, only when the project sets one: `when: "$INPUTS.validate_command != ''"`. The exit code is the answer.
-2. **`gate`** (`script:`) reads the pull request, its checks and its reviews, and says `ready`, `blocked`, `waiting` or `merged`. [`land/scripts/gate.ts`](land/scripts/gate.ts) does the reading. The rule is the pure function in [`.shared/gate.ts`](.shared/gate.ts), so [`gate.test.ts`](land/gate.test.ts) checks it without a forge or a model.
+2. **`gate`** (`script:`) reads the pull request, its checks and its reviews, and says `ready`, `blocked`, `waiting` or `merged`. When only the checks are left to read, it takes the pull request out of draft and its `retry` reads again, because many projects run checks only then. [`land/scripts/gate.ts`](land/scripts/gate.ts) does the reading. The rule is the pure function in [`.shared/gate.ts`](.shared/gate.ts), so [`gate.test.ts`](land/gate.test.ts) checks it without a forge or a model.
 3. **`judge`** (`command:`) is the agent. It reads what a script cannot decide: whether an open thread raises a real defect, whether the change caused a failed check, and what the land policy says. When the gate leaves nothing to judge, its `when:` skips it and no model is paid.
-4. **`finish`** (`script:`) acts. It merges at exactly the commit the gate read, and refuses a `merge` the gate did not find ready.
+4. **`finish`** (`script:`) acts. It merges at exactly the commit the gate read. The function `next`, beside `decide`, refuses a `merge` the gate did not find ready.
 
-When a change is not proved, say because a check failed in code it does not touch, the agent asks. The run's result carries the `problems` it asked about. An operator who answers `land` accepts those problems at that commit, and the next gate lets them pass. A check that failed since is a new problem and blocks again. A conflict, a wrong base branch or a missing review always blocks.
+When a change is not proved, say because a check failed in code it does not touch, the agent asks. The run's result carries the `problems` it asked about. An operator who answers `land` accepts the unproved checks among them at that commit, and the next gate lets them pass. A check that failed since, or ran again, is a new problem and blocks. A conflict, a wrong base branch, a missing review or a CI run waiting for approval always blocks. The function `decide` says all of this in one place.
 
 Around the nodes:
 
@@ -144,7 +144,7 @@ archon workflow run --workflow sdlc-triage --project <project> --item issue-<n> 
 archon workflow runs --item issue-<n>
 ```
 
-Start each next stage the same way. Review and land work on the build's branch: add `--adopt <build run id>`. When land ends `waiting`, run it again once the checks have finished. See and answer what a stage asks:
+Start each next stage the same way. Review and land work on the build's branch: add `--adopt <build run id>`. When land ends `waiting`, run it again once the checks have finished. A stage started by hand gets no earlier answers or returned report: pass them with `--input answers=...` and, to the build, `--input returned=...`, or register the bindings, which do. See and answer what a stage asks:
 
 ```bash
 archon workflow attention
@@ -260,7 +260,11 @@ archon workflow dry-run links-fix --stubs stubs.yaml
 archon workflow try --workflow links-check --project <project> --item links-1
 ```
 
-In a registered project a run reads the workflows on the remote's base branch, with your uncommitted files on top. A commit you have not pushed there is not seen, so try a pack while it is uncommitted, then land it.
+`workflow try` reads the files as they are. A real run reads the workflows on the remote's base branch, with your uncommitted files on top; it does not see a commit you have not pushed there. So land the pack, then register its binding, and a broken link starts the fix:
+
+```bash
+archon pack bindings links --repo github.com/<owner>/<name> --apply
+```
 
 Grow it from there. The questions to ask, in order:
 

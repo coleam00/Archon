@@ -1,5 +1,5 @@
-# The checks still run. No agent is asked, nothing merges, and the run ends with a wait on
-# exactly this commit. `finish` has no stub, so `exec-code` runs the real script.
+# The checks still run. No agent is asked, nothing merges, and the run ends `waiting`.
+# `finish` has no stub, so `exec-code` runs the real script.
 gate:
   state: waiting
   problems: []

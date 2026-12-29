@@ -1,5 +1,8 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { formatDuration } from '@archon/paths/duration';
-import { resolve } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 
 type Command = readonly [string, ...string[]];
 export type CheckCommands = readonly [Command, ...Command[]];
@@ -9,6 +12,8 @@ export interface ValidateCheck {
   label: string;
   commands: CheckCommands;
   explicitOnly?: boolean;
+  /** Runs the CLI, which opens the database of its Archon home, so it gets an empty one. */
+  scratchHome?: boolean;
   skipOnWindows?: string;
 }
 
@@ -112,7 +117,7 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     id: 'workflow-fixtures',
     label: 'Workflow fixtures reach their expected dry-run outcomes',
     commands: [['bun', 'run', 'cli', 'workflow', 'test']],
-    explicitOnly: true,
+    scratchHome: true,
   },
 ];
 
@@ -160,11 +165,16 @@ interface CheckResult {
   skipped: boolean;
 }
 
-export async function runCheckCommands(commands: CheckCommands, cwd: string): Promise<number> {
+export async function runCheckCommands(
+  commands: CheckCommands,
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<number> {
   for (const command of commands) {
     console.log(`$ ${command.join(' ')}\n`);
     const child = Bun.spawn([...command], {
       cwd,
+      env,
       stdin: 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
@@ -176,6 +186,19 @@ export async function runCheckCommands(commands: CheckCommands, cwd: string): Pr
     }
   }
   return 0;
+}
+
+async function runCheck(check: ValidateCheck): Promise<number> {
+  if (!check.scratchHome) return runCheckCommands(check.commands, REPO_ROOT);
+  const home = mkdtempSync(join(tmpdir(), 'archon-validate-'));
+  try {
+    return await runCheckCommands(check.commands, REPO_ROOT, {
+      ...process.env,
+      ARCHON_HOME: home,
+    });
+  } finally {
+    await removeTempTree(home);
+  }
 }
 
 async function main(): Promise<number> {
@@ -193,7 +216,7 @@ async function main(): Promise<number> {
 
     console.log(`\n=== ${check.id} — ${check.label} ===`);
     const checkStartedAt = Date.now();
-    const exitCode = await runCheckCommands(check.commands, REPO_ROOT);
+    const exitCode = await runCheck(check);
     const milliseconds = Date.now() - checkStartedAt;
 
     if (exitCode !== 0) {

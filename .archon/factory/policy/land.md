@@ -29,7 +29,7 @@ The install is the tree's own: a borrowed `node_modules` links `@archon/*` to an
 
 ## After landing
 
-The macOS job and a small Windows set run on a push to `dev`, on purpose, so a change is proved there only after it lands. The full Windows test suite (`test-windows`, `test-scripts-windows`, `test-pack-windows`) does not run on that push: it runs once a day on `dev`, on a push to `main`, and when someone dispatches the test workflow with `windows-full-suite`. So a change whose point is Windows behaviour, such as a fix for a Windows-only test failure, is not proved by the `dev` run after landing. Say so in the ask, and name the dispatch as what proves it.
+The macOS job and a small Windows set run on a push to `dev`, on purpose, so a change is proved there only after it lands. The full Windows test suite (`test-windows`, `test-scripts-windows`) does not run on that push: it runs once a day on `dev`, on a push to `main`, and when someone dispatches the test workflow with `windows-full-suite`. So a change whose point is Windows behaviour, such as a fix for a Windows-only test failure, is not proved by the `dev` run after landing. Say so in the ask, and name the dispatch as what proves it.
 
 - **What must hold.** The newest finished `Test Suite` push run on `dev` that contains the merge commit finishes green. That is the run at the merge commit, or at a later push when CI cancelled or replaced the run there; a cancelled or replaced run is not a failure.
 - **A flake gets one look, not a rerun by you.** A failed job whose failing test the change did not touch, and that passes and fails across recent `dev` commits, is a flake: report it, do not fix it on this item.

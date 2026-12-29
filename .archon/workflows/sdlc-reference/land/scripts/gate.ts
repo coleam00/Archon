@@ -27,15 +27,6 @@ const proof: Facts['proof'] = validation
   ? { by: 'command', ...validation }
   : { by: 'checks', checks: readChecks() };
 
-// No check shows on this draft. The project may skip checks on drafts or have none at all, and
-// a wait for checks that never come tells the operator nothing. So take it out of draft now and
-// let the node's `retry` read again: a check that starts is waited for, none is a problem.
-const isUnseen = proof.by === 'checks' && !proof.checks.runsPending && !proof.checks.units.length;
-if (view.pr.state === 'open' && view.pr.is_draft && isUnseen) {
-  forge('pr.ready', { ref });
-  throw new Error(`No check shows on ${url} yet.`);
-}
-
 const decision = decide({
   pr: { ...view.pr, head },
   baseBranch: process.env.BASE_BRANCH ?? '',
@@ -44,8 +35,13 @@ const decision = decide({
   reviews: JSON.parse(input('reviews')),
   landings: JSON.parse(input('landings')),
 });
-if (view.pr.is_draft && (decision.state === 'ready' || decision.state === 'waiting'))
+// Many projects start checks only when a pull request leaves draft. Let the node's `retry` read
+// again after a moment, so that what counts is what the checks say then.
+if (decision.state === 'draft') {
   forge('pr.ready', { ref });
+  throw new Error(`${url} just left draft. Its checks are read again.`);
+}
+
 // Whether these checks say anything about the change is the judge's to decide.
 const proved_by =
   proof.by === 'command'

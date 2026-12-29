@@ -5,15 +5,14 @@
 #     install, the scripts that run the checks). scripts/should-run-test-suite.ts holds both lists.
 #   - A push to `dev` or `main` runs every job on every platform. On Windows a push to `dev` runs
 #     only the Windows set (`windows-set`); a push to `main` also runs the whole suite there
-#     (`test-windows`, `test-scripts-windows`, `test-pack-windows`). That run is the complete
-#     verification of a merge. Pushes to `dev` queue behind each other (see `concurrency`), so
-#     one run can cover several merges: a merge is verified by the newest finished `dev` run
-#     whose commit contains it.
+#     (`test-windows`, `test-scripts-windows`). That run is the complete verification of a
+#     merge. Pushes to `dev` queue behind each other (see `concurrency`), so one run can cover
+#     several merges: a merge is verified by the newest finished `dev` run whose commit
+#     contains it.
 #   - Once a day the schedule runs, for `dev`, the whole suite on Windows (`test-windows`,
-#     `test-scripts-windows`, `test-pack-windows`), the scheduled-only checks (`scheduled-tests`,
+#     `test-scripts-windows`) and the scheduled-only checks (`scheduled-tests`,
 #     the test files marked `// @archon-test-scheduled`, on Linux, and `windows-schedule-tick`,
-#     the end-to-end Windows schedule tick from windows-schedule-tick.yml) and the pack checks on
-#     Linux (`test-pack`), and no other gated job.
+#     the end-to-end Windows schedule tick from windows-schedule-tick.yml), and no other gated job.
 #     It skips them when a completed scheduled run already covered the `dev` head; a success or a
 #     failure counts, a cancelled run does not. A failed scheduled run comments on the open issue
 #     titled "Scheduled test suite fails on dev", or opens it (`report-scheduled-failure`).
@@ -26,10 +25,6 @@ name: Test Suite
 on:
   workflow_dispatch:
     inputs:
-      pack-fixtures:
-        description: 'Also run the workflow fixtures (bun run validate --only workflow-fixtures)'
-        type: boolean
-        default: false
       windows-full-suite:
         description: 'Also run the whole suite on Windows, as a push to main does'
         type: boolean
@@ -75,7 +70,6 @@ jobs:
     outputs:
       run-tests: ${{ steps.decision.outputs.run-tests }}
       run-workspace-tests: ${{ steps.decision.outputs.run-workspace-tests }}
-      run-pack-fixtures: ${{ steps.decision.outputs.run-pack-fixtures }}
       run-full-matrix: ${{ steps.decision.outputs.run-full-matrix }}
       run-windows-full-suite: ${{ steps.decision.outputs.run-windows-full-suite }}
       run-scheduled-tests: ${{ steps.decision.outputs.run-scheduled-tests }}
@@ -93,13 +87,12 @@ jobs:
 
       # The script reads the event from GITHUB_EVENT_NAME and GITHUB_EVENT_PATH. A pull
       # request is judged on its whole diff. A push runs every job. A dispatch runs every job,
-      # and the workflow fixtures and the whole Windows suite only when its `pack-fixtures` or
-      # `windows-full-suite` input asks. `run-full-matrix` selects the
-      # Windows set and the macOS job; `run-windows-full-suite` the whole suite on Windows,
-      # which a push runs only on `main`;
+      # and the whole Windows suite only when its `windows-full-suite` input asks.
+      # `run-full-matrix` selects the Windows set and the macOS job; `run-windows-full-suite`
+      # the whole suite on Windows, which a push runs only on `main`;
       # `run-scheduled-tests` the scheduled-only checks, which a push also runs only on
-      # `main`; a schedule turns on only those two and the workflow fixtures, and only when `dev`
-      # moved since a scheduled run covered it (`coverageFromScheduledRuns`);
+      # `main`; a schedule turns on only those two, and only when `dev` moved since a
+      # scheduled run covered it (`coverageFromScheduledRuns`);
       # `run-docker-build` and `run-serve-binary` each select one job.
       # Assign before echoing. A failing command substituted into another command's arguments
       # does not trip `set -e`, so `echo "run-tests=$(...)"` would report success and write an
@@ -114,8 +107,6 @@ jobs:
           echo "run-tests=$run_tests" >> "$GITHUB_OUTPUT"
           run_workspace_tests=$(bun scripts/should-run-test-suite.ts --workspace-tests)
           echo "run-workspace-tests=$run_workspace_tests" >> "$GITHUB_OUTPUT"
-          run_pack_fixtures=$(bun scripts/should-run-test-suite.ts --pack-fixtures)
-          echo "run-pack-fixtures=$run_pack_fixtures" >> "$GITHUB_OUTPUT"
           run_full_matrix=$(bun scripts/should-run-test-suite.ts --full-matrix)
           echo "run-full-matrix=$run_full_matrix" >> "$GITHUB_OUTPUT"
           run_windows_full_suite=$(bun scripts/should-run-test-suite.ts --windows-full-suite)
@@ -128,7 +119,7 @@ jobs:
           echo "run-serve-binary=$run_serve_binary" >> "$GITHUB_OUTPUT"
 
   # The jobs run in three stages: `static`, then the Linux tests (`test`, `test-scripts`,
-  # `test-pack`, `schema-upgrade`, `postgres-parity`), then what costs the most runner time
+  # `schema-upgrade`, `postgres-parity`), then what costs the most runner time
   # (Windows, macOS, Docker, the built binaries, the scheduled-only files). On a pull request a
   # stage starts only when no job before it failed, so a change that is already red stops taking
   # runners. Inside a stage every job finishes, so one round shows all its failures. Any other
@@ -145,9 +136,9 @@ jobs:
   # lint, format) runs once, in `static` on Linux; Windows runs only what can differ there.
   #
   # The test shards are the `shard` names in `ROOT_TEST_PLAN` (scripts/repo-tests.ts). The
-  # workspace shards run here and the root scripts shard in `test-scripts`; `test-pack` runs the
-  # workflow fixtures. They are separate jobs because each has its own gate, and a job-level `if`
-  # cannot read the matrix. For the same reason each has a `-windows` twin gated on
+  # workspace shards run here, and the root scripts shard in `test-scripts` with the workflow
+  # fixtures. They are separate jobs because each has its own gate, and a job-level `if` cannot
+  # read the matrix. For the same reason each has a `-windows` twin gated on
   # `run-windows-full-suite`: the whole suite on Windows runs for a push to `main`, once a day
   # for `dev` from the schedule, and on a pull request whose change runs every job. A push to
   # `dev` runs `windows-set` instead.
@@ -200,7 +191,7 @@ jobs:
 
   # The workspace shards on Windows. The steps differ from `test` only where Windows needs it.
   test-windows:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-windows-full-suite == 'true' }}
     strategy:
       fail-fast: false
@@ -258,7 +249,7 @@ jobs:
 
       # The test checks use the shared 20 s per-test budget in scripts/bun-test-command.ts;
       # see coleam00/Archon#3294. The temp-disk and git-launcher settings below apply to
-      # every Windows test step: here, in `test-scripts-windows`, in `test-pack-windows` and in
+      # every Windows test step: here, in `test-scripts-windows` and in
       # `windows-set`.
       #
       # Temp goes to the runner's local disk (`runner.temp`, D:). C: is the remote-backed
@@ -284,7 +275,7 @@ jobs:
           $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
           bun run validate --only ${{ matrix.check }}
 
-  # The root scripts shard. Root tests read the packages, so it runs whenever the suite does.
+  # The root scripts shard and the workflow fixtures. Root tests read the packages, so it runs whenever the suite does.
   test-scripts:
     needs: [changes, static]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-tests == 'true' }}
@@ -326,11 +317,11 @@ jobs:
           docker compose version
 
       - name: Validate
-        run: bun run validate --only installer,auth-service-tests,script-tests
+        run: bun run validate --only installer,auth-service-tests,script-tests,workflow-fixtures
 
-  # The root scripts shard on Windows.
+  # The root scripts shard and the workflow fixtures on Windows.
   test-scripts-windows:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-windows-full-suite == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -364,79 +355,7 @@ jobs:
           TMP: ${{ runner.temp }}
         run: |
           $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
-          bun run validate --only cli-import-boundary,package-edges,generated-files,script-tests
-
-  # The workflow fixtures, which dry-run the workflows that carry them. They run when the change
-  # touches the workflows or a contract they are written against (`PACK_INPUTS` in
-  # scripts/should-run-test-suite.ts), on a push, in the daily schedule when `dev` moved, or
-  # on a dispatch that asks.
-  test-pack:
-    needs: [changes, static]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-pack-fixtures == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v4
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Workflow fixtures
-        if: needs.changes.outputs.run-pack-fixtures == 'true'
-        run: bun run validate --only workflow-fixtures
-
-  # The workflow fixtures on Windows. The job follows the whole Windows suite and its step
-  # follows the fixtures' decision, so on a run that leaves the workflows alone it passes
-  # having run nothing.
-  test-pack-windows:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-windows-full-suite == 'true' }}
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      RUN_PACK: ${{ needs.changes.outputs.run-pack-fixtures == 'true' }}
-    steps:
-      - uses: actions/checkout@v4
-        if: env.RUN_PACK == 'true'
-
-      - name: Setup Bun
-        if: env.RUN_PACK == 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - name: Setup uv
-        if: env.RUN_PACK == 'true'
-        uses: astral-sh/setup-uv@v4
-
-      - name: Install dependencies
-        if: env.RUN_PACK == 'true'
-        run: bun install --frozen-lockfile
-        env:
-          # On D: beside the checkout; see the install step in `test-windows`.
-          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
-
-      - name: Warm uv
-        if: env.RUN_PACK == 'true'
-        run: uv run python -c "print('uv warm')"
-
-      # Temp and git settings: see the validate step in `test-windows`.
-      - name: Workflow fixtures
-        if: needs.changes.outputs.run-pack-fixtures == 'true'
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-        run: |
-          $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
-          bun run validate --only workflow-fixtures
+          bun run validate --only cli-import-boundary,package-edges,generated-files,script-tests,workflow-fixtures
 
   # The Windows set: the test files marked `// @archon-test-windows` (CONTRIBUTING.md says which
   # files join), and the generated-file and import-boundary checks, whose scripts normalize
@@ -445,7 +364,7 @@ jobs:
   # pull request whose change runs every job, or a dispatch with `windows-full-suite`.
   # Install, temp and git settings: see `test-windows`.
   windows-set:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-full-matrix == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 15
@@ -481,7 +400,7 @@ jobs:
   # Linux in the daily schedule on `dev`, on a push to `main`, on a pull request whose change runs
   # every job, and on a dispatch with `scheduled-tests`.
   scheduled-tests:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-scheduled-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -507,12 +426,12 @@ jobs:
   # calls says what it proves.
   windows-schedule-tick:
     name: Windows schedule tick
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-scheduled-tests == 'true' }}
     uses: ./.github/workflows/windows-schedule-tick.yml
 
   file-store-primitives-macos:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-full-matrix == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 10
@@ -763,7 +682,7 @@ jobs:
         run: bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts
 
   docker-build:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-docker-build == 'true' }}
     runs-on: ubuntu-latest
     permissions:
@@ -860,7 +779,7 @@ jobs:
         run: docker rm -f archon-smoke || true
 
   serve-binary:
-    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-serve-binary == 'true' }}
     strategy:
       fail-fast: false
@@ -917,8 +836,6 @@ jobs:
         windows-set,
         test-scripts,
         test-scripts-windows,
-        test-pack,
-        test-pack-windows,
         scheduled-tests,
         windows-schedule-tick,
         file-store-primitives-macos,

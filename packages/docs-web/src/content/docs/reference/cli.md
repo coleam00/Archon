@@ -542,7 +542,7 @@ archon skill add /path/to/project
 ```
 
 The unified skill covers running and watching workflows, answering runs that need a
-decision, driving the SDLC pack's queues, setup and configuration, authoring, and
+decision, driving the bundled reference pack, setup and configuration, authoring, and
 prompt guidance. It is also installed automatically during
 `archon setup`.
 
@@ -849,7 +849,7 @@ archon workflow run --workflow investigate --project my-app \
   --message "Why does the export job time out?"
 
 # Work in a worktree on a named branch
-archon workflow run --workflow sdlc-plan --project my-app --branch feature-x --message "Add caching"
+archon workflow run --workflow build-change --project my-app --branch feature-x --message "Add caching"
 
 # Supply a workflow's declared inputs (one flag per input)
 archon workflow run --workflow review-block --project my-app \
@@ -1146,18 +1146,19 @@ It takes `--message`, `--input`, `--input-file`, `--model` and `--config` as [`w
 
 ```bash
 cat > stubs.yaml <<'YAML'
-classify:
-  issue_type: bug
-  severity: high
-investigate: "Root cause: stale cache"
+triage:
+  outcome: build
+  summary: The cause is clear and the fix is small.
+  report: /tmp/triage.md
+  asks: []
 YAML
 
 archon workflow dry-run sdlc-triage --cwd /path/to/repo \
-  --stubs stubs.yaml --message "Issue #2100"
+  --input issue=2100 --stubs stubs.yaml
 
 # One complete JSON document, safe to pipe in CI
 archon workflow dry-run sdlc-triage --cwd /path/to/repo \
-  --stubs stubs.yaml --json | jq '.trace, .outcome, .authoredOutcome'
+  --input issue=2100 --stubs stubs.yaml --json | jq '.trace, .outcome, .authoredOutcome'
 ```
 
 Generate a starting stub file when a composed workflow has many nodes, then keep the values that drive the path you want to test and manually add any required child-workflow stubs:

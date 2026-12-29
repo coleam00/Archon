@@ -7,7 +7,7 @@ type PullRequest = NonNullable<ForgeOperations['pr.view']['result']>['pr'];
 type MergeState = ForgeOperations['pr.merge-state']['result'];
 export type Checks = Pick<
   ForgeOperations['checks.state']['result'],
-  'units' | 'summary' | 'required' | 'requiredUnknownReason' | 'approvalPending' | 'runsPending'
+  'units' | 'required' | 'requiredUnknownReason' | 'approvalPending' | 'runsPending'
 >;
 
 /** One completed run in a `history_of` input: what it returned, and how its asks were answered. */
@@ -29,11 +29,12 @@ export interface Facts {
 export interface Decision {
   /**
    * - `merged`: it is merged already, by an earlier run or by hand.
-   * - `ready`: every fact a merge needs holds.
-   * - `blocked`: `problems` says what does not.
+   * - `blocked`: `problems` says what is wrong.
+   * - `draft`: only its checks are left to read, and it must leave draft before they count.
    * - `waiting`: nothing is wrong, but its checks have not finished.
+   * - `ready`: every fact a merge needs holds.
    */
-  state: 'merged' | 'ready' | 'blocked' | 'waiting';
+  state: 'merged' | 'blocked' | 'draft' | 'waiting' | 'ready';
   problems: string[];
   /** An operator answered `land` to an ask about exactly this head. */
   operator_approved: boolean;
@@ -42,33 +43,34 @@ export interface Decision {
 }
 
 export function decide(facts: Facts): Decision {
-  const { pr, reviews, landings } = facts;
+  const { pr, landings } = facts;
   const asked = landings.filter(run => run.asks.length > 0).at(-1);
   const operator_approved = answered(asked, pr.head, 'land');
-  if (pr.state === 'merged')
-    return { state: 'merged', problems: [], operator_approved, accepted: [] };
+  const decision = { problems: [], operator_approved, accepted: [] };
+  if (pr.state === 'merged') return { ...decision, state: 'merged' };
 
-  const problems: string[] = [];
-  if (pr.state === 'closed') problems.push('The pull request is closed without being merged.');
-  if (pr.base !== facts.baseBranch)
-    problems.push(`It targets ${pr.base}, not the base branch ${facts.baseBranch}.`);
-  if (facts.mergeable === 'conflict') problems.push(`It conflicts with ${pr.base}.`);
+  // What `land` can settle is decided here and nowhere else: never what `blockers` finds, and
+  // what `unproved` finds only when the ask named it. A check that failed since is new.
+  const problems = blockers(facts);
+  if (problems.length === 0 && pr.is_draft) return { ...decision, state: 'draft' };
 
-  const review = reviews.at(-1);
-  const approved = review?.result?.outcome === 'approve' && review.result.head === pr.head;
-  if (!approved && !answered(review, pr.head, 'take-as-is'))
-    problems.push(
-      `No review approved its head ${pr.head}. The last review looked at ${review?.result?.head ?? 'nothing'}.`
-    );
-
-  // An operator may accept a change that is not proved, but only what the ask told them: a
-  // check that failed since is a new problem. Nothing above can be accepted.
-  const proof = judgeProof(facts);
   const known = operator_approved ? (asked?.result?.problems ?? []) : [];
-  const accepted = proof.problems.filter(problem => known.includes(problem));
-  problems.push(...proof.problems.filter(problem => !known.includes(problem)));
-  const state = problems.length > 0 ? 'blocked' : proof.pending ? 'waiting' : 'ready';
+  const missing = unproved(facts);
+  const accepted = missing.filter(problem => known.includes(problem));
+  problems.push(...missing.filter(problem => !known.includes(problem)));
+  const state = problems.length > 0 ? 'blocked' : running(facts) ? 'waiting' : 'ready';
   return { state, problems, operator_approved, accepted };
+}
+
+/** What `finish` does with the gate's state and the judge's outcome, null when it was skipped. */
+export function next(
+  state: 'merged' | 'blocked' | 'waiting' | 'ready',
+  judged: 'merge' | 'return' | 'ask' | null
+): 'merged' | 'waiting' | 'merge' | 'return' | 'ask' | 'refuse' {
+  if (state === 'merged' || state === 'waiting') return state;
+  if (judged === 'return' || judged === 'ask') return judged;
+  // The judge is a model. Whatever it says, only a ready change merges.
+  return judged === 'merge' && state === 'ready' ? 'merge' : 'refuse';
 }
 
 /** Every ask the run left about this head was answered with `option`. */
@@ -77,29 +79,58 @@ function answered(run: Round<string> | undefined, head: string, option: string):
   return run.asks.every(ask => ask.answer?.option === option);
 }
 
-function judgeProof({ pr, proof }: Facts): { problems: string[]; pending: boolean } {
+/** What someone must change before this stage can go on. An answer alone changes none of it. */
+function blockers({ pr, baseBranch, mergeable, proof, reviews }: Facts): string[] {
+  const problems: string[] = [];
+  if (pr.state === 'closed') problems.push('The pull request is closed without being merged.');
+  if (pr.base !== baseBranch)
+    problems.push(`It targets ${pr.base}, not the base branch ${baseBranch}.`);
+  if (mergeable === 'conflict') problems.push(`It conflicts with ${pr.base}.`);
+
+  const review = reviews.at(-1);
+  const approved = review?.result?.outcome === 'approve' && review.result.head === pr.head;
+  if (!approved && !answered(review, pr.head, 'take-as-is'))
+    problems.push(
+      `No review approved its head ${pr.head}. The last review looked at ${review?.result?.head ?? 'nothing'}.`
+    );
+
+  if (proof.by === 'command') return problems;
+  const { required, approvalPending, runsPending } = proof.checks;
+  if (approvalPending) problems.push('A CI run waits for a maintainer to approve it on the forge.');
+  // The engine calls checks settled only when it knows the required ones and the open runs.
+  // Without that no event would ever end a wait.
+  const awaitable = required !== null && typeof runsPending === 'boolean';
+  if (!approvalPending && !pr.is_draft && !awaitable && isRunning(proof.checks))
+    problems.push('Checks still run, and the forge cannot say when all of them have finished.');
+  return problems;
+}
+
+/** What is missing from the proof that this head works. */
+function unproved({ pr, proof }: Facts): string[] {
   if (proof.by === 'command') {
-    const problems = [];
     if (proof.head !== pr.head)
-      problems.push(`The validation command ran on ${proof.head}, not on its head ${pr.head}.`);
-    else if (!proof.passed) problems.push('The validation command failed at its head.');
-    return { problems, pending: false };
+      return [`The validation command ran on ${proof.head}, not on its head ${pr.head}.`];
+    return proof.passed ? [] : ['The validation command failed at its head.'];
   }
-  const { units, required, requiredUnknownReason, approvalPending, runsPending } = proof.checks;
+  const { units, required, requiredUnknownReason } = proof.checks;
+  // The id tells two checks of one name apart, and the judge needs it to read the log.
   const problems = units
-    .filter(unit => unit.state !== 'green' && unit.state !== 'pending')
-    .map(unit => `The check ${unit.unit.name} is ${unit.state}.`);
-  if (approvalPending) problems.push('A check waits for a maintainer to approve its run.');
+    .filter(({ state }) => state !== 'green' && state !== 'pending')
+    .map(({ unit, state }) => `The ${unit.kind} ${unit.name} (${unit.id}) is ${state}.`);
   if (required === null)
     problems.push(
       `The forge could not say which checks are required: ${requiredUnknownReason ?? 'no reason given'}.`
     );
-  // Many projects skip checks on a draft. The script takes a draft out of draft, so what
-  // counts is what the checks say after that.
-  const unfinished = [...units, ...(required?.units ?? [])].some(unit => unit.state === 'pending');
-  const pending = pr.is_draft || unfinished || runsPending === true;
   // A skipped check counts as green on the forge, but it tested nothing.
-  if (problems.length === 0 && !pending && !units.some(unit => unit.result === 'success'))
+  const passed = units.some(({ result }) => result === 'success');
+  if (problems.length === 0 && !passed && !isRunning(proof.checks))
     problems.push('No check that ran proves the change.');
-  return { problems, pending };
+  return problems;
+}
+
+const running = ({ proof }: Facts): boolean => proof.by === 'checks' && isRunning(proof.checks);
+
+function isRunning({ units, required, runsPending }: Checks): boolean {
+  const listed = [...units, ...(required?.units ?? [])];
+  return runsPending === true || listed.some(({ state }) => state === 'pending');
 }

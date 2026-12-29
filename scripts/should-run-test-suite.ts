@@ -235,8 +235,9 @@ export function shouldRunWorkspaceTests(
 }
 
 /**
- * What the workflow fixtures exercise, besides the root scripts that run them
- * (`packRunnerInputs`). An entry ending in `/` matches a directory.
+ * What `check:changed` counts as a change to the workflows or to a contract they are written
+ * against, besides the root scripts that run the checks (`packRunnerInputs`). An entry ending
+ * in `/` matches a directory.
  *   - The workflows themselves: their prompts, scripts, policy files, and the repo config the
  *     fixtures load. `.archon/commands/` is absent: it holds only Markdown prompts for
  *     workflows that have no fixtures, which the suite treats as prose.
@@ -251,7 +252,7 @@ export function shouldRunWorkspaceTests(
  *   - The test preload, which `packRunnerInputs` cannot reach because `bunfig.toml` names it
  *     instead of a script importing it.
  * The gate and the install (`test.yml`, the root manifest, the lockfile, `bunfig.toml`) are in
- * `EVERY_JOB_INPUTS`, which runs these checks with every other job.
+ * `EVERY_JOB_INPUTS`, which runs everything.
  */
 const PACK_INPUTS = [
   '.archon/workflows/',
@@ -264,7 +265,7 @@ const PACK_INPUTS = [
   'scripts/test-preload.ts',
 ];
 
-/** The root `scripts/` files that run the fixtures: the runner and its imports. */
+/** The root `scripts/` files that run the checks: the runners and their imports. */
 export const packRunnerInputs = (repo: string, extra: Iterable<string> = []): Set<string> =>
   rootScriptImports(repo, WORKSPACE_RUNNER_ENTRY_POINTS, extra);
 
@@ -280,8 +281,8 @@ export function rootScriptImports(
 }
 
 /**
- * Whether the workflow fixtures must run. Only a file the suite runs for can count, so pack
- * prose skips them, and a run that asks for them always has the job that holds them.
+ * Whether a change reaches the workflows. Only a file the suite runs for can count, so prose
+ * beside them does not.
  */
 export function shouldRunPackTests(
   files: Iterable<string>,
@@ -504,7 +505,6 @@ function githubApi(env: NodeJS.ProcessEnv = process.env): GitHubGet {
 
 const MODES = {
   '--workspace-tests': 'workspace',
-  '--pack-fixtures': 'pack-fixtures',
   '--full-matrix': 'full-matrix',
   '--docker-build': 'docker-build',
   '--serve-binary': 'serve-binary',
@@ -514,11 +514,7 @@ const MODES = {
 export type Mode = 'suite' | (typeof MODES)[keyof typeof MODES];
 
 /** The modes a dispatch runs only on request, each named after the `test.yml` input that asks. */
-const OPT_IN_MODES: ReadonlySet<Mode> = new Set([
-  'pack-fixtures',
-  'windows-full-suite',
-  'scheduled-tests',
-]);
+const OPT_IN_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
 
 /**
  * The modes a push runs only on `main`: the whole suite on Windows, and the scheduled-only checks
@@ -546,9 +542,6 @@ export function dispatchDecision(mode: Mode, event: EventPayload): boolean {
   if (value === undefined || value === false || value === 'false') return false;
   throw new Error(`The dispatch input ${mode} is ${JSON.stringify(value)}, not a boolean`);
 }
-
-/** What a schedule can turn on: the `main`-only push modes, and the workflow fixtures a job gates on. */
-const SCHEDULED_MODES = new Set<Mode>([...MAIN_PUSH_ONLY_MODES, 'pack-fixtures']);
 
 export type ScheduleCoverage = { covered: boolean; why: string };
 
@@ -579,14 +572,14 @@ export async function coverageFromScheduledRuns(
   }
 }
 
-/** A scheduled run's decision: the scheduled modes when `dev` moved since one covered it. */
+/** A scheduled run's decision: the `main`-only push modes when `dev` moved since one covered it. */
 export function scheduleDecision(mode: Mode, coverage: ScheduleCoverage): boolean {
-  return SCHEDULED_MODES.has(mode) && !coverage.covered;
+  return MAIN_PUSH_ONLY_MODES.has(mode) && !coverage.covered;
 }
 
-/** A schedule reads its `dev` commit from `GITHUB_SHA`; only the scheduled modes ask the API. */
+/** A schedule reads its `dev` commit from `GITHUB_SHA`; only the modes it can turn on ask the API. */
 async function scheduledRun(mode: Mode): Promise<boolean> {
-  if (!SCHEDULED_MODES.has(mode)) return false;
+  if (!MAIN_PUSH_ONLY_MODES.has(mode)) return false;
   const head = process.env.GITHUB_SHA;
   if (!head) throw new Error('GITHUB_SHA must be set for a scheduled run');
   const coverage = await coverageFromScheduledRuns(head, githubApi());
@@ -612,18 +605,12 @@ const PREDICATES: Record<Mode, (files: Iterable<string>) => boolean> = {
     const changed = [...files];
     return shouldRunWorkspaceTests(changed, workspaceTestInputs(process.cwd(), changed));
   },
-  'pack-fixtures': packPredicate,
   'full-matrix': files => shouldRunPushOnlyJob('full-matrix', files),
   'docker-build': files => shouldRunPushOnlyJob('docker-build', files),
   'serve-binary': files => shouldRunPushOnlyJob('serve-binary', files),
   'windows-full-suite': () => false,
   'scheduled-tests': () => false,
 };
-
-function packPredicate(files: Iterable<string>): boolean {
-  const changed = [...files];
-  return shouldRunPackTests(changed, packRunnerInputs(process.cwd(), changed));
-}
 
 /** A pull request's decision for `mode`: every job when the change calls for it, else the mode's own. */
 function pullRequestPredicate(mode: Mode): (files: Iterable<string>) => boolean {

@@ -24,7 +24,6 @@ function needs(
       outputs: {
         'run-tests': runTests,
         'run-workspace-tests': runWorkspaceTests,
-        'run-pack-fixtures': runTests,
         'run-scheduled-tests': runPushOnly,
         'run-full-matrix': runPushOnly,
         'run-windows-full-suite': runPushOnly,
@@ -56,7 +55,6 @@ describe('Test Suite aggregate outcome', () => {
   test('reads the gated jobs from test.yml; jobs that run for every event are not gated', () => {
     expect(GATED.get('test')).toEqual(['run-workspace-tests']);
     expect(GATED.get('test-scripts')).toEqual(['run-tests']);
-    expect(GATED.get('test-pack')).toEqual(['run-pack-fixtures']);
     expect(GATED.get('scheduled-tests')).toEqual(['run-scheduled-tests']);
     expect(GATED.has('static')).toBe(false);
     expect(GATED.has('changes')).toBe(false);
@@ -143,7 +141,6 @@ describe('Test Suite aggregate outcome', () => {
     );
     expect(mainOnly.sort()).toEqual([
       'scheduled-tests',
-      'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
       'windows-schedule-tick',
@@ -203,7 +200,6 @@ describe('Test Suite aggregate outcome', () => {
     );
     expect(testSuiteFailures(needs('', decisionSkips, 'false', 'false'), GATED)).toEqual([
       'changes finished with success and run-tests=',
-      'changes finished with success and run-pack-fixtures=',
     ]);
   });
 
@@ -253,7 +249,6 @@ describe('CI wiring', () => {
     expect(offLinux.sort()).toEqual([
       'file-store-primitives-macos',
       'serve-binary',
-      'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
       'windows-schedule-tick',
@@ -261,7 +256,7 @@ describe('CI wiring', () => {
     ]);
     for (const id of ['file-store-primitives-macos', 'windows-set'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-full-matrix'] });
-    for (const id of ['test-pack-windows', 'test-scripts-windows', 'test-windows'])
+    for (const id of ['test-scripts-windows', 'test-windows'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-windows-full-suite'] });
     // A called workflow carries no `runs-on` here; it runs on Windows with the scheduled-only checks.
     expect(GATED.get('windows-schedule-tick')).toEqual(['run-scheduled-tests']);
@@ -271,7 +266,6 @@ describe('CI wiring', () => {
 
   test.each([
     'workspace-tests',
-    'pack-fixtures',
     'full-matrix',
     'windows-full-suite',
     'scheduled-tests',
