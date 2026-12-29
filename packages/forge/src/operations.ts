@@ -150,8 +150,8 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
 });
 export type ChecksObservation = z.infer<typeof checksObservationSchema>;
 /**
- * Checks on one commit. `revision` is the commit read: the one asked for, or the head of
- * the branch named by `at`. `branch` names that branch (the default branch or the named
+ * Checks on one commit. `revision` is the commit read: the one asked for, the head of the
+ * branch named by `at`, or with `sinceCommit` the commit of that branch that decides. `branch` names that branch (the default branch or the named
  * one), and is null when a revision was asked for.
  */
 export const commitChecksObservationSchema = checkSetSchema.safeExtend({
@@ -168,6 +168,13 @@ export const commitChecksObservationSchema = checkSetSchema.safeExtend({
   approvalPending: z.boolean().nullable().optional(),
   /** As on `checksObservationSchema`. */
   runsPending: z.boolean().nullable().optional(),
+  /**
+   * Present only when a named branch was read: whether the newest run of some workflow on the
+   * commit was cancelled, by hand or by a newer push. Such a run says nothing about the
+   * branch, neither red nor green, so its checks are left out of `units` and this says that
+   * they are missing. A pull request has no such fact: there a cancelled check is red.
+   */
+  runsCancelled: z.boolean().nullable().optional(),
 });
 export type CommitChecksObservation = z.infer<typeof commitChecksObservationSchema>;
 export type PrReviewsObservation = z.infer<typeof prReviewsSchema>;
@@ -300,11 +307,35 @@ export const checksCommitRequestSchema = z.object({
      * started on the same commit, such as a hand dispatch, a schedule or a push to another
      * branch at the same commit, is not the branch's state and is left out, as is that run's
      * pending state. A check nothing says the trigger of (another app's check, a commit
-     * status) counts.
+     * status) counts. A cancelled run's checks are left out too, and `runsCancelled` says so.
      */
-    z.object({ kind: z.literal('branch'), name: z.string().min(1) }),
+    z
+      .object({
+        kind: z.literal('branch'),
+        name: z.string().min(1),
+        /**
+         * Answer for the newest pushed commit whose checks decide the branch, from this commit
+         * (a full id) to the head, instead of for the head; for the head when none decides.
+         * A commit decides when its checks have settled or one of them is red, so a pending or
+         * cancelled commit leaves the answer to the one before it. A plugin must declare it
+         * supports this with `CHECKS_COMMIT_SINCE`.
+         */
+        sinceCommit: gitObjectIdSchema.optional(),
+        /** With `sinceCommit`: only the checks of these names say whether a commit decides. */
+        checks: z.array(z.string().min(1)).min(1).optional(),
+      })
+      .refine(at => at.checks === undefined || at.sinceCommit !== undefined, {
+        message: 'checks needs sinceCommit: it chooses among the commits since that one',
+        path: ['checks'],
+      }),
   ]),
 });
+/**
+ * The capability a plugin advertises when it answers `checks.commit` at a branch with
+ * `sinceCommit`. An older plugin would ignore the field and answer for the head, so the host
+ * refuses the request without it.
+ */
+export const CHECKS_COMMIT_SINCE = 'checks.commit:since';
 export const forgeRequestSchema = z.discriminatedUnion('op', [
   resolveRequestSchema,
   checksRequestSchema,
@@ -671,7 +702,8 @@ export function summarizeChecks(
  * What a pull request's or a branch head's checks came to, or null while they have not
  * settled: while a check is pending, a check the base or branch requires has not reported
  * (a pending unit in `required`), or a CI run has not finished or waits for approval to run
- * (it may have reported no check yet). A plugin that did not establish the required set (`required` null or absent) or
+ * (it may have reported no check yet), or was cancelled on a branch (`runsCancelled`), where its
+ * checks are missing and the next finished run decides. A plugin that did not establish the required set (`required` null or absent) or
  * whether runs are pending gives no evidence of settling, so nothing settles. The pending
  * count decides, not the state: the state is red as soon as one check fails, while others
  * still run. No checks at all is not settled either: right after a push none may be
@@ -682,10 +714,20 @@ export function settledChecks(set: {
   summary: z.infer<typeof checksSummarySchema>;
   required?: { summary: z.infer<typeof checksSummarySchema> } | null;
   runsPending?: boolean | null;
+  runsCancelled?: boolean | null;
 }): SettledChecksResult | null {
   const { state, counts } = set.summary;
+  if (set.runsCancelled === true) return null;
   if (counts.pending > 0 || set.runsPending !== false) return null;
   if (!set.required || set.required.summary.counts.pending > 0) return null;
   if (state === 'none' || state === 'pending') return null;
   return state;
+}
+
+/**
+ * Whether the checks on one commit of a branch say what the branch is: they have settled, or
+ * one is red, which the checks still to come cannot change.
+ */
+export function decidesBranch(set: Parameters<typeof settledChecks>[0]): boolean {
+  return set.summary.counts.red > 0 || settledChecks(set) !== null;
 }

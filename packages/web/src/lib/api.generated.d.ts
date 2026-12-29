@@ -12736,7 +12736,7 @@ export interface components {
       };
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {
@@ -18060,7 +18060,7 @@ export interface components {
           }
         | {
             event: string;
-            /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+            /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
             about:
               | string
               | {
@@ -21620,7 +21620,7 @@ export interface components {
       }[];
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {
@@ -21636,6 +21636,7 @@ export interface components {
           /** @description The number of the pull request or issue on the forge. */
           number: number;
         } | null;
+        sinceCommit: string | null;
         workflow: string;
         runId: string;
         /** Format: date-time */
@@ -22578,7 +22579,7 @@ export interface components {
       }[];
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {
@@ -22594,6 +22595,7 @@ export interface components {
           /** @description The number of the pull request or issue on the forge. */
           number: number;
         } | null;
+        sinceCommit: string | null;
         workflow: string;
         runId: string;
         /** Format: date-time */
@@ -24447,7 +24449,7 @@ export interface components {
       }[];
       waits: {
         event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
         about:
           | string
           | {

@@ -214,6 +214,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_since_commit_column_failed',
+    apply: addItemWaitSinceCommitColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
@@ -883,6 +889,12 @@ function addItemWaitAboutKindColumn(db: Database): void {
     db.run(
       "ALTER TABLE remote_agent_item_waits ADD COLUMN about_kind TEXT NOT NULL DEFAULT 'commit'"
     );
+}
+
+// The commit a branch wait counts from; see migrations/000_combined.sql.
+function addItemWaitSinceCommitColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('since_commit'))
+    db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN since_commit TEXT');
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran

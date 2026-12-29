@@ -54,7 +54,10 @@ if (command === 'metadata') {
       version: '1.0.0',
       forge: 'test',
       hosts: ['forge.example'],
-      capabilities: mode === 'no-any-state' ? OPS : [...OPS, 'pr.view:any-state'],
+      capabilities:
+        mode === 'no-field-capabilities'
+          ? OPS
+          : [...OPS, 'pr.view:any-state', 'checks.commit:since'],
       mutationConditions: mode === 'no-conditions' ? undefined : { 'pr.merge': ['head'] },
       token_env: [],
     })

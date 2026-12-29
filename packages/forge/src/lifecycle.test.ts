@@ -270,10 +270,33 @@ test('a head selector for any state accepts a closed pull request from a plugin 
     result: { value: { pr: { state: 'closed' } } },
   });
   // A plugin that does not declare it would answer for the open pull request only.
-  expect((await dispatch(anyState, 'no-any-state')).response).toMatchObject({
+  expect((await dispatch(anyState, 'no-field-capabilities')).response).toMatchObject({
     ok: false,
     error: { kind: 'unsupported_op' },
   });
+});
+
+test('checks of a branch since a commit are asked only of a plugin that declares them', async () => {
+  const since = {
+    operationId: 'since',
+    op: 'checks.commit',
+    repo: ref.repo,
+    at: { kind: 'branch', name: 'dev', sinceCommit: 'red' },
+  } satisfies ForgeRequest;
+  expect((await dispatch(since)).response).toMatchObject({ ok: true });
+  // A plugin that does not declare it would answer for the head.
+  expect((await dispatch(since, 'no-field-capabilities')).response).toMatchObject({
+    ok: false,
+    error: { kind: 'unsupported_op' },
+  });
+  const { sinceCommit: _since, ...head } = since.at;
+  expect((await dispatch({ ...since, at: head }, 'no-field-capabilities')).response).toMatchObject({
+    ok: true,
+  });
+  // Names to decide by mean nothing without the commit to look back to.
+  expect(
+    forgeRequestSchema.safeParse({ ...since, at: { ...head, checks: ['test'] } }).success
+  ).toBe(false);
 });
 
 test('a pull request that a head selector did not find audits as an absence', () => {
