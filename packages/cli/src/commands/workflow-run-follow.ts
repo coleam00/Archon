@@ -10,8 +10,8 @@
  * workflow wake` detached, and another each time the engine lets a refused one be tried again:
  * the pass's claims make it safe beside a server or a wake job, and the run it continues is not
  * this process's, so Ctrl-C still leaves it running. A usage-limit wait is also announced, since
- * an operator can end it sooner by switching the credential, and so is the full resource a refused
- * pass leaves the run waiting for, since the run then looks stuck.
+ * an operator can end it sooner by switching the credential, and so is the resource other runs keep
+ * a refused run out of, holding it or going first, since the run then looks stuck.
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';

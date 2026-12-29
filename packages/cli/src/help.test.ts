@@ -859,7 +859,8 @@ Commands:
   credential list [--data-file <path|->] [--json]
                              List stored AI credentials, never a value, and every default
   capacity list [--resource <name>] [--data-file <path|->] [--json]
-                             Show each resource's limit and its source, holders and queue (--resource <name> for one)
+                             Show each resource's limit and its source, holders, the paused runs waiting for it
+                             and its queue (--resource <name> for one)
   capacity set --resource <name> --limit <n> [--data-file <path|->] [--json]
                              Set how many runs a resource admits at once in the install config, then drain, so queued
                              starts that now fit start; lowering it ends no running run
