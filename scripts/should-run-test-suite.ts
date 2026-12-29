@@ -20,8 +20,8 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *   - `provider-capabilities.md` is generated from the providers' `capabilities.ts`
  *     (`check:capability-matrix`), and lives under the docs site without being prose.
  *   - The docs manifest is copied by the Docker dependency layer.
- *   - The variables reference contains Docker commands checked by
- *     `docker-verification-label.test.ts` against the cleanup ownership label.
+ *   - `home.md` and the permission list in `security.md` are generated
+ *     (`check:docs-tables`).
  *   - The brand guide holds the console token table that `check-console-tokens.ts` (`lint`)
  *     compares against the theme in `packages/web/src/index.css`.
  *   - The chat commands reference's command cells are checked against the chat command tables
@@ -35,17 +35,16 @@ const BUILD_INPUTS = [
   '.archon/workflow-language-constitution.md',
   '.claude/commands/execute.md',
   'packages/providers/src/codex/protocol/README.md',
-  'packages/docs-web/src/content/docs/reference/database.md',
-  'packages/docs-web/src/content/docs/reference/variables.md',
+  'packages/docs-web/src/content/docs/reference/home.md',
   'packages/docs-web/src/content/docs/reference/security.md',
   'packages/docs-web/src/content/docs/reference/workflow-language.md',
   'packages/docs-web/src/content/docs/reference/api.md',
   'packages/docs-web/src/content/docs/reference/commands.md',
-  'packages/docs-web/src/content/docs/reference/node-execution.md',
   'packages/docs-web/src/content/docs/deployment/docker.md',
-  'packages/docs-web/src/content/docs/deployment/reverse-proxy.md',
   'packages/docs-web/src/content/docs/getting-started/operate.md',
-  'packages/docs-web/src/content/docs/guides/workflow-triggers.md',
+  'packages/docs-web/src/content/docs/guides/triggers.md',
+  'packages/docs-web/src/content/docs/guides/event-sources.md',
+  'packages/docs-web/src/content/docs/guides/items-and-stages.md',
   'packages/docs-web/src/content/docs/guides/metrics.md',
   'packages/docs-web/src/content/docs/reference/provider-capabilities.md',
   'packages/docs-web/src/content/docs/brand/index.md',
@@ -62,7 +61,7 @@ const BUILD_INPUTS = [
  * `.dockerignore` (the `docker-build` job), `biome.jsonc` (`lint` and `format:check`),
  * `homebrew/archon.rb` (`build:checksums`), `scripts/install.ps1` (`test:install`), the web assets that feed the Docker image, and anything under
  * `.github/workflows/` — changing the gate must run the gate. `Caddyfile.example` is read by
- * `reverse-proxy.test.ts` and `caddy-recipe.test.ts`, and git applies `.gitattributes` to every
+ * `caddy-recipe.test.ts`, and git applies `.gitattributes` to every
  * file a test reads from the checkout. `.env.example` is read by `caddy-recipe.test.ts`.
  *
  * An entry ending in `/` matches a directory, anything else matches one file.
