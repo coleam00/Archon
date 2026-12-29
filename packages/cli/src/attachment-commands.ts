@@ -59,7 +59,7 @@ export const attachmentCommands = {
     check: {
       args: '<folder|owner/repo[/path][@tag]> [--json]',
       description:
-        'For publishers: whether a plugin can be installed, on which platforms, and what to fix',
+        'For publishers: whether a plugin can be installed, on which platforms, and what to fix.\nIt never starts the plugin, so a pass does not prove that it runs',
       prints:
         'the plugin, its platforms, problems and warnings;\nwith --json, { installable, ... } with the same facts',
     },

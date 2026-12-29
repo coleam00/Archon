@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { getLogLevel, setLogLevel } from '@archon/paths';
 import { chmod, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,6 +18,8 @@ import { descriptor } from '@archon/providers/claude/descriptor';
 import { UserAiPrefsError, type UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import { assertRunCredentials, prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { captureStreams } from '../test-support/command';
+import type { DoctorReport } from './doctor';
 import type { CheckResult } from './doctor-check';
 import { checkInstalledProviders } from './doctor-providers';
 
@@ -24,6 +27,7 @@ const hostCheck = async (): Promise<CheckResult> => ({
   label: 'Host check',
   status: 'skip',
   message: 'isolated from workflow-provider acceptance tests',
+  fixes: [],
 });
 mock.module('./doctor-database', () => ({ checkDatabase: hostCheck }));
 mock.module('./doctor-folder-project', () => ({ checkFolderProject: hostCheck }));
@@ -64,7 +68,8 @@ let readPrefs: () => Promise<UserAiPrefsLayer | UserAiPrefsError>;
 mock.module('../utils/install-user-ai-prefs', () => ({
   readInstallUserAiPrefs: () => readPrefs(),
 }));
-const { checkWorkflows, diagnosisFor } = await import('./doctor-workflow-providers');
+const workflowChecks = await import('./doctor-workflow-providers');
+const { checkWorkflows, diagnosisFor } = workflowChecks;
 const { doctorCommand } = await import('./doctor');
 const { diagnoseWithSelectedModels } = await import('./setup-ai');
 
@@ -199,6 +204,27 @@ async function focusedDoctor() {
   const exit = await doctorCommand();
   return { ...checks, exit, printed: output.mock.calls.flat().join('\n') };
 }
+
+test('when workflow discovery throws, --json reports every check and the text run stops with the error', async () => {
+  const discovery = spyOn(workflowChecks, 'checkWorkflows').mockRejectedValue(new Error('blew up'));
+  const level = getLogLevel();
+  setLogLevel('silent');
+  try {
+    const { value: exit, stdout } = await captureStreams(() => doctorCommand({ json: true }));
+    expect(exit).toBe(1);
+    const { checks } = JSON.parse(stdout) as DoctorReport;
+    const threw = checks.filter(({ message }) => message === 'check threw: blew up');
+    expect(threw.map(({ check }) => check)).toEqual(
+      expect.arrayContaining(['workflow-files', 'workflow-providers', 'assistant-login'])
+    );
+    expect(threw.every(({ status }) => status === 'fail')).toBe(true);
+    expect(checks).toContainEqual(expect.objectContaining({ check: 'database', status: 'skip' }));
+    await expect(doctorCommand()).rejects.toThrow('blew up');
+  } finally {
+    setLogLevel(level);
+    discovery.mockRestore();
+  }
+});
 
 test('missing default fails with the remedy; explicit provider scopes remain supported', async () => {
   expect((await loadConfig(project)).assistant).toBeUndefined();
@@ -339,6 +365,10 @@ test('Script runtimes warns once per runtime a run would not find, counting work
   expect(empty.files.message).toBe('3 workflow(s) load');
   expect(empty.printed).toContain(notFound('bun', 2));
   expect(empty.printed).toContain(`${notFound('uv', 1)}https://docs.astral.sh`);
+  expect(empty.scriptRuntimes).toMatchObject([
+    { fixes: [expect.stringContaining('https://bun.sh')] },
+    { fixes: [expect.stringContaining('https://docs.astral.sh')] },
+  ]);
   expect(empty.printed).not.toMatch(/container|image/i);
   // A warning only: the run of a workflow that needs neither is not at risk.
   expect(empty.exit).toBe(0);
@@ -429,6 +459,7 @@ test('preferences that cannot be used fail the row and the other rows still prin
     expect(files.status).toBe('pass');
     expect(providers.status).toBe('fail');
     expect(providers.message).toContain(repair);
+    expect(providers).toMatchObject({ fixes: [expect.stringContaining(repair)] });
     expect(providers.message).not.toContain('archon doctor');
     expect(printed).toContain(providers.message);
     expect(printed).toContain('Workflow files');
@@ -466,6 +497,8 @@ test.each([
     expect(exit).toBe(status === 'fail' ? 1 : 0);
     expect(providers.message).toContain(repair);
     expect(providers.message).not.toContain('secret-provider');
+    if (providers.status !== 'pass')
+      expect(providers.fixes).toEqual(repair ? [expect.stringContaining(repair)] : []);
     if (status === 'fail') {
       expect(providers.message).toContain('probe');
       expect(providers.message).toContain("'ask'");
@@ -650,6 +683,7 @@ test('a workflow that does not resolve keeps the models of the ones discovered a
     status: 'fail',
     message:
       'probe needs a default provider. Run `archon ai default <provider>` or `archon setup`.',
+    fixes: ['archon ai default <provider>', 'archon setup'],
   });
   expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
   expect(selection.unresolved).toEqual([

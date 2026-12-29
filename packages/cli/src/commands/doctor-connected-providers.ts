@@ -1,4 +1,5 @@
 import type { CredentialStatus, StoredCredentialKind } from '@archon/provider-contract';
+import { credentialUseCommand } from '@archon/workflows/credential-switch';
 import type { CheckResult } from './doctor-check';
 
 /** A stored credential, metadata only. */
@@ -21,13 +22,22 @@ export interface ProviderDeps {
   selectCredential: (vendor: string, projectKey: null) => Promise<InstallSelection>;
 }
 
+/** The command that stores a credential again. */
+function restoreCommand(row: StoredCredentialRow): string {
+  return row.kind === 'oauth'
+    ? `archon ai login ${row.vendor} --name ${row.name}`
+    : `archon ai key set ${row.vendor} --name ${row.name}`;
+}
+
+/** What an operator with no stored credential runs: a subscription login, or an API key. */
+const STORE_COMMANDS = [
+  'archon ai login <vendor> --name <name>',
+  'archon ai key set <vendor> --name <name>',
+];
+
 /** One line for a stored credential: its state, and what to do when it fails. */
 function describeStoredCredential(row: StoredCredentialRow, status: CredentialStatus): string {
   const name = `${row.vendor}/${row.name} (${row.kind})`;
-  const restore =
-    row.kind === 'oauth'
-      ? `archon ai login ${row.vendor} --name ${row.name}`
-      : `archon ai key set ${row.vendor} --name ${row.name}`;
   switch (status.state) {
     case 'usable':
       return `${name}: usable`;
@@ -36,9 +46,9 @@ function describeStoredCredential(row: StoredCredentialRow, status: CredentialSt
     case 'not_checked':
       return `${name}: not checked`;
     case 'unusable':
-      return `${name}: cannot be used. Store it again: ${restore}. Cause: ${status.evidence}`;
+      return `${name}: cannot be used. Store it again: ${restoreCommand(row)}. Cause: ${status.evidence}`;
     case 'check_failed':
-      return `${name}: could not be verified. If it persists, store it again: ${restore}. Cause: ${status.evidence}`;
+      return `${name}: could not be verified. If it persists, store it again: ${restoreCommand(row)}. Cause: ${status.evidence}`;
   }
 }
 
@@ -75,6 +85,7 @@ export async function checkConnectedProviders(
       label,
       status: 'skip',
       message: `could not load credential module: ${(err as Error).message}`,
+      fixes: [],
     };
   }
   let checked: { row: StoredCredentialRow; status: CredentialStatus }[];
@@ -85,8 +96,8 @@ export async function checkConnectedProviders(
       return {
         label,
         status: 'skip',
-        message:
-          'none stored — run: archon ai login <vendor> --name <name>  or  archon ai key set <vendor> --name <name>',
+        message: `none stored — run: ${STORE_COMMANDS.join('  or  ')}`,
+        fixes: STORE_COMMANDS,
       };
     }
     checked = await Promise.all(
@@ -103,6 +114,7 @@ export async function checkConnectedProviders(
       label,
       status: 'skip',
       message: `could not read credentials: ${(err as Error).message}`,
+      fixes: [],
     };
   }
   const states = checked.map(c => c.status.state);
@@ -116,7 +128,17 @@ export async function checkConnectedProviders(
     ...checked.map(c => describeStoredCredential(c.row, c.status)),
     ...selections.map(s => describeSelection(s.vendor, s.selection)),
   ].map(line => `\n    ${line}`);
-  return { label, status, message: `${checked.length} stored${lines.join('')}` };
+  const message = `${checked.length} stored${lines.join('')}`;
+  if (status === 'pass') return { label, status, message };
+  const fixes = [
+    ...checked.flatMap(({ row, status: { state } }) =>
+      state === 'unusable' || state === 'check_failed' ? [restoreCommand(row)] : []
+    ),
+    ...selections.flatMap(({ vendor, selection }) =>
+      selection.state === 'refused' ? [credentialUseCommand(vendor, 'install')] : []
+    ),
+  ];
+  return { label, status, message, fixes };
 }
 
 export async function loadProviderDeps(): Promise<ProviderDeps> {

@@ -17,7 +17,7 @@ describe('checkDatabase', () => {
       getDatabaseType: () => 'sqlite',
       getSchemaVersion: async () => schemaVersion,
       getMissingTables: async () => [],
-      describeMissingTables: tables => `lost: ${tables.join(', ')}`,
+      describeMissingTables: tables => ({ message: `lost: ${tables.join(', ')}`, fix: 'restore' }),
       ...over,
     };
   }
@@ -80,6 +80,7 @@ describe('checkDatabase', () => {
     );
     expect(result.status).toBe('fail');
     expect(result.message).toContain('lost: remote_agent_messages, remote_agent_sessions');
+    expect(result).toMatchObject({ fixes: ['restore'] });
     expect(result.message).toContain('last applied by 0.6.0');
   });
 
@@ -111,6 +112,7 @@ describe('checkDatabase', () => {
     expect(result.status).toBe('fail');
     expect(result.message).toContain('not reachable');
     expect(result.message).toContain('connection refused');
+    expect(result).toMatchObject({ fixes: [] });
   });
 
   it('returns fail with "failed to load" when module load throws', async () => {

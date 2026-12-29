@@ -59,7 +59,10 @@ Verify your Archon setup. Runs a checklist of common failure points: installed p
 ```bash
 archon doctor
 archon doctor --cwd /path/to/repo
+archon doctor --json
 ```
+
+With `--json`, doctor prints one JSON document and no text: `{ ok, directory, checks }`. `ok` is false exactly when doctor exits 1, and `directory` is the directory it checked, also with `--cwd`. Each entry of `checks` has the `check` it comes from (a stable id; one check can have several entries), its `label`, `status` (`pass`, `warn`, `fail` or `skip`), `message`, and `fixes`, a list of commands or instructions that is empty when the check knows none. A check that throws is a `fail` entry with the label `unknown`. `--json` turns the log off, so run doctor without it when a message points to a log line.
 
 With `--cwd`, doctor runs in that directory: every check reads its project, config, workflows and `.archon/.env`, and commands the report suggests are meant to be run from there. A relative `ARCHON_HOME` is still resolved against the directory you run the command from. Startup still reads the directory you run from first: exported keys its `.env` files name are removed, with the exceptions listed under [Environment](#environment), and an `.archon/.env` in it that startup refuses stops the command. A `--cwd` that is not an existing directory is refused before any check runs.
 

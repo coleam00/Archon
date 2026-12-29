@@ -77,6 +77,7 @@ export async function checkAssistantLogin(
         label: LABEL,
         status: 'warn',
         message: `could not check assistant login: ${error instanceof Error ? error.message : String(error)}`,
+        fixes: [],
       },
     ];
   }
@@ -109,21 +110,24 @@ async function checkTarget(
   // A run receives every stored credential its install spends, and the model picks the one
   // it uses. With no model resolved (Pi falls back to its own default), doctor cannot tell
   // whether a stored credential covers a missing native login, so it warns instead.
+  const setModel = `set a model in assistants.${deps.assistant}`;
   const connectedHint =
     target.model === undefined && deps.connectedVendors.length > 0
-      ? ` A run also receives the install's stored ${deps.connectedVendors.join(', ')} credential and uses it if its model is from that vendor; set a model in assistants.${deps.assistant} so doctor can tell.`
+      ? ` A run also receives the install's stored ${deps.connectedVendors.join(', ')} credential and uses it if its model is from that vendor; ${setModel} so doctor can tell.`
       : undefined;
+  const connect = `Log in through ${deps.assistant} or connect a credential with \`archon ai\`.`;
   switch (status.state) {
     case 'usable':
       return { label, status: 'pass', message: `${subject}: usable` };
     case 'not_checked':
       // Nothing was verified, so this is not a pass.
-      return { label, status: 'skip', message: `${subject}: not checked` };
+      return { label, status: 'skip', message: `${subject}: not checked`, fixes: [] };
     case 'check_failed':
       return {
         label,
         status: 'warn',
         message: `${subject}: could not be verified. ${status.evidence}`,
+        fixes: [],
       };
     case 'unusable':
       return connectedHint
@@ -131,11 +135,13 @@ async function checkTarget(
             label,
             status: 'warn',
             message: `${subject}: native login cannot be used. ${status.evidence}${connectedHint}`,
+            fixes: [setModel],
           }
         : {
             label,
             status: 'fail',
-            message: `${subject}: cannot be used. ${status.evidence} Log in through ${deps.assistant} or connect a credential with \`archon ai\`.`,
+            message: `${subject}: cannot be used. ${status.evidence} ${connect}`,
+            fixes: [connect],
           };
     case 'not_connected':
       if (target.unconsumedConnectionReason) {
@@ -143,6 +149,7 @@ async function checkTarget(
           label,
           status: 'fail',
           message: `${subject}: no native credential, and ${target.unconsumedConnectionReason}`,
+          fixes: [],
         };
       }
       return connectedHint
@@ -150,11 +157,13 @@ async function checkTarget(
             label,
             status: 'warn',
             message: `${subject}: no native credential.${connectedHint}`,
+            fixes: [setModel],
           }
         : {
             label,
             status: 'fail',
-            message: `${subject}: no native credential. Log in through ${deps.assistant} or connect a credential with \`archon ai\`.`,
+            message: `${subject}: no native credential. ${connect}`,
+            fixes: [connect],
           };
   }
 }

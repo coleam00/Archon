@@ -1210,7 +1210,9 @@ Commands:
   project config <id|name> [--json] Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
-                             (--folder for a directory to run in place, with or without git)
+                             (--folder for a directory to run in place, with or without git). A taken name or storage folder
+                             is not refused: a new project gets the first free suffix, such as owner/repo-2, _local/<name>-2
+                             for a repository without an owner, or <name>-2 for a folder project
   project rename --project <id|name> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
   project move --project <id|name> --path <path> [--data-file <path|->] [--json]
@@ -1439,14 +1441,17 @@ Commands:
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
   plugin search [words] [--json] Find plugins listed on archon.diy/plugins
   plugin check <folder|owner/repo[/path][@tag]> [--json]
-                             For publishers: whether a plugin can be installed, on which platforms, and what to fix
+                             For publishers: whether a plugin can be installed, on which platforms, and what to fix.
+                             It never starts the plugin, so a pass does not prove that it runs
   plugin add <owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
   plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
   plugin remove <id>         Delete the files an installed plugin wrote
   plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
   plugin list [--json]       Show installed plugins with tag and commit
-  doctor                     Verify installed provider diagnostics, DB, and adapters
+  doctor [--json]            Verify installed provider diagnostics, DB, and adapters. Not only a read: it refreshes each
+                             subscription login stored in Archon that has expired or expires within five minutes and saves
+                             the new grant, and when it checks Pi it runs the key commands Pi is configured with
   update [--json]            Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
                              back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)

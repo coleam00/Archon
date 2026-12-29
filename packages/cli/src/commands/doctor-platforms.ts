@@ -15,16 +15,17 @@ export async function checkGitHubApp(env: NodeJS.ProcessEnv): Promise<CheckResul
       label: 'GitHub App',
       status: 'fail',
       message: error instanceof Error ? error.message : 'Invalid GitHub App configuration.',
+      fixes: [],
     };
   }
-  return { label: 'GitHub App', status: 'skip', message: 'App mode not configured' };
+  return { label: 'GitHub App', status: 'skip', message: 'App mode not configured', fixes: [] };
 }
 
 export async function checkSlack(env: NodeJS.ProcessEnv): Promise<CheckResult> {
   const label = 'Slack';
   const token = env.SLACK_BOT_TOKEN;
   if (!token) {
-    return { label, status: 'skip', message: 'no SLACK_BOT_TOKEN set' };
+    return { label, status: 'skip', message: 'no SLACK_BOT_TOKEN set', fixes: [] };
   }
   try {
     const res = await fetch('https://slack.com/api/auth.test', {
@@ -36,13 +37,19 @@ export async function checkSlack(env: NodeJS.ProcessEnv): Promise<CheckResult> {
     if (body.ok) {
       return { label, status: 'pass', message: 'auth.test OK' };
     }
-    return { label, status: 'fail', message: `auth.test rejected: ${body.error ?? 'unknown'}` };
+    return {
+      label,
+      status: 'fail',
+      message: `auth.test rejected: ${body.error ?? 'unknown'}`,
+      fixes: [],
+    };
   } catch (err) {
     // Network errors → skip, not fail — best-effort by design.
     return {
       label,
       status: 'skip',
       message: `ping skipped (${(err as Error).message})`,
+      fixes: [],
     };
   }
 }

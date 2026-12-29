@@ -317,6 +317,7 @@ describe('checkAssistantLogin', () => {
     expect(result.status).toBe('warn');
     expect(result.message).toContain('dead native login');
     expect(result.message).toContain('anthropic, openai');
+    expect(result).toMatchObject({ fixes: ['set a model in assistants.pi'] });
   });
 
   it('fails a dead native login for a configured model with no credential vendor', async () => {
@@ -342,6 +343,7 @@ describe('checkAssistantLogin', () => {
         label: 'Assistant login',
         status: 'warn',
         message: expect.stringContaining('config unavailable'),
+        fixes: [],
       },
     ]);
   });
@@ -360,6 +362,7 @@ describe('checkAssistantLogin', () => {
           label: 'Assistant login',
           status: 'warn',
           message: `could not check assistant login: ${NO_DEFAULT_PROVIDER_MESSAGE}`,
+          fixes: [],
         },
       ]);
     } finally {
@@ -415,6 +418,7 @@ describe('checkAssistantLogin', () => {
           status: 'fail',
           message:
             'pi: no native credential. Log in through pi or connect a credential with `archon ai`.',
+          fixes: ['Log in through pi or connect a credential with `archon ai`.'],
         },
       ]);
       const connected = await withPi(tierOnly, [

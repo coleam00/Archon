@@ -2,6 +2,7 @@ import {
   noDefaultProviderMessage,
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
+  PROVIDER_INSTALL_COMMAND,
   type ProviderRegistry,
 } from '@archon/provider-contract';
 import { getRegistration, providerRegistry } from '@archon/providers';
@@ -46,7 +47,7 @@ export async function checkInstalledProviders(
       ]),
     ];
     if (allowEmptyProviderInventory && registry.list().length === 0 && unavailable.length === 0)
-      return { label, status: 'skip', message: 'Discovered workflows need no provider' };
+      return { label, status: 'skip', message: 'Discovered workflows need no provider', fixes: [] };
     const lines = installed.map(provider => {
       const version =
         !BUNDLED_IS_BINARY && isMaintainedProvider(provider.id)
@@ -55,25 +56,25 @@ export async function checkInstalledProviders(
             (provider.builtIn ? BUNDLED_VERSION : 'version not reported'));
       return `${provider.id} (${version})`;
     });
-    const status = installed.length === 0 || unavailable.length > 0 ? 'fail' : 'pass';
+    if (installed.length > 0 && unavailable.length === 0)
+      return { label, status: 'pass', message: lines.join(', ') };
     return {
       label,
-      status,
+      status: 'fail',
       message: [
         installed.length > 0 ? lines.join(', ') : noDefaultProviderMessage(registry),
         ...unavailable,
-        ...(installed.length > 0 && unavailable.length === 0
-          ? []
-          : [
-              'Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.',
-            ]),
+        'Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.',
       ].join('\n    '),
+      // An unavailable provider's reason is the registry's finished sentence, repair included.
+      fixes: installed.length === 0 ? [PROVIDER_INSTALL_COMMAND] : [],
     };
   } catch (error) {
     return {
       label,
       status: 'fail',
       message: error instanceof Error ? error.message : String(error),
+      fixes: [],
     };
   }
 }
@@ -102,12 +103,13 @@ export async function checkProviderDiagnostics(
 ): Promise<CheckResult[]> {
   const failed = (label: string, error: unknown): CheckResult[] =>
     error instanceof PluginRemoteError && error.code === -32601
-      ? [{ label, status: 'skip', message: 'no diagnostics hook' }]
+      ? [{ label, status: 'skip', message: 'no diagnostics hook', fixes: [] }]
       : [
           {
             label,
             status: 'fail',
             message: error instanceof Error ? error.message : String(error),
+            fixes: [],
           },
         ];
   let diagnose: NonNullable<IAgentProvider['diagnose']>;
@@ -116,7 +118,9 @@ export async function checkProviderDiagnostics(
     // The factory, not getAgentProvider: a diagnostic is not a run.
     provider ??= getRegistration(id).factory();
     if (!provider.diagnose)
-      return [{ label: `${id} diagnostics`, status: 'skip', message: 'no diagnostics hook' }];
+      return [
+        { label: `${id} diagnostics`, status: 'skip', message: 'no diagnostics hook', fixes: [] },
+      ];
     diagnose = provider.diagnose.bind(provider);
     assistantConfig = (await load()).assistants[id];
   } catch (error) {
@@ -138,13 +142,15 @@ export async function checkProviderDiagnostics(
           ...(model !== undefined ? { model } : {}),
           signal,
         });
-        return diagnostics.checks.map(
-          (check): CheckResult => ({
-            label: `${subject}: ${check.label}`,
-            status: check.status === 'ok' ? 'pass' : check.status,
-            message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
-          })
-        );
+        return diagnostics.checks.map(({ label, status, message, remedy }): CheckResult => {
+          const row = {
+            label: `${subject}: ${label}`,
+            message: `${message}${remedy ? ` Remedy: ${remedy}` : ''}`,
+          };
+          return status === 'ok'
+            ? { ...row, status: 'pass' }
+            : { ...row, status, fixes: remedy ? [remedy] : [] };
+        });
       } catch (error) {
         return failed(`${subject} diagnostics`, error);
       }
@@ -161,6 +167,7 @@ export function unusedProviderDiagnostics(id: string): CheckResult[] {
       status: 'skip',
       message:
         'present but unused: no default provider, tier, alias or discovered workflow selects it',
+      fixes: [],
     },
   ];
 }

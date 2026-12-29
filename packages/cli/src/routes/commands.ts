@@ -619,7 +619,7 @@ export async function runDoctor(ctx: CliRouteContext): Promise<CliExit> {
   const { doctorCommand } = await loadRoute(() => import('../commands/doctor'), {
     database: true,
   });
-  return await doctorCommand();
+  return await doctorCommand({ json });
 }
 
 export async function runAuth({ subcommand, json }: CliRouteContext): Promise<PlainExit> {

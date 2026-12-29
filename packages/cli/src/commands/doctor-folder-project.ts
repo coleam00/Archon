@@ -31,7 +31,7 @@ export async function checkFolderProject(
     deps = await loadDeps();
   } catch (err) {
     doctorLog().debug({ err }, 'doctor.folder_project_module_load_failed');
-    return { label, status: 'skip', message: 'unavailable (module load failed)' };
+    return { label, status: 'skip', message: 'unavailable (module load failed)', fixes: [] };
   }
   let resolved: Awaited<ReturnType<typeof resolveCodebaseForPath>>;
   try {
@@ -42,6 +42,7 @@ export async function checkFolderProject(
       label,
       status: 'fail',
       message: `a run here would be refused: ${err instanceof Error ? err.message : String(err)}`,
+      fixes: [],
     };
   }
   const { codebase, repoRoot } = resolved;
@@ -53,7 +54,7 @@ export async function checkFolderProject(
     };
   }
   if (codebase?.kind !== 'folder') {
-    return { label, status: 'skip', message: 'cwd is not a registered folder project' };
+    return { label, status: 'skip', message: 'cwd is not a registered folder project', fixes: [] };
   }
   const childRepos = await deps.listChildRepos(codebase.default_cwd);
   const shown = childRepos.slice(0, 10);

@@ -21,6 +21,7 @@ describe('checkArchonSkill', () => {
     const result = await checkArchonSkill(tmp);
     expect(result.status).toBe('skip');
     expect(result.label).toBe('Archon skill');
+    expect(result).toMatchObject({ fixes: ['archon skill add .'] });
   });
 
   it('fails when a retired skill root is still on disk', async () => {
@@ -28,7 +29,8 @@ describe('checkArchonSkill', () => {
     const result = await checkArchonSkill(tmp);
     expect(result.status).toBe('fail');
     expect(result.message).toContain('retired skill root');
-    expect(result.message).toContain('archon skill add');
+    expect(result.message).toContain('Run `archon skill add .` to replace');
+    expect(result).toMatchObject({ fixes: ['archon skill add .'] });
   });
 
   it('fails when skills exist but archon-cli is missing', async () => {

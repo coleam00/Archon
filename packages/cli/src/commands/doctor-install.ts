@@ -13,7 +13,12 @@ export async function checkWorkspaceWritable(): Promise<CheckResult> {
     mkdirSync(home, { recursive: true });
     writeFileSync(probe, 'ok');
   } catch (err) {
-    return { label, status: 'fail', message: `${home} not writable: ${(err as Error).message}` };
+    return {
+      label,
+      status: 'fail',
+      message: `${home} not writable: ${(err as Error).message}`,
+      fixes: [],
+    };
   }
   try {
     rmSync(probe, { force: true });
@@ -38,7 +43,12 @@ export async function checkBundledDefaults(): Promise<CheckResult> {
       message: `${workflows} workflow(s), ${commands} command(s) loaded`,
     };
   } catch (err) {
-    return { label, status: 'fail', message: `failed to load: ${(err as Error).message}` };
+    return {
+      label,
+      status: 'fail',
+      message: `failed to load: ${(err as Error).message}`,
+      fixes: [],
+    };
   }
 }
 
@@ -66,7 +76,12 @@ export async function checkTelemetry(): Promise<CheckResult> {
       'turned off by the Archon process that started this command: telemetry is off there, this ' +
       "project's configured env sets a telemetry variable, or this is a container run",
   };
-  return { label, status: 'skip', message: `disabled (${reasonText[status.disabledReason]})` };
+  return {
+    label,
+    status: 'skip',
+    message: `disabled (${reasonText[status.disabledReason]})`,
+    fixes: [],
+  };
 }
 
 /** How this Archon was installed, which decides how it is updated. */

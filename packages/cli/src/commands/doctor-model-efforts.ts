@@ -10,7 +10,7 @@ import {
   modelEffortIssue,
   storedModelEfforts,
 } from '@archon/workflows/run-model-efforts';
-import type { CheckResult } from './doctor-check';
+import { resultsOf, type CheckResult } from './doctor-check';
 
 /** The listing that judges a stored binding: what a run outside any project spends. */
 export type ListInstallModels = (provider: string) => Promise<ProviderModelCatalog>;
@@ -27,14 +27,10 @@ export async function checkModelEfforts(
   ai: { config: MergedConfig; aiProfile: ResolvedAiProfile } | undefined,
   listModels: ListInstallModels = listInstallModels
 ): Promise<CheckResult> {
-  const result = (status: CheckResult['status'], message: string): CheckResult => ({
-    label: 'Model efforts',
-    status,
-    message,
-  });
-  if (!ai) return result('skip', 'the AI profile did not resolve; see Workflow providers');
+  const result = resultsOf('Model efforts');
+  if (!ai) return result.skip('the AI profile did not resolve; see Workflow providers', []);
   const stored = storedModelEfforts(providerRegistry, ai.aiProfile, ai.config.assistants);
-  if (stored.length === 0) return result('skip', 'no tier, alias or default sets an effort');
+  if (stored.length === 0) return result.skip('no tier, alias or default sets an effort', []);
   const { issues, unread, unlisted, judged } = await judge(stored, listModels);
   const notes = [
     ...[...unread].map(([provider, why]) => `${provider}: not checked: ${why}`),
@@ -42,10 +38,10 @@ export async function checkModelEfforts(
       ? [`not checked (the provider cannot list its models): ${[...unlisted].join(', ')}`]
       : []),
   ];
-  if (issues.length > 0) return result('fail', [...issues, ...notes].join('\n    '));
-  if (unread.size > 0) return result('warn', notes.join('\n    '));
-  if (judged === 0) return result('skip', notes.join('\n    '));
-  return result('pass', [`${judged} effort setting(s) checked`, ...notes].join('\n    '));
+  if (issues.length > 0) return result.fail([...issues, ...notes].join('\n    '), []);
+  if (unread.size > 0) return result.warn(notes.join('\n    '), []);
+  if (judged === 0) return result.skip(notes.join('\n    '), []);
+  return result.pass([`${judged} effort setting(s) checked`, ...notes].join('\n    '));
 }
 
 /** Each stored pairing against its provider's listing, read once per provider. */

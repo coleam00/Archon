@@ -35,16 +35,20 @@ export const POSTGRES_PRESENT_TABLES_SQL =
 /**
  * A PostgreSQL store that completed this build's schema lacks some of its tables. Its message
  * is the one text for that loss: a query that needs a lost table fails with it, and
- * `archon doctor` prints it.
+ * `archon doctor` prints it, with `fix` as what to do about it.
  */
 export class EngineTablesLostError extends Error {
+  readonly fix: string;
+
   constructor(tables: readonly string[], options?: ErrorOptions) {
+    const fix =
+      'Restore the database from a backup, or run `archon home recreate-tables` to recreate them empty.';
     super(
       `The database has lost ${tables.length} engine table(s): ${tables.join(', ')}. Their rows ` +
-        'are gone from it, and starting Archon does not recreate them. Restore the database ' +
-        'from a backup, or run `archon home recreate-tables` to recreate them empty.',
+        `are gone from it, and starting Archon does not recreate them. ${fix}`,
       options
     );
     this.name = 'EngineTablesLostError';
+    this.fix = fix;
   }
 }

@@ -53,14 +53,19 @@ export async function checkConfigFiles(
   try {
     report = await inspect(cwd);
   } catch (err) {
-    return { label, status: 'fail', message: (err as Error).message };
+    return { label, status: 'fail', message: (err as Error).message, fixes: [] };
   }
   const ignored = report.ignored.length > 0 ? `; ignores: ${report.ignored.join('; ')}` : '';
   if (report.errors.length > 0) {
-    return { label, status: 'fail', message: `${report.errors.join('; ')}${ignored}` };
+    return { label, status: 'fail', message: `${report.errors.join('; ')}${ignored}`, fixes: [] };
   }
   if (report.ignored.length > 0) {
-    return { label, status: 'warn', message: `valid, but ignores: ${report.ignored.join('; ')}` };
+    return {
+      label,
+      status: 'warn',
+      message: `valid, but ignores: ${report.ignored.join('; ')}`,
+      fixes: [],
+    };
   }
   return { label, status: 'pass', message: `valid (default assistant: ${report.assistant})` };
 }
@@ -73,7 +78,7 @@ async function checkConfiguredPlugins(
   try {
     entries = await read();
   } catch (err) {
-    return { label, status: 'fail', message: (err as Error).message };
+    return { label, status: 'fail', message: (err as Error).message, fixes: [] };
   }
   const problems = entries.flatMap(entry =>
     'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []
@@ -83,7 +88,7 @@ async function checkConfiguredPlugins(
   );
   const listed = named.length > 0 ? `; plugins from config, not started: ${named.join(', ')}` : '';
   return problems.length > 0
-    ? { label, status: 'fail', message: `${problems.join('; ')}${listed}` }
+    ? { label, status: 'fail', message: `${problems.join('; ')}${listed}`, fixes: [] }
     : { label, status: 'pass', message: `valid${listed}` };
 }
 
@@ -116,7 +121,7 @@ export function checkCwdEnvIsolation({
 }: CwdEnvStrip): CheckResult {
   const label = 'Target repo .env';
   if (files.length === 0) {
-    return { label, status: 'skip', message: `no .env keys in ${cwd}` };
+    return { label, status: 'skip', message: `no .env keys in ${cwd}`, fixes: [] };
   }
   const paths = files.map(file => join(cwd, file)).join(', ');
   const sentences: string[] = [];
