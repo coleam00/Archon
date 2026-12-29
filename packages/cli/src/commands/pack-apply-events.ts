@@ -298,7 +298,12 @@ function desiredEvent(
     name: id,
     file: before?.file ?? newPath({ sourceInstanceId: source.id, bindingId: id }),
     kind: 'event',
-    document: registeredDocument(before?.value, withMark(item.document, true), source.id, settings),
+    document: registeredDocument(
+      before?.value,
+      withMark(item.document, 'applied'),
+      source.id,
+      settings
+    ),
     ...(isLabelBinding(item.document.binding) && {
       beforeForce: `--force replaces its binding and keeps its settings, so first set a label or labellers you wrote into the binding: archon event set ${shellWord(id)} --source ${shellWord(source.id)} --label <name> --labellers <login,...>.`,
     }),

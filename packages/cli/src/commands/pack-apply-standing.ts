@@ -4,20 +4,22 @@
  * offers all of them, a later one adds those the pack has gained, and one the operator removed
  * stays out, whatever the pack changes in it, until they turn it on again.
  *
- * The record is `pack.applied` on the binding's own copy in `--out`. An apply marks each trigger
- * and event binding it offers. A timer is only offered with `--schedule` or by hand, so there
- * `archon trigger schedule remove` writes the mark. A marked copy that runs nowhere was turned
- * off. It is found by the pack's binding id, so a removed binding also stays out under a renamed
- * or added outcome, or as another kind.
+ * The record is a mark on the binding's own copy in `--out`: `applied` on each trigger and event
+ * binding an apply offered, `byHand` on one the operator registered with `trigger add` or `event
+ * add`, or a timer they turned off with `trigger schedule remove` (`recordByHand`). A marked copy
+ * that runs nowhere was turned off. Only `applied` says that an apply ran. The mark is found by
+ * the pack's binding id, so a removed binding also stays out under a renamed or added outcome, or
+ * as another kind.
  *
  * A copy without the mark can still have been offered, since an apply keeps an edited copy as it
  * is, and releases that marked only event copies applied triggers too (`offeredUnmarked`).
  */
 import { basename, resolve } from 'node:path';
 import { isRecord } from '@archon/paths/record';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
-import type { PackFile, RegisteredFile } from './pack-apply-plan';
-import { eventBindingId } from './pack-generated';
+import { type PackFile, readPackFile, type RegisteredFile } from './pack-apply-plan';
+import { eventBindingId, fileText } from './pack-generated';
 import type { Generated } from './pack-next-steps';
 
 /** One of the pack's bindings that is off on this install, which the apply does not turn on. */
@@ -59,20 +61,28 @@ function kindOf(document: unknown): Kind {
   return isRecord(document) && document.schedule !== undefined ? 'timer' : 'trigger';
 }
 
-const marked = ({ pack }: PackFile): boolean => pack?.applied === true;
+type Mark = 'applied' | 'byHand';
+
+/** The mark a pack's file has: at most one. */
+export function markOf({ pack }: Pick<PackFile, 'pack'>): Mark | undefined {
+  if (pack?.applied === true) return 'applied';
+  return pack?.byHand === true ? 'byHand' : undefined;
+}
+
+const applied = (copy: PackFile): boolean => markOf(copy) === 'applied';
 
 /**
  * Whether an apply offered the binding of a copy it did not mark. An edited event copy: yes. A
  * trigger copy, only where an apply marked another copy: when it was edited, or when no trigger
  * copy is marked, so the last apply was by a release that marked only event copies. That
  * release's predecessors wrote fire-only files without registering them, so one of those (no
- * `on`) says nothing. A registered trigger is no sign of an apply: `trigger add` places one too.
+ * `on`) says nothing.
  */
 function offeredUnmarked(
   copies: readonly RegisteredFile[],
   applyRan: boolean
 ): (copy: RegisteredFile) => boolean {
-  const triggersMarked = copies.some(copy => marked(copy) && kindOf(copy.value) === 'trigger');
+  const triggersMarked = copies.some(copy => applied(copy) && kindOf(copy.value) === 'trigger');
   return ({ value, edited }) => {
     const kind = kindOf(value);
     if (kind === 'event') return edited;
@@ -96,18 +106,17 @@ export function standingOf({
   };
   // Of any kind: a binding still runs as what it was until the apply that changes its kind.
   const runs = (file: Placed) => Object.values(runsAs).some(running => running(file));
-  // A timer's mark is no sign of one: `trigger schedule remove` writes it.
-  const applyRan = copies.some(copy => marked(copy) && kindOf(copy.value) !== 'timer');
+  const applyRan = copies.some(applied);
   const offered = offeredUnmarked(copies, applyRan);
   const removed = new Set(
     copies.flatMap(copy => {
       const { file: path, value, pack } = copy;
-      if (pack === undefined || !(marked(copy) || offered(copy))) return [];
+      if (pack === undefined || (markOf(copy) === undefined && !offered(copy))) return [];
       const document = isRecord(value) ? value : {};
       return runs({ id: pack.binding, path, document }) ? [] : [pack.binding];
     })
   );
-  const eventsMarked = copies.some(copy => marked(copy) && kindOf(copy.value) === 'event');
+  const eventsMarked = copies.some(copy => applied(copy) && kindOf(copy.value) === 'event');
   return item => {
     const kind = kindOf(item.document);
     if (runsAs[kind](item)) return 'registered';
@@ -120,11 +129,22 @@ export function standingOf({
   };
 }
 
-/** The document with its `pack` marked as above, or not. */
+/** The document with `mark` as the only one its `pack` has, or with none. */
 export function withMark(
   document: Record<string, unknown>,
-  offered: boolean
+  mark: Mark | undefined
 ): Record<string, unknown> {
-  const { applied: _applied, ...pack } = document.pack as TriggerProvenance;
-  return { ...document, pack: { ...pack, ...(offered && { applied: true }) } };
+  const { applied: _applied, byHand: _byHand, ...pack } = document.pack as TriggerProvenance;
+  return { ...document, pack: { ...pack, ...(mark && { [mark]: true }) } };
+}
+
+/**
+ * Marks the file a command was given, after it registered the binding or removed its timer, so
+ * the next apply tells one the operator turned off from one they never had. A file no pack wrote,
+ * or one already marked, is left as it is.
+ */
+export async function recordByHand(path: string): Promise<void> {
+  const file = await readPackFile(path);
+  if (file?.pack === undefined || !isRecord(file.value) || markOf(file) !== undefined) return;
+  await replaceFileAsync(path, fileText(withMark(file.value, 'byHand')));
 }

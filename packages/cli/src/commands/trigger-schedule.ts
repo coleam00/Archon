@@ -8,8 +8,6 @@ import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
-import { isRecord } from '@archon/paths/record';
-import { replaceFileAsync } from '@archon/paths/replace-file';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   checkNativeSchedule,
@@ -26,9 +24,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerProgramArguments } from '../triggers/timer-job';
 import { writeJsonLine } from '../utils/stdout';
-import { readPackFile } from './pack-apply-plan';
-import { withMark } from './pack-apply-standing';
-import { fileText } from './pack-generated';
+import { recordByHand } from './pack-apply-standing';
 import type { ScheduleOperation } from './schedule-command';
 
 /** A timer binding to install: its file and where the scheduler is. */
@@ -80,14 +76,12 @@ export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
 }
 
 /**
- * Removes the binding's timer and marks a pack's file as turned off (`pack-apply-standing`), so
+ * Removes the binding's timer and records it on a pack's file (`pack-apply-standing`), so
  * no `pack bindings --apply` installs it again. Also when no job was there: the operator said so.
  */
 async function turnOffTimer({ config, configPath, schedules }: ScheduleRequest): Promise<boolean> {
   const removed = await removeNativeSchedule(timerTarget(config), schedules);
-  const file = config.schedule && (await readPackFile(configPath));
-  if (file?.pack !== undefined && isRecord(file.value))
-    await replaceFileAsync(configPath, fileText(withMark(file.value, true)));
+  if (config.schedule) await recordByHand(configPath);
   return removed;
 }
 

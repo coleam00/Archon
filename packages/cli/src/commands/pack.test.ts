@@ -1982,16 +1982,21 @@ ${more}`;
       expect(leftIn(await applied(schedules))).toEqual(['build', 'drain']);
     });
 
-    it('and one never registered is not taken for removed when others were added by hand', async () => {
+    it('also when it was added and removed by hand before the first apply, which adds the rest', async () => {
       const { schedules } = scheduler();
       await writePack(ONE);
       await apply(schedules, { apply: false });
-      const build = join(out, await fileFor('build-planned'));
-      await run(`archon trigger add '${build}'`, schedules);
-      // The timer turned off by hand is no sign that an apply ran.
+      for (const id of ['build-planned', 'drain'])
+        await run(`archon trigger add '${join(out, await fileFor(id))}'`, schedules);
+      await removeTrigger('build', schedules);
       await scheduledByHand(schedules);
-      expect(leftIn(await applied(schedules, { schedule: true }))).toEqual(['sweep']);
-      expect(await registered()).toEqual(['build', 'build-again', 'drain']);
+      // Writing the files again keeps the record.
+      await apply(schedules, { apply: false, force: true });
+      const result = await previewed(schedules, true);
+      expect(leftIn(result)).toEqual(['build', 'sweep']);
+      expect(result.added.map(idIn)).toEqual(['build-again']);
+      expect(result.new).toEqual([]);
+      expect(await registered()).toEqual(['build-again', 'drain']);
     });
 
     it('and what was never offered, or failed to install, is not taken for removed', async () => {

@@ -63,7 +63,7 @@ import {
   withEdits,
   writes,
 } from './pack-apply-plan';
-import { type LeftOut, standingOf, withMark } from './pack-apply-standing';
+import { type LeftOut, markOf, standingOf, withMark } from './pack-apply-standing';
 import { eventBindingId, fileText } from './pack-generated';
 import { type Generated, registeredAs } from './pack-next-steps';
 import type { PackBindingsOptions } from './pack-target';
@@ -355,7 +355,7 @@ function planEdits(
       const labellers =
         kept.labellers === undefined ? '' : ', and --labellers when you want them kept';
       // One no apply has marked can be new to the next apply once its edit is gone.
-      const registers = present.pack?.applied === true ? '' : ', which can register it';
+      const registers = markOf(present) === undefined ? ', which can register it' : '';
       return `run this command without --apply and with --only ${present.pack?.binding ?? kept.name} --force${labellers}, then apply again${registers}`;
     }),
     events: editsOf(events, ({ name, value }, desired) => {
@@ -453,10 +453,11 @@ async function planPackApply(
   };
   const out = planApply(
     generated.map(item => {
-      // A timer keeps the mark `trigger schedule remove` wrote, and gets none here.
-      const offered = item.kind !== 'timer' || isLeft(item);
+      // An apply does not mark a timer; one that is off keeps saying who turned it off.
+      const timerMark = isLeft(item) ? 'byHand' : undefined;
+      const mark = item.kind === 'timer' ? timerMark : 'applied';
       return desiredFile(
-        { ...item, document: withMark(item.document, offered) },
+        { ...item, document: withMark(item.document, mark) },
         events.leftSettings.get(eventBindingId(item.document) ?? '')
       );
     }),
@@ -560,7 +561,7 @@ async function executePackApply(
     out
       .filter(({ kind }) => kind !== 'event')
       .map(file =>
-        turnedOn.has(file.name) ? { ...file, document: withMark(file.document, false) } : file
+        turnedOn.has(file.name) ? { ...file, document: withMark(file.document, undefined) } : file
       )
   );
   await executeApply(plan.triggers.plan);

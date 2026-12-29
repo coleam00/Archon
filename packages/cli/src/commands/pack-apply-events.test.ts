@@ -426,6 +426,18 @@ describe('the event bindings of a pack apply', () => {
       }
     });
 
+    test('one added and removed by hand before the first apply stays out, and the rest are added', async () => {
+      await writePack(INTAKE, OPENED);
+      expect((await archon(...plain)).status).toBe(0);
+      await source('production');
+      await did('event', 'add', await generated('intake'));
+      await did('event', 'remove', idOf(await owned('intake')));
+      const applied = await apply();
+      expect(leftOut(applied).map(({ name }) => name)).toEqual([idOf(await generated('intake'))]);
+      expect(applied.events.new).toEqual([]);
+      expect(await registered()).toEqual(['opened']);
+    });
+
     test('with only some ever written, or all written again without an apply, the rest stay out', async () => {
       await source('production');
       await writePack(INTAKE, OPENED, CLOSED);
