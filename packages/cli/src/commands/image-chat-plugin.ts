@@ -12,9 +12,9 @@ import {
 } from '@archon/plugin-manifest';
 import { receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
-import { installBinaryPlugin } from './plugin-binary';
+import { installBinaryPlugin } from '@archon/core/plugins/binary';
 import { parsePluginRef } from '@archon/core/plugins/source';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 
 export const IMAGE_SLACK_PLUGIN = SLACK_PLUGIN.installSource;
 
@@ -63,7 +63,7 @@ export async function provisionImageSlack(
     if (bundle.files.length !== 1 || file?.path !== executable) {
       throw new Error('Image Slack receipt must own exactly its executable');
     }
-    await installBinaryPlugin(
+    const report = await installBinaryPlugin(
       ref,
       { kind: 'chat', manifest: bundle.manifest, tag: bundle.tag, commit: bundle.commit },
       receipts,
@@ -81,6 +81,7 @@ export async function provisionImageSlack(
       ],
       bundle.descriptor
     );
+    for (const line of report) console.log(line);
     console.log(
       `[archon] Provisioned Slack because Slack token configuration is present: ${bundle.id}@${bundle.tag} (commit ${bundle.commit})`
     );

@@ -21,8 +21,8 @@ import {
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { readPackWorkflowFolders } from '@archon/workflows/pack-layout';
 import { liveFiles } from '@archon/workflows/workflow-files';
-import type { PluginRef, resolveSource } from '@archon/core/plugins/source';
-import { assertCompatible, stagingName, type PluginEnvironment } from '@archon/core/plugins/common';
+import type { PluginRef, resolveSource } from './source';
+import { assertCompatible, stagingName, type PluginEnvironment } from './common';
 
 /**
  * Git with no prompts: a missing or private repository fails instead of waiting for input.
@@ -372,7 +372,7 @@ export async function installPack(
   receipts: PluginReceipt[],
   previous: WorkflowPackReceipt | undefined,
   env: PluginEnvironment
-): Promise<void> {
+): Promise<string[]> {
   const { tag } = source;
   const receiptFile = receiptPath(env.pluginsDir, ref.id);
   const writeReceipt = async (receipt: PluginReceipt): Promise<void> => {
@@ -391,12 +391,11 @@ export async function installPack(
   const settleSameCommit = async (
     commit: string,
     manifest: WorkflowPackManifest
-  ): Promise<boolean> => {
-    if (previous?.commit !== commit) return false;
+  ): Promise<string[] | undefined> => {
+    if (previous?.commit !== commit) return undefined;
     assertCompatible(`${ref.id}@${tag ?? commit}`, manifest, env.archonVersion);
     if (previous.tag === tag) {
-      console.log(`${ref.id} is already at ${tag ?? 'the default branch head'} (commit ${commit})`);
-      return true;
+      return [`${ref.id} is already at ${tag ?? 'the default branch head'} (commit ${commit})`];
     }
     await writeReceipt({
       schemaVersion: 1,
@@ -406,12 +405,12 @@ export async function installPack(
       commit,
       installedAt: new Date().toISOString(),
     });
-    console.log(
-      `Updated ${ref.id}: ${previous.tag ?? 'default branch'} -> ${tag ?? 'default branch'} (commit ${commit}); files unchanged`
-    );
-    return true;
+    return [
+      `Updated ${ref.id}: ${previous.tag ?? 'default branch'} -> ${tag ?? 'default branch'} (commit ${commit}); files unchanged`,
+    ];
   };
-  if (await settleSameCommit(source.commit, source.manifest)) return;
+  const settled = await settleSameCommit(source.commit, source.manifest);
+  if (settled) return settled;
 
   // Everything fetched and checked lives here until the tree is renamed into place.
   const staging = join(env.pluginsDir, stagingName('pack'));
@@ -436,7 +435,8 @@ export async function installPack(
     }
     // The fetched commit is the one installed. If the ref moved back to the installed
     // commit between `ls-remote` and the fetch, the same rule applies.
-    if (await settleSameCommit(commit, manifest)) return;
+    const same = await settleSameCommit(commit, manifest);
+    if (same) return same;
     const stagedTree = await stagePackTree(ref.id, pack, staging);
 
     const tree = packTreePath(env.pluginsDir, ref.id, commit);
@@ -471,21 +471,19 @@ export async function installPack(
     }
 
     const at = `${tag ?? 'default branch'} (commit ${commit})`;
-    console.log(
+    return [
       previous
         ? `Updated ${ref.id}: ${previous.tag ?? 'default branch'} (commit ${previous.commit}) -> ${at}`
-        : `Installed ${ref.id} from github.com/${ref.owner}/${ref.repo} ${at}`
-    );
-    for (const name of Object.keys(manifest.entrypoints)) {
-      console.log(`  ${ref.owner}/${manifest.name}:${name}`);
-    }
-    console.log(`  These workflows and their scripts were published by ${ref.owner}.`);
-    // Install writes nothing into a project; the operator adds the skill with a command.
-    if (manifest.skill) {
-      console.log(
-        `  Ships the agent skill ${manifest.skill.name}. Add it to a project: archon skill add --pack ${ref.id}`
-      );
-    }
+        : `Installed ${ref.id} from github.com/${ref.owner}/${ref.repo} ${at}`,
+      ...Object.keys(manifest.entrypoints).map(name => `  ${ref.owner}/${manifest.name}:${name}`),
+      `  These workflows and their scripts were published by ${ref.owner}.`,
+      // Install writes nothing into a project; the operator adds the skill with a command.
+      ...(manifest.skill
+        ? [
+            `  Ships the agent skill ${manifest.skill.name}. Add it to a project: archon skill add --pack ${ref.id}`,
+          ]
+        : []),
+    ];
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

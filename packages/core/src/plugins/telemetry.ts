@@ -1,11 +1,11 @@
 import { capturePluginInstalled } from '@archon/paths/telemetry';
 import type { PluginInstalledProperties } from '@archon/paths/telemetry-events';
-import type { PluginEnvironment } from '@archon/core/plugins/common';
+import type { PluginEnvironment } from './common';
 
 /**
  * Report a finished install to telemetry, unless its id is not known to be public. It is
  * public only when the plugin came from github.com, where the manifest read is
- * unauthenticated (see `plugin.ts`); a test or mirror that replaces the URLs installs ids
+ * unauthenticated (see `source.ts`); a test or mirror that replaces the URLs installs ids
  * that mean nothing outside it.
  */
 export function reportInstalled(

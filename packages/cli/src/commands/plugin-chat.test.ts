@@ -23,7 +23,7 @@ import { GitHubAdapter } from '@archon/adapters';
 import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { pluginCommand } from './plugin';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
-import { installPinnedPlugin } from './plugin-install';
+import { installPinnedPlugin } from '@archon/core/plugins/install';
 
 const windows = process.platform === 'win32';
 const enabled = !windows || (!!process.env.CI && !skipCompiledBinaryTests());

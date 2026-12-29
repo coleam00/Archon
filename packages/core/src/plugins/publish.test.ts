@@ -1,3 +1,4 @@
+// @archon-test-isolated
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,7 +34,7 @@ mock.module('node:fs/promises', () => ({
     return real.rm(path, options);
   },
 }));
-const { publishPlugin } = await import('./publish-plugin');
+const { publishPlugin } = await import('./publish');
 /** What a file that stays held adds to its original error. */
 const heldFor10s =
   '. The file stayed unavailable for 10 s; another process probably holds it. Close whatever uses it and retry.';

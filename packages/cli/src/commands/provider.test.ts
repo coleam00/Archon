@@ -7,8 +7,9 @@ import type { PluginEnvironment } from '@archon/core/plugins/common';
 const replacePlugin = mock(async (_ref: string, _env: PluginEnvironment) => ({
   kind: 'provider',
   added: true,
+  report: ['Installed it'],
 }));
-mock.module('./plugin-install', () => ({
+mock.module('@archon/core/plugins/install', () => ({
   replacePlugin,
   installPlugin: mock(),
   installPinnedPlugin: mock(),
@@ -19,10 +20,12 @@ mock.module('@archon/paths/telemetry', () => ({ ...telemetry, capturePluginInsta
 const { providerCommand } = await import('./provider');
 const env = { pluginsDir: '/unused', projectDir: '/unused', archonVersion: '0.13.0' };
 const error = spyOn(console, 'error').mockImplementation(() => undefined);
+const log = spyOn(console, 'log').mockImplementation(() => undefined);
 afterEach(() => {
   replacePlugin.mockClear();
   capturePluginInstalled.mockClear();
   error.mockClear();
+  log.mockClear();
 });
 
 test('installs each requested first-party provider pinned to this CLI version', async () => {
@@ -31,9 +34,10 @@ test('installs each requested first-party provider pinned to this CLI version', 
     ['coleam00/Archon/plugins/provider-codex@v0.13.0', env],
     ['coleam00/Archon/plugins/provider-pi@v0.13.0', env],
   ]);
+  expect(log.mock.calls).toEqual([['Installed it'], ['Installed it']]);
 });
 test('reports each provider that was installed, and not the one that failed', async () => {
-  replacePlugin.mockImplementationOnce(async () => ({ kind: 'provider', added: true }));
+  replacePlugin.mockImplementationOnce(async () => ({ kind: 'provider', added: true, report: [] }));
   replacePlugin.mockImplementationOnce(async () => {
     throw new Error('no release');
   });
@@ -44,7 +48,11 @@ test('reports each provider that was installed, and not the one that failed', as
 });
 
 test('reports nothing for a provider that was already installed, as archon update moves it', async () => {
-  replacePlugin.mockImplementationOnce(async () => ({ kind: 'provider', added: false }));
+  replacePlugin.mockImplementationOnce(async () => ({
+    kind: 'provider',
+    added: false,
+    report: [],
+  }));
   expect(await providerCommand('add', ['codex'], env)).toBe(0);
   expect(capturePluginInstalled).not.toHaveBeenCalled();
 });

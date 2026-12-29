@@ -31,7 +31,7 @@ import {
 import { projectSkillSearchRoots } from '@archon/paths/skills';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import { brokenReceiptNote, stagingName } from '@archon/core/plugins/common';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 import type { PlainExit } from '../utils/exit-codes';
 
 /** Write a skill's relative-path→content map under <skillRoot>, creating dirs as needed. */

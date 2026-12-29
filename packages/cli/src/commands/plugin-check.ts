@@ -26,7 +26,7 @@ import {
   type PluginCommandEnvironment,
   type PluginEnvironment,
 } from '@archon/core/plugins/common';
-import { verifyPackFolder, verifyPublishedPack } from './plugin-pack';
+import { verifyPackFolder, verifyPublishedPack } from '@archon/core/plugins/pack';
 import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
 import type { PlainExit } from '../utils/exit-codes';
 

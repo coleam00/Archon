@@ -1,14 +1,10 @@
 import { isBinaryReceipt, pluginExecutableFile, type PluginReceipt } from '@archon/plugin-manifest';
 import { scanReceipts, type BrokenReceipt } from '@archon/plugin-manifest/store';
-import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
-import {
-  assertSameKind,
-  brokenReceiptNote,
-  type PluginEnvironment,
-} from '@archon/core/plugins/common';
-import { canUpgradeProvider, downloadBinary, installBinaryPlugin } from './plugin-binary';
-import { installPack } from './plugin-pack';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+import { parsePluginRef, resolveSource, type PluginRef } from './source';
+import { assertSameKind, brokenReceiptNote, type PluginEnvironment } from './common';
+import { canUpgradeProvider, downloadBinary, installBinaryPlugin } from './binary';
+import { installPack } from './pack';
+import { withPluginMutationLock } from './mutation-lock';
 
 type InstallMode = 'install' | 'update' | 'replace';
 
@@ -42,10 +38,12 @@ function assertInstallAllowed(
   }
 }
 
-interface InstallResult {
+export interface InstallResult {
   kind: PluginReceipt['manifest']['kind'];
   /** False when it replaced a copy already installed, also one whose receipt is broken. */
   added: boolean;
+  /** What was done, a line each, for whoever asked. */
+  report: string[];
 }
 
 export async function installPlugin(
@@ -61,14 +59,15 @@ export async function installPlugin(
 
   const source = await resolveSource(ref, previous?.manifest.kind, env, expectedCommit);
   if (previous) assertSameKind(ref.id, previous.manifest.kind, source.kind);
+  let report: string[];
   if (source.kind !== 'workflow-pack') {
-    await installBinaryPlugin(ref, source, receipts, broken, previous, env, () =>
+    report = await installBinaryPlugin(ref, source, receipts, broken, previous, env, () =>
       downloadBinary(ref, source, env)
     );
   } else {
     // The kind check above means an existing receipt here is a pack receipt.
     const packReceipt = previous && !isBinaryReceipt(previous) ? previous : undefined;
-    await installPack(ref, source, receipts, packReceipt, env);
+    report = await installPack(ref, source, receipts, packReceipt, env);
   }
   if (
     brokenSelf &&
@@ -79,25 +78,25 @@ export async function installPlugin(
       broken
     )
   ) {
-    console.log(
+    report.push(
       `  Replaced the older-protocol receipt ${brokenSelf.file} using validated executable ownership.`
     );
   } else if (brokenSelf) {
-    console.log(
+    report.push(
       `  Replaced the ${brokenSelf.unavailableReason ? 'unavailable' : 'unreadable'} receipt ${brokenSelf.file}. File ownership could not be verified; any this install did not overwrite remain under ${env.pluginsDir}.`
     );
   }
-  return { kind: source.kind, added: !previous && !brokenSelf };
+  return { kind: source.kind, added: !previous && !brokenSelf, report };
 }
 
 export async function installPinnedPlugin(
   ref: string,
   expectedCommit: string,
   env: PluginEnvironment
-): Promise<void> {
+): Promise<InstallResult> {
   const parsed = parsePluginRef(ref);
   if (!parsed.tag) throw new Error('Image plugins require an explicit release tag');
-  await withPluginMutationLock(env.pluginsDir, () =>
+  return withPluginMutationLock(env.pluginsDir, () =>
     installPlugin(parsed, 'install', env, expectedCommit)
   );
 }

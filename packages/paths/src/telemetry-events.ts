@@ -384,7 +384,7 @@ export interface PluginInstalledProperties {
   /**
    * `owner/repo[/path]` on GitHub. The one identifier telemetry sends, and only because it
    * is already public: `archon plugin add` reads the manifest without credentials, so a
-   * private repository cannot be installed (see `packages/cli/src/commands/plugin.ts`).
+   * private repository cannot be installed (see `packages/core/src/plugins/source.ts`).
    */
   pluginId: string;
   /** The manifest's `kind`. */

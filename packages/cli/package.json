@@ -56,9 +56,6 @@
       "src/commands/plugin-chat.test.ts"
     ],
     [
-      "src/commands/publish-plugin.test.ts"
-    ],
-    [
       "src/commands/version.test.ts",
       "src/commands/setup.test.ts",
       "src/commands/setup-ai.test.ts",

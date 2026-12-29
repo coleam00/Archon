@@ -22,7 +22,7 @@ import type { DoctorReport } from './doctor';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { pluginCommand } from './plugin';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
-import { replacePlugin } from './plugin-install';
+import { replacePlugin } from '@archon/core/plugins/install';
 import { captureCli } from '../test-support/command';
 import { readArchonDb } from '../test-support/archon-db';
 

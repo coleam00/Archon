@@ -16,20 +16,13 @@
  */
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { fail } from '../routes/context';
+import { changePlugin } from '@archon/core/plugins/change';
 import { parsePluginRef } from '@archon/core/plugins/source';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
-import { installPlugin } from './plugin-install';
-import {
-  copyBundledPack,
-  copyPlugin,
-  listPlugins,
-  removePlugin,
-  type ListOptions,
-} from './plugin-installed';
+import { copyBundledPack, copyPlugin, listPlugins, type ListOptions } from './plugin-installed';
 import { checkPlugin } from './plugin-check';
 import { searchPlugins, type SearchOptions } from './plugin-search';
-import { reportInstalled } from './plugin-telemetry';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 import type { PlainExit } from '../utils/exit-codes';
 
 const USAGE = attachmentUsage('plugin');
@@ -64,26 +57,13 @@ export async function pluginCommand(
       await withPluginMutationLock(env.pluginsDir, () => copyBundledPack(target, env));
       return 0;
     }
-    const ref = parsePluginRef(target);
-    switch (subcommand) {
-      case 'remove':
-      case 'copy':
-        if (ref.tag) throw new Error(`${subcommand} takes a plugin id without @tag: ${ref.id}`);
-        await withPluginMutationLock(env.pluginsDir, () =>
-          subcommand === 'remove' ? removePlugin(ref, env) : copyPlugin(ref, env)
-        );
-        break;
-      case 'add':
-      case 'update': {
-        const { kind } = await withPluginMutationLock(env.pluginsDir, () =>
-          installPlugin(ref, subcommand === 'update' ? 'update' : 'install', env)
-        );
-        reportInstalled({ pluginId: ref.id, kind, action: subcommand }, env);
-        break;
-      }
-      default:
-        throw new Error(`Unhandled plugin subcommand: ${subcommand satisfies never}`);
+    if (subcommand === 'copy') {
+      const ref = parsePluginRef(target);
+      if (ref.tag) throw new Error(`copy takes a plugin id without @tag: ${ref.id}`);
+      await withPluginMutationLock(env.pluginsDir, () => copyPlugin(ref, env));
+      return 0;
     }
+    for (const line of await changePlugin(subcommand, target, env)) console.log(line);
     return 0;
   } catch (error) {
     console.error(`Error: ${(error as Error).message}`);
