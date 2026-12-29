@@ -196,9 +196,9 @@ Connects to an SSE endpoint.
 
 ## Environment Variable Expansion
 
-Values in `env` and `headers` fields support `$VAR_NAME` and `${VAR_NAME}` references. They are
-expanded from Archon's process environment at execution time. Codex workflow
-nodes also include codebase-scoped env vars in that expansion.
+Values in `env` and `headers` fields support `$VAR_NAME` and `${VAR_NAME}` references.
+[Project env](/reference/configuration/#project-env-and-the-archon-home) wins over Archon's
+process environment. A container run never reads the latter.
 
 ```json
 {
@@ -521,7 +521,7 @@ bun run cli workflow run --workflow my-workflow --project my-app --message "Revi
 | `MCP config file not found` | Wrong path or file doesn't exist | Check every location listed after `Tried:`: the run checkout, then the declaring home YAML's directory (its captured copy for captured runs) when eligible |
 | `MCP config file is not valid JSON` | Syntax error in JSON | Validate with `cat .archon/mcp/config.json \| python3 -m json.tool` |
 | `MCP config must be a JSON object` | Top-level value is array or string | Wrap in `{ "server-name": { ... } }` |
-| `undefined env vars: VAR_NAME` | Environment variable not set | Export the variable or add it to your `.env` |
+| `undefined env vars: VAR_NAME` | Environment variable not set | Set it in project env, or in Archon's environment for a host run |
 | `MCP server connection failed` / `Required MCP server ... could not connect` | Server process crashed, URL unreachable, or authentication needed | Check command/URL, test the server standalone |
 | Plugin MCP missing from workflow output | User-level plugin MCPs are filtered out of workflow warnings | Run with `--verbose` and look for provider MCP debug logs |
 | `Node '<id>' (provider 'codex') names allowed_tools/denied_tools` | Codex cannot apply Archon's tool restrictions, so the run refuses the node before it starts | Remove `allowed_tools`/`denied_tools` from the node or run it on Claude or Pi |

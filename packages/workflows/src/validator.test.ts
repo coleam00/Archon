@@ -594,7 +594,7 @@ nodes:
       expect(issues.filter(i => i.field === 'mcp')).toEqual([
         expect.objectContaining({ level: 'error', message: expect.stringContaining(reason) }),
       ]);
-      await expect(loadMcpConfig(mcpPath, tmpDir)).rejects.toThrow(reason);
+      await expect(loadMcpConfig(mcpPath, tmpDir, {})).rejects.toThrow(reason);
     }
   });
 
