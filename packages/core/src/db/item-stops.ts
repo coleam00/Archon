@@ -71,7 +71,7 @@ import { sqlInList } from './sql-in-list';
  * observes its item (`stepRun`) is no step: it is never listed and ends no stop. Runs on an
  * item are ordered as `getItemRuns` orders them: by start time, and on SQLite, which records
  * it to the second, by insertion order within a second. Any step after this one, in any
- * status, ends the stop, except a failed one whose failure ended (`movedItemOn`), and so
+ * status, ends the stop, except one whose failure ended and that an earlier step outlasted (`movedItemOn`), and so
  * does one deleted since (`moved_on_at` on the item, recorded by the delete). A stage the run's end, settled asks or nodes started on its item is such a
  * step once its run exists; until then `listed-stops.ts` holds the stop back while any start
  * on the item is a queued step or unprepared, whatever caused it (`listItemStarts`), so

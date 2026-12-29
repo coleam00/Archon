@@ -142,6 +142,14 @@ async function prepareRestart(
   return { runId: prepared.run.id, status: result?.status };
 }
 
+/** Put run `runId` in the conversation a `/reset` closes. */
+async function joinConversation({ db }: Harness, runId: string): Promise<void> {
+  await db.query(
+    'UPDATE remote_agent_workflow_runs SET parent_conversation_id = $1 WHERE id = $2',
+    [CONFORMANCE_CONVERSATION_ID, runId]
+  );
+}
+
 /** A new run on item `key` that supersedes `runId`, as `--supersedes` creates it. */
 async function supersede(harness: Harness, runId: string, key: string, observes = false) {
   const run = await harness.store.createWorkflowRun({
@@ -384,6 +392,79 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
     }
   );
 
+  // A person can abandon the newer of two failures before or after the older run completes.
+  for (const close of ['abandon', '/reset'] as const) {
+    const abandon = async (harness: Harness, runId: string): Promise<void> => {
+      if (close === 'abandon') {
+        await harness.store.cancelWorkflowRun(runId);
+        return;
+      }
+      await joinConversation(harness, runId);
+      const cancelled = await harness.store.cancelResumableRunsForConversation(
+        CONFORMANCE_CONVERSATION_ID
+      );
+      expect(cancelled.map(run => run.id)).toEqual([runId]);
+    };
+
+    withHarness(
+      `a failure closed by ${close} hides no stop of a step that outlasted it, and still answers one from before it`,
+      async harness => {
+        const { store } = harness;
+        for (const order of ['before', 'after'] as const) {
+          const key = `closed-${order}`;
+          const older = await fail(harness, 'step', key);
+          const newer = await failOnItem(harness, 'review', key);
+          if (order === 'before') await abandon(harness, newer);
+          await store.resumeWorkflowRun(older);
+          await store.completeWorkflowRun(
+            older,
+            { duration_ms: 1 },
+            itemStoppedMetadata('Replan.')
+          );
+          if (order === 'after') await abandon(harness, newer);
+          const expectStop = async (): Promise<void> => {
+            expect(await listed(harness, key), key).toEqual([`stopped:${older}`]);
+            expect(await standing(harness, older)).toMatchObject({
+              state: 'stopped',
+              runId: older,
+            });
+          };
+          await expectStop();
+          expect(await listed(harness, key, { shown: [], changed: [newer] })).toEqual([
+            `stopped:${older}`,
+          ]);
+          await deleteByAge(harness, newer);
+          await expectStop();
+        }
+
+        const answered = await completeOnItem(harness, 'plan', 'replan', 'Replan.', 'answered');
+        await harness.db.query(
+          'UPDATE remote_agent_workflow_runs SET started_at = $1, completed_at = $1 WHERE id = $2',
+          ['2026-01-01 00:00:00', answered]
+        );
+        const next = await failOnItem(harness, 'build', 'answered');
+        await abandon(harness, next);
+        expect(await listed(harness, 'answered')).toEqual([]);
+        expect(await listed(harness, 'answered', { shown: [], changed: [next] })).toEqual([]);
+      }
+    );
+
+    withHarness(
+      `${close} closes a failure with a refused restart of an earlier run of it`,
+      async harness => {
+        const first = await fail(harness, 'step', 'chain');
+        const accepted = await acceptRestart(harness, first, 'chain', 1);
+        const { runId } = await prepareRestart(harness, accepted, 'chain', { of: first });
+        await claimAndFail(harness, runId);
+        await refuseRestart(harness, first, 'chain', 2);
+        expect(await listed(harness, 'chain')).toEqual([`stopped:${runId}`]);
+        await abandon(harness, runId);
+        expect(await listed(harness, 'chain')).toEqual([]);
+        expect(await standing(harness, runId)).toMatchObject({ state: 'resting' });
+      }
+    );
+  }
+
   withHarness('a superseding run repairs a failure as a restart does', async harness => {
     const { store } = harness;
     const failed = await fail(harness, 'step', 'superseded');
@@ -469,10 +550,7 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
     const { store } = harness;
     const failed = await fail(harness, 'step', 'reset');
     await refuseRestart(harness, failed, 'reset');
-    await harness.db.query(
-      'UPDATE remote_agent_workflow_runs SET parent_conversation_id = $1 WHERE id = $2',
-      [CONFORMANCE_CONVERSATION_ID, failed]
-    );
+    await joinConversation(harness, failed);
     const cancelled = await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
     expect(cancelled.map(run => run.id)).toEqual([failed]);
     expect(await listed(harness, 'reset')).toEqual([]);

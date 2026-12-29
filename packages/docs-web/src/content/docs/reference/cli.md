@@ -3835,8 +3835,8 @@ completed nodes: [`archon workflow restart --run <run-id>`](#workflow-restart) (
 sub-run gets none; its parent is the run to resume or abandon. A run started on a pull
 request's head gets none either; only a new event its binding matches starts it again.
 
-Abandoning a failed run closes its failure in [attention](#workflow-attention) for good, and any
-refused restart of it: no entry for the cancelled run takes its place. A run abandoned before it
+Abandoning a failed run closes its failure in [attention](#workflow-attention) for good, with every
+refused restart of that run or of another run of the same failure: no other entry takes its place. A run abandoned before it
 ended still leaves its item `stopped`, since that decides nothing about the item.
 
 Abandoning a run does not stop a restart of it. When one is still waiting to start, or its run has

@@ -25,6 +25,7 @@ import { endAbandonedFailures } from './item-failures';
 import { dropAnsweredRefusal } from './item-stops';
 import { getItem } from './items';
 import { isNotAUuid } from './not-a-uuid';
+import { runsOfOneFailure } from './run-repairs';
 import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import { retryingReceiptSql } from './start-receipt-reads';
@@ -122,10 +123,12 @@ async function closeWithdrawnBinding(
   return true;
 }
 
-type RefusedRestart = { receiptId: string; bindingId: string; runId: string };
+/** A refused restart, with the runs it was asked for whose failure it was to repair. */
+type RefusedRestart = { receiptId: string; bindingId: string; repairs: readonly string[] };
 
 /**
- * The refused restarts of runs `runIds`, each with its turn taken (`takeRefusedStartTurn`), for
+ * The refused restarts of runs `runIds`, or of another run of the same failure
+ * (`runsOfOneFailure`), each with its turn taken (`takeRefusedStartTurn`), for
  * `closeAbandonedFailures`. Called before the caller locks those runs: a retry and a withdrawal
  * take the turn first and then lock the run the start restarts, so this keeps their order.
  */
@@ -142,6 +145,8 @@ export async function takeRefusedRestarts(
       ORDER BY b.receipt_id, b.binding_id`,
     [RESTART_SOURCE_ACTOR]
   );
+  if (rows.length === 0) return [];
+  const failures = await runsOfOneFailure(query, runIds);
   const refused: RefusedRestart[] = [];
   for (const row of rows) {
     const cause = storedStartCause({
@@ -149,18 +154,20 @@ export async function takeRefusedRestarts(
       sourceInstanceId: RESTART_SOURCE_ACTOR,
       sourceActor: row.source_actor,
     });
-    if (cause?.kind !== 'restart' || !runIds.includes(cause.runId)) continue;
+    if (cause?.kind !== 'restart') continue;
+    const repairs = runIds.filter(id => failures.get(id)?.has(cause.runId));
+    if (repairs.length === 0) continue;
     const start = { receiptId: row.receipt_id, bindingId: row.binding_id };
     await takeRefusedStartTurn(query, start);
-    refused.push({ ...start, runId: cause.runId });
+    refused.push({ ...start, repairs });
   }
   return refused;
 }
 
 /**
  * Inside the write that abandons `runs`, end the failures of the failed top-level ones and close
- * their refused restarts (`takeRefusedRestarts`), so no entry for a run a person closed takes
- * the place of the one they closed. Any other start such a run caused that was refused stays,
+ * the refused restarts of each such failure (`takeRefusedRestarts`), so no entry for a failure a
+ * person closed takes the place of the one they closed. Any other start such a run caused that was refused stays,
  * and is listed on its own.
  */
 export async function closeAbandonedFailures(
@@ -172,8 +179,8 @@ export async function closeAbandonedFailures(
     .filter(run => run.status === 'failed' && run.parent_run_id === null)
     .map(run => run.id);
   // Before the failures end: a refusal leaves only the stop of a failure that is open.
-  for (const { runId, ...start } of refusedRestarts)
-    if (ids.includes(runId))
+  for (const { repairs, ...start } of refusedRestarts)
+    if (repairs.some(id => ids.includes(id)))
       await closeWithdrawnBinding(query, { ...start, from: 'refused', act: null });
   await endAbandonedFailures(query, ids);
 }

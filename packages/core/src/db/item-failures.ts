@@ -27,12 +27,20 @@ export function failureEnded(alias: string): string {
 
 /**
  * SQL true when run `alias` moved its item on by starting, so it ends the stops of the steps
- * before it: any step (`stepRun`) but a failed one whose failure ended. What ended that failure
- * moved the item on instead, and it can be a step that started earlier and completed later, whose
- * own stop must show.
+ * before it: any step (`stepRun`), but one whose failure ended and that an earlier step
+ * outlasted. That earlier step ended after this one started, so nothing answered the stop it can
+ * have left, and this run has no entry of its own to show in its place. A run whose failure
+ * ended reads the same while it is failed and once a person abandoned it. An earlier run whose
+ * own failure ended leaves no stop, so it outlasts none. On SQLite, which records seconds, a step
+ * that ended in the second this one started outlasts it, so a tie shows the stop.
  */
 export function movedItemOn(alias: string): string {
-  return `${stepRun(alias)} AND NOT (${alias}.status = 'failed' AND ${failureEnded(alias)})`;
+  return `${stepRun(alias)} AND NOT (${failureEnded(alias)} AND EXISTS (
+           SELECT 1 FROM remote_agent_workflow_runs o
+            WHERE o.item_id = ${alias}.item_id AND o.id <> ${alias}.id AND ${stepRun('o')}
+              AND ${startedAfter(alias, 'o', getDialect().rowOrderTieBreaker)}
+              AND (o.completed_at IS NULL OR o.completed_at >= ${alias}.started_at)
+              AND NOT (${failureEnded('o')})))`;
 }
 
 /**
