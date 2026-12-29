@@ -12,6 +12,7 @@ export const rulingDeclarations = declareOperations({
     // A ruling has no starter: it reaches every later run on the item.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {
@@ -37,6 +38,7 @@ export const rulingDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {

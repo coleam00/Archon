@@ -24,6 +24,8 @@ export const isolationDeclarations = declareOperations({
     // A cleanup reaches every project's worktrees.
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'The worktrees, with the git-ignored files in them, and the local branches Archon made for them.\nThe containers, with every change not yet written back to the project.\nA worktree with uncommitted changes, or with commits that are not on the remote, is kept.',
     cli: {
       command: ['isolation', 'cleanup'],
       input: {
@@ -50,6 +52,8 @@ export const isolationDeclarations = declareOperations({
     action: 'cleanupMerged',
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'The worktrees, with the git-ignored files and the unchanged worktree.copyFiles copies in them, and their local branches.\nA worktree with uncommitted changes is kept.\nWith includeClosed: also those whose pull request was closed without a merge.\nWith releaseGone: also everything left in the worktree directories of a project whose checkout is gone, uncommitted files included.',
     cli: {
       // The installed cleanup timer runs exactly `isolation cleanup --merged`.
       command: ['isolation', 'cleanup'],
@@ -84,6 +88,8 @@ export const isolationDeclarations = declareOperations({
     // Worktree removal has no starter: only the operator or an admin removes a branch's work.
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'The worktree, with the git-ignored files in it, and the local branch.\nWith force: also uncommitted files, and commits that are on no other branch and not on the remote.',
     cli: {
       input: {
         branch: {

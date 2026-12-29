@@ -1,5 +1,6 @@
 /** The `run` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import { START_RESETS_CLONE } from './deletes';
 import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
 
 /** The confirmation every run cleanup takes: without it, a cleanup only lists. */
@@ -14,6 +15,7 @@ export const runDeclarations = declareOperations({
     action: 'start',
     permission: 'identified',
     readOnly: false,
+    deletes: START_RESETS_CLONE,
     cli: {
       command: ['workflow', 'run'],
       input: {
@@ -125,6 +127,8 @@ export const runDeclarations = declareOperations({
     action: 'cancel',
     permission: 'runStarter',
     readOnly: false,
+    deletes:
+      'The container of a container run, with every change not yet written back to the project.\nThe scratch files of the run. Its worktrees stay.',
     cli: {
       command: ['workflow', 'cancel'],
       input: {
@@ -161,6 +165,8 @@ export const runDeclarations = declareOperations({
     action: 'abandon',
     permission: 'runStarter',
     readOnly: false,
+    deletes:
+      'Uncommitted files, git-ignored ones included, in the worktrees that the run and its unfinished or cancelled sub-runs created.\nCommits stay on their branch; a branch Archon made that has none of its own is deleted.\nThe container of a container run, with every change not yet written back to the project.\nThe scratch files of the run.',
     cli: {
       command: ['workflow', 'abandon'],
       input: {
@@ -200,6 +206,7 @@ export const runDeclarations = declareOperations({
     action: 'pause',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       command: ['workflow', 'pause'],
@@ -237,6 +244,7 @@ export const runDeclarations = declareOperations({
     action: 'resume',
     permission: 'runStarter',
     readOnly: false,
+    deletes: null,
     cli: {
       command: ['workflow', 'resume'],
       input: {
@@ -275,6 +283,7 @@ export const runDeclarations = declareOperations({
     action: 'endTurn',
     permission: 'runStarter',
     readOnly: false,
+    deletes: 'The unfinished work of the stalled turns.',
     cli: {
       command: ['workflow', 'end-turn'],
       input: {
@@ -309,6 +318,7 @@ export const runDeclarations = declareOperations({
     action: 'restart',
     permission: 'runStarter',
     readOnly: false,
+    deletes: START_RESETS_CLONE,
     cli: {
       command: ['workflow', 'restart'],
       input: {
@@ -344,6 +354,7 @@ export const runDeclarations = declareOperations({
     action: 'releaseContainer',
     permission: 'runStarter',
     readOnly: false,
+    deletes: 'The container, with every change not yet written back to the project.',
     cli: {
       command: ['workflow', 'release-container'],
       input: {
@@ -372,6 +383,8 @@ export const runDeclarations = declareOperations({
     action: 'deleteOld',
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'With yes: the records, artifacts, logs and frozen workflow sources of the runs, and every state revision older than the same number of days except the latest of each document.',
     cli: {
       command: ['workflow', 'cleanup'],
       input: {
@@ -397,6 +410,7 @@ export const runDeclarations = declareOperations({
     action: 'removeOrphanFiles',
     permission: 'admin',
     readOnly: false,
+    deletes: 'With yes: the artifacts, logs and frozen workflow sources that are listed.',
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {
@@ -419,6 +433,8 @@ export const runDeclarations = declareOperations({
     action: 'retireFiles',
     permission: 'admin',
     readOnly: false,
+    deletes:
+      'With yes: the artifacts, logs, frozen workflow sources and streamed provider events of the runs. Their records stay, but the runs can no longer be resumed or adopted.',
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {

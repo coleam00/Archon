@@ -50,6 +50,7 @@ export const holdDeclarations = declareOperations({
     // A hold has no starter: it keeps every run in its scope.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: { ...HOLD_TARGET, ...HOLD_INSTALL, ...HOLD_UNTIL, ...HOLD_REASON },
@@ -67,6 +68,7 @@ export const holdDeclarations = declareOperations({
     action: 'allow',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {
@@ -87,6 +89,7 @@ export const holdDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         ...HOLD_TARGET,
