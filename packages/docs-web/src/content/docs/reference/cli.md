@@ -812,7 +812,7 @@ archon workflow types build-change --out src/build-change.gen.ts   # one workflo
 | A pack: its name under `.archon/workflows/` or `ARCHON_HOME/workflows/`, or its directory path | `<pack>/.shared/outputs.generated.ts`, unless `--out` names another file |
 | One workflow: its name, its YAML file, or its folder | The `--out` file, which is required |
 
-A relative path target and `--out` resolve from the invoking directory. A workflow file can live anywhere, inside or outside the project. A name resolves in the project's `.archon/workflows/`, then in `ARCHON_HOME/workflows/`; bundled and installed workflows are not targets. The generated file's header names the command that regenerates it, with paths relative to the project root. It names a pack of the Archon home by its path, so write and check that file from the same project.
+A relative path target and `--out` resolve from the invoking directory. A workflow file can live anywhere, inside or outside the project. A name resolves in the project's `.archon/workflows/`, then in `ARCHON_HOME/workflows/`; bundled and installed workflows are not targets. When the target comes from the home while project workflow files did not load, those files are named on stderr. The generated file's header names the command that regenerates it, with paths relative to the project root. It names a pack of the Archon home by its path, so write and check that file from the same project.
 
 | Flag | Effect |
 | --- | --- |

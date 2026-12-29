@@ -337,6 +337,22 @@ export const OUTPUT_ENUMS = {
       expect(await generate({ target, out: 'block.gen.ts' })).toMatchObject({ workflows: 1 });
   });
 
+  test('a home workflow read past a broken project file of its name names that file', async () => {
+    await writeHomeWorkflow('shared/block', BLOCK);
+    await mkdir(join(cwd, '.archon', 'workflows'), { recursive: true });
+    await writeFile(
+      join(cwd, '.archon', 'workflows', 'block.yaml'),
+      BLOCK.replace('nodes:', 'nodess:')
+    );
+
+    for (const check of [false, true]) {
+      const { notice, status } = await generate({ target: 'block', out: 'block.gen.ts', check });
+      expect(status).toBe(check ? 'current' : 'written');
+      expect(notice).toStartWith(`Read 'block' from ${homeRoot()}, not from `);
+      expect(notice).toContain('  block.yaml: ');
+    }
+  });
+
   test('a project pack or workflow wins over one of the same name in the Archon home', async () => {
     await writeHomeWorkflow('alpha/block', BLOCK);
     await writeHomeWorkflow('shared/main', BLOCK.replace('name: block', 'name: main'));

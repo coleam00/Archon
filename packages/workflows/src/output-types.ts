@@ -64,6 +64,8 @@ export interface OutputTypesResult {
   readonly status: 'written' | 'unchanged' | 'current' | 'stale';
   readonly workflows: number;
   readonly nodes: number;
+  /** For the operator: the target came from the Archon home while project files did not load. */
+  readonly notice?: string;
 }
 
 interface NodeTypes {
@@ -82,6 +84,7 @@ interface Selection {
   readonly target: string;
   readonly workflows: readonly WorkflowDefinition[];
   readonly defaultOut?: string;
+  readonly notice?: string;
 }
 
 /** One node's type, or the error naming the workflow, the node and the keyword that stops it. */
@@ -489,6 +492,29 @@ async function selectPath(
   return await selectPack(context, 'project', targetPath, rerunTarget);
 }
 
+/**
+ * What the scope holds for a name, or for a workflow's folder at `targetPath`; its load
+ * errors when it holds nothing.
+ */
+async function selectInScope(
+  context: WorkflowParseContext,
+  projectRoot: string,
+  scope: TargetScope,
+  target: string,
+  targetPath: string | undefined,
+  cwd: string
+): Promise<Selection | { errors: readonly WorkflowLoadError[] }> {
+  // A bare word is a pack of the scope before it is a workflow name.
+  if (targetPath === undefined) {
+    const pack = await selectNamedPack(context, projectRoot, scope, target, cwd);
+    if (pack !== undefined) return pack;
+  }
+  const found = await selectWorkflow(context, scope, target, targetPath);
+  if ('errors' in found) return found;
+  const rerunTarget = targetPath === undefined ? target : pathTarget(cwd, targetPath);
+  return { target: rerunTarget, workflows: [found.workflow] };
+}
+
 /** What `target` selects: a path as it stands, else a name or folder of the project, then of the Archon home. */
 async function select(options: OutputTypesOptions, cwd: string): Promise<Selection> {
   const { target } = options;
@@ -509,18 +535,17 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   const targetPath = await resolveTargetPath(options, cwd);
   const byPath = targetPath && (await selectPath(context, projectRoot, targetPath, options, cwd));
   if (byPath) return byPath;
-  const rerunTarget = targetPath === undefined ? target : pathTarget(cwd, targetPath);
   const errors: WorkflowLoadError[] = [];
   for (const scope of scopes) {
-    // A bare word is a pack of the scope before it is a workflow name.
-    const pack =
-      targetPath === undefined
-        ? await selectNamedPack(context, projectRoot, scope, target, cwd)
-        : undefined;
-    if (pack !== undefined) return pack;
-    const found = await selectWorkflow(context, scope, target, targetPath);
-    if ('workflow' in found) return { target: rerunTarget, workflows: [found.workflow] };
-    errors.push(...found.errors);
+    const found = await selectInScope(context, projectRoot, scope, target, targetPath, cwd);
+    if ('errors' in found) {
+      errors.push(...found.errors);
+      continue;
+    }
+    if (errors.length === 0) return found;
+    // One of the broken project files may be the one the target means, so they are named.
+    const notice = `Read '${target}' from ${scope.root}, not from ${projectRoot}.${brokenFiles(errors)}`;
+    return { ...found, notice };
   }
   throw new Error(
     `No pack or workflow '${target}' in ${scopes.map(scope => scope.root).join(' or ')}.${brokenFiles(errors)}`
@@ -547,7 +572,11 @@ export async function generateOutputTypes(options: OutputTypesOptions): Promise<
       : ` --out ${shellWord(projectPath(cwd, await stablePath(path)))}`;
   const command = `archon workflow types ${shellWord(selection.target)}${out}`;
   const rendered = renderOutputTypes(command, selection.workflows);
-  const counts = { workflows: rendered.workflows, nodes: rendered.nodes };
+  const details = {
+    workflows: rendered.workflows,
+    nodes: rendered.nodes,
+    ...(selection.notice !== undefined ? { notice: selection.notice } : {}),
+  };
   let existing: string | undefined;
   try {
     existing = await readFile(path, 'utf-8');
@@ -557,9 +586,9 @@ export async function generateOutputTypes(options: OutputTypesOptions): Promise<
   // A checkout that converts line endings, as git does on Windows by default, hands the
   // committed file back with CRLF. The generator writes LF, so compare on LF.
   const same = existing?.replaceAll('\r\n', '\n') === rendered.content;
-  if (options.check) return { path, status: same ? 'current' : 'stale', ...counts };
-  if (same) return { path, status: 'unchanged', ...counts };
+  if (options.check) return { path, status: same ? 'current' : 'stale', ...details };
+  if (same) return { path, status: 'unchanged', ...details };
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, rendered.content);
-  return { path, status: 'written', ...counts };
+  return { path, status: 'written', ...details };
 }
