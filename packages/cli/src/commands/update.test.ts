@@ -1243,6 +1243,30 @@ describe('archon update on a quick-installer install', () => {
     untouched(dir, executable);
   });
 
+  // On Windows removing a directory is refused as a held file is, and would wait the real bound.
+  it.skipIf(process.platform === 'win32')(
+    'still reports why it stopped when the staged file cannot be removed',
+    async () => {
+      const { dir, executable, deps } = fakeRelease({ probe: 132 });
+      const exec = deps.exec;
+      deps.exec = async (argv, cwd, env) => {
+        const result = await exec(argv, cwd, env);
+        const [program = ''] = argv;
+        if (program.startsWith(join(dir, '.archon-update-'))) {
+          rmSync(program);
+          mkdirSync(program);
+        }
+        return result;
+      };
+      const report = await update(deps, executable);
+      expect(steps(report).slice(-2)).toEqual([
+        ['download', 'failed'],
+        ['discard', 'failed'],
+      ]);
+      expect(report.message).toContain(stepOf(report, 'download')?.summary ?? 'no download step');
+    }
+  );
+
   it('says it is already at the release before asking for anything a move needs', async () => {
     const { calls, dir, executable, fetched, deps } = fakeRelease({ latest: 'v0.19.0' });
     // PostgreSQL without --database-backed-up would refuse a move, not a release already there.
