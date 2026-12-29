@@ -761,10 +761,7 @@ export interface IResourceStartStore
     error: string;
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
-    /**
-     * Why a rejected start was refused. The SQL store records it in the same write on the stop
-     * of the run that caused it, when that stop shows refusals (`refusalStopRun`).
-     */
+    /** Why a rejected start was refused; recorded on the causing run's stop when shown (`refusalStopRun`). */
     refusal?: StartRefusalReason;
     /** The setting a `file_setting_missing` refusal is about, recorded with it on the binding and the stop. */
     fileSetting?: FileSettingRefusal;
@@ -774,6 +771,8 @@ export interface IResourceStartStore
     binding?: TriggerFileReport;
     /** What failed, for a refusal at a bare preparation stage: the error's text, credentials masked. */
     problem?: string;
+    /** Typed, path-free cause for a bare-stage failure shown on public surfaces. */
+    publicCause?: 'path_exists';
     /** The required inputs an `inputs_missing` refusal had no value for. */
     inputs?: string[];
   }): Promise<boolean>;

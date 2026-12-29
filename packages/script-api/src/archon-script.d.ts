@@ -3456,6 +3456,7 @@ declare module 'archon:script' {
           readonly kind: 'wake';
         };
         readonly problem?: string;
+        readonly publicCause?: 'path_exists';
         readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
         readonly causedBy?: {
@@ -3570,6 +3571,7 @@ declare module 'archon:script' {
           readonly kind: 'wake';
         };
         readonly problem?: string;
+        readonly publicCause?: 'path_exists';
         readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
         readonly causedBy?: {
@@ -4896,6 +4898,7 @@ declare module 'archon:script' {
             readonly kind: 'wake';
           };
           readonly problem?: string;
+          readonly publicCause?: 'path_exists';
           readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
           readonly causedBy?: {
@@ -5010,6 +5013,7 @@ declare module 'archon:script' {
             readonly kind: 'wake';
           };
           readonly problem?: string;
+          readonly publicCause?: 'path_exists';
           readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
           readonly causedBy?: {

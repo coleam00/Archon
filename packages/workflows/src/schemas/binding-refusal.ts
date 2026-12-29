@@ -52,6 +52,8 @@ export const bindingRefusalSchema = z.object({
   binding: triggerFileReportSchema.optional(),
   route: recordedRouteSchema.optional(),
   problem: z.string().optional(),
+  /** Typed, path-free cause for a bare-stage failure shown on public surfaces. */
+  publicCause: z.enum(['path_exists']).optional(),
   /** The required inputs an `inputs_missing` refusal had no value for. */
   inputs: z.array(z.string()).optional(),
 });
@@ -241,9 +243,10 @@ export function rejectedPreparationRefusal(input: {
   checkoutHeld?: BindingRefusal['checkoutHeld'];
   binding?: BindingRefusal['binding'];
   problem?: string;
+  publicCause?: BindingRefusal['publicCause'];
   inputs?: string[];
 }): BindingRefusal | undefined {
-  const { refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
+  const { refusal, fileSetting, checkoutHeld, binding, problem, publicCause, inputs } = input;
   if (refusal === undefined) return undefined;
   return {
     reason: refusal,
@@ -251,6 +254,7 @@ export function rejectedPreparationRefusal(input: {
     ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
     ...(binding === undefined ? {} : { binding }),
     ...(problem === undefined ? {} : { problem }),
+    ...(publicCause === undefined ? {} : { publicCause }),
     ...(inputs === undefined ? {} : { inputs }),
   };
 }

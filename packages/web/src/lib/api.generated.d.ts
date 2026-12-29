@@ -12508,6 +12508,8 @@ export interface components {
             kind: 'wake';
           };
       problem?: string;
+      /** @enum {string} */
+      publicCause?: 'path_exists';
       inputs?: string[];
       reasonText: string;
       causedBy?: {
@@ -13152,6 +13154,8 @@ export interface components {
                       kind: 'wake';
                     };
                 problem?: string;
+                /** @enum {string} */
+                publicCause?: 'path_exists';
                 inputs?: string[];
               } | null;
               disposition:
@@ -13348,6 +13352,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
           } | null;
           disposition:
@@ -13912,6 +13918,8 @@ export interface components {
                       kind: 'wake';
                     };
                 problem?: string;
+                /** @enum {string} */
+                publicCause?: 'path_exists';
                 inputs?: string[];
               } | null;
               disposition:
@@ -14044,6 +14052,8 @@ export interface components {
                             kind: 'wake';
                           };
                       problem?: string;
+                      /** @enum {string} */
+                      publicCause?: 'path_exists';
                       inputs?: string[];
                     } | null;
                     disposition:
@@ -14201,6 +14211,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
           };
           bindingRevision: string | null;
@@ -15554,6 +15566,8 @@ export interface components {
                     kind: 'wake';
                   };
               problem?: string;
+              /** @enum {string} */
+              publicCause?: 'path_exists';
               inputs?: string[];
             } | null;
             disposition:
@@ -15764,6 +15778,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
           };
         }
@@ -15857,6 +15873,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
           } | null;
           disposition:
@@ -16015,6 +16033,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
           };
         }
@@ -16806,6 +16826,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
           } | null;
           disposition:
@@ -16979,6 +17001,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
           };
         }
@@ -18153,6 +18177,8 @@ export interface components {
               kind: 'wake';
             };
         problem?: string;
+        /** @enum {string} */
+        publicCause?: 'path_exists';
         inputs?: string[];
         reasonText: string;
         restartOf?: string;
@@ -19142,6 +19168,8 @@ export interface components {
               kind: 'wake';
             };
         problem?: string;
+        /** @enum {string} */
+        publicCause?: 'path_exists';
         inputs?: string[];
         reasonText: string;
         restartOf?: string;
@@ -19438,6 +19466,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
             reasonText: string;
             restartOf?: string;
@@ -19685,6 +19715,8 @@ export interface components {
                   kind: 'wake';
                 };
             problem?: string;
+            /** @enum {string} */
+            publicCause?: 'path_exists';
             inputs?: string[];
             reasonText: string;
             restartOf?: string;

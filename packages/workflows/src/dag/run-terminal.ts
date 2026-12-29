@@ -350,16 +350,15 @@ async function failAtCompletion(
   exitReason: RunExitReason = 'node_error'
 ): Promise<void> {
   const { deps, platform, conversationId, workflow, workflowRun, logDir } = ctx;
-  await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch(
-    (logErr: Error) => {
-      getLog().error(
-        { err: logErr, workflowRunId: workflowRun.id },
-        'dag.workflow_error_log_write_failed'
-      );
-    }
+  getLog().error({ workflowRunId: workflowRun.id, exitReason, failMsg }, 'dag.completion_failed');
+  await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch((err: Error) =>
+    getLog().error({ err, workflowRunId: workflowRun.id }, 'dag.workflow_error_log_write_failed')
   );
-  const pub = `DAG workflow '${workflow.name}' failed.`;
-  const msg = formatFailureMessage(platform, `❌ ${failMsg}`, pub);
+  const msg = formatFailureMessage(
+    platform,
+    `❌ ${failMsg}`,
+    `DAG workflow '${workflow.name}' failed.`
+  );
   await safeSendMessage(platform, conversationId, msg, { workflowId: workflowRun.id });
   await failRun(deps, workflowRun, workflow.name, failMsg, exitReason, site, {
     failedWorkflow: workflow,

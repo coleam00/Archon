@@ -636,6 +636,8 @@ describe('installed pack boundaries', () => {
         filename: 'acme/review-kit/crowded',
         error:
           "Packaged workflow 'acme/review-kit/crowded' must contain exactly one .yaml or .yml file (found 2).",
+        publicError:
+          "Packaged workflow 'acme/review-kit/crowded' must contain exactly one .yaml or .yml file (found 2).",
         errorType: 'validation_error',
       },
     ]);

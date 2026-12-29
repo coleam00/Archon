@@ -661,6 +661,21 @@ describe('orchestrator-agent handleMessage', () => {
         const publicText = String(platform.sendMessage.mock.calls[0]?.[1]);
         expect(publicText).not.toContain('/srv/secret/wt');
         expect(publicText).toContain('archon trigger inspect');
+
+        platform.sendMessage.mockClear();
+        await runInChat({
+          status: 'refused',
+          refusal: {
+            reason: 'launch_preparation_failed',
+            problem,
+            publicCause: 'path_exists',
+          },
+        });
+        const occupiedText = String(platform.sendMessage.mock.calls[0]?.[1]);
+        expect(occupiedText).not.toContain('/srv/secret/wt');
+        expect(occupiedText).toContain('already occupies the worktree path');
+        expect(occupiedText).toContain('move or remove it, then retry');
+        expect(occupiedText).toContain('archon trigger inspect');
       });
 
       test('an admitted start sends nothing itself and hands the run to the host to announce', async () => {

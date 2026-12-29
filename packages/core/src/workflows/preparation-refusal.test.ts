@@ -58,3 +58,16 @@ test('a start with no provider installed is refused as an install; one with prov
     'install one: archon provider add <claude|codex|pi>',
   ]);
 });
+
+test('an occupied worktree path preserves the private error and tags a path-free publicCause', () => {
+  const message =
+    'Cannot create worktree at /srv/secret/wt: something already occupies this path (a directory, file or link). ' +
+    'It is not a worktree Archon created, so Archon leaves it intact; remove or move it, then retry.';
+  expect(
+    preparationRefusal(new IsolationFailure('path_exists', message), 'launch_preparation')
+  ).toEqual({
+    refusal: 'launch_preparation_failed',
+    problem: message,
+    publicCause: 'path_exists',
+  });
+});

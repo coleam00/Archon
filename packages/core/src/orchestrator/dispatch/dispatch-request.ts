@@ -106,15 +106,24 @@ function refusalReply(workflowName: string, refusal: RunStartRefusal): ReplyText
     `Inspect it: \`archon trigger inspect ${receiptId}\``;
   switch (refusal.code) {
     case 'refused': {
+      const refusalReason = refusal.refusal?.reason;
+      const isPathExists =
+        refusalReason === 'launch_preparation_failed' &&
+        refusal.refusal?.publicCause === 'path_exists';
       const publicCause =
-        refusal.refusal?.reason === 'no_provider_installed'
+        refusalReason === 'no_provider_installed'
           ? `The start of **${workflowName}** was refused: no AI provider is installed on the host.`
-          : publicFailureLine(`The start of **${workflowName}** was refused.`);
+          : isPathExists
+            ? `The start of **${workflowName}** was refused: something already occupies the worktree path (a directory, file, or link) that Archon did not create. Archon leaves it intact; move or remove it, then retry.`
+            : publicFailureLine(`The start of **${workflowName}** was refused.`);
+      const publicNextStep = isPathExists
+        ? inspect(refusal.receiptId)
+        : `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`;
       return {
         message:
           `The start of **${workflowName}** was refused: ${refusal.reason}\n` +
           `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
-        publicMessage: `${publicCause}\nFix the cause, then start it again here. ${inspect(refusal.receiptId)}`,
+        publicMessage: `${publicCause}\n${publicNextStep}`,
       };
     }
     case 'missing_inputs': {

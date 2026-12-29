@@ -78,6 +78,12 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
     };
   if (error instanceof BindingNeedsItemError)
     return { refusal: 'item_missing', problem: storedProblem(error.message) } as const;
+  if (error instanceof IsolationFailure && error.kind === 'path_exists')
+    return {
+      refusal: preparationStageFailure(stage),
+      problem: storedProblem(error.message),
+      publicCause: 'path_exists',
+    } as const;
   const text = error instanceof Error ? error.message : String(error);
   return { refusal: preparationStageFailure(stage), problem: storedProblem(text) };
 }
