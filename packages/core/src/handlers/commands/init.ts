@@ -5,7 +5,6 @@ import type { CommandReply, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { REGISTER_PROJECT_HINT } from '../../orchestrator/project-commands';
 import { workingDirectoryRefusal } from '../../utils/conversation-directory';
-import { failureReply } from '../../utils/public-message';
 import { getLog } from './log';
 
 /**
@@ -22,7 +21,7 @@ export async function handleInitCommand(
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
   const refusal = workingDirectoryRefusal(conversation, initCodebase, surface);
-  if (refusal) return { success: false, ...refusal };
+  if (refusal) return { success: false, message: refusal };
   const initCwd = conversation.cwd ?? initCodebase?.default_cwd;
   if (!initCwd) {
     return {
@@ -96,6 +95,6 @@ Commands are auto-discovered from .archon/commands/ — no registration needed.`
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, command: 'init' }, 'cmd.init_failed');
-    return { success: false, ...failureReply(err, 'Failed to initialize') };
+    return { success: false, message: `Failed to initialize: ${err.message}` };
   }
 }

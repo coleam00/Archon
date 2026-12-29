@@ -6,22 +6,12 @@ import type {
   RequestArgs,
   UrlArgs,
 } from './api-types';
-import { BASE_PATH, withBasePath } from '@/lib/base-path';
+import { withBasePath } from '@/lib/base-path';
 import type { components } from '@/lib/api.generated';
 /**
  * Tiny HTTP helpers owned by the console. Console skills use this boundary for
  * runtime API calls.
  */
-
-const API_PORT = (import.meta.env.VITE_API_PORT as string | undefined) ?? '3090';
-
-/**
- * SSE base URL. In dev, bypasses Vite proxy by connecting directly to the
- * backend (the proxy buffers SSE). In production, same origin, under the base path.
- */
-export const SSE_BASE_URL = import.meta.env.DEV
-  ? `http://${window.location.hostname}:${API_PORT}`
-  : BASE_PATH;
 
 type ApiErrorBody = components['schemas']['Error'];
 

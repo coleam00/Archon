@@ -74,8 +74,7 @@ function resultFailureMessage(
   msg: ResultChunk,
   { platform, credentialValues }: ChatTurnInput
 ): string {
-  if (msg.failure !== undefined)
-    return formatProviderFailure(msg.failure, platform, credentialValues);
+  if (msg.failure !== undefined) return formatProviderFailure(msg.failure, credentialValues);
   const errorDetail = [msg.errorSubtype, ...(msg.errors ?? [])].filter(Boolean).join(': ');
   return classifyAndFormatError(
     new Error(errorDetail || 'AI result error'),

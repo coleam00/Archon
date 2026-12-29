@@ -100,7 +100,7 @@ describe('a chat error that echoes a stored credential shows it masked', () => {
     expect(classifyAndFormatError(new Error(text))).toBe(
       '⚠️ upstream refused [REDACTED] for this call'
     );
-    expect(formatProviderFailure({ class: 'unknown', evidence: text }, {}, [])).toContain(
+    expect(formatProviderFailure({ class: 'unknown', evidence: text }, [])).toContain(
       'upstream refused [REDACTED] for this call'
     );
   }

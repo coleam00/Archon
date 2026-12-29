@@ -13,7 +13,6 @@ import type { CommandReply, CommandResult, Conversation } from '../../types';
 import { getLog } from './log';
 import { REMOVED_WORKFLOW_SUBCOMMANDS, findRemoved, removedCommandReply } from './removed';
 import { projectDirectoryRefusal, type DirectoryCheck } from '../../utils/conversation-directory';
-import { failureReply, type ReplyText } from '../../utils/public-message';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 
 /** One `/workflow <subcommand>` invocation: its arguments and who sent it from where. */
@@ -115,7 +114,7 @@ async function listWorkflows(
   surface: WorkflowCommandSurface
 ): Promise<CommandReply> {
   const { cwd: workflowCwd, refusal } = await resolveWorkflowCwd(conversation, surface);
-  if (refusal) return { success: false, ...refusal };
+  if (refusal !== undefined) return { success: false, message: refusal };
   let workflowEntries: readonly WorkflowWithSource[];
   let errors: readonly WorkflowLoadError[];
   try {
@@ -125,7 +124,7 @@ async function listWorkflows(
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, cwd: workflowCwd }, 'cmd.workflow_list_failed');
-    return { success: false, ...failureReply(err, 'Failed to load workflows') };
+    return { success: false, message: `Failed to load workflows: ${err.message}` };
   }
 
   if (workflowEntries.length === 0 && errors.length === 0) {
@@ -169,7 +168,7 @@ async function reloadWorkflows(
   surface: WorkflowCommandSurface
 ): Promise<CommandReply> {
   const { cwd: workflowCwd, refusal } = await resolveWorkflowCwd(conversation, surface);
-  if (refusal) return { success: false, ...refusal };
+  if (refusal !== undefined) return { success: false, message: refusal };
   try {
     const { workflows: reloadedWorkflows, errors: reloadErrors } =
       await discoverWorkflowsWithConfig(workflowCwd, loadConfig);
@@ -184,7 +183,7 @@ async function reloadWorkflows(
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, cwd: workflowCwd }, 'cmd.workflow_reload_failed');
-    return { success: false, ...failureReply(err, 'Failed to reload workflows') };
+    return { success: false, message: `Failed to reload workflows: ${err.message}` };
   }
 }
 
@@ -233,7 +232,7 @@ export async function resolveWorkflowCwd(
   conversation: Conversation,
   surface: WorkflowCommandSurface,
   refusalOf: DirectoryCheck = projectDirectoryRefusal
-): Promise<{ cwd: string; refusal?: undefined } | { cwd?: undefined; refusal: ReplyText }> {
+): Promise<{ cwd: string; refusal?: undefined } | { cwd?: undefined; refusal: string }> {
   const codebase = conversation.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
@@ -264,7 +263,7 @@ export async function startWorkflow(
 ): Promise<CommandResult> {
   const cmd = (command: string): string => spellWorkflowChatCommand(surface, command);
   const { cwd: workflowCwd, refusal } = await resolveWorkflowCwd(conversation, surface);
-  if (refusal) return { success: false, ...refusal };
+  if (refusal !== undefined) return { success: false, message: refusal };
 
   getLog().debug(
     { workflowName, args: workflowArgs, cwd: workflowCwd },
@@ -281,7 +280,7 @@ export async function startWorkflow(
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, cwd: workflowCwd }, 'cmd.workflow_discovery_failed');
-    return { success: false, ...failureReply(err, 'Failed to load workflows') };
+    return { success: false, message: `Failed to load workflows: ${err.message}` };
   }
 
   const workflows = workflowEntries.map(ws => ws.workflow);
@@ -302,7 +301,7 @@ export async function startWorkflow(
     if (loadError) {
       return {
         success: false,
-        message: `Workflow \`${workflowName}\` failed to load: ${loadError.error}\n\nFix the YAML file and try again.`,
+        message: `Workflow \`${workflowName}\` failed to load: ${loadError.error}\n\nFix the problem and try again.`,
       };
     }
     getLog().warn(

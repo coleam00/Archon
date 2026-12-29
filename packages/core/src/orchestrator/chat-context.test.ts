@@ -83,7 +83,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     // — is covered by the 'provider cwd resolution' describe block (issue #1179).
   });
 
-  test('does not pass reset mode for managed clones during chat sync', async () => {
+  test('syncs a managed clone in the default fast-forward mode', async () => {
     const conversation = makeConversation({ codebase_id: 'codebase-1' });
     const codebase = {
       ...makeCodebaseForSync(),

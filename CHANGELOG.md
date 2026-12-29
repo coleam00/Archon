@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-29
+
+A security fix for everyone who runs `archon serve`, most of all without web login. Nothing else changes.
+
+### Security
+
+- A website open in your browser could call an Archon server on your machine or network. Without web login it could read your projects and runs, add a project and start a workflow, which runs commands. The server now answers web pages of its own console only. If you run `archon serve`, update now. Until you have, stop the server while you browse.
+- The console works as before on localhost, an IP address, a local or Tailscale name, and behind an https proxy. Three setups need a setting:
+  - The console over plain `http` under a full domain name, also in Docker: set `WEB_UI_ORIGIN` to that address, such as `http://archon.example.com:3090`.
+  - A page of your own at another address that calls the API, also on another localhost port: set `WEB_UI_ORIGIN` to its address. Several are separated by commas. `*` is no longer taken.
+  - Scripts that read from the server under a public name without a token: set `ARCHON_PUBLIC_URL` to that address. `/api/health` stays open under any name.
+
 ## [0.21.1] - 2026-12-29
 
 A security fix for servers with web login. Nothing else changes.

@@ -24,6 +24,7 @@ import {
   describeHoldTarget,
   holdScopeFlags,
   INSTALL_HOLD_ID,
+  isMetCondition,
   keepingHolds,
   onChain,
   type AllowTarget,
@@ -513,7 +514,7 @@ export async function liftMetHolds(): Promise<Hold[]> {
   return getDatabase().withTransaction(async query => {
     nameTransaction(query, 'hold.lift_met');
     await lockAdmission(query);
-    const met = (await readHolds(query)).holds.filter(hold => hold.until?.read.answer === 'met');
+    const met = (await readHolds(query)).holds.filter(isMetCondition);
     for (const hold of met)
       await query('DELETE FROM remote_agent_until_holds WHERE id = $1', [hold.id]);
     return met;

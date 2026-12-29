@@ -116,8 +116,9 @@ what to run in its place.
 
 8. Check the install. `archon doctor` names each check that failed. A failure
    for a provider nothing on this install uses does not mean the update went
-   wrong. `archon trigger check` reports any binding the new version reads
-   differently, including the files a pack apply just wrote.
+   wrong. It also warns about the install hold you set; leave that hold until
+   the next step. `archon trigger check` reports any binding the new version
+   reads differently, including the files a pack apply just wrote.
 
    ```bash
    archon doctor

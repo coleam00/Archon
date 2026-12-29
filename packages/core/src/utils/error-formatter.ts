@@ -1,15 +1,13 @@
 /**
  * The chat text for a failure: the error's own words with every credential Archon knows masked.
  * No word in an error decides whether it is shown. A key only a provider's own login knows
- * appears as the vendor wrote it: the vendors we checked leave it out or mask it themselves.
+ * appears as the vendor wrote it: the vendors we checked leave it out or mask it themselves. An
+ * adapter whose threads anyone may read masks such a key by its format (`redactPublicText`).
  */
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import { TierResolutionError } from '@archon/workflows/model-validation';
-import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import type { ProviderFailure } from '@archon/provider-contract';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
-import { formatPublicFailure, publicFailureLine, type PublicSurface } from './public-message';
 
 const SHOWN_EVIDENCE_MAX_CHARS = 600;
 
@@ -24,15 +22,12 @@ function shownEvidence(evidence: string, credentialValues: readonly string[]): s
 /**
  * The chat message for a turn whose provider reported a typed failure. The advice follows the
  * class the provider chose from its SDK's structured signals; the evidence is shown, never read
- * to pick the advice. It is the vendor's own words, which nobody marked public, so public
- * threads get the advice alone. `credentialValues` are the secrets only the turn knows.
+ * to pick the advice. `credentialValues` are the secrets only the turn knows.
  */
 export function formatProviderFailure(
   failure: ProviderFailure,
-  surface: PublicSurface,
   credentialValues: readonly string[]
 ): string {
-  if (surface.capabilities?.publicThreads) return publicFailureLine(providerAdvice(failure, ''));
   const shown = shownEvidence(failure.evidence, credentialValues);
   return `⚠️ ${providerAdvice(failure, shown !== '' ? `: ${shown}` : '')}`;
 }
@@ -68,15 +63,13 @@ function providerAdvice(failure: ProviderFailure, detail: string): string {
  * The chat message for a thrown error.
  *
  * @param error - The error to show
- * @param surface - The surface the message is shown on: spells any command it suggests, and
- *   says whether its threads are public
+ * @param surface - The surface the message is shown on; spells any command it suggests
  * @param credentialValues - Secrets only the caller knows, such as a chat turn's env values
- * @returns The error's message, masked. On public threads, only what the error's raiser marked
- *   public
+ * @returns The error's message, masked
  */
 export function classifyAndFormatError(
   error: Error,
-  surface: WorkflowCommandSurface & PublicSurface = {},
+  surface: WorkflowCommandSurface = {},
   credentialValues: readonly string[] = []
 ): string {
   // A failed terminal write leaves a non-terminal run holding its working path.
@@ -85,17 +78,6 @@ export function classifyAndFormatError(
     return (
       '⚠️ The workflow ran, but its final status could not be saved, so it may still show ' +
       `as running. Check \`${spellWorkflowCommand(surface, 'status')}\` before starting another run on this project.`
-    );
-  }
-
-  // An error's message may name a server path, so a public thread gets only what the raiser
-  // marked public. Two classes in `@archon/workflows`, which cannot extend core's
-  // `PublicMessageError`, say in their class doc that their message is: `TierResolutionError`,
-  // shown in full below, and `UserAiPrefsError`.
-  if (surface.capabilities?.publicThreads && !(error instanceof TierResolutionError)) {
-    return formatPublicFailure(
-      error,
-      error instanceof UserAiPrefsError ? error.message : 'Archon could not handle this message.'
     );
   }
 

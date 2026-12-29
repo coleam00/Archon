@@ -1,16 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import { classifyAndFormatError, formatProviderFailure } from './error-formatter';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
-import {
-  buildAiProfile,
-  resolveTierWithFallback,
-  TierResolutionError,
-} from '@archon/workflows/model-validation';
-import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
-import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
-import { PublicMessageError } from './public-message';
-
-const PUBLIC = { capabilities: { publicThreads: true } } as const;
+import { buildAiProfile, resolveTierWithFallback } from '@archon/workflows/model-validation';
 
 // Errors whose words read like a credential and hold none.
 const ORDINARY_ERRORS = [
@@ -32,7 +23,7 @@ function withEnv(key: string, value: string, run: () => void): void {
 
 test.each(ORDINARY_ERRORS)('both formatters show an ordinary error as written: %s', message => {
   expect(classifyAndFormatError(new Error(message))).toBe(`⚠️ ${message}`);
-  expect(formatProviderFailure({ class: 'unknown', evidence: message }, {}, [])).toBe(
+  expect(formatProviderFailure({ class: 'unknown', evidence: message }, [])).toBe(
     `⚠️ AI error: ${message}. Try /reset if issue persists.`
   );
 });
@@ -43,7 +34,7 @@ test('both formatters mask a credential from the env and one passed for the call
     const values = ['call-credential-value'];
     const masked = 'Rejected [REDACTED] and [REDACTED]';
     expect(classifyAndFormatError(new Error(text), {}, values)).toBe(`⚠️ ${masked}`);
-    expect(formatProviderFailure({ class: 'auth', evidence: text }, {}, values)).toContain(
+    expect(formatProviderFailure({ class: 'auth', evidence: text }, values)).toContain(
       `credentials: ${masked}. Reconnect`
     );
   });
@@ -112,7 +103,7 @@ describe('formatProviderFailure', () => {
     ['unknown', 'AI error: Invalid API key. Try /reset if issue persists.'],
   ] as const)('%s failures get their own advice', (failureClass, expected) => {
     expect(
-      formatProviderFailure({ class: failureClass, evidence: 'Invalid API key' }, {}, [])
+      formatProviderFailure({ class: failureClass, evidence: 'Invalid API key' }, [])
     ).toContain(expected);
   });
 
@@ -123,7 +114,6 @@ describe('formatProviderFailure', () => {
         class: 'auth',
         evidence: 'rate limit reached, usage limit, session limit',
       },
-      {},
       []
     );
     expect(message).toStartWith('⚠️ The AI provider rejected its credentials');
@@ -138,7 +128,6 @@ describe('formatProviderFailure', () => {
           evidence: "You've hit your session limit",
           resetAt: '2026-09-25T18:00:00.000Z',
         },
-        {},
         []
       )
     ).toBe(
@@ -149,74 +138,8 @@ describe('formatProviderFailure', () => {
   test('masks a key lying across the cut before cutting', () => {
     const key = 'longkey-0123456789';
     const evidence = `${'x'.repeat(595)}${key} was refused`;
-    const message = formatProviderFailure({ class: 'unknown', evidence }, {}, [key]);
+    const message = formatProviderFailure({ class: 'unknown', evidence }, [key]);
     expect(message).toContain(`${'x'.repeat(595)}[REDA…`);
     expect(message).not.toContain('longk');
-  });
-
-  test.each([
-    ['auth', 'log in again'],
-    ['quota_exhausted', 'usage limit reached'],
-    ['budget_exceeded', 'spend limit'],
-    ['misconfigured', 'Fix its configuration'],
-    ['rate_limited', 'Wait a moment'],
-    ['overloaded', 'Wait and try again'],
-    ['transient', 'Try again'],
-    ['schema_unmet', 'required format'],
-    ['unknown', 'Try /reset'],
-  ] as const)(
-    'on public threads a %s failure keeps its advice and leaves the evidence to the log',
-    (failureClass, advice) => {
-      const message = formatProviderFailure(
-        { class: failureClass, evidence: 'spawn /srv/claude failed' },
-        PUBLIC,
-        []
-      );
-      expect(message).toContain(advice);
-      expect(message).toEndWith('The server log has the details.');
-      expect(message).not.toContain('/srv');
-    }
-  );
-});
-
-describe('classifyAndFormatError on public threads', () => {
-  test('shows only what the raiser marked public', () => {
-    expect(
-      classifyAndFormatError(
-        new PublicMessageError('failed at /srv/x', { publicMessage: 'The step failed.' }),
-        PUBLIC
-      )
-    ).toBe('⚠️ The step failed. The server log has the details.');
-    expect(classifyAndFormatError(new Error('failed at /srv/x'), PUBLIC)).toBe(
-      '⚠️ Archon could not handle this message. The server log has the details.'
-    );
-  });
-
-  test('still delivers tier guidance', () => {
-    const error = new TierResolutionError('Set a tier with `archon ai tier set`.');
-    expect(classifyAndFormatError(error, PUBLIC)).toBe(`⚠️ ${error.message}`);
-  });
-
-  test.each([
-    ['aliases', 'archon ai alias set'],
-    ['unreadable', 'archon doctor'],
-    [{ uninstalled: '@reviewer' }, "'@reviewer'"],
-  ] as const)('tells a member how to fix stored AI preferences: %p', (kind, fix) => {
-    const error = new UserAiPrefsError(kind, new Error('failed at /srv/x'));
-    const message = classifyAndFormatError(error, PUBLIC);
-    expect(message).toBe(`⚠️ ${error.message} The server log has the details.`);
-    expect(message).toContain(fix);
-  });
-
-  test('a refused credential keeps its advice and leaves out the reason', () => {
-    const error = new ConnectedCredentialUnavailableError('openai', {
-      reason: 'cannot read /srv/keys/client',
-      retryable: false,
-    });
-    const message = classifyAndFormatError(error, PUBLIC);
-    expect(message).toContain('The openai credential cannot be used. Store it again');
-    expect(message).toContain('The message was not sent');
-    expect(message).not.toContain('/srv');
-    expect(classifyAndFormatError(error)).toContain('/srv/keys/client');
   });
 });

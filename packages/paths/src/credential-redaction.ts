@@ -17,9 +17,13 @@
  * URL userinfo is masked structurally by `maskRemoteCredentials*` in `./git-remote`; text
  * shown to an operator gets both through `redactCredentialText`, and log lines get both
  * through `redactLogLine`.
+ *
+ * Text anyone may read goes through `redactPublicText`, which also masks a key Archon does not
+ * know when it has a vendor's published format.
  */
 
 import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
+import { AFTER_ESCAPE } from './regexp';
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)$/i;
 /** Holds `Name: value` lines Claude Code sends, any of which can authenticate it to a gateway. */
@@ -148,9 +152,48 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
  * server process registration at mint covers these. A run hosted by a CLI process
  * (`archon workflow run`, a detached run) cannot: its `gh` shim fetches a fresh token from
  * another process's git credential source, so the token is minted in that process and
- * reaches this one only in the output it then redacts.
+ * reaches this one only in the output it then redacts. Since October 2026 the token is
+ * `ghs_<app id>_<JWT>`, so `_`, `-` and `.` belong to it; a final `.` ends the sentence.
  */
-const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{6,}/g;
+const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9._-]{5,}[A-Za-z0-9_-]/g;
+
+/**
+ * The fixed prefixes vendors publish for their keys, for `redactPublicText`. A key is matched by
+ * its prefix and at least 20 characters after it: enough to leave names and a vendor's own
+ * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error.
+ */
+const PUBLISHED_KEY_FORMATS = [
+  // Anthropic: API and admin keys, and Claude Code's login.
+  String.raw`sk-ant-[a-z]+\d+-[\w-]{20,}`,
+  // OpenAI: project, service account and admin keys, and the older plain ones.
+  String.raw`sk-(?:proj|svcacct|admin)-[\w-]{20,}`,
+  String.raw`sk-[A-Za-z0-9]{20,}`,
+  // A JWT, which Codex's ChatGPT login is.
+  String.raw`eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{20,}`,
+  // GitHub: personal, OAuth, installation, user and refresh tokens.
+  String.raw`gh[oprsu]_[\w.-]{20,}[\w-]`,
+  String.raw`github_pat_\w{20,}`,
+  // Slack: bot, user, app-level, workflow and rotated tokens.
+  String.raw`(?:xoxe\.)?(?:xox[a-z]|xapp|xwfp)-[A-Za-z0-9-]{20,}`,
+  // Google API keys, older and newer.
+  String.raw`(?:AIza|AQ\.)[\w-]{20,}`,
+  // AWS access key ids, long-term and temporary.
+  String.raw`A[KS]IA[A-Z0-9]{16}(?![A-Za-z0-9])`,
+];
+
+/** A PEM private key block, its lines apart by real or escaped newlines, also cut before its end. */
+const PRIVATE_KEY_BLOCK = (() => {
+  const newline = String.raw`(?:\s|\\+[nr])`;
+  const label = '(?:[A-Z]+ )*PRIVATE KEY-----';
+  const headers = String.raw`(?:${newline}+[\w-]+: [^\s\\]+)*`;
+  const body = `(?:${newline}+[A-Za-z0-9+/=]{40,})+(?:${newline}+[A-Za-z0-9+/=]+)?`;
+  return `-----BEGIN ${label}${headers}${body}(?:${newline}*-----END ${label})?`;
+})();
+
+const PUBLISHED_CREDENTIAL = new RegExp(
+  `(?:(?<![A-Za-z0-9])|${AFTER_ESCAPE})(?:${[...PUBLISHED_KEY_FORMATS, PRIVATE_KEY_BLOCK].join('|')})`,
+  'g'
+);
 
 function replaceSecrets(text: string, values: readonly string[]): string {
   let result = text;
@@ -201,6 +244,16 @@ export function redactCredentialText(
   }: { addresses?: readonly string[]; values?: readonly string[] } = {}
 ): string {
   return redactCredentialValues(maskRemoteCredentialsInText(text, addresses), values);
+}
+
+/**
+ * `text` as anyone may read it, such as a comment on a GitHub thread: every secret
+ * `redactCredentialValues` knows, then anything in a vendor's published key format. Archon does
+ * not know every key: Claude Code and Codex keep their own login, and a gateway may repeat it.
+ * Known values go first: one that holds a key and more must still match whole.
+ */
+export function redactPublicText(text: string): string {
+  return redactCredentialValues(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
 }
 
 /** Characters JSON never escapes, so a run of them reads the same at every nesting level. */

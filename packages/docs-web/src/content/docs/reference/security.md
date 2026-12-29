@@ -107,7 +107,7 @@ Archon uses structured logging (Pino) with explicit rules about what is and is n
 - Error messages and types (for debugging)
 - Unauthorized access attempts (with masked user IDs, e.g., `abc***`)
 
-**Errors shown in chat:** a chat error keeps its own words, with every credential Archon knows shown as `[REDACTED]`: stored AI credentials, credentials in its environment, and the project's variables (a value under 8 characters only when the variable's name says it is a secret). A key only a provider's own login knows appears as the vendor wrote it, usually left out or mostly masked. The full error is in the server log, which masks [less than chat does](/reference/cli/#logs): a project variable, or the credential a chat turn gives its assistant, stands there in clear when an error repeats it. Treat the log as sensitive.
+**Errors shown in chat:** a chat error keeps its own words, with every credential Archon knows shown as `[REDACTED]`: stored AI credentials, credentials in its environment, and the project's variables (a value under 8 characters only when the variable's name says it is a secret). A key only a provider's own login knows appears as the vendor wrote it, usually left out or mostly masked. On a GitHub thread, which anyone may be able to read, a key in a [published format](/adapters/github/#usage) is masked too, also when Archon does not know it. The full error is in the server log, which masks [less than chat does](/reference/cli/#logs): a project variable, or the credential a chat turn gives its assistant, stands there in clear when an error repeats it. Treat the log as sensitive.
 
 **Log levels:**
 - Server and `archon serve`: `info` (operational events only)
@@ -204,12 +204,20 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 
 For a secret, use the database-stored variables, not a [workflow input](/reference/workflow-language/#running-a-workflow-that-declares-inputs): an input is stored in plain text and shown unmasked, whatever its name.
 
-**CORS:**
-- API routes use `WEB_UI_ORIGIN` to restrict CORS. The default is `*` (allow all), which is appropriate for local single-developer use. Set a specific origin when exposing the server publicly.
-
 **Docker deployments:**
 - A fresh container has no `claude /login` session, so set `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_API_KEY`.
 - For Caddy Basic Auth, follow the [Docker authentication recipe](/deployment/docker/#caddy-basic-auth). Its single-quoted multiline `.env` value preserves literal `$` characters in the hash.
+
+### Requests from other websites
+
+A page open in your browser can send requests to any address your machine reaches, Archon's included. Archon answers `403` to them:
+
+- **Another website.** Only pages of Archon's own console, of `ARCHON_PUBLIC_URL` and of the origins in `WEB_UI_ORIGIN` may call the server. A link to the console from another site still opens.
+- **A host name Archon does not know.** A website can point its own name at your machine (DNS rebinding). Over plain `http`, a page's request or a `GET` is answered only under an IP address, `localhost`, a name without a dot, a name ending in `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan` or `.ts.net`, the machine's own host name, or the host of `ARCHON_PUBLIC_URL` or `WEB_UI_ORIGIN`.
+
+A console behind an `https` proxy works in a browser without either setting. Set `ARCHON_PUBLIC_URL` when a client that is no browser, such as `curl`, also reads the API under the public name; a request with an [operator token](#operator-tokens) needs no setting. Set `WEB_UI_ORIGIN=http://archon.example.com:3090` for a console opened over plain `http` under such a name. In Docker the machine's own name is the container's, so a published port opened under the host's full domain name needs it too; `localhost`, the IP address and a name without a dot do not.
+
+`/mcp`, its OAuth endpoints and `/webhooks/*` check a token or signature on every request and take any origin and host; `/api/health` is public. Each refusal logs `request_origin.refused`.
 
 ## Operator tokens
 

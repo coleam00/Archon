@@ -4,7 +4,6 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import { setupAppRepository } from '@archon/core/handlers/forge-auth';
 import { cloneMissingCheckout, RepositoryCloneError } from '@archon/core/handlers/managed-checkout';
 import { findGitHubPatKey, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
-import { PublicMessageError } from '@archon/core/utils/public-message';
 import {
   addSafeDirectory,
   syncRepository,
@@ -103,7 +102,7 @@ async function cloneIntoProject(
   }
 }
 
-/** The one wording of a failed clone or sync, with the part of it the thread may show. */
+/** The one wording of a failed clone or sync. */
 function gitFailure(
   action: 'clone' | 'sync',
   auth: ReadinessAuth,
@@ -111,30 +110,26 @@ function gitFailure(
   repo: string,
   error: GitError,
   cause?: Error
-): PublicMessageError {
+): Error {
   const name = `${owner}/${repo}`;
   const failed = `Failed to ${action} ${name}`;
-  const allPublic = (text: string): PublicMessageError =>
-    new PublicMessageError(text, { cause, publicMessage: text });
+  const failure = (text: string): Error => new Error(text, { cause });
   switch (error.code) {
     case 'permission_denied':
-      return allPublic(`Authentication failed for ${name}. ${authenticationHint(auth)}`);
+      return failure(`Authentication failed for ${name}. ${authenticationHint(auth)}`);
     case 'not_a_repo':
       // A sync reports it of the checkout, a clone of the remote.
-      return allPublic(
+      return failure(
         action === 'clone'
           ? `Repository ${name} not found or is private. Check repository access.`
           : `${failed}: its checkout is not a Git repository.`
       );
     case 'branch_not_found':
-      return allPublic(`${failed}: branch '${error.branch}' was not found on the remote.`);
+      return failure(`${failed}: branch '${error.branch}' was not found on the remote.`);
     case 'no_space':
-      return allPublic(`${failed}: no space left on the server.`);
+      return failure(`${failed}: no space left on the server.`);
     case 'unknown':
-      return new PublicMessageError(`${failed}: ${error.message}`, {
-        cause,
-        publicMessage: error.publicReason ? `${failed}: ${error.publicReason}.` : `${failed}.`,
-      });
+      return failure(`${failed}: ${error.message}`);
   }
 }
 

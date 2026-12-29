@@ -26,6 +26,7 @@ const hostCheck = async (): Promise<CheckResult> => ({
   message: 'isolated from workflow-provider acceptance tests',
 });
 mock.module('./doctor-database', () => ({ checkDatabase: hostCheck }));
+mock.module('./doctor-holds', () => ({ checkHolds: hostCheck }));
 mock.module('./doctor-folder-project', () => ({ checkFolderProject: hostCheck }));
 const connectedProviders = await import('./doctor-connected-providers');
 mock.module('./doctor-connected-providers', () => ({

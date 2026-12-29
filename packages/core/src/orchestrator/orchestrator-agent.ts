@@ -18,7 +18,6 @@ import * as sessionDb from '../db/sessions';
 import { mintTurnCredential, revokeTurnCredential } from '../db/operator-tokens';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
-import { replyText } from '../utils/public-message';
 import { toError } from '../utils/error';
 import { parseSlashCommand } from '../utils/command-args';
 import { adminMay } from '../operations/run-authorization';
@@ -112,7 +111,7 @@ export async function handleMessage(
         args: invoked.args,
         parentConversationId,
       });
-      await platform.sendMessage(conversationId, replyText(platform, result));
+      await platform.sendMessage(conversationId, result.message);
       return 'answered';
     }
 
@@ -159,7 +158,7 @@ export async function handleMessage(
     const project = codebases.find(c => c.id === conversation.codebase_id) ?? null;
     const refusal = workingDirectoryRefusal(conversation, project, platform);
     if (refusal) {
-      await platform.sendMessage(conversationId, replyText(platform, refusal));
+      await platform.sendMessage(conversationId, refusal);
       return 'answered';
     }
 
@@ -380,8 +379,8 @@ async function reportSourceWork(
 ): Promise<void> {
   // Direct-chat turns may have written to source/. If there is local-only state
   // (uncommitted edits, unpushed commits), surface a one-line reminder so the
-  // user can push or commit + push before the next worktree creation or
-  // re-clone reclaims that work. No-op when no codebase is attached.
+  // user knows to push it: a run's worktree is cut from the remote. No-op when
+  // no codebase is attached.
   // Use the codebase already fetched by discoverAllWorkflows — no second DB call.
   if (codebase) {
     try {
@@ -484,7 +483,7 @@ async function handleDeterministicCommand(
 
   const result = await commandHandler.handleCommand(conversation, message, actor, platform);
   if (result.workflow === undefined) {
-    await platform.sendMessage(conversationId, replyText(platform, result));
+    await platform.sendMessage(conversationId, result.message);
     return true;
   }
   // No line of our own before the start: the table's answer is the first word on it.
