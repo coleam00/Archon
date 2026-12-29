@@ -2323,7 +2323,7 @@ test('a drain retries a repeatedly failing or dying unowned start once, then lea
   // Both remain listed as owner_lost (unowned) for operator trigger execute.
   const { isAttentionDegraded } = await import('@archon/workflows/schemas/attention-degraded');
   const observer = hostOwnerObserver(host.deps.store);
-  const runs = (await observer.runs()).filter(r => !isAttentionDegraded(r));
+  const runs = (await observer.runs()).flatMap(r => (isAttentionDegraded(r) ? [] : [r]));
   const lost = await observeLostOwners(observer, runs);
   expect(lost.map(item => item?.start?.requestId).sort()).toEqual(
     [failTwiceId, deadTwiceId].sort()

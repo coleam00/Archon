@@ -7,7 +7,8 @@ import {
   UNOWNED_REDISPATCH_METADATA_KEY,
 } from '@archon/workflows/schemas/run-metadata';
 import { hostOwnerObserver } from '../operations/attention-queue';
-import type { ResourceStartDrainFailure, ResourceStartHost } from './resource-start-host';
+import type { ResourceStartDrainFailure } from './resource-start-drain-error';
+import type { ResourceStartHost } from './resource-start-host';
 
 export { UNOWNED_REDISPATCH_METADATA_KEY };
 
