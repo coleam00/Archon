@@ -7746,7 +7746,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. With untilItem the hold on the item ends by itself once that item has landed, and attention asks (unmet_hold) when it no longer can. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it */
+    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. With untilItem the hold on the item ends by itself once that item has landed, and with untilPullRequest once that pull request has merged; attention asks (unmet_hold) when that can no longer happen, or the pull request cannot be read. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it */
     post: {
       parameters: {
         query?: never;
@@ -7858,7 +7858,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Allow a project or an item through every broader hold that keeps it, but for a hold set with untilItem, which refuses the allow, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Allow a project or an item through every broader hold that keeps it, but for a hold set with untilItem or untilPullRequest, which refuses the allow, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7914,7 +7914,7 @@ export interface paths {
         /**
          * @description - `held`: The project or item is held itself, which an allow does not lift. Withdraw its own hold instead.
          *     - `not_held`: No broader hold keeps the project or item, so there is nothing to allow it through.
-         *     - `conditional`: A hold set with untilItem keeps the project or item from above, and no allow lets work past one. Withdraw that hold by its setId instead.
+         *     - `conditional`: A hold set with untilItem or untilPullRequest keeps the project or item from above, and no allow lets work past one. Withdraw that hold by its setId instead.
          */
         409: {
           headers: {
@@ -7968,7 +7968,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold, the only way to withdraw one set with untilItem; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold, the only way to withdraw one set with untilItem or untilPullRequest; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -8021,7 +8021,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description - `nothing_to_withdraw`: The scope has no hold or allow of its own, or no hold with the setId named. Without setId, a hold set with untilItem is left in place, and the message names it. Nothing was withdrawn. */
+        /** @description - `nothing_to_withdraw`: The scope has no hold or allow of its own, or no hold with the setId named. Without setId, a hold set with untilItem or untilPullRequest is left in place, and the message names it. Nothing was withdrawn. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -13135,6 +13135,7 @@ export interface components {
           path: string;
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
         };
         checkoutHeld?: {
           runId: string;
@@ -13210,6 +13211,7 @@ export interface components {
         path: string;
         /** @enum {string} */
         origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        settingsFile?: string;
       };
       checkoutHeld?: {
         runId: string;
@@ -13435,7 +13437,7 @@ export interface components {
         blockerRunId: string | null;
       };
     };
-    /** @description A hold on an item until another item has landed, which can no longer be met: the awaited item ended without a merge, or items wait on each other. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the awaited item can land again or has landed, or the held item is closed. */
+    /** @description A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `why` says which. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed. */
     AttentionQueueUnmetHoldItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13502,16 +13504,22 @@ export interface components {
         reason: string | null;
         setId: string | null;
       };
-      until: {
-        /** @enum {string} */
-        kind: 'item_landed';
-        item: {
-          id: string;
-          projectKey: string;
-          key: string;
-          title?: string | null;
-        };
-      };
+      until:
+        | {
+            /** @enum {string} */
+            kind: 'item_landed';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'pull_request_merged';
+            pullRequest: string;
+          };
       why: string;
     };
     /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
@@ -13960,6 +13968,7 @@ export interface components {
                   path: string;
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  settingsFile?: string;
                 };
                 checkoutHeld?: {
                   runId: string;
@@ -14162,6 +14171,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -14758,6 +14768,7 @@ export interface components {
                   path: string;
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  settingsFile?: string;
                 };
                 checkoutHeld?: {
                   runId: string;
@@ -14890,6 +14901,7 @@ export interface components {
                         path: string;
                         /** @enum {string} */
                         origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                        settingsFile?: string;
                       };
                       checkoutHeld?: {
                         runId: string;
@@ -15047,6 +15059,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -16183,6 +16196,18 @@ export interface components {
                 }
               | {
                   /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
                   kind: 'unreadable';
                   read: {
                     /** @enum {string} */
@@ -16431,6 +16456,18 @@ export interface components {
                         }
                       | {
                           /** @enum {string} */
+                          kind: 'pull_request_merged';
+                          pullRequest: string;
+                          read: {
+                            /** @enum {string} */
+                            answer: 'not_yet' | 'met' | 'cannot';
+                            why: string;
+                            /** Format: date-time */
+                            at: string;
+                          };
+                        }
+                      | {
+                          /** @enum {string} */
                           kind: 'unreadable';
                           read: {
                             /** @enum {string} */
@@ -16555,6 +16592,7 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                settingsFile?: string;
               };
               checkoutHeld?: {
                 runId: string;
@@ -16765,6 +16803,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -16858,6 +16897,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -17016,6 +17056,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -17919,6 +17960,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -18092,6 +18134,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -18641,6 +18684,18 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
                   read: {
                     /** @enum {string} */
                     answer: 'not_yet' | 'met' | 'cannot';
@@ -19302,6 +19357,7 @@ export interface components {
           path: string;
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
         };
         checkoutHeld?: {
           runId: string;
@@ -20058,6 +20114,18 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
               kind: 'unreadable';
               read: {
                 /** @enum {string} */
@@ -20157,6 +20225,14 @@ export interface components {
           /** @description Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed. Archon must already know the item: something is recorded on it, such as a title */
           untilItem: string;
           reason?: string;
+        }
+      | {
+          project: string;
+          /** @description With project: the item in it, and the items part_of it */
+          item: string;
+          /** @description Hold the item only until the pull request at this URL has merged, whoever merges it. It need not belong to an item */
+          untilPullRequest: string;
+          reason?: string;
         };
     HoldAllowResult: {
       allows: {
@@ -20248,6 +20324,18 @@ export interface components {
               }
             | {
                 /** @enum {string} */
+                kind: 'pull_request_merged';
+                pullRequest: string;
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
                 kind: 'unreadable';
                 read: {
                   /** @enum {string} */
@@ -20315,6 +20403,18 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
                     read: {
                       /** @enum {string} */
                       answer: 'not_yet' | 'met' | 'cannot';
@@ -20407,6 +20507,18 @@ export interface components {
                   }
                 | {
                     /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
                     kind: 'unreadable';
                     read: {
                       /** @enum {string} */
@@ -20448,6 +20560,7 @@ export interface components {
           path: string;
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          settingsFile?: string;
         };
         checkoutHeld?: {
           runId: string;
@@ -20564,6 +20677,18 @@ export interface components {
                 }
               | {
                   /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
                   kind: 'unreadable';
                   read: {
                     /** @enum {string} */
@@ -20665,6 +20790,18 @@ export interface components {
                   }
                 | {
                     /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
                     kind: 'unreadable';
                     read: {
                       /** @enum {string} */
@@ -20731,6 +20868,18 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
                         read: {
                           /** @enum {string} */
                           answer: 'not_yet' | 'met' | 'cannot';
@@ -20823,6 +20972,18 @@ export interface components {
                       }
                     | {
                         /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
                         kind: 'unreadable';
                         read: {
                           /** @enum {string} */
@@ -20864,6 +21025,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -21002,6 +21164,18 @@ export interface components {
                   }
                 | {
                     /** @enum {string} */
+                    kind: 'pull_request_merged';
+                    pullRequest: string;
+                    read: {
+                      /** @enum {string} */
+                      answer: 'not_yet' | 'met' | 'cannot';
+                      why: string;
+                      /** Format: date-time */
+                      at: string;
+                    };
+                  }
+                | {
+                    /** @enum {string} */
                     kind: 'unreadable';
                     read: {
                       /** @enum {string} */
@@ -21068,6 +21242,18 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
                         read: {
                           /** @enum {string} */
                           answer: 'not_yet' | 'met' | 'cannot';
@@ -21160,6 +21346,18 @@ export interface components {
                       }
                     | {
                         /** @enum {string} */
+                        kind: 'pull_request_merged';
+                        pullRequest: string;
+                        read: {
+                          /** @enum {string} */
+                          answer: 'not_yet' | 'met' | 'cannot';
+                          why: string;
+                          /** Format: date-time */
+                          at: string;
+                        };
+                      }
+                    | {
+                        /** @enum {string} */
                         kind: 'unreadable';
                         read: {
                           /** @enum {string} */
@@ -21201,6 +21399,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -21252,7 +21451,7 @@ export interface components {
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item?: string;
-          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
           setId?: string;
         }
       | {
@@ -21261,13 +21460,13 @@ export interface components {
            * @enum {boolean}
            */
           install: true;
-          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
           setId?: string;
         }
       | {
           /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
           run: string;
-          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way */
+          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
           setId?: string;
         };
     HoldListResult: {
@@ -21321,6 +21520,18 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
               read: {
                 /** @enum {string} */
                 answer: 'not_yet' | 'met' | 'cannot';
@@ -21421,6 +21632,18 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+                read: {
+                  /** @enum {string} */
+                  answer: 'not_yet' | 'met' | 'cannot';
+                  why: string;
+                  /** Format: date-time */
+                  at: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'pull_request_merged';
+                pullRequest: string;
                 read: {
                   /** @enum {string} */
                   answer: 'not_yet' | 'met' | 'cannot';
@@ -21924,6 +22147,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -22053,6 +22277,18 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
               read: {
                 /** @enum {string} */
                 answer: 'not_yet' | 'met' | 'cannot';
@@ -22883,6 +23119,7 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
             };
             checkoutHeld?: {
               runId: string;
@@ -23012,6 +23249,18 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
               read: {
                 /** @enum {string} */
                 answer: 'not_yet' | 'met' | 'cannot';
@@ -25857,6 +26106,7 @@ export interface components {
       }[];
       settingsFile: {
         path: string;
+        read: boolean;
         problems: string[];
       };
       arrows: (

@@ -27,7 +27,7 @@ const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 const INSTALL: SetTarget = { scope: 'install' };
 
 /** A registered project: its key, and launches of starts in it. */
-async function project(db: IDatabase, name: string, cwd = `/holds/${name}`) {
+export async function project(db: IDatabase, name: string, cwd = `/holds/${name}`) {
   const id = crypto.randomUUID();
   await db.query('INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)', [
     id,
@@ -474,9 +474,9 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       target,
       item,
       until: (key: string, awaitedKey: string) =>
-        store.setItemCondition({
+        store.setCondition({
           target: target(key),
-          awaitedKey,
+          until: { kind: 'item_landed', key: awaitedKey },
           setBy: 'stage',
           reason: null,
         }),

@@ -76,7 +76,7 @@ function forgeEntry(subcommand: string, description: string, op = subcommand): C
     kind: 'command',
     command: 'forge',
     subcommand,
-    spec: `forge ${subcommand}`,
+    spec: `forge ${subcommand} [--json]`,
     description,
     prints:
       'always one JSON document: { operationId, ok: true, result: { op, value } }, or\n{ operationId, ok: false, error, ... }',

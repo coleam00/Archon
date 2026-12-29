@@ -399,7 +399,11 @@ export const smallGraph: PackGraph = {
   ],
   capacity: [],
   settings: [],
-  settingsFile: { path: '.archon/packs/Wirasm.archon-software-factory.yaml', problems: [] },
+  settingsFile: {
+    path: '.archon/packs/Wirasm.archon-software-factory.yaml',
+    read: true,
+    problems: [],
+  },
   arrows: ARROWS,
   fanOutBlocks: [],
   discoveryErrors: [],

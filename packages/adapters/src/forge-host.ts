@@ -17,6 +17,14 @@ import {
 } from '@archon/forge/operations';
 import { normalizeHost } from '@archon/forge/plugin-config';
 import type { PrRef } from '@archon/forge';
+import {
+  pullRequestAt,
+  viewPullRequest,
+  type AskForge,
+  type Failed,
+  type ForgeResolved,
+  type PullRequestView,
+} from '@archon/workflows/pull-request-read';
 import type { ResolvedSubject } from '@archon/workflows/schemas/order-entry';
 
 /**
@@ -58,12 +66,9 @@ export interface ChangeMergeState {
   reason?: string;
 }
 
-type PrView = NonNullable<
-  Extract<Extract<ForgeResponse, { ok: true }>['result'], { op: 'pr.view' }>['value']
->;
 type Ask = (request: ForgeRequest) => Promise<ForgeResponse>;
 /** A pull request the forge showed, or why it could not be found. */
-type Found = { view: PrView } | { reason: string };
+type Found = { view: PullRequestView } | { reason: string };
 
 const unknown = (reason: string): ChangeMergeState => ({
   url: null,
@@ -75,23 +80,14 @@ const unknown = (reason: string): ChangeMergeState => ({
 const failed = (response: Extract<ForgeResponse, { ok: false }>): string =>
   `${response.error.kind}: ${response.error.message}`;
 
-/** The pull request `ref` names, by number. */
-async function viewByNumber(ask: Ask, ref: PrRef): Promise<Found> {
-  const response = await ask({
-    op: 'pr.view',
-    operationId: randomUUID(),
-    selector: { kind: 'number', ref },
-  });
-  if (!response.ok) return { reason: failed(response) };
-  if (response.result.op !== 'pr.view' || response.result.value === null)
-    return { reason: 'the forge found no such pull request' };
-  return { view: response.result.value };
-}
-
-type Resolved = Extract<
-  Extract<Extract<ForgeResponse, { ok: true }>['result'], { op: 'resolve' }>['value'],
-  { kind: 'resolved' }
->;
+/** This host's dispatch as the shared pull request read asks (`@archon/workflows/pull-request-read`). */
+const reading =
+  (ask: Ask): AskForge =>
+  async request => {
+    const response = await ask({ ...request, operationId: randomUUID() });
+    return response.ok ? { result: response.result } : { failure: response.error };
+  };
+const reasonOf = ({ failure }: Failed): string => `${failure.kind}: ${failure.message}`;
 
 /**
  * What the forge resolves `remote` to: with `web`, a change's web URL, which also names the
@@ -101,7 +97,7 @@ async function resolve(
   ask: Ask,
   remote: string,
   web: boolean
-): Promise<{ resolved: Resolved } | { reason: string }> {
+): Promise<{ resolved: ForgeResolved } | { reason: string }> {
   const response = await ask({
     op: 'resolve',
     operationId: randomUUID(),
@@ -162,24 +158,6 @@ function sameRepo(left: PrRef['repo'], right: PrRef['repo']): boolean {
   );
 }
 
-/** The pull request a change URL names: its run's audit record, else what the forge resolves it to. */
-async function refOfUrl(
-  ask: Ask,
-  url: string,
-  audits: readonly unknown[]
-): Promise<PrRef | { reason: string }> {
-  const ref = prRefFromAudits(url, audits);
-  if (ref !== null) return ref;
-  const found = await resolve(ask, url, true);
-  if ('reason' in found) return found;
-  const { repo, subject } = found.resolved;
-  // The host refuses a resolved `web` answer without a subject, so none means a forge
-  // that broke its contract; it is reported rather than guessed around.
-  if (subject === undefined) return { reason: 'the forge did not say what this URL names' };
-  if (subject.kind !== 'pr') return { reason: 'the URL names an issue, not a pull request' };
-  return { repo, number: subject.number };
-}
-
 /**
  * The pull request a lookup names, through the forge, in the project's repository only. A URL
  * is asked by number: the one its run's audit rows recorded, else the one the forge resolves
@@ -196,11 +174,14 @@ async function findChange(
   if (lookup.kind === 'url') {
     const project = await repoOfRemote(ask, lookup.remote);
     if ('reason' in project) return project;
-    const ref = await refOfUrl(ask, lookup.url, lookup.audits);
-    if ('reason' in ref) return ref;
+    const read = reading(ask);
+    const ref =
+      prRefFromAudits(lookup.url, lookup.audits) ?? (await pullRequestAt(read, lookup.url));
+    if ('failure' in ref) return { reason: reasonOf(ref) };
     if (!sameRepo(ref.repo, project.repo))
       return { reason: `the change at ${lookup.url} is not in this project's repository` };
-    return viewByNumber(ask, ref);
+    const found = await viewPullRequest(read, ref);
+    return 'failure' in found ? { reason: reasonOf(found) } : found;
   }
   const heads = await branches();
   if (heads.length === 0) return { reason: 'no run branch names this change' };

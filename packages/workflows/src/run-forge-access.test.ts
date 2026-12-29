@@ -58,7 +58,7 @@ function site(
   inContainer = false,
   supplied?: RunForgeAccessSite['supplied']
 ): RunForgeAccessSite {
-  return { cwd, settingsCwd: cwd, codebaseId: undefined, inContainer, supplied };
+  return { cwd, settings: { root: cwd }, codebaseId: undefined, inContainer, supplied };
 }
 
 /** The common call: a declaring pack, freshly prepared, on the host. */
@@ -317,7 +317,7 @@ console.log(JSON.stringify({ operationId: 'op', ok: false, error: { kind: 'not_f
         noGithub,
         settingNaming,
         prepared,
-        { ...site(project), settingsCwd: adoptedWorktree },
+        { ...site(project), settings: { root: adoptedWorktree } },
         check
       );
       expect(check.mock.calls.map(([request]) => request)).toEqual([

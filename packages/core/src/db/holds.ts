@@ -3,22 +3,20 @@
  * (`remote_agent_install_hold`, which older binaries read too), holds on a project or item in
  * `remote_agent_holds`, allows in `remote_agent_hold_allows`, each naming the one hold it
  * excepts, the engine's run holds in `remote_agent_run_holds`, and conditions
- * (`archon hold set --until-item`) in `remote_agent_until_holds`. The rule that decides a
- * start is `keepingHolds`; this module reads its facts, a condition's judged on each read
- * (`readItemCondition`). A scope's own hold and its conditions are apart: a write that names a
- * scope means its own hold, and a condition is named by its set id. A run hold's occupancy is
+ * (`archon hold set --until-item|--until-pull-request`) in `remote_agent_until_holds`. The rule
+ * that decides a start is `keepingHolds`; this module reads its facts, a condition's judged on
+ * each read (`hold-conditions.ts`), a pull request's from what its forge last said
+ * (`pull-request-reads.ts`). A scope's own hold and its conditions are apart: a write that names
+ * a scope means its own hold, and a condition is named by its set id. A run hold's occupancy is
  * read where a run's is (`liveRunHolderCondition`, `liveAdmissionRunsSql`).
  *
  * Every write takes `lockAdmission`, and every admission reads the holds under the same lock
  * (`readHoldCover`), so an admission and a hold write are ordered: none commits after a hold
  * that keeps it, and a start a hold turned back is pending again before the withdrawal commits.
  */
+import { readCondition } from '@archon/workflows/hold-condition';
 import {
-  readItemCondition,
-  type ConditionsOn,
-  type ItemConditionRead,
-} from '@archon/workflows/hold-condition';
-import {
+  describeAwaited,
   describeConditionWithdrawals,
   describeHoldScope,
   describeHoldTarget,
@@ -35,20 +33,31 @@ import {
   type HoldScope,
   type HoldStart,
   type HoldTarget,
-  type HoldUntil,
   type SetTarget,
 } from '@archon/workflows/schemas/hold';
-import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { ConditionInput, HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
 import { codebaseProjectKey, readProjectsByKey } from './codebase-project-key';
 import { getDatabase } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
+import {
+  conditionFacts,
+  conditionJudge,
+  holdItemChains,
+  isOwnHold,
+  untilRead,
+  type OwnHold,
+  type StoredHold,
+  type StoredHolds,
+} from './hold-conditions';
 import { ensureItemInProject } from './items';
-import { partOfClosureCte } from './item-priorities';
+import {
+  pullRequestReadOf,
+  writePullRequestRead,
+  type PullRequestReadColumns,
+} from './pull-request-reads';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
-import { workOrderStoreOnce } from './work-order-store';
 
 interface ScopedRow {
   id: string;
@@ -67,29 +76,23 @@ type RunHoldRow = Pick<ScopedRow, 'id' | 'set_by' | 'set_at' | 'reason'> & {
   run_id: string;
 };
 
-/** A condition's row: its item's columns as a hold's, and what it waits for. */
-type UntilRow = Omit<ScopedRow, 'scope'> & {
-  scope: 'until';
-  until_kind: string;
-  awaited_id: string | null;
-  awaited_project_key: string | null;
-  awaited_key: string | null;
-  awaited_title: string | null;
-};
-
-/** A hold as stored: a condition says what it waits for, and nothing yet says whether it is so. */
-type StoredHold = Omit<Hold, 'until'> & {
-  until: { kind: 'item_landed'; item: WorkflowItem } | { kind: 'unreadable'; why: string } | null;
-};
-interface StoredHolds {
-  holds: StoredHold[];
-  allows: HoldAllow[];
-}
-/** A hold no condition ends: what a scope itself has set. */
-type OwnHold = Hold & { until: null };
-const isOwnHold = (hold: StoredHold): hold is OwnHold => hold.until === null;
+/** A condition's row: its item's columns as a hold's, what it waits for, and its last read. */
+type UntilRow = Omit<ScopedRow, 'scope'> &
+  PullRequestReadColumns & {
+    scope: 'until';
+    until_kind: string;
+    pull_request: string | null;
+    awaited_id: string | null;
+    awaited_project_key: string | null;
+    awaited_key: string | null;
+    awaited_title: string | null;
+  };
 
 function untilOf(row: UntilRow): NonNullable<StoredHold['until']> {
+  if (row.until_kind === 'pull_request_merged')
+    return row.pull_request === null
+      ? { kind: 'unreadable', why: 'the awaited pull request could not be read' }
+      : { kind: row.until_kind, pullRequest: row.pull_request, last: pullRequestReadOf(row) };
   if (row.until_kind !== 'item_landed')
     return {
       kind: 'unreadable',
@@ -126,6 +129,8 @@ function scopeOf(
   };
 }
 
+/** The columns of `UntilRow` that no other hold has. */
+const NOT_UNTIL = Array<string>(12).fill('NULL').join(', ');
 const scopedColumns = (alias: string) =>
   `CAST(${alias}.id AS TEXT) AS id, ${alias}.scope, ${alias}.project_key, ${alias}.item_id, i.key AS item_key,
    i.title AS item_title, ${alias}.set_by, ${alias}.set_at, ${alias}.reason`;
@@ -134,52 +139,8 @@ const scopedColumns = (alias: string) =>
 export async function readHolds(query: TransactionQuery): Promise<Holds> {
   const stored = await readStoredHolds(query);
   const judged = conditionJudge(query, stored, holdItemChains(query));
-  return { holds: await judged(stored.holds), allows: stored.allows };
+  return { holds: (await judged(stored.holds)).map(({ hold }) => hold), allows: stored.allows };
 }
-
-/**
- * Judges the conditions among the holds it is given; the others pass through and cost no read.
- * Each awaited item is judged once per judge, against every condition in `stored`.
- */
-function conditionJudge(
-  query: TransactionQuery,
-  stored: StoredHolds,
-  chains: HoldItemChains
-): (holds: readonly StoredHold[]) => Promise<Hold[]> {
-  const store = workOrderStoreOnce(query);
-  const reads = new Map<string, Promise<ItemConditionRead>>();
-  const judge = async (until: NonNullable<StoredHold['until']>): Promise<HoldUntil> => {
-    const at = new Date().toISOString();
-    if (until.kind === 'unreadable')
-      return { kind: until.kind, read: { answer: 'not_yet', why: until.why, at } };
-    const { id } = until.item;
-    const reading =
-      reads.get(id) ?? readItemCondition(store, conditionsOn(stored, chains), until.item);
-    reads.set(id, reading);
-    const { answer, why } = await reading;
-    return { ...until, read: { answer, why, at } };
-  };
-  return async holds => {
-    const judged: Hold[] = [];
-    for (const hold of holds)
-      judged.push(
-        isOwnHold(hold) ? hold : { ...hold, until: hold.until && (await judge(hold.until)) }
-      );
-    return judged;
-  };
-}
-
-/** The conditions that wait for an item to land, on the chain an admission of the item reads. */
-const conditionsOn =
-  ({ holds }: StoredHolds, chains: HoldItemChains): ConditionsOn =>
-  async itemId => {
-    const chain = (await chains()).get(itemId);
-    return holds.flatMap(({ target, until }) =>
-      target.scope === 'item' && until?.kind === 'item_landed' && chain?.has(target.item.id)
-        ? [{ held: target.item, awaited: until.item }]
-        : []
-    );
-  };
 
 /**
  * Every hold and every allow, as stored. An allow of the install hold counts only while the
@@ -200,20 +161,24 @@ async function readStoredHolds(query: TransactionQuery): Promise<StoredHolds> {
   ).rows[0];
   // One statement: every admission reads the holds under the install-wide lock.
   const scopedAndRun = await query<ScopedRow | RunHoldRow | UntilRow>(
-    `SELECT ${scopedColumns('h')}, NULL AS run_id, NULL AS until_kind, NULL AS awaited_id,
-            NULL AS awaited_project_key, NULL AS awaited_key, NULL AS awaited_title
+    // The conditions come first, so PostgreSQL types the columns only they have.
+    `SELECT CAST(u.id AS TEXT) AS id, 'until' AS scope, i.project_key, u.item_id, i.key AS item_key,
+            i.title AS item_title, u.set_by, u.set_at, u.reason, NULL AS run_id,
+            u.kind AS until_kind, CAST(a.id AS TEXT) AS awaited_id,
+            a.project_key AS awaited_project_key, a.key AS awaited_key, a.title AS awaited_title,
+            u.pull_request, r.url, r.state, r.failure_kind, r.failure, r.asks_since, r.read_at
+       FROM remote_agent_until_holds u
+       JOIN remote_agent_items i ON i.id = u.item_id
+       LEFT JOIN remote_agent_items a ON a.id = u.awaited_item_id
+       LEFT JOIN remote_agent_pull_request_reads r ON r.pull_request = u.pull_request
+     UNION ALL
+     SELECT ${scopedColumns('h')}, NULL, ${NOT_UNTIL}
        FROM remote_agent_holds h
        LEFT JOIN remote_agent_items i ON i.id = h.item_id
      UNION ALL
      SELECT set_id, 'run', NULL, NULL, NULL, NULL, set_by, set_at, reason, CAST(run_id AS TEXT),
-            NULL, NULL, NULL, NULL, NULL
+            ${NOT_UNTIL}
        FROM remote_agent_run_holds
-     UNION ALL
-     SELECT CAST(u.id AS TEXT), 'until', i.project_key, u.item_id, i.key, i.title, u.set_by, u.set_at,
-            u.reason, NULL, u.kind, CAST(a.id AS TEXT), a.project_key, a.key, a.title
-       FROM remote_agent_until_holds u
-       JOIN remote_agent_items i ON i.id = u.item_id
-       LEFT JOIN remote_agent_items a ON a.id = u.awaited_item_id
       ORDER BY set_at, id`
   );
   const allowed = await query<ScopedRow & { excepts_hold_id: string | null }>(
@@ -333,40 +298,10 @@ function coverOf(
       if (holds.holds.length === 0) return [];
       const startChain = await chain(start);
       const near = holds.holds.filter(hold => onChain(hold.target, startChain));
-      return keepingHolds({ holds: await judged(near), allows: holds.allows }, startChain);
+      const conditions = (await judged(near)).map(({ hold }) => hold);
+      return keepingHolds({ holds: conditions, allows: holds.allows }, startChain);
     },
   };
-}
-
-/**
- * For each item on the chain of an item a hold or allow names, the named items on its chain:
- * itself when named, and those it is `part_of` (`partOfClosureCte`, the walk priority reads).
- */
-async function readHoldItemChains(query: TransactionQuery): Promise<Map<string, Set<string>>> {
-  const rows = await query<{ item_id: string; source_id: string }>(
-    `WITH RECURSIVE ${partOfClosureCte(
-      'held_items',
-      `SELECT item_id FROM remote_agent_holds WHERE scope = 'item'
-       UNION SELECT item_id FROM remote_agent_until_holds
-       UNION SELECT item_id FROM remote_agent_hold_allows WHERE scope = 'item'`
-    )}
-     SELECT item_id, source_id FROM held_items`
-  );
-  const chains = new Map<string, Set<string>>();
-  for (const row of rows.rows) {
-    const item = String(row.item_id);
-    const sources = chains.get(item) ?? new Set<string>();
-    sources.add(String(row.source_id));
-    chains.set(item, sources);
-  }
-  return chains;
-}
-
-/** `readHoldItemChains`, read on first use and once. */
-type HoldItemChains = () => ReturnType<typeof readHoldItemChains>;
-function holdItemChains(query: TransactionQuery): HoldItemChains {
-  let read: ReturnType<HoldItemChains> | undefined;
-  return () => (read ??= readHoldItemChains(query));
 }
 
 async function findItemId(
@@ -454,58 +389,81 @@ async function readOwnHold(
   return (await readStoredHolds(query)).holds.filter(isOwnHold).find(is);
 }
 
-/** See `IResourceStartStore.setItemCondition`. */
-export async function setItemCondition(input: {
+/** Write the row of a condition on `itemId`, and what a read of its pull request found. */
+async function insertCondition(
+  query: TransactionQuery,
+  itemId: string,
+  projectKey: string,
+  { until, setBy, reason }: { until: ConditionInput; setBy: string; reason: string | null }
+): Promise<{ id: string; inserted: boolean; is: (until: StoredHold['until']) => boolean }> {
+  const id = crypto.randomUUID();
+  if (until.kind === 'item_landed') {
+    // A person's hold may come before its item; an awaited key nothing has named is a typing
+    // mistake that would hold the work for good.
+    const awaitedId = await findItemId(query, projectKey, until.key);
+    if (awaitedId === null)
+      throw new HoldRefusedError('unknown_item', `The project has no item '${until.key}'.`);
+    const { rowCount } = await query(
+      `INSERT INTO remote_agent_until_holds (id, item_id, kind, awaited_item_id, set_by, reason)
+         VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL DO NOTHING`,
+      [id, itemId, until.kind, awaitedId, setBy, reason]
+    );
+    return {
+      id,
+      inserted: rowCount === 1,
+      is: stored => stored?.kind === 'item_landed' && stored.item.id === awaitedId,
+    };
+  }
+  // The forge's own URL when it answered, so two spellings of one pull request are one wait.
+  const pullRequest = 'failure' in until.answer ? until.pullRequest : until.answer.url;
+  await writePullRequestRead(query, pullRequest, until.answer, new Date());
+  const { rowCount } = await query(
+    `INSERT INTO remote_agent_until_holds (id, item_id, kind, pull_request, set_by, reason)
+       VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (item_id, pull_request) WHERE pull_request IS NOT NULL DO NOTHING`,
+    [id, itemId, until.kind, pullRequest, setBy, reason]
+  );
+  return {
+    id,
+    inserted: rowCount === 1,
+    is: stored => stored?.kind === 'pull_request_merged' && stored.pullRequest === pullRequest,
+  };
+}
+
+/** See `IResourceStartStore.setCondition`. */
+export async function setCondition(input: {
   target: Extract<SetTarget, { scope: 'item' }>;
-  awaitedKey: string;
+  until: ConditionInput;
   setBy: string;
   reason: string | null;
 }): Promise<{ hold: Hold; alreadySet: boolean }> {
   return getDatabase().withTransaction(async query => {
     nameTransaction(query, 'hold.set_condition');
     await lockAdmission(query);
-    const { target, awaitedKey } = input;
-    // A person's hold may come before its item; an awaited key nothing has named is a typing
-    // mistake that would hold the work for good.
-    const awaitedId = await findItemId(query, target.projectKey, awaitedKey);
-    if (awaitedId === null)
-      throw new HoldRefusedError('unknown_item', `The project has no item '${awaitedKey}'.`);
-    const itemId = await ensureItemInProject(query, target.projectKey, target.key);
-    const id = crypto.randomUUID();
-    const inserted = await query(
-      `INSERT INTO remote_agent_until_holds (id, item_id, kind, awaited_item_id, set_by, reason)
-         VALUES ($1, $2, 'item_landed', $3, $4, $5)
-       ON CONFLICT (item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL DO NOTHING`,
-      [id, itemId, awaitedId, input.setBy, input.reason]
-    );
+    const { target } = input;
+    const { projectKey } = target;
+    const itemId = await ensureItemInProject(query, projectKey, target.key);
+    const { id, inserted, is } = await insertCondition(query, itemId, projectKey, input);
     const stored = await readStoredHolds(query);
     const condition = stored.holds.find(
-      hold =>
-        sameScope(hold.target, { projectKey: target.projectKey, itemId }) &&
-        hold.until?.kind === 'item_landed' &&
-        hold.until.item.id === awaitedId
+      hold => sameScope(hold.target, { projectKey, itemId }) && is(hold.until)
     );
-    if (condition?.until?.kind !== 'item_landed')
+    const until = condition?.until;
+    if (!condition || !until || until.kind === 'unreadable')
       throw new Error('The condition was not recorded.');
-    const { item } = condition.until;
-    const { loop, ...read } = await readItemCondition(
-      workOrderStoreOnce(query),
-      conditionsOn(stored, holdItemChains(query)),
-      item
-    );
-    const alreadySet = inserted.rowCount !== 1;
-    if (!alreadySet) {
-      // Thrown, so the row is not written.
-      if (loop)
-        throw new HoldRefusedError(
-          'waits_on_itself',
-          `Item '${target.key}' cannot wait for '${awaitedKey}' to land, because items would wait on each other: ${read.why}. Nothing was set.`
-        );
-      if (read.answer === 'met')
-        await query('DELETE FROM remote_agent_until_holds WHERE id = $1', [id]);
-    }
-    const until = { ...condition.until, read: { ...read, at: new Date().toISOString() } };
-    return { hold: { ...condition, until }, alreadySet };
+    const facts = conditionFacts(query, stored, holdItemChains(query));
+    const read = await readCondition(facts, until);
+    const hold = { ...condition, until: untilRead(until, read) };
+    // Thrown, so nothing is written.
+    if (inserted && read.loop)
+      throw new HoldRefusedError(
+        'waits_on_itself',
+        `Item '${target.key}' cannot wait for ${describeAwaited(hold.until)}, because items would wait on each other: ${read.why}. Nothing was set.`
+      );
+    if (inserted && read.answer === 'met')
+      await query('DELETE FROM remote_agent_until_holds WHERE id = $1', [id]);
+    return { hold, alreadySet: !inserted };
   });
 }
 
@@ -570,7 +528,7 @@ export async function allowHold(input: {
     const above = new Set([...chain.itemIds].filter(id => id !== scope.itemId));
     const keeping = keepingHolds(
       {
-        holds: await conditionJudge(query, stored, chains)(stored.holds),
+        holds: (await conditionJudge(query, stored, chains)(stored.holds)).map(({ hold }) => hold),
         allows: allows.filter(allow => !own.includes(allow)),
       },
       { projectKey: scope.projectKey, itemIds: above }
@@ -645,8 +603,9 @@ async function withdrawCondition(
   const conditions = stored.holds.filter(
     entry => !isOwnHold(entry) && entry.setId === setId && sameScope(entry.target, scope)
   );
-  const [hold] = await conditionJudge(query, stored, holdItemChains(query))(conditions);
-  if (hold === undefined) return undefined;
+  const [judged] = await conditionJudge(query, stored, holdItemChains(query))(conditions);
+  if (judged === undefined) return undefined;
+  const { hold } = judged;
   await query('DELETE FROM remote_agent_until_holds WHERE id = $1', [hold.id]);
   return { withdrawn: 'hold', hold, allows: [] };
 }
@@ -711,6 +670,15 @@ export function readHoldsNow<T>(read: (query: TransactionQuery) => Promise<T>): 
 
 export function listHolds(): Promise<Holds> {
   return readHoldsNow(readHolds);
+}
+
+/** See `IResourceStartStore.listUnmetHolds`. */
+export function listUnmetHolds(): Promise<Hold[]> {
+  return readHoldsNow(async query => {
+    const stored = await readStoredHolds(query);
+    const judged = await conditionJudge(query, stored, holdItemChains(query))(stored.holds);
+    return judged.flatMap(({ hold, asks }) => (asks ? [hold] : []));
+  });
 }
 
 /** See `IResourceStartStore.holdsKeeping`. */

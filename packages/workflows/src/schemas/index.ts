@@ -270,6 +270,7 @@ export type {
   RunAttentionUnreadableReason,
   WorkflowSourceMetadata,
   RunDefinitions,
+  RunPackSettings,
   BaseRunDefinitions,
   WorkflowSourceConfig,
   ContinuationMode,

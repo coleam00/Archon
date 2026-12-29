@@ -5,7 +5,7 @@ import { unmetHoldLines } from './unmet-hold-items';
 const item = (key: string) => ({ id: `id-${key}`, projectKey: 'acme', key, title: null });
 
 /** `held` waits for `awaited`, and `why` says that cannot happen. */
-const unmet = (awaited: string, why: string): UnmetHoldQueueItem => ({
+const unmet = (awaited: UnmetHoldQueueItem['until'], why: string): UnmetHoldQueueItem => ({
   kind: 'unmet_hold',
   ref: 'unmet-hold:h1',
   project: null,
@@ -22,7 +22,7 @@ const unmet = (awaited: string, why: string): UnmetHoldQueueItem => ({
     reason: null,
     setId: 'h1',
   },
-  until: { kind: 'item_landed', item: item(awaited) },
+  until: awaited,
   why,
 });
 
@@ -32,13 +32,27 @@ test.each([
   ['an order with an ended part', 'ord', 'ord cannot land: its part q1 ended without a merge'],
   ['a loop', 'd', 'd waits, as part of held, for d'],
 ])('%s: each way on names its case, and no command names the awaited item', (_, awaited, why) => {
-  const [cause, , withdraw, ...rest] = unmetHoldLines(unmet(awaited, why));
+  const [cause, , withdraw, ...rest] = unmetHoldLines(
+    unmet({ kind: 'item_landed', item: item(awaited) }, why)
+  );
   expect(cause).toEndWith(why);
   expect(withdraw).toContain('hold withdraw --project acme --item held --set-id h1');
-  const [ended, loop] = rest;
+  const [ended, , loop] = rest;
   expect(ended).toStartWith('or, when the first line names an item that ended,');
   expect(ended).toContain('--item <the item that ended>');
   expect(loop).toStartWith('or, when it names items that wait on each other,');
   expect(loop).toContain('archon link withdraw --link <id>');
   expect(rest.join('\n')).not.toContain(`--item ${awaited}`);
+});
+
+test('a wait for a pull request names it, and says to reopen it or repair its read', () => {
+  const pullRequest = 'https://forge.test/acme/app/pull/7';
+  const [cause, , withdraw, ...rest] = unmetHoldLines(
+    unmet({ kind: 'pull_request_merged', pullRequest }, 'the pull request was closed')
+  );
+  expect(cause).toContain(pullRequest);
+  expect(withdraw).toContain('--set-id h1');
+  expect(rest[0]).toContain('reopen it');
+  expect(rest[1]).toContain('repair');
+  expect(rest.join()).not.toContain('--workflow');
 });

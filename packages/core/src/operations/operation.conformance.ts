@@ -31,7 +31,7 @@ import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
 import { conformanceSubject, itemOrderConformance } from './item-order.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
-import { holdConformance } from './hold-operations.conformance';
+import { conformancePullRequest, holdConformance } from './hold-operations.conformance';
 import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
 import { itemListConformance } from './item-list-operations.conformance';
@@ -392,7 +392,12 @@ export function runOperatorConformance(
         itemRecords: { store },
         landings: { store },
         links: { store },
-        holds: { store, codebases: records.codebases },
+        // No fixture depends on a forge: its pull requests stand as their URL says.
+        holds: {
+          store,
+          codebases: records.codebases,
+          readPullRequest: async url => conformancePullRequest(url),
+        },
         credentials: { store: namedCredentials, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',

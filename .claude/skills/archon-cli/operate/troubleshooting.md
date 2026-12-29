@@ -162,7 +162,8 @@ Common causes:
 1. Upstream node was **skipped**: whole-text `$node.output` in a prompt, body or mixed text is `''` for skipped producers.
 2. The field is declared in the producer's `output_format` but was absent/null in the actual output (declared-optional → `''` by design).
 3. Bash/script node printed to stderr, not stdout. Only stdout is captured.
-4. For script nodes, non-zero exit on a non-existent file / missing import fails the node. Check the run log for `node_error` entries.
+4. The run started before Archon refused references to a node that is not upstream. There, a node missing from `depends_on` still reads as `''`. In a new run it is a load error that names the dependency to add.
+5. For script nodes, non-zero exit on a non-existent file / missing import fails the node. Check the run log for `node_error` entries.
 
 ### A workflow-level field seems to have no effect
 

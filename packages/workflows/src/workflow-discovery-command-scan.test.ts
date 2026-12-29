@@ -193,6 +193,7 @@ describe('discoverWorkflows — nested included command compilation', () => {
           { id: 'seed', bash: 'echo seed' },
           {
             id: 'group',
+            depends_on: ['seed'],
             loop_group: {
               until_bash: 'false',
               max_iterations: 1,

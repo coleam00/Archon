@@ -30,7 +30,7 @@ import {
 } from './deps';
 import { pauseAnswerLines } from './pause-answer';
 import { waitAboutText } from './schemas/item-wait';
-import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
+import { fileSettingFix, fileSettingReason } from './file-setting-text';
 import {
   checkoutRelease,
   type BindingRefusal,
@@ -273,20 +273,6 @@ export function refusalFixLines({
   if (reason === 'no_default_provider') return ['set one: archon ai default <provider>'];
   if (reason === 'no_provider_installed') return [`install one: ${PROVIDER_INSTALL_COMMAND}`];
   return fileSetting === undefined ? [] : [fileSettingFix(fileSetting)];
-}
-
-/**
- * A supplied value beats the project file and validate never sees it, so only the binding
- * that supplies it can change it; any other origin the project file overrides.
- */
-function fileSettingFix({ setting, origin }: FileSettingRefusal): string {
-  return origin === 'supplied'
-    ? `restore the file, or change the value the binding supplies for '${setting}' in its inputs`
-    : `restore the file, or set '${setting}' to an existing file under 'settings:' in the project's .archon/packs/ file; archon validate workflows checks it`;
-}
-
-function fileSettingReason(file: FileSettingRefusal): string {
-  return `pack file setting '${file.setting}' names ${file.path}, which does not exist or is not a file (value from ${PACK_SETTING_ORIGIN_TEXT[file.origin]})`;
 }
 
 /** How a stopped item's run ended: a run that settled asks may have no outcome. */

@@ -267,6 +267,8 @@ const sqliteMigrations: readonly Migration[] = [
   },
   // Required: the attention listing reads the column.
   { kind: 'required', scope: 'schema', apply: addAnswerOwedColumn },
+  // Required: every admission reads the column.
+  { kind: 'required', scope: 'schema', apply: addAwaitedPullRequestColumn },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
   // Last: its triggers name the columns earlier steps may have added.
   {
@@ -865,6 +867,16 @@ function addInstallHoldSetIdColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN set_id TEXT');
   if (!columnNames(db, 'remote_agent_hold_allows').has('excepts_install_set_id'))
     db.run('ALTER TABLE remote_agent_hold_allows ADD COLUMN excepts_install_set_id TEXT');
+}
+
+// The pull request a condition waits for; see migrations/000_combined.sql.
+function addAwaitedPullRequestColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_until_holds').has('pull_request'))
+    db.run('ALTER TABLE remote_agent_until_holds ADD COLUMN pull_request TEXT');
+  db.run(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_pull_request
+       ON remote_agent_until_holds(item_id, pull_request) WHERE pull_request IS NOT NULL`
+  );
 }
 
 // writer_via: the surface a state write outside a run came through; older rows came

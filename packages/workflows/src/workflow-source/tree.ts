@@ -22,6 +22,9 @@ import { getLog } from './log';
  */
 const SKIP_DIRECTORIES = new Set(['.git', '__pycache__']);
 
+/** The project config, relative to a project root. */
+export const PROJECT_CONFIG_FILE = '.archon/config.yaml';
+
 /** Project-relative directories that hold executable source. */
 export function projectSourceDirs(commandFolder: string | undefined): string[] {
   return dedupeNestedDirs([
@@ -29,6 +32,15 @@ export function projectSourceDirs(commandFolder: string | undefined): string[] {
     '.archon/scripts',
     ...archonPaths.getCommandFolderSearchPaths(commandFolder),
   ]);
+}
+
+/**
+ * The paths a project's definitions live at, relative to its root with `/` separators: its
+ * source directories for every command folder named, and its config.
+ */
+export function projectDefinitionPaths(commandFolders: readonly (string | undefined)[]): string[] {
+  const dirs = new Set(commandFolders.flatMap(folder => projectSourceDirs(folder)));
+  return [...[...dirs].map(path => path.split(sep).join('/')), PROJECT_CONFIG_FILE];
 }
 
 /**

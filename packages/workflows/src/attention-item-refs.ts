@@ -89,7 +89,7 @@ export function undrainedStartRef(requestId: string): string {
 
 const UNMET_HOLD_REF_PREFIX = 'unmet-hold:';
 
-/** The ref of a condition that can no longer be met, by its hold's id; nothing reads it back. */
+/** The ref of a condition that waits for good unless someone acts, by its hold's id; nothing reads it back. */
 export function unmetHoldRef(holdId: string): string {
   return `${UNMET_HOLD_REF_PREFIX}${holdId}`;
 }

@@ -19,7 +19,7 @@ import {
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
 import { unknownCommand } from '../dispatch-guards';
-import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
+import { readValidationInstall } from '../utils/validation-install';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import type { CliExit, CommandExit, PlainExit } from '../utils/exit-codes';
@@ -396,18 +396,12 @@ export async function runHelp({ positionals }: CliRouteContext): Promise<PlainEx
 export async function runChat({
   values,
   positionals,
-  json,
   cwd,
   forgeTrustedEnv,
 }: CliRouteContext): Promise<CommandExit<'chat'>> {
   const chatMessage = positionals.slice(1).join(' ');
-  if (json)
-    return await fail(
-      json,
-      'Chat does not support --json. Use archon chat [--project <id|name|key>] <message>.'
-    );
   if (!chatMessage)
-    return await fail(json, 'Usage: archon chat [--project <id|name|key>] <message>');
+    return await fail(false, 'Usage: archon chat [--project <id|name|key>] <message>');
   const [{ chatCommand }, { cliChatOperatorDeps }] = await loadRoute(
     () => Promise.all([import('../commands/chat'), import('../commands/operator-operations')]),
     { database: true }
@@ -416,15 +410,10 @@ export async function runChat({
   return chatCommand(chatMessage, host, operatorDeps, cwd, values.project as string | undefined);
 }
 
-export async function runSetup({
-  values,
-  cwd,
-  json,
-  inheritedEnv,
-}: CliRouteContext): Promise<PlainExit> {
+export async function runSetup({ values, cwd, inheritedEnv }: CliRouteContext): Promise<PlainExit> {
   const rawScope = values.scope as string | undefined;
   if (rawScope !== undefined && rawScope !== 'home' && rawScope !== 'project') {
-    return await fail(json, `Error: Invalid --scope: "${rawScope}". Must be "home" or "project".`);
+    return await fail(false, `Error: Invalid --scope: "${rawScope}". Must be "home" or "project".`);
   }
   const scope: 'home' | 'project' = rawScope ?? 'home';
   const forceFlag = (values.force as boolean | undefined) ?? false;
@@ -437,7 +426,7 @@ export async function runSetup({
     const repoRoot = await git.findRepoRoot(cwd);
     if (!repoRoot) {
       return await fail(
-        json,
+        false,
         [
           'Error: --scope project requires running from inside a git repository.',
           'Run from the repo root, pass --cwd <repo>, or use --scope home.',
@@ -481,7 +470,6 @@ export async function runUser({
   subcommand,
   positionals,
   values,
-  json,
 }: CliRouteContext): Promise<PlainExit> {
   const { userListCommand, userRoleCommand, userLinkCommand } = await loadRoute(
     () => import('../commands/user'),
@@ -489,14 +477,14 @@ export async function runUser({
   );
   switch (subcommand) {
     case 'list':
-      if (positionals.length !== 2) return await fail(json, 'Usage: archon user list');
+      if (positionals.length !== 2) return await fail(false, 'Usage: archon user list');
       await userListCommand();
       return 0;
     case 'role':
       if (positionals.length !== 4) {
         const { userRoleSchema } = await import('@archon/core/schemas/user');
         return await fail(
-          json,
+          false,
           `Usage: archon user role <id> <${userRoleSchema.options.join('|')}>`
         );
       }
@@ -505,14 +493,14 @@ export async function runUser({
     case 'link':
       if (positionals.length !== 4) {
         return await fail(
-          json,
+          false,
           'Usage: archon user link <user-id> <platform>:<platform-user-id> [--move]'
         );
       }
       await userLinkCommand(positionals[2] ?? '', positionals[3] ?? '', Boolean(values.move));
       return 0;
     default:
-      return await fail(json, 'Usage: archon user <list|role|link>');
+      return await fail(false, 'Usage: archon user <list|role|link>');
   }
 }
 
@@ -580,7 +568,7 @@ export async function runValidate({
         forgeTrustedEnv,
         cwd,
         source,
-        await readInstallUserAiPrefs()
+        await readValidationInstall()
       );
     }
 
@@ -620,7 +608,7 @@ export async function runDoctor(ctx: CliRouteContext): Promise<CliExit> {
   return await doctorCommand({ json });
 }
 
-export async function runAuth({ subcommand, json }: CliRouteContext): Promise<PlainExit> {
+export async function runAuth({ subcommand }: CliRouteContext): Promise<PlainExit> {
   switch (subcommand) {
     case 'github': {
       const { authGithubCommand } = await loadRoute(() => import('../commands/auth'), {
@@ -633,7 +621,7 @@ export async function runAuth({ subcommand, json }: CliRouteContext): Promise<Pl
         subcommand === undefined
           ? 'Missing auth subcommand'
           : `Unknown auth subcommand: ${subcommand}`;
-      return await fail(json, `${problem}\nAvailable: github`);
+      return await fail(false, `${problem}\nAvailable: github`);
     }
   }
 }
@@ -733,7 +721,7 @@ async function runAiAlias(
   }
 }
 
-export async function runTelemetry({ subcommand, json }: CliRouteContext): Promise<PlainExit> {
+export async function runTelemetry({ subcommand }: CliRouteContext): Promise<PlainExit> {
   const { telemetryStatusCommand, telemetryResetCommand, telemetryWorkflowNoMatchCommand } =
     await loadRoute(() => import('../commands/telemetry'), { providers: false });
   switch (subcommand) {
@@ -748,7 +736,7 @@ export async function runTelemetry({ subcommand, json }: CliRouteContext): Promi
         subcommand === undefined
           ? 'Missing telemetry subcommand'
           : `Unknown telemetry subcommand: ${subcommand}`;
-      return await fail(json, `${problem}\nAvailable: status, reset, no-match`);
+      return await fail(false, `${problem}\nAvailable: status, reset, no-match`);
     }
   }
 }
@@ -758,7 +746,6 @@ export async function runSkill({
   positionals,
   values,
   cwd,
-  json,
 }: CliRouteContext): Promise<PlainExit> {
   if (!isAttachmentVerb('skill', subcommand)) {
     const problem =
@@ -766,18 +753,18 @@ export async function runSkill({
         ? 'Missing skill subcommand'
         : `Unknown skill subcommand: ${subcommand}`;
     const available = Object.keys(attachmentCommands.skill).join(', ');
-    return await fail(json, `${problem}\nAvailable: ${available}`);
+    return await fail(false, `${problem}\nAvailable: ${available}`);
   }
   const { attentionSkillExportCommand, packSkillInstallCommand, skillInstallCommand } =
     await loadRoute(() => import('../commands/skill'), { providers: false });
   if (subcommand === 'export') {
     if (positionals.length > 2 || typeof values.out !== 'string') {
-      return await fail(json, attachmentUsage('skill'));
+      return await fail(false, attachmentUsage('skill'));
     }
     return await attentionSkillExportCommand(resolve(values.out));
   }
   if (positionals.length > 3) {
-    return await fail(json, attachmentUsage('skill'));
+    return await fail(false, attachmentUsage('skill'));
   }
   const targetArg = positionals[2];
   const targetPath = targetArg ? resolve(targetArg) : cwd;

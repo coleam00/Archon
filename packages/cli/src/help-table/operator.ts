@@ -147,7 +147,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'list',
-    spec: 'trigger list [--limit <1-1000>]',
+    spec: 'trigger list [--limit <1-1000>] [--json]',
     description: 'List recent safe receipt summaries',
     prints: `${ONE_DOCUMENT} an array of receipts${ON_FAILURE}`,
     scopedFlags: [{ spec: '--limit <1-1000>', description: 'Max receipts (default 50)' }],
@@ -156,7 +156,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'fire',
-    spec: 'trigger fire --binding <file> [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority]',
+    spec: 'trigger fire --binding <file> [--config <file>] [--model <name>=<spec>]... [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority] [--json]',
     description: 'Record a configured start and drain its execution host',
     prints: `${ONE_DOCUMENT} the receipt with each binding and what became of its start${ON_FAILURE}`,
     scopedFlags: [
@@ -184,7 +184,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'drain',
-    spec: 'trigger drain --host <host-id>',
+    spec: 'trigger drain --host <host-id> [--json]',
     description: 'Prepare persisted bindings and admit eligible queued work',
     prints: `${ONE_DOCUMENT} { hostId, drained, holds, startedRuns, refusedStarts, error? }${ON_FAILURE}`,
     scopedFlags: [
@@ -195,7 +195,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'add',
-    spec: 'trigger add <file>',
+    spec: 'trigger add <file> [--json]',
     description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
     prints: `${ONE_DOCUMENT} { added: <path> }${ON_FAILURE}`,
     deletes: 'a trigger file of the same name already there, which it replaces',
@@ -204,7 +204,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'remove',
-    spec: 'trigger remove <binding-id>',
+    spec: 'trigger remove <binding-id> [--json]',
     description:
       'Remove the trigger file with this binding id; work it already started keeps running',
     prints: `${ONE_DOCUMENT} { removed: <path> }${ON_FAILURE}`,
@@ -215,7 +215,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'check',
-    spec: 'trigger check [--require-bindings]',
+    spec: 'trigger check [--require-bindings] [--json]',
     description: 'Check every trigger binding and installed timer against the workflow it starts',
     prints: `${ONE_DOCUMENT} each binding, timer and event source with its problems, also when\nthe check fails; why it fails goes to stderr${ON_FAILURE}`,
     scopedFlags: [
@@ -229,7 +229,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'inspect',
-    spec: 'trigger inspect <receipt-or-request-id>',
+    spec: 'trigger inspect <receipt-or-request-id> [--json]',
     description: 'Show causal receipt, disposition, blockers, and recovery guidance',
     prints: `${ONE_DOCUMENT} the receipt or the request with its run and what blocks it${ON_FAILURE}`,
   },
@@ -260,7 +260,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'schedule',
-    spec: 'trigger schedule <install|remove|status> --binding <file>',
+    spec: 'trigger schedule <install|remove|status> --binding <file> [--json]',
     description: "Manage the binding's OS timer (launchd, systemd user timer, Task Scheduler)",
     prints: `${ONE_DOCUMENT} { bindingId, schedule }, and for remove whether there was a timer,\nfor status the installed job${ON_FAILURE}`,
     deletes: 'with remove, the timer; the binding file stays',
@@ -273,7 +273,7 @@ const triggerCommands: HelpEntry[] = [
     kind: 'command',
     command: 'trigger',
     subcommand: 'whoami',
-    spec: 'trigger whoami',
+    spec: 'trigger whoami [--json]',
     description: 'Print the Archon user ID to use as a binding runAsUserId',
     prints: `${ONE_DOCUMENT} the user and the install's trigger host${ON_FAILURE}`,
   },
@@ -343,7 +343,7 @@ export const operatorHelp: HelpGroup = {
     eventList,
     operationEntry(
       'holdSet',
-      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue. With --until-item, hold the --item only until that item has landed'
+      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue. With --until-item or --until-pull-request, hold the --item\nonly until that item has landed or that pull request has merged'
     ),
     operationEntry(
       'holdAllow',
@@ -471,8 +471,7 @@ export const operatorHelp: HelpGroup = {
       spec: 'chat [--project <id|name|key>] <message>',
       description:
         "Send a message to the orchestrator. It acts on the current folder's registered project,\nunless --project names one",
-      prints:
-        "the agent's reply, then the output of each run the message started, until it ends.\nIt refuses --json",
+      prints: "the agent's reply, then the output of each run the message started, until it ends",
       scopedFlags: [
         { spec: '--project <id|name|key>', description: 'The project the message is about' },
       ],
