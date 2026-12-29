@@ -17,6 +17,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { createAdminRoute } from './route-access';
 import {
   updateAssistantConfigBodySchema,
   configResponseSchema,
@@ -25,6 +26,8 @@ import {
   updateAliasesBodySchema,
 } from './schemas/config.schemas';
 import { codebaseIdParamsSchema } from './schemas/codebase.schemas';
+
+const CHANGE_MODEL_SETTINGS = "change the install's model settings";
 
 const getConfigRoute = createRoute({
   method: 'get',
@@ -64,7 +67,7 @@ const getProjectConfigRoute = createRoute({
   },
 });
 
-const patchAssistantConfigRoute = createRoute({
+const patchAssistantConfigRoute = createAdminRoute(CHANGE_MODEL_SETTINGS, {
   method: 'patch',
   path: '/api/config/assistants',
   tags: ['System'],
@@ -85,14 +88,14 @@ const patchAssistantConfigRoute = createRoute({
   },
 });
 
-const patchTiersConfigRoute = createRoute({
+const patchTiersConfigRoute = createAdminRoute(CHANGE_MODEL_SETTINGS, {
   method: 'patch',
   path: '/api/config/tiers',
   tags: ['System'],
   summary: 'Update model-tier presets (small/medium/large)',
   description:
-    'Writes the `tiers:` config to ~/.archon/config.yaml. Ungated (works on solo ' +
-    'installs). Per-tier merge; a `null` tier value unsets it.',
+    'Writes the `tiers:` config to ~/.archon/config.yaml. Per-tier merge; a `null` tier ' +
+    'value unsets it.',
   request: {
     body: {
       content: { 'application/json': { schema: updateTiersBodySchema } },
@@ -109,14 +112,14 @@ const patchTiersConfigRoute = createRoute({
   },
 });
 
-const patchAliasesConfigRoute = createRoute({
+const patchAliasesConfigRoute = createAdminRoute(CHANGE_MODEL_SETTINGS, {
   method: 'patch',
   path: '/api/config/aliases',
   tags: ['System'],
   summary: 'Update @custom model aliases',
   description:
-    'Writes the `aliases:` config to ~/.archon/config.yaml. Ungated (works on solo ' +
-    'installs). Per-alias merge; a `null` alias value unsets it.',
+    'Writes the `aliases:` config to ~/.archon/config.yaml. Per-alias merge; a `null` alias ' +
+    'value unsets it.',
   request: {
     body: {
       content: { 'application/json': { schema: updateAliasesBodySchema } },
@@ -231,7 +234,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     }
   });
 
-  // PATCH /api/config/tiers - Update model-tier presets (ungated — solo-OK, like /assistants)
+  // PATCH /api/config/tiers - Update model-tier presets
   registerOpenApiRoute(patchTiersConfigRoute, async c => {
     try {
       const body = getValidatedBody(c, updateTiersBodySchema);
@@ -267,7 +270,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     }
   });
 
-  // PATCH /api/config/aliases - Update @custom aliases (ungated — solo-OK, like /tiers)
+  // PATCH /api/config/aliases - Update @custom aliases
   registerOpenApiRoute(patchAliasesConfigRoute, async c => {
     try {
       const body = getValidatedBody(c, updateAliasesBodySchema);

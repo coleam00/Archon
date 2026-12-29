@@ -259,6 +259,11 @@ export function forge<Op extends keyof ForgeOperations>(
     console.error(
       answer.stderr || `forge ${op} answered, but the host could not record it on the run.`
     );
+  // Also before a failure is thrown: a write that did not verify may have posted its text.
+  if (response.textMasked === true)
+    console.error(
+      `forge ${op}: a known secret, or text in the format of a key, was replaced with [REDACTED] in the text of this write.`
+    );
   if (!response.ok) throw new ForgeError(op, response as ForgeFailure);
   // The write was applied, but the forge rewrote the body: the result's `bodyDigest` is the
   // stored body's, not the requested one's.

@@ -398,6 +398,7 @@ describe('an OAuth access token on /mcp', () => {
       by: { userId: canonical.id },
       byProof: null,
       role: 'member',
+      mayAdmin: false,
       person: { name: 'Ana', email: 'ana@example.test' },
     });
   });
@@ -411,6 +412,7 @@ describe('an OAuth access token on /mcp', () => {
       by: { declared: 'factory-agent' },
       byProof: 'token',
       role: 'operator',
+      mayAdmin: true,
     });
     // It holds every scope: a write is never stepped up.
     const { id } = await operatorTokens.createOperatorToken('revoked-by-operator');

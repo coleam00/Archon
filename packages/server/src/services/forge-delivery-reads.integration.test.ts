@@ -129,13 +129,21 @@ const CHECKS: ItemWait = {
   event: 'checks',
   about: HEAD,
   subject: { kind: 'pr', number: 7 },
+  since_commit: null,
   within_minutes: 60,
 };
-const CHECK: ItemWait = { event: 'check', about: HEAD, subject: null, within_minutes: 60 };
+const CHECK: ItemWait = {
+  event: 'check',
+  about: HEAD,
+  subject: null,
+  since_commit: null,
+  within_minutes: 60,
+};
 const DEV: ItemWait = {
   event: 'dev',
   about: { branch: 'dev' },
   subject: null,
+  since_commit: null,
   within_minutes: 60,
 };
 

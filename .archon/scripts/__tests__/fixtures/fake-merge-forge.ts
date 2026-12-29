@@ -33,8 +33,8 @@ export interface FakePr {
   readonly behind?: number;
   /** The head conflicts with the default branch. */
   readonly conflicts?: boolean;
-  /** CI on the default branch's head; green when unset. */
-  readonly baseChecks?: 'green' | 'red' | 'pending';
+  /** CI on the base branch's head; green when unset. `cancelled` leaves one other check, green. */
+  readonly baseChecks?: 'green' | 'red' | 'pending' | 'cancelled';
   readonly baseUnreadable?: boolean;
   /** The head `pr.merge-state` reports, when it answers about another commit than `pr.view`. */
   readonly mergeStateHead?: string;
@@ -95,10 +95,15 @@ export function installMergeForge(seed: FakePr, setup: MergeForgeSetup): void {
   const done = <O extends Op>(value: Result<O>): Answer<O> => ({ ok: true, value });
 
   const handlers: { readonly [O in Op]?: (request: Request<O>) => Answer<O> } = {
-    'checks.commit': request =>
-      seed.baseUnreadable
-        ? failure('HTTP 502 reading base')
-        : done({ repo: request.repo, branch: null, revision: setup.base, ...checks(seed.baseChecks ?? 'green') }),
+    'checks.commit': ({ repo, at }) => {
+      if (seed.baseUnreadable) return failure('HTTP 502 reading base');
+      // Only the branch form leaves out what is not the branch's state, such as a cancelled run.
+      if (at.kind !== 'branch') return failure(`the base was read by ${at.kind}, not as a branch`);
+      const { baseChecks = 'green' } = seed;
+      const runsCancelled = baseChecks === 'cancelled';
+      const left = checks(baseChecks === 'cancelled' ? 'green' : baseChecks);
+      return done({ repo, branch: at.name, revision: setup.base, ...left, required: null, runsCancelled });
+    },
     'pr.merge': request => {
       const { ref } = request;
       if (request.conditions.head !== pr.headRefOid) {

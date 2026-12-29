@@ -20,7 +20,7 @@ import { useEffect } from 'react';
 import { get, invalidate } from '../store/cache';
 import type { RunsAttention } from '../primitives/run';
 import { K } from './../store/keys';
-import { SSE_BASE_URL } from './http';
+import { withBasePath } from '@/lib/base-path';
 import { ATTENTION_SSE_PATH, DASHBOARD_SSE_PATH } from './sse-endpoints';
 import { providerEventStore, type ProviderEventRecord } from './provider-events';
 import { createThrottledInvalidator } from './throttled-invalidator';
@@ -60,8 +60,7 @@ function parse(raw: string): ParsedEvent | null {
  */
 export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
   useEffect(() => {
-    // Use SSE_BASE_URL so dev bypasses the Vite proxy (which buffers SSE).
-    const es = new EventSource(`${SSE_BASE_URL}${DASHBOARD_SSE_PATH}`);
+    const es = new EventSource(withBasePath(DASHBOARD_SSE_PATH));
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const throttled = createThrottledInvalidator({
       invalidate,
@@ -164,7 +163,7 @@ export function useAttentionStreamSSE(): void {
       }, 100);
     };
     const open = (): void => {
-      es = new EventSource(`${SSE_BASE_URL}${ATTENTION_SSE_PATH}`);
+      es = new EventSource(withBasePath(ATTENTION_SSE_PATH));
       let replaying = true;
       // The refs of the replayed items that need someone, compared with the list at `ready`.
       let replayed: string[] = [];
@@ -212,7 +211,7 @@ export function useAttentionStreamSSE(): void {
 }
 
 function conversationStreamUrl(conversationPlatformId: string): string {
-  return `${SSE_BASE_URL}/api/stream/${encodeURIComponent(conversationPlatformId)}`;
+  return withBasePath(`/api/stream/${encodeURIComponent(conversationPlatformId)}`);
 }
 
 /**

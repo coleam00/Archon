@@ -17,7 +17,8 @@ RUN find packages -mindepth 2 -maxdepth 2 ! -name package.json -exec rm -r {} +
 
 # Package source for the production image. Each exclusion is deliberate; rm
 # without -f fails the build if an excluded package is renamed or removed.
-#   docs-web   - static site deployed separately (.github/workflows/deploy-docs.yml)
+#   docs-web   - static site deployed separately (.github/workflows/deploy-docs.yml);
+#                the production image copies its content alone, for `archon docs`
 #   web        - ships only as the pre-built dist from the web-build stage
 #   chat-slack - ships as a verified release binary in image-plugins;
 #                the server never imports its source
@@ -190,6 +191,8 @@ COPY --from=web-build --chown=appuser:appuser /app/packages/web/dist/ ./packages
 # Copy config, migrations, and bundled defaults
 COPY --chown=appuser:appuser .archon/ ./.archon/
 COPY --chown=appuser:appuser migrations/ ./migrations/
+# packages/cli/src/docs/bundled-docs.ts reads the docs pages `archon docs` serves
+COPY --chown=appuser:appuser packages/docs-web/src/content/ ./packages/docs-web/src/content/
 # packages/cli/src/bundled-skill.ts imports the archon-cli skill files as text
 COPY --chown=appuser:appuser .claude/skills/archon-cli/ ./.claude/skills/archon-cli/
 COPY --chown=appuser:appuser tsconfig*.json ./

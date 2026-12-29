@@ -18,6 +18,7 @@ import {
   openApiRouteRegistrar,
   WEB_AUTH_REQUIRED,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import { requireWebUser } from './api-request-auth';
 import { mapDeviceFlowErrorToPollStatus } from './auth-poll-status';
 import {
@@ -45,6 +46,7 @@ const authStatusRoute = createRoute({
 const githubDeviceStartRoute = createRoute({
   method: 'post',
   path: '/api/auth/github/device/start',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Start the GitHub device flow for the current web user',
   responses: {
@@ -60,6 +62,7 @@ const githubDeviceStartRoute = createRoute({
 const githubDevicePollRoute = createRoute({
   method: 'post',
   path: '/api/auth/github/device/poll',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Poll the GitHub device flow once for the current web user',
   request: {
@@ -92,6 +95,7 @@ const githubConnectionStatusRoute = createRoute({
 const githubDisconnectRoute = createRoute({
   method: 'delete',
   path: '/api/auth/github',
+  ...whoMayUse('self'),
   tags: ['Auth'],
   summary: 'Disconnect the current web user’s GitHub identity',
   responses: {

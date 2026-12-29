@@ -4,6 +4,15 @@ export const metaHelp: HelpGroup = {
   entries: [
     {
       kind: 'command',
+      command: 'docs',
+      spec: 'docs [<page>[#<heading>]]',
+      description:
+        "Read this version's documentation offline: what to read when and the folder holding\nevery page and example pack, or one page as Markdown",
+      prints:
+        'the list of pages, each with when to read it, and the folder; with a page, that page',
+    },
+    {
+      kind: 'command',
       command: 'validate',
       subcommand: 'workflows',
       spec: 'validate workflows [name] [--json]',

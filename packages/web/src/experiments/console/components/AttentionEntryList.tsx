@@ -1,7 +1,7 @@
 /**
  * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, due
- * continuations no waker resumes. A stall's card shows its open calls and the run page's
+ * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, work that
+ * waits for a waker while none passes. A stall's card shows its open calls and the run page's
  * action on them. Every other card prints the lines `archon workflow attention` prints for it,
  * next step included, as the server sent them, its commands selectable text to copy. A stopped
  * item's and a failed run's card also link the run and offer the steps their text names as

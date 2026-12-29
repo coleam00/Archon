@@ -316,49 +316,18 @@ describe('GET /api/auth/providers', () => {
   beforeEach(resetState);
 
   type ListBody = {
-    manage: boolean;
     available: string[];
     subscriptionAvailable: string[];
     agents: { id: string; readiness: string }[];
   };
 
-  test.each([
-    ['an admin', ALICE, true],
-    ['a member', BOB, false],
-    ['the operator of a solo install', {}, true],
-  ] as const)('%s reads manage=%s', async (_who, headers, manage) => {
-    const res = await makeApp().request('/api/auth/providers', { headers });
+  test('lists the connectable vendors, sorted', async () => {
+    const res = await makeApp().request('/api/auth/providers');
     expect(res.status).toBe(200);
     const body = (await res.json()) as ListBody;
-    expect(body.manage).toBe(manage);
     expect([...body.available]).toEqual([...body.available].sort());
     expect(body.available).toContain('anthropic');
     expect(body.subscriptionAvailable).toEqual(['anthropic', 'github-copilot', 'openai']);
-  });
-
-  test('an unidentified caller on an install with distinct users reads manage=false', async () => {
-    distinctUsers = true;
-    const res = await makeApp().request('/api/auth/providers');
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as ListBody).manage).toBe(false);
-  });
-
-  test('a role lookup failure returns 503 and logs the cause', async () => {
-    const cause = new Error('synthetic role lookup interruption');
-    roleLookupError = cause;
-    const logError = spyOn(getLog(), 'error').mockImplementation(() => {});
-    try {
-      const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
-      expect(res.status).toBe(503);
-      const raw = await res.text();
-      expect(raw).not.toContain(cause.message);
-      expect(logError).toHaveBeenCalledWith(
-        { err: cause },
-        'auth.provider_key_list_admin_check_failed'
-      );
-    } finally {
-      logError.mockRestore();
-    }
   });
 
   test("the agent matrix reflects the install's selected credentials", async () => {
@@ -468,7 +437,10 @@ describe('PUT /api/auth/providers/:provider/:name', () => {
       const raw = await res.text();
       expect(raw).not.toContain(cause.message);
       expect(mockPersist).not.toHaveBeenCalled();
-      expect(logError).toHaveBeenCalledWith({ err: cause }, 'auth.provider_key_admin_check_failed');
+      expect(logError).toHaveBeenCalledWith(
+        { err: cause, action: 'change stored credentials' },
+        'auth.admin_check_failed'
+      );
     } finally {
       logError.mockRestore();
     }

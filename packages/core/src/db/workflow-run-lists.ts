@@ -3,7 +3,11 @@
  * queue's rows, filtered lists, the open-work inbox and the health check.
  * Re-exported from the `./workflows` entry.
  */
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import type { EndedRuns, EndedRunsQuery } from '@archon/workflows/run-ended-list';
+import {
+  isAttentionDegraded,
+  type AttentionRead,
+} from '@archon/workflows/schemas/attention-degraded';
 import {
   readResourceStartOrigin,
   type RunStartOrigin,
@@ -31,7 +35,7 @@ import {
   readWorkflowRunOrigin,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, validJson } from './workflow-run-shared';
+import { getLog, runEndedAt, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 import { sqlInList } from './sql-in-list';
 
@@ -130,6 +134,23 @@ type JoinedWorkflowRunRow = WorkflowRunRow &
   >;
 
 /**
+ * A run (`r`) with the names a list shows beside it: its conversations, project and item.
+ * `indexed` is the run table's `indexedBy` clause, when the read forces an index.
+ */
+const joinedRunSelect = (indexed = ''): string => `SELECT r.*, CAST(r.origin AS TEXT) AS origin,
+                c.platform_type,
+                c.platform_conversation_id AS worker_platform_id,
+                pc.platform_conversation_id AS parent_platform_id,
+                cb.name AS codebase_name,
+                i.key AS item_key,
+                i.title AS item_title
+         FROM remote_agent_workflow_runs r${indexed}
+         LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
+         LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
+         LEFT JOIN remote_agent_codebases cb ON r.codebase_id = cb.id
+         LEFT JOIN remote_agent_items i ON i.id = r.item_id`;
+
+/**
  * The dashboard's listing for one page: a codebase's runs newest first. Exported so a plan test
  * asserts the SQL that ships instead of a copy of it.
  */
@@ -138,18 +159,7 @@ export function dashboardRunsListSql(
   limitParam: string,
   offsetParam: string
 ): string {
-  return `SELECT r.*, CAST(r.origin AS TEXT) AS origin,
-                c.platform_type,
-                c.platform_conversation_id AS worker_platform_id,
-                pc.platform_conversation_id AS parent_platform_id,
-                cb.name AS codebase_name,
-                i.key AS item_key,
-                i.title AS item_title
-         FROM remote_agent_workflow_runs r
-         LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
-         LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
-         LEFT JOIN remote_agent_codebases cb ON r.codebase_id = cb.id
-         LEFT JOIN remote_agent_items i ON i.id = r.item_id
+  return `${joinedRunSelect()}
          ${whereClause}
          ORDER BY r.started_at DESC
          LIMIT ${limitParam} OFFSET ${offsetParam}`;
@@ -329,59 +339,118 @@ export async function listDashboardRuns(
 }
 
 /** The rows the attention queue reads (see `IWorkflowStore.listAttentionQueueRows`). */
-export function listAttentionQueueRows(
+export async function listAttentionQueueRows(
   query: IDatabase['query'] = pool.query
 ): Promise<AttentionRead<DashboardWorkflowRun>[]> {
   const stall = validJson(
     'r.metadata',
     getDialect().jsonText('r.metadata', TOOL_CALL_ATTENTION_METADATA_KEY)
   );
-  return readAttentionRows(
+  const rows = await readJoinedRuns(
     query,
-    `(r.status = 'paused' OR (r.status = 'running' AND ${stall} IS NOT NULL))`,
-    isAttentionQueueRow
-  );
-}
-
-async function readAttentionRows(
-  query: IDatabase['query'],
-  where: string,
-  keep: (run: DashboardWorkflowRun) => boolean
-): Promise<AttentionRead<DashboardWorkflowRun>[]> {
-  const result = await query<JoinedWorkflowRunRow>(
-    `SELECT r.*, CAST(r.origin AS TEXT) AS origin,
-            c.platform_type,
-            c.platform_conversation_id AS worker_platform_id,
-            pc.platform_conversation_id AS parent_platform_id,
-            cb.name AS codebase_name,
-            i.key AS item_key,
-            i.title AS item_title
-     FROM remote_agent_workflow_runs r
-     LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
-     LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
-     LEFT JOIN remote_agent_codebases cb ON r.codebase_id = cb.id
-     LEFT JOIN remote_agent_items i ON i.id = r.item_id
-     WHERE ${where}
+    `${joinedRunSelect()}
+     WHERE (r.status = 'paused' OR (r.status = 'running' AND ${stall} IS NOT NULL))
      ORDER BY r.started_at DESC`
   );
-  const runs: AttentionRead<DashboardWorkflowRun>[] = [];
-  for (const row of result.rows) {
-    let run: DashboardWorkflowRun;
+  return rows.filter(row => isAttentionDegraded(row) || isAttentionQueueRow(row));
+}
+
+/** The runs a `joinedRunSelect` statement reads, each row that does not normalize reported in its place. */
+async function readJoinedRuns(
+  query: IDatabase['query'],
+  sql: string,
+  params: unknown[] = []
+): Promise<AttentionRead<DashboardWorkflowRun>[]> {
+  const result = await query<JoinedWorkflowRunRow>(sql, params);
+  return result.rows.map(row => {
     try {
-      run = normalizeWorkflowRun({
-        ...row,
-        active_nodes: [],
-        queued_nodes: [],
-      });
+      return normalizeWorkflowRun({ ...row, active_nodes: [], queued_nodes: [] });
     } catch {
       // Parser errors can quote stored data, including message text.
       getLog().error({ workflowRunId: row.id }, 'attention_run_normalization_failed');
-      runs.push({ type: 'degraded', reason: 'run_unreadable', runId: row.id });
-      continue;
+      return { type: 'degraded', reason: 'run_unreadable', runId: row.id };
     }
-    if (keep(run)) runs.push(run);
-  }
-  return runs;
+  });
+}
+
+/**
+ * How a run ended, as SQL: `failed` is `runSaysFailed` and `named` is `namedOutcomeOf` having
+ * one (`@archon/workflows/run-ended-list`); the store conformance suite holds the pairs
+ * together. Literals, not parameters: each is the predicate of its partial `index`, which both
+ * databases use only for a query that states it. Without statistics SQLite prefers the status
+ * index, which reads every completed run, so the reads force theirs (`indexedBy`): SQLite then
+ * fails the query outright if the predicate and the index ever disagree.
+ */
+const ENDED_AS = {
+  failed: {
+    predicate: "(r.status = 'failed' OR (r.status = 'completed' AND r.outcome = 'failed'))",
+    index: 'idx_workflow_runs_ended_failed',
+  },
+  named: {
+    predicate: "r.status = 'completed' AND r.outcome IS NULL AND r.completed_outcome IS NOT NULL",
+    index: 'idx_workflow_runs_ended_named',
+  },
+} as const;
+
+/**
+ * The three reads of `listEndedRuns`: the page, how many match, and the count of each named
+ * outcome. Exported so a plan test asserts the SQL that ships.
+ */
+export function endedRunsSql({ since, codebaseId, limit, ending }: EndedRunsQuery): {
+  page: { sql: string; params: unknown[] };
+  total: { sql: string; params: unknown[] };
+  named: { sql: string; params: unknown[] };
+} {
+  const endedAt = runEndedAt('r');
+  // `datetime()` reads the parameter in the whole seconds SQLite stores an end in, so a run
+  // that ended in the second the window opens is in it.
+  const from = getDatabaseType() === 'postgresql' ? '$1::timestamptz' : 'datetime($1)';
+  const params: unknown[] = [since.toISOString()];
+  let inWindow = `${endedAt} >= ${from}`;
+  if (codebaseId !== undefined)
+    inWindow += ` AND r.codebase_id = $${String(params.push(codebaseId))}`;
+  const matching = [...params];
+  const { predicate, index } = ENDED_AS[ending.kind];
+  const indexed = getDialect().indexedBy(index);
+  let where = `${predicate} AND ${inWindow}`;
+  if (ending.kind === 'named')
+    where += ` AND r.completed_outcome = $${String(matching.push(ending.outcome))}`;
+  return {
+    page: {
+      sql: `${joinedRunSelect(indexed)}
+         WHERE ${where}
+         ORDER BY ${endedAt} DESC, r.id
+         LIMIT $${String(matching.length + 1)}`,
+      params: [...matching, limit],
+    },
+    total: {
+      sql: `SELECT COUNT(*) AS cnt FROM remote_agent_workflow_runs r${indexed} WHERE ${where}`,
+      params: matching,
+    },
+    named: {
+      sql: `SELECT r.completed_outcome AS outcome, COUNT(*) AS cnt
+         FROM remote_agent_workflow_runs r${getDialect().indexedBy(ENDED_AS.named.index)}
+         WHERE ${ENDED_AS.named.predicate} AND ${inWindow}
+         GROUP BY r.completed_outcome
+         ORDER BY COUNT(*) DESC, r.completed_outcome`,
+      params,
+    },
+  };
+}
+
+/** The runs that ended since a time, one way (see `IEndedRunStore.listEndedRuns`). */
+export async function listEndedRuns(query: EndedRunsQuery): Promise<EndedRuns> {
+  const { page, total, named } = endedRunsSql(query);
+  const [runs, counted, outcomes] = await Promise.all([
+    readJoinedRuns(pool.query, page.sql, page.params),
+    pool.query<{ cnt: string }>(total.sql, total.params),
+    pool.query<{ outcome: string; cnt: string }>(named.sql, named.params),
+  ]);
+  return {
+    runs,
+    total: Number(counted.rows[0]?.cnt ?? 0),
+    namedOutcomes: outcomes.rows.map(row => ({ outcome: row.outcome, runs: Number(row.cnt) })),
+  };
 }
 
 /**

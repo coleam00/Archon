@@ -20,7 +20,7 @@ The host is the Archon process that runs your plugin. Do not repeat these decisi
 | Whether an operation is supported | The host refuses an operation your metadata does not list, before it starts the plugin for it. |
 | Whether to retry | The host repeats a read that fails with `unavailable`. For a workflow node's call it waits out a `rate_limited` call that applied nothing (a read, or a write you report as `refused`) until your `retryAt` and sends it once more. It never repeats any other failed write. |
 | Whether an answer is valid | The host checks each answer with the operation's schema and against the request. |
-| Timeouts, audit records and token redaction | The host applies them to every operation. |
+| Timeouts, audit records and token redaction | The host applies them to every operation. It also [masks secrets in the text of a write](/reference/forge/#secrets-in-a-writes-text) before your plugin gets it. |
 
 Your plugin reads remotes, calls the forge's API, and reports what happened.
 
@@ -573,7 +573,7 @@ bun test ./conformance.test.ts
 
 Expect no output from `tsc` and `3 pass` from the tests. Give `bun test` the file path, or it also runs the tests inside `vendor/`.
 
-Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
+Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. Give another whose only run was cancelled, and expect none of its checks and `settled: null`: answer `runsCancelled: true` when some workflow's newest run on the commit was cancelled. Declare `checks.commit:since` only when you answer [`sinceCommit`](/reference/forge/). [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
 
 Add a case for every write you implement and for each outcome it can report.
 

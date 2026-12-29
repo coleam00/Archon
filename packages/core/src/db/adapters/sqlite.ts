@@ -804,7 +804,8 @@ export class SqliteAdapter implements IDatabase {
         replaced_by_run_id TEXT,
         subject_kind TEXT,
         subject_number INTEGER,
-        about_kind TEXT NOT NULL DEFAULT 'commit'
+        about_kind TEXT NOT NULL DEFAULT 'commit',
+        since_commit TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);

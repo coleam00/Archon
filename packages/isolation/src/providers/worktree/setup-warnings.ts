@@ -1,14 +1,18 @@
 /**
  * What the operator reads when a new worktree goes without an entry of
- * `worktree.copyFiles` or `worktree.linkFiles`. The text reaches public threads, so it
- * never holds a server path: no error message, no checkout path, and no entry that could
- * itself be one.
+ * `worktree.copyFiles` or `worktree.linkFiles`, or is cut from a clone that holds work of its
+ * own. The text reaches public threads, so it never holds a server path: no error message, no
+ * checkout path, and no entry that could itself be one.
  */
 
 import { isAbsolute } from 'path';
 
+import { readLocalWork } from '@archon/git';
+import type { LocalWork, RepoPath } from '@archon/git';
+import { isInsideArchonWorkspaces } from '@archon/paths';
 import type { CopyProblem } from '../../worktree-copy';
 import type { LinkProblem } from '../../worktree-link';
+import { getLog } from './shared';
 
 export function linkWarning(problem: LinkProblem, linkFiles: readonly string[]): string {
   const name = entryName('linkFiles', problem, linkFiles);
@@ -40,6 +44,43 @@ export function copyWarning(problem: CopyProblem, copyFiles: readonly string[]):
     case 'copy_failed':
       return `${notCopied}: the copy failed${withCode(problem.code)}.`;
   }
+}
+
+/**
+ * What to tell the operator about work a clone Archon manages still holds: new worktrees are
+ * cut from the remote, so nobody else would see it. A failed read must not fail the start.
+ */
+export async function localWorkWarnings(repoPath: RepoPath): Promise<string[]> {
+  if (!isInsideArchonWorkspaces(repoPath)) return [];
+  try {
+    const warning = localWorkWarning(await readLocalWork(repoPath));
+    return warning === undefined ? [] : [warning];
+  } catch (err) {
+    getLog().warn({ err: err as Error, repoPath }, 'worktree.local_work_read_failed');
+    return [];
+  }
+}
+
+/** Undefined for a clone with nothing that only it has. */
+function localWorkWarning(work: LocalWork): string | undefined {
+  const { branch, head, commits, uncommitted } = work;
+  if (commits === 0 && !uncommitted) return undefined;
+  const where = `${branch === null ? 'detached HEAD' : `branch \`${branch}\``} at ${head}`;
+  const held = [
+    ...(commits === 0
+      ? []
+      : [
+          commits === 1
+            ? '1 commit on no remote branch'
+            : `${String(commits)} commits on no remote branch`,
+        ]),
+    ...(uncommitted ? ['uncommitted changes to tracked files'] : []),
+  ].join(' and ');
+  return (
+    `The clone Archon keeps of this project still holds ${held} (${where}). ` +
+    '`archon project list` shows where the clone is. ' +
+    `${uncommitted ? 'Commit and push' : 'Push'} the work to share it.`
+  );
 }
 
 function linkRemains(name: string, reason: string): string {

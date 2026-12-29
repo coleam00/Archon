@@ -1,7 +1,7 @@
 /**
  * `operatorWhoami`'s conformance fixtures: every surface answers who its caller acts as, the
- * name or user id its writes record (`answererOf`), the role it acts in (`actorRole`), and for a
- * signed-in person, their own name and email.
+ * name or user id its writes record (`answererOf`), the role it acts in (`actorRole`), whether it
+ * may administer (`adminMay`), and for a signed-in person, their own name and email.
  */
 import { describe, expect, test } from 'bun:test';
 import type { UserRole } from '../schemas/user';
@@ -17,6 +17,7 @@ export function whoamiConformance(host: ConformanceHost): void {
           by: { declared: CONFORMANCE_OPERATOR },
           byProof: expect.any(String),
           role: 'operator',
+          mayAdmin: true,
         },
       });
     });
@@ -29,6 +30,7 @@ export function whoamiConformance(host: ConformanceHost): void {
             by: { declared: 'whoami agent' },
             byProof: expect.any(String),
             role: 'operator',
+            mayAdmin: true,
           },
         });
       });
@@ -48,6 +50,7 @@ export function whoamiConformance(host: ConformanceHost): void {
               by: { userId: user.id },
               byProof: null,
               role,
+              mayAdmin: role === 'admin',
               person: { name: user.display_name, email: user.email },
             },
           });

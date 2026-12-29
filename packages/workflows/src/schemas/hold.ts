@@ -192,6 +192,11 @@ export function onChain(target: HoldScope | HoldAllow['target'], chain: HoldChai
   return chain.itemIds.has(target.item.id);
 }
 
+/** Whether a hold is a condition that is met: it keeps nothing, and the next host pass removes it. */
+export function isMetCondition(hold: Pick<Hold, 'until'>): boolean {
+  return hold.until?.read.answer === 'met';
+}
+
 /**
  * The holds that keep a start on `chain`: each hold on the chain that no allow on the chain
  * excepts, but for a condition that is met. Empty when it may start.
@@ -201,8 +206,7 @@ export function keepingHolds(state: Holds, chain: HoldChain): Hold[] {
     state.allows.filter(allow => onChain(allow.target, chain)).map(allow => allow.excepts.id)
   );
   return state.holds.filter(
-    hold =>
-      hold.until?.read.answer !== 'met' && onChain(hold.target, chain) && !excepted.has(hold.id)
+    hold => !isMetCondition(hold) && onChain(hold.target, chain) && !excepted.has(hold.id)
   );
 }
 

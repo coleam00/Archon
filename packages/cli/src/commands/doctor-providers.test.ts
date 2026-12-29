@@ -13,7 +13,7 @@ describe('provider diagnostics', () => {
       'No providers installed. Run: archon provider add <claude|codex|pi>'
     );
     expect(check.message).toContain('it does not install that CLI.');
-    expect(await doctorCommand([async () => check])).toBe(1);
+    expect(await doctorCommand({ checks: { providers: () => check } })).toBe(1);
   });
 
   it('maps provider statuses, preserves remedies, and forwards its configured defaults', async () => {
@@ -48,7 +48,7 @@ describe('provider diagnostics', () => {
     expect(checks[1].message).toBe('broken Remedy: repair');
     const output = spyOn(console, 'log').mockImplementation(() => undefined);
     try {
-      expect(await doctorCommand([async () => checks])).toBe(1);
+      expect(await doctorCommand({ checks: { custom: () => checks } })).toBe(1);
       const rendered = output.mock.calls.flat().join('\n');
       expect(rendered).toContain('✓ custom: One: healthy');
       expect(rendered).toContain('✗ custom: Two: broken Remedy: repair');

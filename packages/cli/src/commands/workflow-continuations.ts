@@ -22,7 +22,7 @@ import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { takeFollowWake } from '../utils/follow-wake';
 import { writeStdout } from '../utils/stdout';
 import {
   drainFailureReasons,
@@ -31,6 +31,7 @@ import {
 } from '@archon/core/operations/queued-start-drain';
 import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
+import { loadedEngine, movedEngine, reportEngineChanged } from './wake-engine';
 import { startRetentionLoop } from './wake-retention';
 import {
   followedWakeJob,
@@ -40,7 +41,6 @@ import {
   inputChange,
   watchedInputs,
   type WatchedInput,
-  type WakeWatchStop,
   type FollowedWakeJob,
 } from './wake-job';
 import { eventSetReporter, oweMergedStarts, type WakeObservation } from './wake-event-set';
@@ -293,43 +293,6 @@ export async function workflowContinuationCommand(
 }
 
 /**
- * A resident watcher runs every resume, and each run's terminal trigger read,
- * on the engine it loaded; record which one so it can stop once the install
- * moves on. An unreadable engine turns the check off, and says so.
- */
-async function loadedEngine(watch: boolean, json: boolean): Promise<string | undefined> {
-  if (!watch) return undefined;
-  const loaded = engineFingerprint();
-  if (loaded !== undefined) return loaded;
-  if (json) await writeJsonLine({ ok: true, action: 'wake', engine: 'unknown' });
-  else console.error('wake: engine unknown; restart the watcher after updating Archon');
-  return undefined;
-}
-
-/** The installed engine, when it is no longer the one this watch loaded. */
-function movedEngine(loaded: string | undefined): { current: string | undefined } | undefined {
-  if (loaded === undefined) return undefined;
-  const current = engineFingerprint();
-  return current === loaded ? undefined : { current };
-}
-
-async function reportEngineChanged(
-  loaded: string,
-  current: string | undefined,
-  json: boolean
-): Promise<void> {
-  if (json) {
-    await writeJsonLine({
-      ok: true,
-      action: 'wake',
-      restart: 'engine_changed' satisfies WakeWatchStop,
-      loaded,
-      current: current ?? null,
-    });
-  } else console.log(`wake: engine changed (${loaded} -> ${current}), exiting to restart`);
-}
-
-/**
  * How many starts the report's new receipts recorded, and why each binding of its receipts that
  * does not read does not: no host is known to owe that start. Adds the host of each start its
  * receipts name, new or replayed, to `owed`, which `drainOwed` empties.
@@ -544,7 +507,7 @@ function wakeControl(
         if (loaded === undefined || change === undefined) return false;
         moved = true;
         stop();
-        await reportEngineChanged(loaded, change.current, json);
+        await reportEngineChanged(loaded, change.current, job, json);
         return true;
       },
       moved: () => moved,
@@ -727,6 +690,22 @@ async function wakePass(
   }
 }
 
+/**
+ * Records the passes of a wake no job started, apart from the job's, so attention can tell one
+ * passes. A follower's own pass records nothing: it is no sign that another comes
+ * (`follow-wake.ts`).
+ */
+function handPassRecorder(
+  job: FollowedWakeJob | undefined,
+  watch: boolean
+): (ok: boolean, errors: readonly string[]) => Promise<void> {
+  if (takeFollowWake() || job !== undefined) return async () => undefined;
+  return (ok, errors) =>
+    recordWakePass(watch ? 'watch' : 'once', ok, errors).catch((error: unknown) => {
+      createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+    });
+}
+
 async function wake(
   host: WorkflowHost,
   args: string[],
@@ -738,6 +717,7 @@ async function wake(
   if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
+  const recordHandPass = handPassRecorder(job, values.watch === true);
   const record = lastPassRecorder(job);
   const { control, stop } = wakeControl(loaded, job, watchedInputs(values.watch === true), json);
   process.on('SIGINT', stop);
@@ -756,13 +736,7 @@ async function wake(
       const errors: string[] = [];
       const passOk = await wakePass(host, json, started, errors);
       await record('wake', passOk, errors);
-      // A wake no job started records its passes apart, so attention can tell one passes.
-      if (job === undefined)
-        await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
-          (error: unknown) => {
-            createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
-          }
-        );
+      await recordHandPass(passOk, errors);
       ok = passOk && ok;
       if (!values.watch || control.stopped()) break;
       await control.sleep(WAKE_PASS_INTERVAL_MS);
@@ -779,9 +753,10 @@ async function wake(
 }
 
 /**
- * 75 (EX_TEMPFAIL) when the engine changed under the watch, so its supervisor restarts it on
- * current code. The installed wake job starts it again on its interval after any exit; the code
- * is nonzero for a supervisor built by hand that restarts only on a failure. A watch ends
+ * 75 (EX_TEMPFAIL) when the engine changed under the watch, so a supervisor restarts it on
+ * current code. The installed wake job starts its watch again on its interval after any exit; the
+ * code is nonzero for a supervisor built by hand that restarts only on a failure. Nothing restarts
+ * a watch started in a terminal, which says so (`reportEngineChanged`). A watch ends
  * only when it is told to stop (a signal, or for the installed job's watch its job removed or
  * replaced, or its env file or a plugin changed), which is not a failure: its failed passes are in its record.
  * A one-shot wake exits 1 when its pass failed.

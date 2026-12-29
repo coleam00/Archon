@@ -163,6 +163,50 @@ describe('executeDagWorkflow -- workflow: node', () => {
     }
   );
 
+  it('starts no child when a plain with: value reads a skipped node (#8609)', async () => {
+    await writeBlock(
+      'name: child\ndescription: child\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: echo done',
+      'child'
+    );
+    const store = createMockStore();
+    const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
+      status: 'completed',
+      childRunId: 'child-run',
+    }));
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('parent'),
+        workflow: {
+          name: 'parent',
+          nodes: [
+            { id: 'sk', kind: 'exec', runtime: 'sh', script: 'echo plan', when: "'a' == 'b'" },
+            {
+              id: 'sub',
+              kind: 'workflow',
+              workflow: 'child',
+              depends_on: ['sk'],
+              trigger_rule: 'all_done',
+              with: { plan: '$sk.output' },
+            },
+          ],
+        },
+        runChildWorkflow,
+      })
+    );
+    expect(runChildWorkflow).not.toHaveBeenCalled();
+    expect(eventsOf(store)).toContainEqual({
+      event_type: 'node_failed',
+      step_name: 'sub',
+      data: expect.objectContaining({
+        error: expect.stringContaining(
+          "binding 'plan' reads '$sk.output', but node 'sk' did not run"
+        ),
+      }),
+    });
+  });
+
   it.each([
     { label: 'valid', malformed: false, counters: { total_tokens_out: 10 } },
     { label: 'invalid axis', malformed: true, counters: { total_tokens_out: 'unreadable' } },

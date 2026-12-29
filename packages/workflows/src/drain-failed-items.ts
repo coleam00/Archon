@@ -9,13 +9,36 @@ import type { DrainFailedQueueItem, UnreadableStartQueueItem } from './attention
 import type { FailedHostDrain, PendingStartBindingInspection } from './resource-start-store';
 import type { IWorkflowStore } from './store';
 
-/** The store reads a failed drain's queue item needs. */
-export type DrainFailedItemStore = Pick<
+/** The store reads the starts waiting on a host need. */
+export type WaitingStartStore = Pick<
   IWorkflowStore,
   'listPendingStartBindings' | 'listQueuedStartsOffHosts'
 >;
 
-type WaitingStart = DrainFailedQueueItem['starts'][number];
+export type WaitingStart = DrainFailedQueueItem['starts'][number];
+
+/**
+ * The starts waiting for a drain of each of `hostIds`: its binding starts not yet prepared (the
+ * store's default bound of them), then its queued requests in queue order. A file-store receipt
+ * document that does not read is on every host, since it fails every host's drain.
+ */
+export async function waitingStartsByHost(
+  store: WaitingStartStore,
+  hostIds: readonly string[]
+): Promise<Map<string, WaitingStart[]>> {
+  const waiting = new Map<string, WaitingStart[]>();
+  if (hostIds.length === 0) return waiting;
+  // Off no host: every queued request, in queue order.
+  const queued = await store.listQueuedStartsOffHosts([]);
+  for (const hostId of hostIds)
+    waiting.set(hostId, [
+      ...(await store.listPendingStartBindings({ hostId })).map(pendingStart),
+      ...queued
+        .filter(request => request.hostId === hostId)
+        .map(({ requestId, resource }) => ({ kind: 'queued' as const, requestId, resource })),
+    ]);
+  return waiting;
+}
 
 /**
  * One item per host among `failed` on which a start still waits: a binding start not yet
@@ -25,7 +48,7 @@ type WaitingStart = DrainFailedQueueItem['starts'][number];
  * that item: one fault, one item.
  */
 export async function drainFailedItems(
-  store: DrainFailedItemStore,
+  store: WaitingStartStore,
   failed: readonly FailedHostDrain[],
   shownBy: readonly UnreadableStartQueueItem[]
 ): Promise<DrainFailedQueueItem[]> {
@@ -33,17 +56,13 @@ export async function drainFailedItems(
     shownBy.flatMap(item => (item.drainFailed === undefined ? [] : [item.start.hostId]))
   );
   const unshown = failed.filter(host => !shown.has(host.hostId));
-  if (unshown.length === 0) return [];
-  // Off no host: every queued request, in queue order.
-  const queued = await store.listQueuedStartsOffHosts([]);
+  const waiting = await waitingStartsByHost(
+    store,
+    unshown.map(host => host.hostId)
+  );
   const items: DrainFailedQueueItem[] = [];
   for (const host of unshown) {
-    const starts: WaitingStart[] = [
-      ...(await store.listPendingStartBindings({ hostId: host.hostId })).map(pendingStart),
-      ...queued
-        .filter(request => request.hostId === host.hostId)
-        .map(({ requestId, resource }) => ({ kind: 'queued' as const, requestId, resource })),
-    ];
+    const starts = waiting.get(host.hostId) ?? [];
     if (starts.length === 0) continue;
     items.push({
       kind: 'drain_failed',
@@ -77,3 +96,7 @@ function pendingStart(binding: PendingStartBindingInspection): WaitingStart {
   const { receiptId, bindingId, intent } = binding;
   return { kind: 'trigger', receiptId, bindingId, workflow: intent?.launch.workflowName ?? null };
 }
+
+/** A receipt document that does not read, wherever a waiting start is described. */
+export const damagedReceiptText = (path: string): string =>
+  `receipt document ${path} does not read; repair or remove it`;

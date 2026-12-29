@@ -83,6 +83,7 @@ import {
   readReceipt,
   wakeReceipt,
 } from './item-waits.conformance';
+import { endedRunsSql } from './workflow-run-lists';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { liveAdmissionRunsSql } from './live-admission-runs';
 import { getSchemaSQL } from './bundled-schema';
@@ -239,6 +240,32 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         const details = plan.rows.map(row => row['QUERY PLAN']).join('\n');
         expect(details).toContain('using idx_start_receipts_retries_receipt_id');
         expect(details).toContain('Index Cond: (retries_receipt_id = b.receipt_id)');
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+  test('the ended-run list reads its page and counts through its own indexes', async () => {
+    const harness = await makeHarness();
+    try {
+      for (const [ending, index] of [
+        [{ kind: 'failed' }, 'idx_workflow_runs_ended_failed'],
+        [{ kind: 'named', outcome: 'replan' }, 'idx_workflow_runs_ended_named'],
+      ] as const) {
+        const { page, total, named } = endedRunsSql({ since: new Date(), limit: 20, ending });
+        for (const [{ sql, params }, by] of [
+          [page, index],
+          [total, index],
+          [named, 'idx_workflow_runs_ended_named'],
+        ] as const) {
+          const plan = await harness.db.withTransaction(async query => {
+            // An empty table is cheapest to scan; the index is used only if it can serve the read.
+            await query('SET LOCAL enable_seqscan = off');
+            const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, [...params]);
+            return explained.rows.map(row => row['QUERY PLAN']).join('\n');
+          });
+          expect(plan).toMatch(new RegExp(`${by}[\\s\\S]*Index Cond: \\(+COALESCE\\(`));
+        }
       }
     } finally {
       await harness.close();
