@@ -190,6 +190,8 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
     throw new Error('Git integration check failed');
   }
   const { repoPath, branchName, remote, worktreePath } = input;
+  // One pull request must cover both tips by itself. Two that cover one tip each do not add up:
+  // neither merge proves the other tip's commits landed.
   async function candidateVerdict(candidate: PrLookup): Promise<'merged' | 'pr-closed' | null> {
     if (candidate.state !== 'MERGED' && !(candidate.state === 'CLOSED' && input.includeClosed))
       return null;

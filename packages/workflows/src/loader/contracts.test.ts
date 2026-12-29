@@ -701,6 +701,7 @@ nodes:
       declaration,
       { ...declaration, names: undefined },
       { names: declaration.names },
+      { names: true as const },
     ])
       expect(findPreparedStrictSchemaIssues(itemAsksJsonSchema({ names, options, other }))).toEqual(
         []
@@ -734,6 +735,42 @@ nodes:
     expect(storedItemAskSchema.parse(opened.asks[0])).toEqual(opened.asks[0]);
   });
 
+  it('takes a name the run chooses with `names: true`: one line of text, or null', () => {
+    const { workflow, error } = parse('{ node: decide, asks: asks, names: true }');
+    expect(error).toBeNull();
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    const schema = resolveWorkflow(workflow).nodes.find(
+      node => node.id === 'decide'
+    )?.output_format;
+    if (schema === undefined) throw new Error('Expected an output_format');
+    const asked = (name: unknown) => ({
+      ...ask,
+      options: [
+        { id: 'send-back', does: 'd', cost: 'c' },
+        { id: 'take-as-is', does: 'd', cost: 'c' },
+      ],
+      name,
+    });
+    const long = 'a'.repeat(200);
+    for (const [name, ok] of [
+      ['@scope/pkg', true],
+      [long, true],
+      [null, true],
+      [`${long}a`, false],
+      ['', false],
+      ['  ', false],
+      ['two\nlines', false],
+    ] as const) {
+      // The node's own output is refused, so an agent is asked again, and so is the parse.
+      const written = { summary: 's', asks: [asked(name)] };
+      expect([name, validateStructuredOutput(written, schema).valid]).toEqual([name, ok]);
+      expect([name, 'asks' in parseItemAsks([asked(name)], { names: true })]).toEqual([name, ok]);
+    }
+    expect(parseItemAsks([asked('@scope/pkg'), asked('@scope/pkg')], { names: true })).toEqual({
+      problem: "[1].name '@scope/pkg' is already the name of another ask; each name is used once",
+    });
+  });
+
   it('refuses two asks with one name, naming it', () => {
     const named = { ...ask, name: 'route' };
     const options = [
@@ -749,6 +786,7 @@ nodes:
     ['names without asks', '{ node: decide, names: [route] }', 'returns.names'],
     ['a name twice', '{ node: decide, asks: asks, names: [route, route] }', "'route'"],
     ['no names', '{ node: decide, asks: asks, names: [] }', 'names'],
+    ['names: false', '{ node: decide, asks: asks, names: false }', 'names'],
     ['other without options', '{ node: decide, asks: asks, other: false }', 'returns.other'],
   ])('refuses %s', (_case, returns, named) => {
     const { workflow, error } = parse(returns);

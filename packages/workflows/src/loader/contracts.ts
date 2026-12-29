@@ -36,7 +36,7 @@ export function validateWorkflowResultContract(workflow: ContractWorkflow): stri
   if (workflow.result?.options !== undefined && workflow.result.asks === undefined)
     return 'Workflow returns.options declares the options of asks; declare returns.asks too';
   if (workflow.result?.names !== undefined && workflow.result.asks === undefined)
-    return 'Workflow returns.names declares the names of asks; declare returns.asks too';
+    return 'Workflow returns.names says that asks carry names; declare returns.asks too';
   if (workflow.result?.other !== undefined && workflow.result.options === undefined)
     return 'Workflow returns.other says whether asks also offer an answer outside returns.options; declare returns.options too';
   const declared = declaredResultFields(workflow.result);

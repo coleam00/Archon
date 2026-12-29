@@ -12032,7 +12032,7 @@ export interface components {
           cost: string;
           label?: string;
         }[];
-        names?: string[];
+        names?: true | string[];
         other?: boolean;
         waits?: string;
         ends?: string[];

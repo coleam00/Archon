@@ -11,9 +11,9 @@
  * next. The model then writes no options: its schema has none, and its recommendation is
  * limited to the declared ids. The engine puts the declared options into each ask when the
  * run completes, so a stored ask has the same shape either way. With `other: false` those
- * options are the only answers. A workflow may also declare the names its asks may carry
- * (`names: [...]`), by which the stage that reads an answer finds it. The engine stores both
- * on the ask, and every surface reads them there.
+ * options are the only answers. A workflow may also declare that its asks carry names, from a
+ * list (`names: [...]`) or chosen by the run (`names: true`), by which the stage that reads an
+ * answer finds it. The engine stores both on the ask, and every surface reads them there.
  *
  * The option and recommendation derive from the schemas a `wait: attention` node uses. What
  * an ask adds is a context, a cost per option and artifact links.
@@ -138,6 +138,28 @@ function refineAsk(
 }
 
 /**
+ * An ask's name as the run writes it: one the workflow lists, or with `names: true` any line
+ * of text, since a name such as a package's holds characters an id does not. Null names none.
+ */
+function askNameSchema(names: NonNullable<AskDeclaration['names']>) {
+  return names === true
+    ? z
+        .string()
+        .max(200)
+        .regex(/^.*\S.*$/, 'must be non-empty text on one line')
+        .describe(
+          'The name of what this ask is about, such as the package or the step, so the stage that reads the answer finds it whatever the question says. Name the thing, not the question, so that the same thing gets the same name in every run. Use each name at most once; null when there is nothing to name. The operator is asked the question, not the name.'
+        )
+        .nullable()
+    : z
+        .enum(names)
+        .describe(
+          "Which of the workflow's named decisions this ask is, so the stage that reads the answer finds it whatever the question says. Use each name at most once; null when none covers the decision. The operator is asked the question, not the name."
+        )
+        .nullable();
+}
+
+/**
  * An ask as a run leaves it: the shape the model writes, limited by what the workflow
  * declares. With declared options an ask has none of its own: its recommendation names a
  * declared id or is null, and parsing gives it the declared set. The option list in the
@@ -146,17 +168,7 @@ function refineAsk(
  */
 function writtenAskSchema(declaration: AskDeclaration) {
   const { names, options } = declaration;
-  const name =
-    names === undefined
-      ? {}
-      : {
-          name: z
-            .enum(names)
-            .describe(
-              "Which of the workflow's named decisions this ask is, so the stage that reads the answer finds it whatever the question says. Use each name at most once; null when none covers the decision. The operator is asked the question, not the name."
-            )
-            .nullable(),
-        };
+  const name = names === undefined ? {} : { name: askNameSchema(names) };
   if (options === undefined)
     return z.strictObject({ ...name, ...askFields }).superRefine(refineAsk);
   const offered = options
@@ -216,7 +228,7 @@ function refineAskNames(asks: readonly { name?: unknown }[], ctx: z.RefinementCt
  * option still reads the ask.
  */
 export type ItemAsk = Omit<WrittenAsk, 'name' | 'recommendation' | 'options'> & {
-  /** The declared name the run gave the ask. */
+  /** The name the run gave the ask, where its workflow declares `names`. */
   name?: string;
   /** The workflow's options are the only answers (`askOffersOther`). */
   other?: false;

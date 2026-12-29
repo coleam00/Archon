@@ -71,8 +71,8 @@ const declaredAskOptionsSchema = z
   .min(2)
   .superRefine((options, ctx) => refineOptionIds(options, ctx, []));
 
-/** The names a workflow's asks may carry (`returns.names`): at least one, none twice. */
-const askNamesSchema = z
+/** A list of the names a workflow's asks may carry (`returns.names`): at least one, none twice. */
+const askNameListSchema = z
   .array(attentionOptionSchema.shape.id)
   .min(1)
   .superRefine((names, ctx) => {
@@ -95,11 +95,12 @@ export const askDeclarationFields = {
    */
   options: declaredAskOptionsSchema.optional(),
   /**
-   * The names an ask of the workflow may carry, each on at most one ask of a run. The stage
-   * that reads the answers finds one by its name, whatever the question says. The model
-   * names each ask with one of them, or null for a decision none covers.
+   * Each ask of the workflow carries a name, or null for none; a name is on at most one ask of
+   * a run. The stage that reads the answers finds one by its name, whatever the question says.
+   * A list holds the names an ask may carry. `true` lets the run choose each name, for asks
+   * about things known only at run time, such as one per package.
    */
-  names: askNamesSchema.optional(),
+  names: z.union([z.literal(true), askNameListSchema]).optional(),
   /**
    * `false`, with `options`: the declared options are the only answers, so no ask offers the
    * reserved `other`.
