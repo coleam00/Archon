@@ -1,9 +1,14 @@
 /**
  * When a failed run's failure is open, and what ends it: the one owner of the stored end
  * (`run_failed: false`, `RUN_FAILED_METADATA_KEY`). The reads of `item-stops.ts` list the
- * failures these predicates hold open, and the writes that end a run end them here.
+ * failures these predicates hold open, and the writes that end a run end them here. It also owns
+ * which step an item stands at (`standingStep`), since an ended failure can give up that place.
  */
-import { observesItemRecorded, RUN_FAILED_METADATA_KEY } from '@archon/workflows/schemas/item-role';
+import {
+  observesItemRecorded,
+  OUTLASTED_BY_METADATA_KEY,
+  RUN_FAILED_METADATA_KEY,
+} from '@archon/workflows/schemas/item-role';
 import { RUN_STOP_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { getDatabaseType, getDialect } from './connection';
 import { recordedText, stepRun } from './item-step';
@@ -25,22 +30,57 @@ export function failureEnded(alias: string): string {
   return `${recordedText(`${alias}.metadata`, RUN_FAILED_METADATA_KEY)} ${same} ${endedValue()}`;
 }
 
+const outlastedBy = (alias: string): string =>
+  recordedText(`${alias}.metadata`, OUTLASTED_BY_METADATA_KEY);
+
 /**
- * SQL true when run `alias` moved its item on by starting, so it ends the stops of the steps
- * before it: any step (`stepRun`), but one whose failure ended and that an earlier step
- * outlasted. That earlier step ended after this one started, so nothing answered the stop it can
- * have left, and this run has no entry of its own to show in its place. A run whose failure
- * ended reads the same while it is failed and once a person abandoned it. An earlier run whose
- * own failure ended leaves no stop, so it outlasts none. On SQLite, which records seconds, a step
- * that ended in the second this one started outlasts it, so a tie shows the stop.
+ * SQL true when step `alias` gave its place on the item to the run that outlasted it: its failure
+ * ended, so it has no entry of its own, and that run ended after it started, so nothing answered
+ * what that run left.
  */
-export function movedItemOn(alias: string): string {
-  return `${stepRun(alias)} AND NOT (${failureEnded(alias)} AND EXISTS (
-           SELECT 1 FROM remote_agent_workflow_runs o
-            WHERE o.item_id = ${alias}.item_id AND o.id <> ${alias}.id AND ${stepRun('o')}
-              AND ${startedAfter(alias, 'o', getDialect().rowOrderTieBreaker)}
-              AND (o.completed_at IS NULL OR o.completed_at >= ${alias}.started_at)
-              AND NOT (${failureEnded('o')})))`;
+export function gavePlace(alias: string): string {
+  return `${failureEnded(alias)} AND ${outlastedBy(alias)} IS NOT NULL`;
+}
+
+/**
+ * SQL for the id, as text, of the step the item `itemIdSql` names stands at, the one step whose
+ * stop attention can list when that stop is no failure: its newest step by start time, on SQLite,
+ * which records it to the second, by insertion order within a second; or the run that step gave
+ * its place to (`gavePlace`). NULL when a step deleted since was newer (`moved_on_at`).
+ */
+export function standingStep(itemIdSql: string): string {
+  const tie = getDialect().rowOrderTieBreaker;
+  return `(SELECT CASE
+             WHEN EXISTS (SELECT 1 FROM remote_agent_items i
+                           WHERE i.id = l.item_id
+                             AND (i.moved_on_at > l.started_at
+                               OR (i.moved_on_at = l.started_at AND i.moved_on_tie > l.${tie}))) THEN NULL
+             WHEN ${gavePlace('l')} THEN ${outlastedBy('l')}
+             ELSE CAST(l.id AS TEXT) END
+            FROM remote_agent_workflow_runs l
+           WHERE l.item_id = ${itemIdSql} AND ${stepRun('l')}
+           ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1)`;
+}
+
+/**
+ * Inside the write that completes step `runId`, or cancels it while live, record on its item's
+ * newest step that this run outlasted it (`OUTLASTED_BY_METADATA_KEY`). That the newer step
+ * already exists is the fact, so no clocks are compared: a step this end starts comes after it.
+ * The last run to end is the one recorded. A run that fails records nothing: its failure is an
+ * entry of its own.
+ */
+export async function recordOutlasted(query: Query, runId: string): Promise<void> {
+  const runs = 'remote_agent_workflow_runs';
+  const where = `${runs}.id <> $1 AND ${runs}.id = (
+    SELECT l.id FROM ${runs} e JOIN ${runs} l ON l.item_id = e.item_id
+     WHERE e.id = $1 AND ${stepRun('e')} AND ${stepRun('l')}
+     ORDER BY l.started_at DESC, l.${getDialect().rowOrderTieBreaker} DESC LIMIT 1)`;
+  await mergeMetadata(
+    { table: runs, where, params: [runId] },
+    `UPDATE ${runs} SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE ${where}`,
+    [runId, JSON.stringify({ [OUTLASTED_BY_METADATA_KEY]: runId })],
+    { query }
+  );
 }
 
 /**
@@ -93,7 +133,7 @@ export function laterRunOfSameWork(later: string, failed: string, tie: string): 
 }
 
 /** SQL true when run `later` started after run `earlier`, in the order the stops use. */
-export function startedAfter(later: string, earlier: string, tie: string): string {
+function startedAfter(later: string, earlier: string, tie: string): string {
   return `${later}.started_at >= ${earlier}.started_at
              AND (${later}.started_at > ${earlier}.started_at
                OR (${later}.started_at = ${earlier}.started_at AND ${later}.${tie} > ${earlier}.${tie}))`;

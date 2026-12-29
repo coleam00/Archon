@@ -3832,8 +3832,10 @@ sub-run gets none; its parent is the run to resume or abandon. A run started on 
 request's head gets none either; only a new event its binding matches starts it again.
 
 Abandoning a failed run closes its failure in [attention](#workflow-attention) for good, with every
-refused restart of that run or of another run of the same failure: no other entry takes its place. A run abandoned before it
-ended still leaves its item `stopped`, since that decides nothing about the item.
+refused restart of that run or of another run of the same failure: no other entry takes its place.
+A step that was still running when the failed one started, and that ended with a stop, then shows
+that stop. A run abandoned before it ended still leaves its item `stopped`, since that decides
+nothing about the item.
 
 Abandoning a run does not stop a restart of it. When one is still waiting to start, or its run has
 not ended, abandon names that restart and the command that inspects it in place of the restart

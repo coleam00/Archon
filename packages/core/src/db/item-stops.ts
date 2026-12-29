@@ -2,7 +2,7 @@
  * Stopped items and failures, read for the attention queue. A stop that is no failure is a
  * completed run that recorded one in the write that completed it (`item_stopped` in the run's
  * metadata, see `itemStoppedMetadata`) or whose asks or waits all closed, or a run cancelled
- * while it was live, each while it is still its item's last step. A failure on an item is
+ * while it was live, each while its item stands at it (`standingStep`). A failure on an item is
  * listed until its stored end, which `item-failures.ts` owns.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
@@ -32,16 +32,15 @@ import {
 } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { getDialect, pool } from './connection';
+import { getDatabaseType, getDialect, pool } from './connection';
 import { liveStepOn, recordedText, stepRun } from './item-step';
 import {
   failureEnded,
   laterRunOfSameWork,
-  movedItemOn,
   noScheduledResume,
   openItemFailure,
   outcomeKnown,
-  startedAfter,
+  standingStep,
   stopReason,
   unendedItemFailure,
 } from './item-failures';
@@ -60,7 +59,7 @@ import { sqlInList } from './sql-in-list';
  *
  * An open failure of a step (`openItemFailure`).
  *
- * A step that is no failure and is still its item's last step, after which nothing moves the
+ * A step that is no failure and that its item stands at (`standingStep`), after which nothing moves the
  * item on by itself: a completed run that recorded a stop; a completed top-level run that left
  * asks or waits, once they have all closed, since they were its next step and their close
  * started nothing; or a top-level run cancelled while it was live, since that ends the run and
@@ -71,8 +70,9 @@ import { sqlInList } from './sql-in-list';
  * observes its item (`stepRun`) is no step: it is never listed and ends no stop. Runs on an
  * item are ordered as `getItemRuns` orders them: by start time, and on SQLite, which records
  * it to the second, by insertion order within a second. Any step after this one, in any
- * status, ends the stop, except one whose failure ended and that an earlier step outlasted (`movedItemOn`), and so
- * does one deleted since (`moved_on_at` on the item, recorded by the delete). A stage the run's end, settled asks or nodes started on its item is such a
+ * status, ends the stop, and so does one deleted since (`moved_on_at` on the item, recorded by
+ * the delete); only a newest step whose failure ended gives its place back to a run that
+ * outlasted it. A stage the run's end, settled asks or nodes started on its item is such a
  * step once its run exists; until then `listed-stops.ts` holds the stop back while any start
  * on the item is a queued step or unprepared, whatever caused it (`listItemStarts`), so
  * whether anything followed is never decided at completion, and a run that observes the
@@ -117,20 +117,19 @@ function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRu
 
 /**
  * The runs a scoped read decides on, as `FROM` text that reads them as `r`: the runs `scope`
- * names, the open failures on the items it names, and, for the stops, each named item's last
- * step. The rule lists no other run of an item, so these are every run the scope covers; which
+ * names, the open failures on the items it names, and, for the stops, the step each named item
+ * stands at (`standingStep`). The rule lists no other run of an item, so these are every run the scope covers; which
  * items a change can show or hide one on is the caller's to say (`itemsAffectedBy`). The read
  * costs what the named runs and items cost, not what the run history does. The candidates come
  * first in a CROSS JOIN, which SQLite never reorders: given `r.id IN (...)` beside the rule's OR
  * of statuses, its planner chose the status index past a handful of ids and read the history.
- * The last step is ordered as the stops' later-step check orders runs, so both agree on ties.
  */
 function scopedRuns(
   params: unknown[],
   { runs, items }: StoppedItemRunsScope,
-  { lastSteps }: { lastSteps: boolean }
+  { standing }: { standing: boolean }
 ): string {
-  const tie = getDialect().rowOrderTieBreaker;
+  const step = standingStep('t.id');
   const candidates = [
     ...(runs.length > 0
       ? [
@@ -146,11 +145,9 @@ function scopedRuns(
               AND f.item_id = t.id AND ${unendedItemFailure('f')}`,
         ]
       : []),
-    ...(items.length > 0 && lastSteps
+    ...(items.length > 0 && standing
       ? [
-          `SELECT (SELECT l.id FROM remote_agent_workflow_runs l
-                    WHERE l.item_id = t.id AND ${movedItemOn('l')}
-                    ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1) AS scoped_id
+          `SELECT ${getDatabaseType() === 'sqlite' ? step : `CAST(${step} AS UUID)`} AS scoped_id
              FROM remote_agent_items t WHERE t.id IN (${sqlInList(params, items)})`,
         ]
       : []),
@@ -162,21 +159,19 @@ function scopedRuns(
 /**
  * The read behind `listStoppedItemRuns`, named so a test can explain it.
  *
- * Every candidate that is no failure is answered by two seeks: the item's later steps and the
- * item row. The
- * steps of an item are read through `idx_workflow_runs_item_steps`, which holds only runs that
- * do not observe their item, in start order, and whose predicate the `stepRun` terms below
- * state as written. An index over every run of the item left the "is a later step run of this
- * item still owed" check reading each observing run and its metadata: one shown stop on an item
- * a workflow kept observing cost 1.5 s per read at 49 000 runs. An open failure asks nothing of
- * its item. With `scope`, the same rule reads only `scopedRuns`.
+ * Every candidate that is no failure is answered by two seeks: the item's newest step and the
+ * item row (`standingStep`). The steps of an item are read through `idx_workflow_runs_item_steps`,
+ * which holds only runs that do not observe their item, in start order, and whose predicate the
+ * `stepRun` term there states as written. An index over every run of the item left that seek
+ * reading each observing run and its metadata: one shown stop on an item a workflow kept
+ * observing cost 1.5 s per read at 49 000 runs. An open failure asks nothing of its item. With `scope`, the same rule reads only `scopedRuns`.
  */
 export function stoppedItemRunsSql(params: unknown[], scope?: StoppedItemRunsScope): string {
   const tie = getDialect().rowOrderTieBreaker;
   const from =
     scope === undefined
       ? 'remote_agent_workflow_runs r'
-      : scopedRuns(params, scope, { lastSteps: true });
+      : scopedRuns(params, scope, { standing: true });
   const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM ${from}
@@ -192,19 +187,7 @@ export function stoppedItemRunsSql(params: unknown[], scope?: StoppedItemRunsSco
                    OR EXISTS (SELECT 1 FROM remote_agent_item_waits
                                WHERE run_id = CAST(r.id AS TEXT))))))
          OR (${cancelledStop('r')}))
-       AND NOT EXISTS (
-         SELECT 1 FROM remote_agent_workflow_runs n
-         WHERE n.item_id = r.item_id AND n.id <> r.id AND ${movedItemOn('n')}
-           -- Implied by the OR below; stated so the steps index seeks from this run's start.
-           AND n.started_at >= r.started_at
-           AND (n.started_at > r.started_at
-             OR (n.started_at = r.started_at AND n.${tie} > r.${tie}))
-       )
-       -- A later run that was deleted still moved the item on.
-       AND NOT EXISTS (SELECT 1 FROM remote_agent_items i
-                        WHERE i.id = r.item_id
-                          AND (i.moved_on_at > r.started_at
-                            OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie})))
+       AND ${standingStep('r.item_id')} = CAST(r.id AS TEXT)
        -- Anything still moving the item, from this run or an earlier one, holds the stop back:
        -- an open ask, an open wait, or a live step.
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
@@ -258,7 +241,7 @@ export function runFailuresSql(params: unknown[], scope?: StoppedItemRunsScope):
   const from =
     scope === undefined
       ? 'remote_agent_workflow_runs r'
-      : scopedRuns(params, scope, { lastSteps: false });
+      : scopedRuns(params, scope, { standing: false });
   const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
   // A superset of what runFailureListed reads, status included; it decides each row.
   const recorded = `(${recordedText('r.metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
@@ -275,23 +258,15 @@ export function runFailuresSql(params: unknown[], scope?: StoppedItemRunsScope):
 }
 
 /**
- * Whether a step moved run `runId`'s item on after it (`movedItemOn`), or one since deleted moved the item
- * on: its stop is then no longer the item's, so it shows nothing it recorded. Never so for a
- * failed run: its stop is listed, with the refusals it records, until its failure ends, whatever
- * started since.
+ * Whether the item of step `runId` no longer stands at it (`standingStep`): its stop is then no
+ * longer the item's, so it shows nothing it recorded. Never so for a failed run: its stop is
+ * listed, with the refusals it records, until its failure ends, whatever started since.
  */
 export async function steppedPast(query: Query, runId: string): Promise<boolean> {
-  const tie = getDialect().rowOrderTieBreaker;
   const result = await query(
     `SELECT 1 FROM remote_agent_workflow_runs r
       WHERE r.id = $1 AND r.status <> 'failed'
-        AND (EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
-                      WHERE n.item_id = r.item_id AND n.id <> r.id AND ${movedItemOn('n')}
-                        AND ${startedAfter('n', 'r', tie)})
-          OR EXISTS (SELECT 1 FROM remote_agent_items i
-                      WHERE i.id = r.item_id
-                        AND (i.moved_on_at > r.started_at
-                          OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie}))))`,
+        AND COALESCE(${standingStep('r.item_id')}, '') <> CAST(r.id AS TEXT)`,
     [runId]
   );
   return result.rows.length > 0;

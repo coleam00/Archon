@@ -64,6 +64,15 @@ export function observesItemRecorded(metadata: unknown): boolean {
  */
 export const RUN_FAILED_METADATA_KEY = 'run_failed';
 
+/**
+ * On a step of an item, the id of the last earlier step that outlasted it: one that completed, or
+ * was cancelled while live, after this one started. Written on the item's newest step in the write
+ * that ends the earlier one, and read only once this run's failure has ended: the item then stands
+ * at the run named here instead of at this one. Absent: no earlier step outlasted it, or an older
+ * binary ended that step. The item then stands at its newest step, as it did before this key.
+ */
+export const OUTLASTED_BY_METADATA_KEY = 'outlasted_by';
+
 /** What a failing run's write adds to its metadata: the fact above, or nothing. */
 export function runFailedMetadata(run: {
   item_id: string | null;

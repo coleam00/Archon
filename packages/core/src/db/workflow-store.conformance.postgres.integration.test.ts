@@ -190,17 +190,11 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       for (const scope of [undefined, { runs: ids(), items: ids() }]) {
         const params: unknown[] = [];
         const plan = await explain(stoppedItemRunsSql(params, scope), params);
-        // The later-step check seeks from the run's start, and the last-step seek and it
-        // read only steps: neither filters observing runs out after the lookup.
-        const later = node(plan, 'n');
-        expect(later).toContain('using idx_workflow_runs_item_steps');
-        expect(later).toMatch(/Index Cond: .*started_at >= r\.started_at/);
-        expect(later).not.toContain(OBSERVES_ITEM_METADATA_KEY);
-        if (scope !== undefined) {
-          const last = node(plan, 'l');
-          expect(last).toContain('using idx_workflow_runs_item_steps');
-          expect(last).not.toContain(OBSERVES_ITEM_METADATA_KEY);
-        }
+        // The seek for an item's newest step reads only steps: it filters no observing run out
+        // after the lookup.
+        const newest = node(plan, 'l');
+        expect(newest).toContain('using idx_workflow_runs_item_steps');
+        expect(newest).not.toContain(OBSERVES_ITEM_METADATA_KEY);
       }
       // Both reads of failures take each named item's open ones from the index of those alone.
       for (const read of [stoppedItemRunsSql, runFailuresSql]) {

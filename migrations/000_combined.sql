@@ -1798,8 +1798,8 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
   ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
 DROP INDEX IF EXISTS idx_workflow_runs_item;
--- An item's steps, in start order: the stopped-item read's later-step and last-step seeks.
--- Observing runs are left out, so an item a workflow keeps observing costs those seeks nothing;
+-- An item's steps, in start order: the seek for the step an item stands at (`standingStep`).
+-- Observing runs are left out, so an item a workflow keeps observing costs that seek nothing;
 -- the predicate is the stop read's `stepRun` term as it states it.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
   ON remote_agent_workflow_runs(item_id, started_at)

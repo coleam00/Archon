@@ -631,8 +631,8 @@ describe('item run index', () => {
     )
       .map(row => row.detail)
       .join('\n');
-    // The anti-join seeks the item's steps from this run's start, so neither the item's older
-    // runs nor the runs that observe it cost anything; nothing reads the runs table whole. The
+    // The read seeks the item's newest step, so neither the item's older runs nor the runs that
+    // observe it cost anything; nothing reads the runs table whole. The
     // steps index is used only while the read states its predicate as the index does.
     expect(keyColumns(path, 'idx_workflow_runs_item_steps')).toEqual(['item_id', 'started_at']);
     // The index holds steps only: its predicate is the read's own step term, so an index that
@@ -640,11 +640,9 @@ describe('item run index', () => {
     expect(indexPredicate(path, 'idx_workflow_runs_item_steps')).toBe(
       `item_id IS NOT NULL AND CASE WHEN json_valid(metadata) THEN ${sqliteDialect.jsonText('metadata', OBSERVES_ITEM_METADATA_KEY)} END IS NULL`
     );
-    expect(plan).toContain(
-      'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
-    );
+    expect(plan).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
     expect(plan).not.toMatch(/^SCAN r\b/m);
-    expect(plan).not.toMatch(/^SCAN n\b/m);
+    expect(plan).not.toMatch(/^SCAN l\b/m);
 
     // Scoped to the runs and items a watch names, the read seeks the runs by key and each
     // item's last step through the steps index, whatever the history and however many are
@@ -661,11 +659,8 @@ describe('item run index', () => {
         .join('\n');
       expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
       expect(scoped).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
-      expect(scoped).toContain(
-        'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
-      );
       expect(scoped).not.toContain('idx_workflow_runs_status');
-      expect(scoped).not.toMatch(/^SCAN (r|l|n)\b/m);
+      expect(scoped).not.toMatch(/^SCAN (r|l)\b/m);
       // Both reads of failures take each item's open ones from the index that holds only those.
       const failures = (
         raw_query(path, `EXPLAIN QUERY PLAN ${runFailuresSql([], { runs: ids, items: ids })}`) as {

@@ -406,8 +406,27 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
       expect(cancelled.map(run => run.id)).toEqual([runId]);
     };
 
+    const stopWith = ({ store }: Harness, runId: string) =>
+      store.completeWorkflowRun(runId, { duration_ms: 1 }, itemStoppedMetadata('Replan.'));
+    const running = async (harness: Harness, workflow: string, key: string): Promise<string> => {
+      const runId = await createOnItem(harness, workflow, key);
+      await harness.store.claimPendingWorkflowRun(runId);
+      return runId;
+    };
+    /** The whole read and a watch read that names only `changed` list exactly the stop `runId`. */
+    const expectStop = async (
+      harness: Harness,
+      key: string,
+      changed: string,
+      runId?: string
+    ): Promise<void> => {
+      const refs = runId === undefined ? [] : [`stopped:${runId}`];
+      expect(await listed(harness, key), key).toEqual(refs);
+      expect(await listed(harness, key, { shown: [], changed: [changed] }), key).toEqual(refs);
+    };
+
     withHarness(
-      `a failure closed by ${close} hides no stop of a step that outlasted it, and still answers one from before it`,
+      `a failure closed by ${close} shows the stop of an earlier step that ended after it started`,
       async harness => {
         const { store } = harness;
         for (const order of ['before', 'after'] as const) {
@@ -416,36 +435,47 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
           const newer = await failOnItem(harness, 'review', key);
           if (order === 'before') await abandon(harness, newer);
           await store.resumeWorkflowRun(older);
-          await store.completeWorkflowRun(
-            older,
-            { duration_ms: 1 },
-            itemStoppedMetadata('Replan.')
-          );
+          await stopWith(harness, older);
           if (order === 'after') await abandon(harness, newer);
-          const expectStop = async (): Promise<void> => {
-            expect(await listed(harness, key), key).toEqual([`stopped:${older}`]);
-            expect(await standing(harness, older)).toMatchObject({
-              state: 'stopped',
-              runId: older,
-            });
-          };
-          await expectStop();
-          expect(await listed(harness, key, { shown: [], changed: [newer] })).toEqual([
-            `stopped:${older}`,
-          ]);
+          await expectStop(harness, key, newer, older);
+          expect(await standing(harness, older)).toMatchObject({ state: 'stopped', runId: older });
           await deleteByAge(harness, newer);
-          await expectStop();
+          await expectStop(harness, key, older, older);
         }
 
-        const answered = await completeOnItem(harness, 'plan', 'replan', 'Replan.', 'answered');
-        await harness.db.query(
-          'UPDATE remote_agent_workflow_runs SET started_at = $1, completed_at = $1 WHERE id = $2',
-          ['2026-01-01 00:00:00', answered]
-        );
-        const next = await failOnItem(harness, 'build', 'answered');
+        // The newer step still runs when the older one ends.
+        const older = await running(harness, 'plan', 'live');
+        const newer = await running(harness, 'build', 'live');
+        await stopWith(harness, older);
+        await store.failWorkflowRun(newer, 'boom');
+        await expectStop(harness, 'live', older, newer);
+        await abandon(harness, newer);
+        await expectStop(harness, 'live', newer, older);
+        // A step that starts after that answers the stop, also once its own failure is closed.
+        const next = await failOnItem(harness, 'review', 'live');
         await abandon(harness, next);
-        expect(await listed(harness, 'answered')).toEqual([]);
-        expect(await listed(harness, 'answered', { shown: [], changed: [next] })).toEqual([]);
+        await expectStop(harness, 'live', next);
+
+        const cancelled = await running(harness, 'plan', 'cancelled');
+        const failed = await failOnItem(harness, 'build', 'cancelled');
+        await store.cancelWorkflowRun(cancelled);
+        await expectStop(harness, 'cancelled', cancelled, failed);
+        await abandon(harness, failed);
+        await expectStop(harness, 'cancelled', failed, cancelled);
+      }
+    );
+
+    // Both runs share a second on SQLite, as a step a rule starts does with the one it follows.
+    withHarness(
+      `a failure closed by ${close} brings back no stop from before it started`,
+      async harness => {
+        const answered = await completeOnItem(harness, 'plan', 'replan', 'Replan.', 'answered');
+        const next = await failOnItem(harness, 'build', 'answered');
+        await expectStop(harness, 'answered', answered, next);
+        await abandon(harness, next);
+        await expectStop(harness, 'answered', next);
+        await deleteByAge(harness, next);
+        await expectStop(harness, 'answered', answered);
       }
     );
 
@@ -464,6 +494,36 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
       }
     );
   }
+
+  withHarness(
+    'of overlapping steps an item stands at the newest, or at the last to outlast its ended failure',
+    async harness => {
+      const { store } = harness;
+      const start = async (workflow: string, key: string): Promise<string> => {
+        const runId = await createOnItem(harness, workflow, key);
+        await store.claimPendingWorkflowRun(runId);
+        return runId;
+      };
+      const stop = (runId: string) =>
+        store.completeWorkflowRun(runId, { duration_ms: 1 }, itemStoppedMetadata('Replan.'));
+
+      const older = await start('plan', 'completed');
+      const newer = await start('build', 'completed');
+      await stop(newer);
+      await stop(older);
+      expect(await listed(harness, 'completed')).toEqual([`stopped:${newer}`]);
+
+      const first = await start('plan', 'three');
+      const second = await start('build', 'three');
+      await stop(second);
+      const third = await failOnItem(harness, 'review', 'three');
+      await stop(first);
+      expect(await listed(harness, 'three')).toEqual([`stopped:${first}`]);
+      expect(await listed(harness, 'three', { shown: [], changed: [third] })).toEqual([
+        `stopped:${first}`,
+      ]);
+    }
+  );
 
   withHarness('a superseding run repairs a failure as a restart does', async harness => {
     const { store } = harness;
