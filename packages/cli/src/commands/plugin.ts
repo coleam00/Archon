@@ -1,5 +1,5 @@
 /**
- * `archon plugin search | add | update | remove | list | copy`.
+ * `archon plugin search | check | add | update | remove | list | copy`.
  *
  * GitHub is the registry: a plugin is `owner/repo[/path]` (where its
  * `archon-plugin.json` lives) and a version is a tag. Resolution uses
@@ -19,6 +19,7 @@ import { parsePluginRef } from './plugin-source';
 import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
 import { copyPlugin, listPlugins, removePlugin, type ListOptions } from './plugin-installed';
+import { checkPlugin } from './plugin-check';
 import { searchPlugins, type SearchOptions } from './plugin-search';
 import { reportInstalled } from './plugin-telemetry';
 import { withPluginMutationLock } from './plugin-mutation-lock';
@@ -51,6 +52,7 @@ export async function pluginCommand(
       console.error(USAGE);
       return 1;
     }
+    if (subcommand === 'check') return await checkPlugin(target, env, options);
     const ref = parsePluginRef(target);
     switch (subcommand) {
       case 'remove':

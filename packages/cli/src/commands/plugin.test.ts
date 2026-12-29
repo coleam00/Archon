@@ -1,5 +1,5 @@
 import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
-import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -342,6 +342,140 @@ describe.skipIf(skipCompiled)('archon plugin', () => {
     for (const target of ['owner', 'owner/../x', 'owner/repo/..', 'owner/repo@', '-x/repo']) {
       expect((await run(env, 'add', target)).err).toContain('Invalid plugin');
     }
+  });
+});
+
+describe('archon plugin check', () => {
+  // Published for these tests only, on a tag the other tests do not install.
+  const TAG = 'v4.0.0';
+  let released: ReturnType<typeof releases.get>;
+  beforeAll(() => {
+    released = releases.get(TAG);
+  });
+  afterEach(() => {
+    if (released) releases.set(TAG, released);
+  });
+
+  /** The printed lines and exit code, and proof that nothing was installed. */
+  async function check(target: string, overrides: Partial<PluginCommandEnvironment> = {}) {
+    const env = await environment(overrides);
+    const result = await run(env, 'check', target);
+    expect(await snapshot(env.pluginsDir)).toEqual({});
+    return result;
+  }
+
+  test('names the platforms of a release, without starting its executable', async () => {
+    // Not an executable at all, so starting it would fail.
+    releases.set(TAG, {
+      assets: {
+        [hostAsset]: new Uint8Array([2]),
+        'archon-forge-github-linux-x64': new Uint8Array([2]),
+        'archon-forge-github-windows-x64.exe': new Uint8Array([2]),
+      },
+    });
+    const { code, out } = await check(`${ID}@${TAG}`);
+    expect(code).toBe(0);
+    expect(out).toMatch(/platforms: .*linux-x64.*, windows-x64\n/);
+  });
+
+  test('refuses a release without the plugin and says whose release an install reads', async () => {
+    releases.set(TAG, { assets: { 'another-tool-linux-x64': new Uint8Array([2]) } });
+    latestTag = TAG;
+    try {
+      const { code, out } = await check(ID);
+      expect(code).toBe(1);
+      expect(out).toContain('Release v4.0.0 has no archon-forge-github-<os>-<arch> file');
+      expect(out).toContain("the repository's latest release");
+    } finally {
+      latestTag = 'v1.0.0';
+    }
+  });
+
+  test('a file that checksums.txt does not list is not a platform', async () => {
+    const linux = { 'archon-forge-github-linux-x64': new Uint8Array([2]) };
+    releases.set(TAG, {
+      assets: { ...linux, 'archon-forge-github-darwin-arm64': new Uint8Array([3]) },
+      checksums: checksumsFor(linux),
+    });
+    const some = await check(`${ID}@${TAG}`);
+    expect(some.code).toBe(0);
+    expect(some.out).toContain('platforms: linux-x64\n');
+    expect(some.out).toContain(
+      'warning: Release v4.0.0 of owner/repo: checksums.txt has no entry for'
+    );
+    releases.set(TAG, { assets: linux, checksums: '' });
+    const none = await check(`${ID}@${TAG}`);
+    expect(none.code).toBe(1);
+    expect(none.out).toContain(
+      'problem: Release v4.0.0 of owner/repo: checksums.txt has no entry for'
+    );
+  });
+
+  test('a companion file is required on every platform', async () => {
+    const at = commits.get(TAG) ?? '';
+    const forge = manifests.get(at);
+    manifests.set(at, {
+      ...manifest(),
+      kind: 'provider',
+      executable: 'archon-provider-x',
+      companions: ['codec.wasm'],
+    });
+    const executable = { 'archon-provider-x-linux-x64': new Uint8Array([2]) };
+    const complete = { ...executable, 'archon-provider-x-codec.wasm': new Uint8Array([3]) };
+    try {
+      releases.set(TAG, { assets: executable });
+      expect((await check(`${ID}@${TAG}`)).out).toContain('has no archon-provider-x-codec.wasm');
+      releases.set(TAG, { assets: complete, checksums: checksumsFor(executable) });
+      expect((await check(`${ID}@${TAG}`)).out).toContain(
+        'no entry for archon-provider-x-codec.wasm'
+      );
+      releases.set(TAG, { assets: complete });
+      expect((await check(`${ID}@${TAG}`)).code).toBe(0);
+    } finally {
+      if (forge) manifests.set(at, forge);
+    }
+  });
+
+  test('refuses a version range this Archon is outside of', async () => {
+    const { code, out } = await check(`${ID}@v3.0.0`);
+    expect(code).toBe(1);
+    expect(out).toContain('requires Archon >=99.0.0');
+    expect(out).toContain('Cannot be installed.');
+  });
+
+  async function folder(pack: Record<string, unknown>): Promise<string> {
+    const dir = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-check-')));
+    await mkdir(join(dir, 'hello'));
+    await writeFile(join(dir, 'hello', 'hello.yaml'), 'name: hello\n');
+    await writeFile(
+      join(dir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'hello-pack',
+        description: 'Says hello',
+        entrypoints: { hello: 'hello/hello.yaml' },
+        ...pack,
+      })
+    );
+    return dir;
+  }
+
+  test('a pack folder is checked where it is, with a warning for a range that will expire', async () => {
+    const projectDir = await folder({ compatibility: { archon: '>=0.11.0 <0.12.0' } });
+    const { code, out } = await check('.', { projectDir });
+    expect(code).toBe(0);
+    expect(out).toContain('has an upper limit');
+  });
+
+  test.each([
+    [{ entrypoints: { hello: 'hello/other.yaml' } }, 'hello/other.yaml, which is not in the pack'],
+    [{ entrypoints: { 'Hello Pack': 'hello/hello.yaml' } }, 'lowercase words joined by "-"'],
+    [{ skill: { name: 'hello', path: 'skill' } }, 'has no SKILL.md'],
+  ])('a pack folder an install would refuse says why (%o)', async (pack, reason) => {
+    const { code, err } = await check(await folder(pack));
+    expect(code).toBe(1);
+    expect(err).toContain(reason);
   });
 });
 

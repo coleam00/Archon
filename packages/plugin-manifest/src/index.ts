@@ -321,7 +321,14 @@ export function isBinaryReceipt(
 /** One line naming every failed field, for install and discovery errors. */
 export function describeIssues(error: z.ZodError): string {
   return error.issues
-    .map(issue => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
+    .map(issue => {
+      // A refused record key carries its rule in nested issues; its own message names none.
+      const message =
+        issue.code === 'invalid_key'
+          ? issue.issues.map(({ message }) => message).join(', ')
+          : issue.message;
+      return `${issue.path.map(String).join('.') || '(root)'}: ${message}`;
+    })
     .join('; ');
 }
 
@@ -355,6 +362,17 @@ export function pluginExecutableFile(
  */
 export function pluginCompanionAsset(executable: string, file: string): string {
   return `${executable}-${file}`;
+}
+
+/** Each companion file a manifest declares, as installed, with the release asset it comes from. */
+export function pluginCompanionAssets(manifest: {
+  executable: string;
+  companions?: readonly string[];
+}): [file: string, asset: string][] {
+  return (manifest.companions ?? []).map(file => [
+    file,
+    pluginCompanionAsset(manifest.executable, file),
+  ]);
 }
 
 /**

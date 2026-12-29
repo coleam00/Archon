@@ -3,9 +3,11 @@
  * with git at depth 1 and the plugin directory of that commit becomes one installed
  * tree that workflow discovery reads.
  */
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, GitFailure } from '@archon/git';
+import { withoutRepositorySelectors } from '@archon/git/archon-commit';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
   describeIssues,
@@ -22,12 +24,21 @@ import { liveFiles } from '@archon/workflows/workflow-files';
 import type { PluginRef, resolveSource } from './plugin-source';
 import { assertCompatible, stagingName, type PluginEnvironment } from './plugin-common';
 
-/** Git with no prompts: a missing or private repository fails instead of waiting for input. */
-async function git(args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
+/**
+ * Git with no prompts: a missing or private repository fails instead of waiting for input.
+ * It never follows an inherited `GIT_DIR` or `GIT_INDEX_FILE`, which a git hook exports, so
+ * run from one it cannot write to the repository being committed.
+ */
+async function git(
+  args: string[],
+  { env, cwd, input }: { env?: NodeJS.ProcessEnv; cwd?: string; input?: string } = {}
+): Promise<string> {
   const { stdout } = await execFileAsync('git', args, {
     timeout: 300_000,
     maxBuffer: 256 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
+    env: { ...withoutRepositorySelectors(process.env), GIT_TERMINAL_PROMPT: '0', ...env },
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(input === undefined ? {} : { input }),
   });
   return stdout;
 }
@@ -44,12 +55,8 @@ interface FetchedPack {
   files: ReadonlySet<string>;
 }
 
-/** Fetch `tag`, or the default branch head, at depth 1 into a new bare repository; returns its commit. */
-async function fetchCommit(
-  gitDir: string,
-  remote: string,
-  tag: string | undefined
-): Promise<string> {
+/** A new bare repository that stores and writes file contents exactly as they are. */
+async function initGitDir(gitDir: string): Promise<void> {
   await git(['init', '--bare', '-q', gitDir]);
   // `info/attributes` outranks every other attributes source, including a
   // `.gitattributes` inside the pack: no end-of-line conversion, `$Id$` expansion,
@@ -60,6 +67,15 @@ async function fetchCommit(
     join(gitDir, 'info', 'attributes'),
     '* -text -ident -filter -working-tree-encoding\n'
   );
+}
+
+/** Fetch `tag`, or the default branch head, at depth 1 into a new bare repository; returns its commit. */
+async function fetchCommit(
+  gitDir: string,
+  remote: string,
+  tag: string | undefined
+): Promise<string> {
+  await initGitDir(gitDir);
   try {
     await git([
       '--git-dir',
@@ -78,16 +94,16 @@ async function fetchCommit(
 }
 
 /** One `ls-tree -z` record as a path relative to the plugin directory, refused unless a pack can hold it. */
-function packFile(ref: PluginRef, record: string, prefix: string): string {
+function packFile(id: string, record: string, prefix: string): string {
   const tab = record.indexOf('\t');
   const [mode] = record.slice(0, tab).split(' ');
   const relative = record.slice(tab + 1).slice(prefix.length);
   if (relative.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) {
-    throw new Error(`Refusing ${ref.id}: "${relative}" escapes the plugin directory`);
+    throw new Error(`Refusing ${id}: "${relative}" escapes the plugin directory`);
   }
   if (/[\\:]/.test(relative)) {
     throw new Error(
-      `Refusing ${ref.id}: "${relative}" contains \\ or :, which Windows reads as path syntax`
+      `Refusing ${id}: "${relative}" contains \\ or :, which Windows reads as path syntax`
     );
   }
   // Regular files only, by git mode: 120000 is a symlink, 160000 a submodule.
@@ -95,14 +111,14 @@ function packFile(ref: PluginRef, record: string, prefix: string): string {
     const kind =
       mode === '120000' ? 'symlink' : mode === '160000' ? 'submodule' : `git mode ${mode}`;
     throw new Error(
-      `Refusing ${ref.id}: "${relative}" is a ${kind}; a workflow pack may contain only regular files`
+      `Refusing ${id}: "${relative}" is a ${kind}; a workflow pack may contain only regular files`
     );
   }
   return relative;
 }
 
 async function listPackFiles(
-  ref: PluginRef,
+  id: string,
   gitDir: string,
   commit: string,
   prefix: string
@@ -121,7 +137,7 @@ async function listPackFiles(
     listing
       .split('\0')
       .filter(record => record)
-      .map(record => packFile(ref, record, prefix))
+      .map(record => packFile(id, record, prefix))
   );
 }
 
@@ -130,7 +146,7 @@ async function listPackFiles(
  * commit's own manifest is the one installed, and it must still describe a pack.
  */
 async function readPackManifest(
-  ref: PluginRef,
+  id: string,
   gitDir: string,
   commit: string,
   prefix: string
@@ -140,12 +156,12 @@ async function readPackManifest(
   try {
     raw = JSON.parse(await git(['--git-dir', gitDir, 'cat-file', 'blob', manifestPath]));
   } catch (error) {
-    throw new Error(`Refusing ${ref.id}: cannot read ${manifestPath}: ${(error as Error).message}`);
+    throw new Error(`Refusing ${id}: cannot read ${manifestPath}: ${(error as Error).message}`);
   }
   const parsed = workflowPackManifestSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(
-      `Refusing ${ref.id}: ${manifestPath} is not a workflow pack manifest: ${describeIssues(parsed.error)}`
+      `Refusing ${id}: ${manifestPath} is not a workflow pack manifest: ${describeIssues(parsed.error)}`
     );
   }
   return parsed.data;
@@ -172,32 +188,32 @@ async function fetchPack(
   const gitDir = join(staging, 'repo.git');
   const commit = await fetchCommit(gitDir, remote, tag);
   const prefix = ref.path.length > 0 ? `${ref.path.join('/')}/` : '';
-  const files = await listPackFiles(ref, gitDir, commit, prefix);
-  const manifest = await readPackManifest(ref, gitDir, commit, prefix);
+  const files = await listPackFiles(ref.id, gitDir, commit, prefix);
+  const manifest = await readPackManifest(ref.id, gitDir, commit, prefix);
   return { gitDir, commit, prefix, manifest, files };
 }
 
 /** Proves the tree is the pack its manifest describes before anything is written. */
 function assertPackTree(
-  ref: PluginRef,
+  id: string,
   manifest: WorkflowPackManifest,
   files: ReadonlySet<string>
 ): void {
   if (manifest.document !== undefined && !files.has(manifest.document))
     throw new Error(
-      `Refusing ${ref.id}: document names ${manifest.document}, which is not in the pack`
+      `Refusing ${id}: document names ${manifest.document}, which is not in the pack`
     );
   for (const [name, path] of Object.entries(manifest.entrypoints)) {
     if (!files.has(path)) {
       throw new Error(
-        `Refusing ${ref.id}: entrypoint "${name}" names ${path}, which is not in the pack`
+        `Refusing ${id}: entrypoint "${name}" names ${path}, which is not in the pack`
       );
     }
   }
   const { skill } = manifest;
   if (skill && !files.has(`${skill.path}/SKILL.md`)) {
     throw new Error(
-      `Refusing ${ref.id}: skill "${skill.name}" names ${skill.path}, which has no SKILL.md`
+      `Refusing ${id}: skill "${skill.name}" names ${skill.path}, which has no SKILL.md`
     );
   }
 }
@@ -208,17 +224,17 @@ function assertPackTree(
  * workflow folders.
  */
 async function assertEntrypointFolders(
-  ref: PluginRef,
+  id: string,
   manifest: WorkflowPackManifest,
   tree: string
 ): Promise<void> {
-  const listing = await readPackWorkflowFolders(liveFiles, tree, ref.id);
-  if ('error' in listing) throw new Error(`Refusing ${ref.id}: ${listing.error.error}`);
+  const listing = await readPackWorkflowFolders(liveFiles, tree, id);
+  if ('error' in listing) throw new Error(`Refusing ${id}: ${listing.error.error}`);
   // A declared group the tree breaks (missing, or holding YAML of its own) is refused
   // whether or not an entrypoint sits in it, as local validation reports it.
   for (const entry of listing.folders) {
     if (entry.kind === 'error' && listing.groups.includes(entry.folder))
-      throw new Error(`Refusing ${ref.id}: ${entry.error.error}`);
+      throw new Error(`Refusing ${id}: ${entry.error.error}`);
   }
   for (const [name, path] of Object.entries(manifest.entrypoints)) {
     const folder = posix.dirname(path);
@@ -228,8 +244,126 @@ async function assertEntrypointFolders(
       entry?.kind === 'error'
         ? entry.error.error
         : `${folder} is not a workflow folder of the pack`;
-    throw new Error(`Refusing ${ref.id}: entrypoint "${name}" names ${path}: ${reason}`);
+    throw new Error(`Refusing ${id}: entrypoint "${name}" names ${path}: ${reason}`);
   }
+}
+
+/** Check a fetched pack and write its plugin directory under `staging`; returns that tree. */
+async function stagePackTree(
+  id: string,
+  { gitDir, commit, prefix, manifest, files }: FetchedPack,
+  staging: string
+): Promise<string> {
+  assertPackTree(id, manifest, files);
+  // Git writes the plugin directory, with its executable bits, from the one commit.
+  const stagedTree = join(staging, 'tree');
+  const index = { env: { GIT_INDEX_FILE: join(staging, 'index') } };
+  await git(['--git-dir', gitDir, 'read-tree', `${commit}:${prefix}`], index);
+  await mkdir(stagedTree);
+  await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], index);
+  await assertEntrypointFolders(id, manifest, stagedTree);
+  return stagedTree;
+}
+
+/** `check` in a temporary directory that is removed afterwards. */
+async function inTemporaryDirectory<T>(check: (staging: string) => Promise<T>): Promise<T> {
+  const staging = await mkdtemp(join(tmpdir(), 'archon-plugin-check-'));
+  try {
+    return await check(staging);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Fetch a published pack and refuse what an install would, short of what depends on this
+ * machine's other installs. Installs nothing.
+ */
+export async function verifyPublishedPack(
+  ref: PluginRef,
+  tag: string | undefined,
+  env: PluginEnvironment
+): Promise<{ commit: string; manifest: WorkflowPackManifest }> {
+  return inTemporaryDirectory(async staging => {
+    const pack = await fetchPack(ref, tag, staging, env);
+    await stagePackTree(ref.id, pack, staging);
+    return { commit: pack.commit, manifest: pack.manifest };
+  });
+}
+
+/**
+ * The same refusals for a pack folder on disk. A temporary repository takes in what a commit
+ * of the folder would hold, so Git decides what is ignored, a symlink or a submodule, as it
+ * does for the published pack. The folder's own repository is only read. In a folder outside
+ * Git, the `.gitignore` files in it decide.
+ */
+export async function verifyPackFolder(folder: string): Promise<void> {
+  await inTemporaryDirectory(async staging => {
+    const gitDir = join(staging, 'repo.git');
+    await initGitDir(gitDir);
+    const repository = await readRepository(folder);
+    const root = repository?.root ?? folder;
+    const prefix = repository?.prefix ?? '';
+    const work = ['--git-dir', gitDir, '--work-tree', root];
+    if (repository === undefined) {
+      await git([...work, 'add', '.'], { cwd: root });
+    } else {
+      // The folder's own index first: it holds what the disk may not show, such as a
+      // submodule that is not checked out. Then the working files over it.
+      await git([...work, 'update-index', '-z', '--index-info'], { input: repository.index });
+      // With no names, `add --all` would take in everything, also what is ignored.
+      if (repository.paths.length > 0) {
+        await git(
+          [...work, 'add', '--all', '--force', '--pathspec-from-file=-', '--pathspec-file-nul'],
+          {
+            cwd: root,
+            env: { GIT_LITERAL_PATHSPECS: '1' },
+            input: repository.paths.map(path => `${path}\0`).join(''),
+          }
+        );
+      }
+    }
+    const commit = (await git([...work, 'write-tree'])).trim();
+    const files = await listPackFiles(folder, gitDir, commit, prefix);
+    const manifest = await readPackManifest(folder, gitDir, commit, prefix);
+    await stagePackTree(folder, { gitDir, commit, prefix, manifest, files }, staging);
+  });
+}
+
+/** What the repository `folder` is in holds of it: undefined outside Git. */
+async function readRepository(folder: string): Promise<
+  | {
+      root: string;
+      /** `folder` from the root, `''` or ending in `/`. */
+      prefix: string;
+      /** Its index entries, as `update-index --index-info` reads them. */
+      index: string;
+      /** Its tracked files, and the untracked ones that are not ignored. */
+      paths: string[];
+    }
+  | undefined
+> {
+  const inside = (...args: string[]): Promise<string> => git(args, { cwd: folder });
+  let root: string;
+  try {
+    root = (await inside('rev-parse', '--show-toplevel')).trim();
+  } catch (error) {
+    // A repository Git will not read is not "outside Git": its index and ignore rules decide.
+    if (error instanceof GitFailure && error.kind === 'not_repository') return undefined;
+    throw error;
+  }
+  const names = ['-z', '--full-name'];
+  const listed = await inside('ls-files', ...names, '--cached', '--others', '--exclude-standard');
+  return {
+    root,
+    prefix: (await inside('rev-parse', '--show-prefix')).trim(),
+    index: await inside('ls-files', ...names, '--stage'),
+    // A nested repository is listed with a slash at its end.
+    paths: listed
+      .split('\0')
+      .filter(Boolean)
+      .map(path => path.replace(/\/$/, '')),
+  };
 }
 
 export async function installPack(
@@ -283,7 +417,8 @@ export async function installPack(
   const staging = join(env.pluginsDir, stagingName('pack'));
   await mkdir(staging, { recursive: true });
   try {
-    const { gitDir, commit, prefix, manifest, files } = await fetchPack(ref, tag, staging, env);
+    const pack = await fetchPack(ref, tag, staging, env);
+    const { commit, manifest } = pack;
     assertCompatible(`${ref.id}@${tag ?? commit}`, manifest, env.archonVersion);
     // `owner/plugin:entrypoint` is the public identity, so one owner cannot have
     // two installed packs with the same name. GitHub owners are case-insensitive.
@@ -302,15 +437,7 @@ export async function installPack(
     // The fetched commit is the one installed. If the ref moved back to the installed
     // commit between `ls-remote` and the fetch, the same rule applies.
     if (await settleSameCommit(commit, manifest)) return;
-    assertPackTree(ref, manifest, files);
-
-    // Git writes the plugin directory, with its executable bits, from the one commit.
-    const stagedTree = join(staging, 'tree');
-    const indexEnv = { GIT_INDEX_FILE: join(staging, 'index') };
-    await git(['--git-dir', gitDir, 'read-tree', `${commit}:${prefix}`], indexEnv);
-    await mkdir(stagedTree);
-    await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], indexEnv);
-    await assertEntrypointFolders(ref, manifest, stagedTree);
+    const stagedTree = await stagePackTree(ref.id, pack, staging);
 
     const tree = packTreePath(env.pluginsDir, ref.id, commit);
     await mkdir(dirname(tree), { recursive: true });

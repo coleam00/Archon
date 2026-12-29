@@ -21,13 +21,29 @@ export interface Release {
   file: ReleaseFile;
 }
 
+const assetUrl = (repo: string, tag: string, name: string, githubUrl: string): string =>
+  `${githubUrl}/${repo}/releases/download/${encodeURIComponent(tag)}/${name}`;
+
+/** Whether a release has a file, without downloading it. */
+export async function releaseHasFile(
+  repo: string,
+  tag: string,
+  name: string,
+  githubUrl: string = GITHUB
+): Promise<boolean> {
+  const url = assetUrl(repo, tag, name, githubUrl);
+  const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) });
+  if (response.status === 404) return false;
+  if (!response.ok) throw new Error(`${url} returned ${response.status}`);
+  return true;
+}
+
 export function githubRelease(repo: string, tag: string, githubUrl: string = GITHUB): Release {
-  const base = `${githubUrl}/${repo}/releases/download/${encodeURIComponent(tag)}`;
   return {
     repo,
     tag,
     file: async name => {
-      const url = `${base}/${name}`;
+      const url = assetUrl(repo, tag, name, githubUrl);
       const response = await fetch(url);
       if (response.status === 404) return undefined;
       if (!response.ok) throw new Error(`${url} returned ${response.status}`);
@@ -43,12 +59,16 @@ export async function latestReleaseTag(repo: string, githubUrl: string = GITHUB)
   const location = response.headers.get('location');
   const match =
     response.status >= 300 && response.status < 400 && location
-      ? /\/releases\/tag\/([^/]+)$/.exec(new URL(location, url).pathname)
+      ? /\/releases\/tag\/(.+)$/.exec(new URL(location, url).pathname)
       : null;
   const tag = match ? decodeURIComponent(match[1]) : undefined;
-  if (!tag || !RELEASE_TAG.test(tag))
+  if (!tag)
     throw new Error(
-      `Could not find the latest release of ${repo} (${url} returned ${response.status})`
+      `Could not find the latest release of ${repo} (${url} returned ${response.status}). It may have none`
+    );
+  if (!RELEASE_TAG.test(tag))
+    throw new Error(
+      `The latest release of ${repo} has the tag ${tag}, which Archon cannot install from: a tag holds only letters, digits and . _ + -`
     );
   return tag;
 }
@@ -66,19 +86,33 @@ export function checksumFor(checksums: string, asset: string): string {
   throw new Error(`checksums.txt has no entry for ${asset}`);
 }
 
+/**
+ * The digest a release's `checksums.txt` lists for each asset. Throws when the release has no
+ * such file; the returned lookup throws for an asset it does not list.
+ */
+export async function releaseChecksums({
+  repo,
+  tag,
+  file,
+}: Release): Promise<(asset: string) => string> {
+  const checksums = await file('checksums.txt');
+  if (!checksums) throw new Error(`Release ${tag} of ${repo} has no checksums.txt`);
+  const text = new TextDecoder().decode(checksums);
+  return asset => {
+    try {
+      return checksumFor(text, asset);
+    } catch (error) {
+      throw new Error(`Release ${tag} of ${repo}: ${(error as Error).message}`, { cause: error });
+    }
+  };
+}
+
 /** `asset` of `release`, returned only once it matches the release's `checksums.txt`. */
 export async function downloadVerifiedAsset(release: Release, asset: string): Promise<Uint8Array> {
   const { repo, tag } = release;
   const bytes = await release.file(asset);
   if (!bytes) throw new Error(`Release ${tag} of ${repo} has no ${asset} for this platform`);
-  const checksums = await release.file('checksums.txt');
-  if (!checksums) throw new Error(`Release ${tag} of ${repo} has no checksums.txt`);
-  let expected: string;
-  try {
-    expected = checksumFor(new TextDecoder().decode(checksums), asset);
-  } catch (error) {
-    throw new Error(`Release ${tag} of ${repo}: ${(error as Error).message}`, { cause: error });
-  }
+  const expected = (await releaseChecksums(release))(asset);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest !== expected)
     throw new Error(
