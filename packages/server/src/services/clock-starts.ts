@@ -1,5 +1,5 @@
 /** The server's part in starting clock times: the pass its tick asks for, one at a time. */
-import { clockPass } from '@archon/core/workflows/clock-rules';
+import { clockPass } from '@archon/core/workflows/clock-pass';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { getLog } from '../server-log';
 

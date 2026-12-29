@@ -12,7 +12,7 @@ import { type AttentionQueueItem, listAttentionQueue } from '@archon/workflows/a
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { observeHostAttention } from '../services/attention-observer';
-import { startOwedClockTimes } from '../workflows/clock-rules';
+import { startOwedClockTimes } from '../workflows/clock-pass';
 import {
   DAILY_AT_EIGHT,
   minutesPastEight,

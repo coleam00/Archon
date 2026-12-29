@@ -1,6 +1,6 @@
 /**
  * `clock` of a trigger file: the times of day a binding starts at, in one time zone. The
- * process that watches events starts each time once (`clock-rules` in core), and
+ * process that watches events starts each time once (`clock-pass` in core), and
  * `clock-times` there decides which instants a rule names.
  */
 import { z } from 'zod';

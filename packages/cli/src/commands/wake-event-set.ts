@@ -1,7 +1,7 @@
 /** What a wake observes, and what it says of the event set it runs as that set changes. */
 import type { EventSet } from '@archon/core/workflows/event-set';
 import type { AwaitedPullRequestPass } from '@archon/core/workflows/awaited-pull-requests';
-import type { clockPass } from '@archon/core/workflows/clock-rules';
+import type { clockPass } from '@archon/core/workflows/clock-pass';
 import { installHosts } from '@archon/core/workflows/trigger-host';
 import type { ItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';

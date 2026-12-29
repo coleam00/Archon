@@ -148,7 +148,7 @@ export async function wakeObservation(
     import('@archon/adapters/forge/source-forge-reader'),
     import('@archon/adapters/pull-request-reader'),
     import('@archon/core/workflows/awaited-pull-requests'),
-    import('@archon/core/workflows/clock-rules'),
+    import('@archon/core/workflows/clock-pass'),
   ]);
   const { store } = host.deps;
   const sources = createWebhookSourceHost(

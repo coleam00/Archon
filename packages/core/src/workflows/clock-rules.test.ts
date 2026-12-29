@@ -7,7 +7,7 @@ import { mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { clockPass, startOwedClockTimes } from './clock-rules';
+import { clockPass, startOwedClockTimes } from './clock-pass';
 import { clockFileText, minutesPastEight, placeClockFile } from './clock-rules.test-fixture';
 import { createFileWorkflowHost } from './file-host';
 import type { WorkflowHost } from './host-store';

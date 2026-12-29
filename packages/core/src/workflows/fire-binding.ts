@@ -1,7 +1,7 @@
 /**
  * Firing a binding: the one way a trigger file's start is recorded by itself, because somebody
  * asked for it (`archon trigger fire`), an operation found the file (`itemOrder`), or its clock
- * time came (`clock-rules`).
+ * time came (`clock-pass`).
  * It checks the file's binding, settles the item the start is on, and accepts the receipt;
  * draining the host the receipt names is the caller's.
  */
