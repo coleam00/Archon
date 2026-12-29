@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect, mock, afterAll } from 'bun:test';
+import { useProxyHeader } from '../test-support/proxy-identity';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
@@ -164,6 +165,8 @@ import { registerInProcessProviders } from '@archon/providers/in-process';
 registerInProcessProviders();
 import { registerApiRoutes } from './api';
 const previousHostKey = process.env.ANTHROPIC_API_KEY;
+useProxyHeader();
+
 afterAll(() => {
   if (previousHostKey === undefined) delete process.env.ANTHROPIC_API_KEY;
   else process.env.ANTHROPIC_API_KEY = previousHostKey;

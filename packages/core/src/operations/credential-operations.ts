@@ -16,10 +16,14 @@ import { normalizeCredentialVendor } from '../credentials/delivery';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema, recordedActorName } from './run-authorization';
+import {
+  notPermittedRefusalSchema,
+  notPermittedRefusals,
+  recordedActorName,
+} from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
 } from './run-target';
@@ -40,11 +44,8 @@ const message = z.string();
 export const credentialRefusalSchema = z.discriminatedUnion('code', [
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
-  /** Only the operator or an admin may set a default. */
   notPermittedRefusalSchema,
-  /** No AI vendor has the id `vendor` names. */
   z.object({ code: z.literal('unknown_vendor'), message }),
-  /** No credential is stored under `name` for the vendor. */
   z.object({ code: z.literal('unknown_credential'), message }),
   inputInvalidRefusalSchema,
 ]);
@@ -53,17 +54,17 @@ export type CredentialRefusal = z.infer<typeof credentialRefusalSchema>;
 export const credentialRefusals = refusalSet({
   name: 'CredentialRefusal',
   schema: credentialRefusalSchema,
-  kinds: {
-    ...projectTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    unknown_vendor: 'unknown',
-    unknown_credential: 'unknown',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No registered project, AI vendor or stored credential matches the one named',
-    forbidden: 'Only the operator or an admin may set a credential default',
-    invalid: 'The request does not fit: the input does not match, or the project name is ambiguous',
+  byCode: {
+    ...projectTargetRefusals,
+    ...notPermittedRefusals,
+    unknown_vendor: {
+      kind: 'unknown',
+      meaning: 'No AI vendor has this id. The message lists the known ones.',
+    },
+    unknown_credential: {
+      kind: 'unknown',
+      meaning: 'No credential is stored under this name for the vendor.',
+    },
   },
 });
 

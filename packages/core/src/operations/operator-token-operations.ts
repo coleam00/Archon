@@ -7,14 +7,10 @@
 import { declaredAnswererNameSchema } from '@archon/workflows/schemas/run-wait';
 import { z } from 'zod';
 import type * as operatorTokenStore from '../db/operator-tokens';
-import {
-  inputInvalidRefusalSchema,
-  operationOver,
-  refusalSet,
-  surfaceUnsupportedRefusalSchema,
-} from './operation';
+import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { surfaceUnsupportedRefusals, surfaceUnsupportedRefusalSchema } from './model-surfaces';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
 /** What the token operations read: the token store. */
 export interface OperatorTokenDeps {
@@ -27,24 +23,18 @@ export interface OperatorTokenDeps {
 export const operatorTokenRefusals = refusalSet({
   name: 'OperatorTokenRefusal',
   schema: z.discriminatedUnion('code', [
-    /** Only the operator or an admin may manage operator tokens. */
     notPermittedRefusalSchema,
-    /** A token is created only where its answer stays with the caller, never in a chat. */
     surfaceUnsupportedRefusalSchema,
-    /** No live token has the id. */
     z.object({ code: z.literal('unknown_token'), message: z.string() }),
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    surface_unsupported: 'invalid',
-    unknown_token: 'unknown',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may manage operator tokens',
-    invalid: 'The input does not fit, or a chat or MCP client asked to create a token',
-    unknown: 'No live token has the id',
+  byCode: {
+    ...notPermittedRefusals,
+    ...surfaceUnsupportedRefusals,
+    unknown_token: {
+      kind: 'unknown',
+      meaning: 'No live operator token has this id. It may already be revoked.',
+    },
   },
 });
 const { refuse } = operatorTokenRefusals;

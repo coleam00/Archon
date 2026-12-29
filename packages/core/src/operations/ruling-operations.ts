@@ -23,11 +23,11 @@ import { z } from 'zod';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
@@ -51,12 +51,9 @@ export const rulingRecordRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { not_permitted: 'forbidden', ...projectTargetRefusalKinds, input_invalid: 'invalid' },
-  described: {
-    forbidden: 'Only the operator or an admin may record a ruling',
-    unknown: 'No project matches the target',
-    invalid:
-      'The project name is shared by several projects, or the input is not a project, an item and non-blank text',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
   },
 });
 
@@ -64,23 +61,21 @@ export const rulingWithdrawRefusals = refusalSet({
   name: 'RulingWithdrawRefusal',
   schema: z.discriminatedUnion('code', [
     notPermittedRefusalSchema,
-    /** No ruling has the id; a withdrawal's own record is not a ruling either. */
+    /** A withdrawal's own record is not a ruling. */
     z.object({ code: z.literal('unknown_ruling'), message: z.string() }),
-    /** The ruling was already withdrawn; a withdrawal happens once. */
     z.object({ code: z.literal('already_withdrawn'), message: z.string() }),
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    unknown_ruling: 'unknown',
-    already_withdrawn: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may withdraw a ruling',
-    unknown: 'No ruling has the id',
-    conflict: 'The ruling was already withdrawn',
-    invalid: 'The input is not a ruling id',
+  byCode: {
+    ...notPermittedRefusals,
+    unknown_ruling: {
+      kind: 'unknown',
+      meaning: 'No ruling has this id.',
+    },
+    already_withdrawn: {
+      kind: 'conflict',
+      meaning: 'The ruling was already withdrawn.',
+    },
   },
 });
 
