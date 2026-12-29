@@ -94,6 +94,10 @@ test.each<[string, Facts['proof']]>([
   ['no checks', checks([])],
   ['skipped checks only', checks([unit('skipped', 'green')])],
   ['unknown required checks', checks([green], { required: null })],
+  [
+    'a pending approval while the open runs are unknown',
+    checks([green], { approvalPending: true, runsPending: null }),
+  ],
   ['a failed project command', { by: 'command', passed: false, head: HEAD }],
   ['a project command that ran on another commit', { by: 'command', passed: true, head: OLD }],
 ])('`land` settles %s, at the commit it was asked about', (_, proof) => {

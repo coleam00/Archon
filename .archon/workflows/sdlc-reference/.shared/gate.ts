@@ -97,7 +97,8 @@ function blockers({ pr, baseBranch, mergeable, proof, reviews }: Facts): string[
   if (proof.by === 'command') return problems;
   const { required, approvalPending, runsPending } = proof.checks;
   // A finished check that asks for an action sets `approvalPending` too. It has no run to
-  // approve, and `unproved` reports it.
+  // approve, and `unproved` reports it. Known limit: beside other CI that still runs, the two
+  // look the same, and this names a waiting run until that CI ends.
   const runWaits = approvalPending === true && runsPending === true;
   if (runWaits) problems.push('A CI run waits for a maintainer to approve it on the forge.');
   // The engine calls checks settled only when it knows the required ones and the open runs.
@@ -115,13 +116,15 @@ function unproved({ pr, proof }: Facts): string[] {
       return [`The validation command ran on ${proof.head}, not on its head ${pr.head}.`];
     return proof.passed ? [] : ['The validation command failed at its head.'];
   }
-  const { units, required } = proof.checks;
+  const { units, required, approvalPending, runsPending } = proof.checks;
   // The id tells two checks of one name apart, and the judge needs it to read the log.
   const problems = units
     .filter(({ state }) => state !== 'green' && state !== 'pending')
     .map(({ unit, state }) => `The ${unit.kind} ${unit.name} (${unit.id}) is ${state}.`);
   // Without the reason, which can differ at each read: `land` accepts a problem by its text.
   if (required === null) problems.push('The forge could not say which checks are required.');
+  if (approvalPending && typeof runsPending !== 'boolean')
+    problems.push('An approval is pending, and the forge could not say whether a CI run waits for it.');
   // A skipped check counts as green on the forge, but it tested nothing.
   const passed = units.some(({ result }) => result === 'success');
   if (problems.length === 0 && !passed && !isRunning(proof.checks))
