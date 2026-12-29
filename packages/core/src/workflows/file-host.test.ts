@@ -1176,7 +1176,13 @@ test('a preparation that fails in a process whose engine changed stays pending f
   if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
   expect(String(error.failures[0]?.error)).toContain('Left pending');
   expect(started).toEqual([]);
-  expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([{ receiptId }]);
+  // The stored reason names the stage, never the failure's own text, which a plugin can print.
+  expect(await store.listStartsNotPrepared()).toEqual([
+    expect.objectContaining({
+      receiptId,
+      reason: expect.stringMatching(/installed engine.*launch_preparation_failed\.$/),
+    }),
+  ]);
   // A process on the installed engine prepares it as any pending start: here it is refused.
   await drain().catch(() => undefined);
   expect((await store.getStartReceipt(receiptId))?.bindings).toMatchObject([

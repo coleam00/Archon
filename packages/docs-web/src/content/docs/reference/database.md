@@ -431,6 +431,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_start_receipt_bindings`** - Per-binding preparation state for a source receipt
   - Keyed by `(receipt_id, binding_id)`; deleted with the owning receipt
   - Tracks binding revision, host, intent, preparation status, owner, and error
+  - `preparation_error` on a `pending` row is the fault that stopped its last preparation, redacted; null when none did. The write that puts the row back to pending sets it, a later try that gets past the fault clears it, and the `drain_failed` attention item lists the start with it
   - `event_input_names` lists which of the intent's inputs came from the source event; preparation passes those only to a workflow that declares them
   - `start_limit` holds the binding's start limit (JSON) and `grants_limit` the name of the limit it grants; kept beside the intent, which older binaries parse strictly. A start refused at its limit is `rejected` with the reason in `preparation_error`
   - `runs_seen_recorded` is set by the write that records a refusal once it has copied the runs the refusal saw into `remote_agent_refused_start_runs`; null on any other row, and on a refusal an older binary recorded, which no upgrade fills in
@@ -471,7 +472,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_host_drains`** - The last drain outcome of each host whose drain failed
   - `host_id`, `outcome` (`failed` or `ok`), `cause` (the redacted failure, set only when `failed`) and `outcome_at` (when the current outcome began, so a host that keeps failing keeps its first failure time)
   - Written by every drain of a host, and by a run end on a replaced engine that cannot start the installed engine's drain. A host that never failed has no row
-  - Read by the `drain_failed` attention item, listed while starts wait on a failed host, and by the `unreadable_start` item of a queued start on that host, which carries the failure in place of `drain_failed`
+  - Read by the `drain_failed` attention item, listed while starts wait on a failed host (or, without a row here, while a start there holds a `preparation_error`), and by the `unreadable_start` item of a queued start on that host, which carries the failure in place of `drain_failed`
 
 - **`remote_agent_start_limit_resets`** - When a start limit on an item last reset
   - One row per run that completed on an item that has a start limit or a grant, written under the admission lock in the transaction that completes the run: `item_id`, the run's `workflow_name`, its completion as `reset_at` (for display), `after_position`, the highest request `queue_position` at that moment, and `queued_ids`, a JSON array of the item's limit requests still queued then

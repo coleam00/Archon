@@ -451,6 +451,8 @@ export function createWorkflowStore(): IWorkflowStore {
     withdrawHold: holdsDb.withdrawHold,
     holdsKeeping: holdsDb.holdsKeeping,
     listHeldStarts: () => listHeldStarts(),
+    listStartsNotPrepared: () =>
+      installHold.listStartsNotPrepared(heldStartProjectKey(oncePerCheckout(launchProjectKeyOf))),
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,

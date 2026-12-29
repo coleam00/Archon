@@ -245,6 +245,17 @@ export async function installHosts(
 }
 
 /**
+ * The hosts `archon serve` drains: the install's trigger host and the ids it adopted. The other
+ * hosts its trigger files name are drained by CLI run ends and wake passes.
+ */
+export function serverDrainedHosts({
+  hostId,
+  adoptedHostIds,
+}: Pick<InstallTriggerHost, 'hostId' | 'adoptedHostIds'>): [string, ...string[]] {
+  return [hostId, ...adoptedHostIds];
+}
+
+/**
  * The hosts this install drains, for a reader that tells an operator what admits a waiting
  * start. A trigger file that does not read is reported by the drains.
  */

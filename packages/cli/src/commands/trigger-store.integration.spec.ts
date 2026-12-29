@@ -1236,9 +1236,14 @@ test('a start whose only binding does not read is not reported as waiting: its r
     await rewriteBinding(stateRoot, receiptId, { intent: '{' });
     const why = `Unreadable start binding '${OPERATOR_START_BINDING_ID}' of receipt '${receiptId}'`;
 
-    const read = await answerStart(host.deps.store, receiptId, input);
+    const read = await answerStart(
+      { hostWaking: 'wakes_none', drainsHost: () => false },
+      host.deps.store,
+      receiptId,
+      input
+    );
     expect(read).toEqual({
-      unreadable: { code: 'start_unreadable', receiptId, message: expect.stringContaining(why) },
+      notBegun: { code: 'start_unreadable', receiptId, message: expect.stringContaining(why) },
     });
     const started = {
       receiptId,

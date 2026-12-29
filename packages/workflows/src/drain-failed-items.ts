@@ -1,28 +1,31 @@
 /**
- * The hosts whose last drain failed while starts still wait on them, as queue items for
- * `AttentionQueueSource.itemsWithoutRun`. A failed drain leaves its starts waiting for the next
- * drain or wake pass; without this item such a start looks like one waiting for its slot. A
- * host whose failure an `unreadable_start` item carries is listed by that item instead.
+ * The hosts that could not start work waiting on them, as queue items for
+ * `AttentionQueueSource.itemsWithoutRun`: the last drain failed while starts wait there, or a
+ * fault stopped the preparation of a start. Such a start waits for the next drain or wake pass;
+ * without this item it looks like one waiting for its slot. A host's failed drain that an
+ * `unreadable_start` item carries is listed by that item instead.
  */
 import { drainFailedRef } from './attention-item-refs';
 import type { DrainFailedQueueItem, UnreadableStartQueueItem } from './attention-queue';
 import type { FailedHostDrain, PendingStartBindingInspection } from './resource-start-store';
 import type { IWorkflowStore } from './store';
+import { drainCommand } from './trigger-commands';
 
 /** The store reads a failed drain's queue item needs. */
 export type DrainFailedItemStore = Pick<
   IWorkflowStore,
-  'listPendingStartBindings' | 'listQueuedStartsOffHosts'
+  'listPendingStartBindings' | 'listQueuedStartsOffHosts' | 'listStartsNotPrepared'
 >;
 
 type WaitingStart = DrainFailedQueueItem['starts'][number];
 
 /**
- * One item per host among `failed` on which a start still waits: a binding start not yet
- * prepared, which a run end on a replaced engine leaves, a binding whose stored row does not
- * read, a file-store receipt document that does not read, or a queued request. A host an item
- * of `shownBy` carries the failure for (`unreadableStartItems` sets `drainFailed`) is left to
- * that item: one fault, one item.
+ * One item per host: for each among `failed`, every start that still waits there (a binding
+ * start not yet prepared, which a run end on a replaced engine leaves, a binding whose stored row
+ * does not read, a file-store receipt document that does not read, or a queued request); for any
+ * other, only its starts that say why they were not prepared (`listStartsNotPrepared`). A failed
+ * host an item of `shownBy` carries the failure for (`unreadableStartItems` sets `drainFailed`)
+ * counts as the second kind: its failure is that item's.
  */
 export async function drainFailedItems(
   store: DrainFailedItemStore,
@@ -33,10 +36,9 @@ export async function drainFailedItems(
     shownBy.flatMap(item => (item.drainFailed === undefined ? [] : [item.start.hostId]))
   );
   const unshown = failed.filter(host => !shown.has(host.hostId));
-  if (unshown.length === 0) return [];
-  // Off no host: every queued request, in queue order.
-  const queued = await store.listQueuedStartsOffHosts([]);
   const items: DrainFailedQueueItem[] = [];
+  // Off no host: every queued request, in queue order.
+  const queued = unshown.length === 0 ? [] : await store.listQueuedStartsOffHosts([]);
   for (const host of unshown) {
     const starts: WaitingStart[] = [
       ...(await store.listPendingStartBindings({ hostId: host.hostId })).map(pendingStart),
@@ -44,21 +46,47 @@ export async function drainFailedItems(
         .filter(request => request.hostId === host.hostId)
         .map(({ requestId, resource }) => ({ kind: 'queued' as const, requestId, resource })),
     ];
-    if (starts.length === 0) continue;
-    items.push({
-      kind: 'drain_failed',
-      ref: drainFailedRef(host.hostId),
-      project: null,
-      priority: false,
-      revision: 1,
-      labels: {},
-      pausedAt: host.failedAt,
-      host,
-      starts,
-      drainWith: `archon trigger drain --host ${host.hostId}`,
-    });
+    if (starts.length > 0) items.push(hostItem(host, host.failedAt, starts));
+  }
+  const listed = new Set(unshown.map(host => host.hostId));
+  const stopped = (await store.listStartsNotPrepared()).filter(start => !listed.has(start.hostId));
+  for (const hostId of new Set(stopped.map(start => start.hostId))) {
+    const starts = stopped.filter(start => start.hostId === hostId);
+    const since = starts.map(start => start.receivedAt).sort()[0] ?? null;
+    items.push(
+      hostItem(
+        { hostId, cause: null, failedAt: null },
+        since,
+        starts.map(({ receiptId, bindingId, workflow, reason }) => ({
+          kind: 'trigger',
+          receiptId,
+          bindingId,
+          workflow,
+          reason,
+        }))
+      )
+    );
   }
   return items;
+}
+
+function hostItem(
+  host: DrainFailedQueueItem['host'],
+  pausedAt: string | null,
+  starts: WaitingStart[]
+): DrainFailedQueueItem {
+  return {
+    kind: 'drain_failed',
+    ref: drainFailedRef(host.hostId),
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt,
+    host,
+    starts,
+    drainWith: drainCommand(host.hostId),
+  };
 }
 
 /**
@@ -72,8 +100,9 @@ function pendingStart(binding: PendingStartBindingInspection): WaitingStart {
     const { document, receiptId, bindingId } = binding;
     return receiptId === undefined || bindingId === undefined
       ? { kind: 'damaged_receipt', document }
-      : { kind: 'trigger', receiptId, bindingId, workflow: null };
+      : { kind: 'trigger', receiptId, bindingId, workflow: null, reason: null };
   }
-  const { receiptId, bindingId, intent } = binding;
-  return { kind: 'trigger', receiptId, bindingId, workflow: intent?.launch.workflowName ?? null };
+  const { receiptId, bindingId, intent, error } = binding;
+  const workflow = intent?.launch.workflowName ?? null;
+  return { kind: 'trigger', receiptId, bindingId, workflow, reason: error };
 }

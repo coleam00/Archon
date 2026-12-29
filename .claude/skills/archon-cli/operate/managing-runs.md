@@ -262,7 +262,10 @@ runs: [{ runId, workflowName, receiptId, status, newRunId, start }] }`. When `st
 `not_terminal` (resume or abandon it first), `sub_run` (restart its parent), `pr_head`
 (only a new event its binding matches starts it again), `source_missing`,
 `project_missing`, `no_start_user`, or `refused` when admission or preparation refused
-the start, with its `reason`; fix the cause and restart again. To change inputs or the
+the start, with its `reason`; fix the cause and restart again. On `start_not_prepared`
+(`workflow run`, `item order` and `trigger retry` answer it too) the start is recorded but
+did not begin: never start it again. `reason` says why, `retry.by` who tries it again, and
+`retry.command` tries it now. To change inputs or the
 workflow, use `archon workflow run --workflow <name> --project <project> --supersedes <run-id>` instead.
 
 ## A run an older version paused at a removed pause

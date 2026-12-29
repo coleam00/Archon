@@ -3302,6 +3302,7 @@ export interface paths {
          *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
          *     - `not_incomplete`: The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.
          *     - `not_handed_on`: No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.
@@ -4187,6 +4188,7 @@ export interface paths {
          *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
           headers: {
@@ -4302,6 +4304,7 @@ export interface paths {
          * @description - `continuation_refused`: The run that adopt or supersedes names cannot be continued by this start. The message says why.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
           headers: {
@@ -5129,6 +5132,7 @@ export interface paths {
          *     - `binding_unusable`: The repository's binding was found, but it cannot start the item. The message says what to fix.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
           headers: {
@@ -13178,7 +13182,7 @@ export interface components {
       };
       why: string;
     };
-    /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
+    /** @description A host that could not start work waiting on it, shown in every scope: its last drain failed, which `cause` names, or a fault stopped the preparation of a start there, which the start names as its `reason`. The starts still wait, and the next drain of the host tries them again; once the cause is fixed, the operator drains it (on the CLI: `archon trigger drain --host`). The failed drain of a host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail and gets past each reason, or nothing waits there. */
     AttentionQueueDrainFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13206,9 +13210,9 @@ export interface components {
       pausedAt: string | null;
       host: {
         hostId: string;
-        cause: string;
+        cause: string | null;
         /** Format: date-time */
-        failedAt: string;
+        failedAt: string | null;
       };
       starts: (
         | {
@@ -13217,6 +13221,7 @@ export interface components {
             receiptId: string;
             bindingId: string;
             workflow: string | null;
+            reason: string | null;
           }
         | {
             /** @enum {string} */
@@ -14710,6 +14715,19 @@ export interface components {
           code: 'start_unreadable';
           message: string;
           receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
         }
       | {
           /** @enum {string} */
@@ -16429,6 +16447,19 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -16677,6 +16708,19 @@ export interface components {
           code: 'start_unreadable';
           message: string;
           receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
         }
       | {
           /** @enum {string} */
@@ -17641,6 +17685,19 @@ export interface components {
           code: 'start_unreadable';
           message: string;
           receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
         }
       | {
           /** @enum {string} */

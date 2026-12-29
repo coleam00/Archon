@@ -54,6 +54,7 @@ async function runStartDeps() {
       return { hostIds: [], refusedStarts: [], failures: [] };
     },
     triggerHostId: 'install-host',
+    drainedHostIds: ['install-host'],
     wakes: false,
     appVersion: 'test',
   });
@@ -90,6 +91,7 @@ test.each([true, false])(
       webAdapter: {} as never,
       drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'install-host',
+      drainedHostIds: ['install-host'],
       wakes,
       appVersion: 'test',
     });

@@ -61,6 +61,7 @@ import {
 } from '@archon/core/operations/run-start-operation';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { unrecordedFaults } from '@archon/core/workflows/resource-start-drain-error';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
@@ -548,9 +549,10 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
 /**
  * Start what an operation wrote here, before the operation reads it back, as a settlement's
  * starts are after the close. Their receipts are durable either way: a preparation that refused
- * or failed is recorded on its binding, which the operation reports, so the failure is logged
- * with the receipts rather than thrown over that report. It is logged at info: the operation's
- * translated refusal is what the operator reads, and the CLI prints warn and above by default.
+ * or that a fault stopped is recorded on its binding, which the operation reports, so the failure
+ * is logged with the receipts rather than thrown over that report. It is logged at info: the
+ * operation's translated refusal is what the operator reads, and the CLI prints warn and above by
+ * default. One whose outcome the store did not take is thrown, since the binding says nothing of it.
  */
 function startedHere(
   host: WorkflowHost,
@@ -558,13 +560,16 @@ function startedHere(
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
     const { failures } = await startWrittenStarts(host, written);
-    if (failures.length > 0)
-      createLogger(`cli.${operation}`).info(
-        {
-          receiptIds: written.map(({ receipt }) => receipt.id),
-          reasons: drainFailureReasons(failures),
-        },
-        `${operation}.start_failed`
+    if (failures.length === 0) return;
+    const receiptIds = written.map(({ receipt }) => receipt.id);
+    createLogger(`cli.${operation}`).info(
+      { receiptIds, reasons: drainFailureReasons(failures) },
+      `${operation}.start_failed`
+    );
+    const unrecorded = unrecordedFaults(failures);
+    if (unrecorded.length > 0)
+      throw new Error(
+        `The start is recorded as receipt ${receiptIds.join(', ')}, but whether it began is not known. Do not start it again. See where it stands: ${receiptIds.map(id => `archon trigger inspect ${id}`).join('; ')}. The cause: ${drainFailureReasons(unrecorded)}`
       );
   };
 }
@@ -621,6 +626,8 @@ export async function cliOperatorDeps(
     continueSignaledWait: async (ref: string, runId: string) =>
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     hostWaking,
+    // It drains only what a command asks for, so it tries no start again by itself.
+    drainsHost: () => false,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },

@@ -49,6 +49,8 @@ export interface ServerOperatorHost {
    * a restart or start from this server is recorded on it.
    */
   triggerHostId: string;
+  /** Every host this server drains by itself (`serverDrainedHosts`), the trigger host among them. */
+  drainedHostIds: readonly string[];
   /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
   wakes: boolean;
   appVersion: string;
@@ -132,6 +134,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       kind: wakes ? 'scheduled' : 'not_scheduled',
     }),
     hostWaking,
+    drainsHost: hostId => host.drainedHostIds.includes(hostId),
     drainQueuedStarts,
     capacity: { store },
     runCleanup: { store },

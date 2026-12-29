@@ -68,7 +68,11 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
-import { installTriggerHost, type InstallTriggerHost } from '@archon/core/workflows/trigger-host';
+import {
+  installTriggerHost,
+  type InstallTriggerHost,
+  serverDrainedHosts,
+} from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import {
   startWorkflowContinuationScheduler,
@@ -236,6 +240,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     webAdapter: web.adapter,
     drainQueuedStarts: resourceStarts.drain,
     triggerHostId: resourceStarts.triggerHost.hostId,
+    drainedHostIds: serverDrainedHosts(resourceStarts.triggerHost),
     wakes,
     appVersion,
     githubAppAuth: githubAppAuthProvider ?? undefined,
@@ -597,7 +602,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   // here too.
   const triggerHost = await installTriggerHost(workflowHost.deps.store);
   const host = createServerResourceStartHost(
-    [triggerHost.hostId, ...triggerHost.adoptedHostIds],
+    serverDrainedHosts(triggerHost),
     workflowHost,
     platforms
   );
