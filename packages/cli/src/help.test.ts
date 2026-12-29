@@ -1444,7 +1444,7 @@ Commands:
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
   plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
   plugin remove <id>         Delete the files an installed plugin wrote
-  plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
+  plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
   plugin list [--json]       Show installed plugins with tag and commit
   doctor                     Verify installed provider diagnostics, DB, holds, and adapters
   update [--json]            Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
@@ -1472,6 +1472,8 @@ Commands:
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
+  docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
+                             every page and example pack, or one page as Markdown
   validate workflows [name] [--json] Validate workflow definitions and their references
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)

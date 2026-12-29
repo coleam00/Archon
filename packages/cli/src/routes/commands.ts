@@ -96,7 +96,7 @@ export async function runPlugin({
   const { pluginCommand } = await loadRoute(() => import('../commands/plugin'), {
     providers: false,
   });
-  const { getArchonVersion } = await loadRoute(() => import('../commands/version'), {
+  const { getArchonVersion } = await loadRoute(() => import('../utils/archon-version'), {
     providers: false,
   });
   const env = {
@@ -361,7 +361,7 @@ export async function runEvent({
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<PlainExit> {
   const { getArchonHome } = await import('@archon/paths');
   const { updateFromCommandLine } = await import('../commands/update-entry');
-  const { getArchonVersion } = await import('../commands/version');
+  const { getArchonVersion } = await import('../utils/archon-version');
   return await updateFromCommandLine(
     values,
     getArchonHome(),

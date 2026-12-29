@@ -25,6 +25,7 @@
     "dotenv": "^17.2.3",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
+    "github-slugger": "^2.0.0",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
@@ -236,12 +237,14 @@
       "src/adapters/cli-adapter.test.ts"
     ],
     [
+      "src/commands/docs.test.ts",
       "src/commands/forge.test.ts",
       "src/commands/script-types.test.ts"
     ],
     [
       "src/commands/plugin.test.ts",
       "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-bundled-copy.test.ts",
       "src/commands/plugin-search.test.ts"
     ],
     [

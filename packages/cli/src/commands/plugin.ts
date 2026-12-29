@@ -18,7 +18,13 @@ import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { parsePluginRef } from './plugin-source';
 import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
-import { copyPlugin, listPlugins, removePlugin, type ListOptions } from './plugin-installed';
+import {
+  copyBundledPack,
+  copyPlugin,
+  listPlugins,
+  removePlugin,
+  type ListOptions,
+} from './plugin-installed';
 import { checkPlugin } from './plugin-check';
 import { searchPlugins, type SearchOptions } from './plugin-search';
 import { reportInstalled } from './plugin-telemetry';
@@ -54,6 +60,11 @@ export async function pluginCommand(
       return 1;
     }
     if (subcommand === 'check') return await checkPlugin(target, env, options);
+    // A bundled pack's name is one path segment, which no plugin id is.
+    if (subcommand === 'copy' && !target.includes('/')) {
+      await withPluginMutationLock(env.pluginsDir, () => copyBundledPack(target, env));
+      return 0;
+    }
     const ref = parsePluginRef(target);
     switch (subcommand) {
       case 'remove':
