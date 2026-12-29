@@ -69,7 +69,7 @@ review__fix: { ok: true }
   });
   try {
     const result = await captureWorkflowCommand(join(root, 'home'), async () => {
-      const invoke = async (name: string | undefined, expected: number) => {
+      const invoke = async (name: string | undefined, expected: 0 | 1) => {
         const stdout = spyOnJsonStdout();
         try {
           const exit = await workflowTestCommand(project, name, { json: true });

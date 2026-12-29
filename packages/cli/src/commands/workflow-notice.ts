@@ -8,6 +8,7 @@ import { parseAttentionLabelPairs } from '@archon/workflows/attention-query';
 import { WorkflowNoticeRefusedError } from '@archon/workflows/workflow-notice';
 import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 async function emit(
   host: Pick<CliCommandHost, 'deps' | 'writers'>,
@@ -37,7 +38,7 @@ export async function workflowNoticeCommand(
   labels: readonly string[],
   json: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env
-): Promise<number> {
+): Promise<PlainExit> {
   try {
     const result = await emit(host, text, labels, env);
     if (json) await writeJsonLine({ ok: true, action: 'notice', ...result });

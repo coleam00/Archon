@@ -16,6 +16,7 @@ import { ACCEPTED_FLAGS, modeOf } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
+import { DETACHED_RUN_FAILED_EXIT_CODE } from './utils/exit-codes';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
 
@@ -474,6 +475,140 @@ describe('help spec spacing', () => {
   });
 });
 
+describe('exit codes in help', () => {
+  /** Each code and its meaning in `archon <argv> --help`, or undefined without the section. */
+  const exitCodes = (
+    argv: readonly string[],
+    values: Record<string, unknown> = {}
+  ): Record<string, string> | undefined => {
+    const [, body] = renderHelpFor(argv, values).split('\nExit codes:\n');
+    if (body === undefined) return undefined;
+    const rows = (body.split('\n\n')[0] ?? '').trimEnd().replace(/\n {29}/g, ' ');
+    const entries = rows.split('\n').map(row => {
+      const [, code = '', means = ''] = /^ {2}(\d+) +(.+)$/.exec(row) ?? [];
+      return [code, means] as const;
+    });
+    expect(new Set(entries.map(([code]) => code)).size, rows).toBe(entries.length);
+    return Object.fromEntries(entries);
+  };
+
+  const refusal = expect.stringContaining('{ ok: false, refusal: { code, message } }');
+  const plain = { 0: 'Done', 1: 'Failed, or used wrongly' };
+  const cases: [string, readonly string[], Record<string, unknown>, Record<string, unknown>][] = [
+    [
+      'a deadline',
+      ['workflow', 'wait'],
+      {},
+      {
+        0: expect.stringContaining('needs attention'),
+        1: expect.stringContaining('wait failed'),
+        3: expect.stringContaining('--timeout passed first'),
+      },
+    ],
+    ['an operation refusal', ['workflow', 'abandon'], {}, { ...plain, 2: refusal }],
+    [
+      'an operation whose result gives codes',
+      ['workflow', 'run'],
+      {},
+      {
+        0: expect.stringContaining('completed'),
+        1: expect.stringContaining('failed'),
+        2: refusal,
+        130: expect.stringContaining('Ctrl-C'),
+      },
+    ],
+    [
+      'both modes of a command',
+      ['workflow', 'attention'],
+      {},
+      {
+        ...plain,
+        2: refusal,
+        3: expect.stringContaining('--wait'),
+        4: expect.stringContaining('--watch'),
+      },
+    ],
+    [
+      'only the mode selected',
+      ['workflow', 'attention'],
+      { wait: true },
+      { ...plain, 2: refusal, 3: expect.stringContaining('--timeout') },
+    ],
+    [
+      'the watch of a command',
+      ['workflow', 'wake'],
+      {},
+      { ...plain, 75: expect.stringContaining('Archon was updated') },
+    ],
+    [
+      'every code of a command with subcommands',
+      ['state'],
+      {},
+      {
+        0: 'Done',
+        1: expect.stringContaining('put: also a document that is not valid JSON'),
+        2: expect.stringContaining('claimed'),
+        3: expect.stringContaining('revision moved'),
+        4: expect.stringContaining('invalid'),
+        5: expect.stringContaining('different store'),
+      },
+    ],
+    [
+      'a command-wide code of a subcommand',
+      ['forge', 'pr.view'],
+      {},
+      { ...plain, 2: expect.stringContaining('could not be recorded') },
+    ],
+    [
+      'a report code',
+      ['metrics'],
+      {},
+      {
+        ...plain,
+        2: expect.stringContaining('--by-model'),
+        4: expect.stringContaining('refused'),
+      },
+    ],
+    [
+      'a refusal two operations share, once',
+      ['isolation', 'cleanup'],
+      {},
+      { ...plain, 2: refusal },
+    ],
+  ];
+  for (const [what, argv, values, expected] of cases)
+    it(`lists ${what}: ${argv.join(' ')}${values.wait === true ? ' --wait' : ''}`, () => {
+      expect<Record<string, unknown> | undefined>(exitCodes(argv, values)).toEqual(expected);
+    });
+
+  it('gives workflow try the codes of the start it makes', () => {
+    expect(exitCodes(['workflow', 'try'])).toEqual(exitCodes(['workflow', 'run']));
+  });
+
+  it('prints no section for a group of commands, or a command that ends only with 0 or 1', () => {
+    for (const argv of [
+      [],
+      ['workflow'],
+      ['doctor'],
+      ['validate', 'workflows'],
+      ['workflow', 'test'],
+    ])
+      expect(exitCodes(argv), argv.join(' ')).toBeUndefined();
+  });
+
+  it('says in the help of every operator command how --json prints a refusal', () => {
+    for (const { cli } of Object.values(operatorDeclarations))
+      expect(exitCodes(cli.command), cli.command.join(' ')).toMatchObject({ 2: refusal });
+  });
+
+  it('never shows the code private to a detached run', () => {
+    for (const { command, subcommand } of helpEntries)
+      expect(exitCodes([command, ...(subcommand?.split(' ') ?? [])]) ?? {}).not.toHaveProperty(
+        String(DETACHED_RUN_FAILED_EXIT_CODE)
+      );
+  });
+});
+
 describe('CLI help output', () => {
   const help = renderHelp();
 
@@ -917,7 +1052,7 @@ Commands:
   project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
   project remove --project <id|name> [--force] [--data-file <path|->] [--json]
-                             Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
+                             Remove a project and its worktrees; refused while work holds its checkouts
   trigger <list|fire|drain|add|remove|check|inspect|retry|execute|withdraw|recover-preparation|schedule|whoami>
                              Start configured workflows and inspect durable resource admission
   event <list|add|set|remove|source|move>
@@ -966,14 +1101,14 @@ Commands:
   workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias=model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
                              Start a run as the console, the API and chat do: recorded for this install's host,
                              which admits, queues or refuses it, then follow its output to its end and exit with
-                             its result (0 completed, 1 failed or cancelled; 0 when it waits for an operator).
-                             Ctrl-C stops following, leaves the run or queued start as it is, and prints how to end it.
-                             A refusal exits 2. --json does not follow: it prints the start once it is admitted or
-                             queued, as --no-follow does, or { ok: false, refusal: { code, message } }
+                             its result. Ctrl-C stops following, leaves the run or queued start as it is, and prints how
+                             to end it. --json does not follow: it prints the start once it is admitted or queued, as
+                             --no-follow does
   workflow dry-run <name> [--json] Trace a workflow's DAG through the simulator, without creating a run or contacting a provider.
-                             It reads workflows as a run does: the project's base branch, with the uncommitted files of
-                             this directory on top. One committed only on a local branch is not found. A folder project,
-                             or a directory in no repository, is read as it is
+                             It looks for the workflow as a run does: on the project's base branch, with the uncommitted
+                             files of this directory on top, so one committed only on a local branch is not found. One that
+                             sets worktree.enabled: false there is then traced as this directory has it, also when the base
+                             branch cannot be read. A folder project, or a directory in no repository, is read as it is
   workflow try --workflow <name> --project <project> [--source <dir>] [--json]
                              Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
                              (<dir>/.archon/workflows, default: the current directory) instead of the project's
@@ -993,18 +1128,17 @@ Commands:
                              Request a pause before a running run's next node; a run with no node left completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
                              With --item: the item's running run; refuses when several are
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow resume [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
                              Resume a failed, paused or killed run from completed nodes, in a background owner
                              With --item: the item's failed or paused run; refuses when several are
                              Returns once the run continues; follow it with 'workflow logs <run-id> --follow'
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }
+                             A refusal's final says whether resuming again can work without something else
+                             changing the run first
   workflow restart [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--json]
                              Start a stopped run again from its record, without its completed nodes: its workflow,
                              message, inputs, definitions, item, base branch and checkout hand-off, recorded as
                              replacing it; the new run starts in the background
                              With --item: the run attention lists as the item's stop
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow wake [--watch] [--json] Wake due continuations across this install
   workflow signal --ref <ref> [--data-file <path|->] [--json]
                              Signal the event wait a ref names, as workflow get and status show it
@@ -1012,19 +1146,15 @@ Commands:
                              Cancel a pending run before it starts, or a running or paused one while a process executes it
                              A run no process executes is refused, unchanged; the refusal says what ends it
                              With --item: the item's pending or running run; refuses when several are
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow abandon [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
                              Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow release-container --run <run-id> [--data-file <path|->] [--json]
                              Remove again an ended container run's managed container that its own teardown left behind,
                              as a container_leaked attention item names it
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow cleanup [--days <n>] [--yes] [--data-file <path|->] [--json]
                              List runs that ended more than n days ago (default: 7), and state revisions older than that;
                              with --yes, delete them with their artifacts, logs and frozen sources
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow cleanup --orphans [--yes] [--data-file <path|->] [--json]
                              List the files of runs this store has no row for; with --yes, remove them
                              Refuses to remove while this home also holds another store history
@@ -1036,7 +1166,6 @@ Commands:
                              the run keeps running, and its owner ends a stall still observed at its next check
                              With --item: the item's running run with a stalled turn
                              --data-file may add stalls: the ones you saw; refused if they changed since
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow answer --ref <ref> [--choose <id>]... [--recommended] [--text <text>] [--data-file <path|->] [--as <name>] [--json]
                              Answer a paused attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> [--data-file <path|->] [--as <name>] [--json]
@@ -1054,37 +1183,29 @@ Commands:
   workflow reset-sessions --workflow <name> [--scope <key>] [--all-scopes] [--node <id>] [--data-file <path|->] [--json]
                              Delete a workflow's persisted per-node sessions, so its nodes start fresh: in one scope
                              (--scope), or in every scope (--all-scopes); --node narrows it to one node
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   ruling record --project <id|name|key> --item <key> --text <text> [--data-file <path|->] [--as <name>] [--json]
                              Record a ruling on an item: a decision made without a question. Every later read of the
                              item shows it with the answers; lists the starts already waiting on the item that will run
                              without it, with how to stop each. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   ruling withdraw --ruling <id> [--data-file <path|->] [--as <name>] [--json]
                              Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
                              will run with it still standing. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item order --url <url> [--priority] [--input <name=value>]... [--data-file <path|->] [--json]
                              Order an issue or pull request by its URL: finds the project's registered order binding
                              (archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.
                              Refused when the item is already in work, naming what it is at. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
                              End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it; a run that failed with an unknown outcome stays listed and keeps it failed until it is resumed or abandoned
                              Reads show who ended it and why. Refused while anything on the item is active or waiting,
                              naming it; --as records who ends it. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   link record --project <id|name|key> --item <key> --kind <depends_on|part_of|duplicate_of> --to <key> [--data-file <path|->] [--as <name>] [--json]
                              Record a link from one item to another of the same project: depends_on, part_of or
                              duplicate_of, read from --item to --to. Recording it again leaves one link. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   link withdraw --link <id> [--project <id|name|key>] [--data-file <path|->] [--as <name>] [--json]
                              Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item list --project <id|name|key> [--state <state>]... [--data-file <path|->] [--json]
                              A project's items, run or not, by where they stand now, most recently active first;
                              without --state, every item not done or resting, so what is in flight or needs a decision
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow items [--json]    This project's items with a run started in a window (default the last 30 days),
                              each with all its runs, questions, answers and merge, ordered by item id: the history read
                              (item list reads where items stand now)
@@ -1094,34 +1215,27 @@ Commands:
   item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--branch <name>] [--data-file <path|->] [--json]
                              Record that an item's change merged, as the forge reported it. Recorded once: a second
                              report keeps the first; never creates the item. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   landing record --project <id|name|key> --item <key> --branch <name> [--from <start-point>] [--data-file <path|->] [--json]
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
                              Recording again replaces it. With --from, first create the branch on the remote. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow config --project <project> [--item <key>] --config <absolute path> [--data-file <path|->] [--as <name>] [--json]
                              Set the run config an item runs on from its next start; without --item, every open item
                              of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item title-set --project <id|name|key> --item <key> --title <title> [--data-file <path|->] [--json]
                              Set what an item is called, writing the item on first use. Every read of the item returns
                              it beside the key. Setting it again replaces it. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item priority-set --project <id|name|key> --item <key> [--data-file <path|->] [--json]
                              Give an item priority, writing the item on first use. Its queued starts, and those of items
                              part_of it, go ahead of ordinary queued starts on each resource at the next drain; a held
                              slot is never taken. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item priority-withdraw --project <id|name|key> --item <key> [--data-file <path|->] [--json]
                              Remove an item's own priority; one it has from a work order it is part_of stays until
                              withdrawn there. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item change-record --project <id|name|key> --item <key> --change <ref> [--data-file <path|->] [--json]
                              Record the change proposed for an item, such as its pull request URL. A run's end on
                              the item records a merge the forge reports for it, however it was merged. Recording
                              again replaces it. Admin only
-                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow notice <text> [--json] Inside a workflow node: say what the run did, for whoever watches attention
                              with --notices. Never pauses the run and cannot be answered
   workflow event emit --run-id <id> --type <event-type> [--data <json>]
@@ -1137,7 +1251,7 @@ Commands:
                              Generate TypeScript for each node's output_format: the node
                              output types and every enum's values. A pack (by name or
                              directory path) writes <pack>/.shared/outputs.generated.ts; a single
-                             workflow needs --out. --check exits 1 when the file is stale
+                             workflow needs --out. --check fails when the file is stale
   script types [--json]      Print the TypeScript declaration of the archon:script module a workflow
                              script imports, for an editor or tsc over a pack's scripts
   script preload --out <file> [--json]

@@ -4,13 +4,14 @@
  */
 import { type CliRouteContext } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 /** `workflow wake`. */
 export async function runWorkflowContinuation({
   positionals,
   values,
   forgeTrustedEnv,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<CommandExit<'workflow wake'>> {
   // `workflow wake schedule` installs an OS timer and never opens the store or a provider.
   const wakeSchedule = positionals[2] === 'schedule';
   const { cliWorkflowContinuationCommand, workflowWakeScheduleCommand } = await loadRoute(
@@ -35,17 +36,12 @@ export async function runWorkflowContinuation({
 
 /** Records why the watch the installed wake job started exits with a failure (`recordFatalWakeExit`). */
 async function watchExitRecord() {
-  const [
-    { followedWakeJob, recordFatalWakeExit },
-    { WAKE_ENGINE_CHANGED_EXIT },
-    { engineFingerprint },
-  ] = await Promise.all([
+  const [{ followedWakeJob, recordFatalWakeExit }, { engineFingerprint }] = await Promise.all([
     import('../commands/wake-job'),
-    import('../commands/workflow-continuations'),
     import('../utils/engine-fingerprint'),
   ]);
   return recordFatalWakeExit(
     await followedWakeJob(true, engineFingerprint()),
-    WAKE_ENGINE_CHANGED_EXIT
+    COMMAND_EXITS['workflow wake'].engineChanged.code
   );
 }

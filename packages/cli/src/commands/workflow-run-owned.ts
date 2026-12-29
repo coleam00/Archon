@@ -30,6 +30,7 @@ import {
   DefinitionSourceError,
   withLayeredDefinitions,
 } from '@archon/core/workflows/definition-source';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * `workflow dry-run <name>`: trace the workflow through the simulator, on a host of its own. It
@@ -40,7 +41,7 @@ export async function workflowDryRunCommand(
   workflowName: string,
   userMessage: string,
   options: WorkflowRunOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const host = await createCliWorkflowHost();
   return await previewRun({
@@ -58,20 +59,20 @@ export async function workflowDryRunCommand(
  * the checkout's uncommitted changes on top, composed for the length of the dry run, unless
  * the checkout is a folder project or in no repository, or its workflow pins itself in place.
  */
-async function previewRun(request: OwnedRunRequest): Promise<number> {
+async function previewRun(request: OwnedRunRequest): Promise<PlainExit> {
   const { host, cwd, userMessage, options, workflowName } = request;
-  const previewInPlace = async (): Promise<number> => {
+  const previewInPlace = async (): Promise<PlainExit> => {
     const { workflow } = await selectRunWorkflow({ ...request, previewRoot: undefined });
     return await runDryRun(host, workflow, cwd, userMessage, options);
   };
-  const previewComposed = async (root: string): Promise<number | 'in-place'> => {
+  const previewComposed = async (root: string): Promise<PlainExit | 'in-place'> => {
     const { workflow } = await selectRunWorkflow({ ...request, previewRoot: root });
     if (workflow.worktree?.enabled === false) return 'in-place';
     return await runDryRun(host, workflow, cwd, userMessage, options, root);
   };
   const layered = await dryRunDefinitions(host, cwd);
   if (layered === undefined) return await previewInPlace();
-  let outcome: number | 'in-place';
+  let outcome: PlainExit | 'in-place';
   try {
     outcome = await withLayeredDefinitions(layered, composed => previewComposed(composed.root));
   } catch (error) {

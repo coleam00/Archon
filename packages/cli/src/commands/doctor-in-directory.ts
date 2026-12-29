@@ -1,6 +1,7 @@
 import { getArchonHome } from '@archon/paths/archon-paths';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { writeStdout } from '../utils/stdout';
+import { childExit, type CliExit } from '../utils/exit-codes';
 
 /**
  * `archon doctor --cwd <dir>`: start this install's CLI again in `cwd`, so doctor checks what it
@@ -10,7 +11,7 @@ export async function doctorInDirectory(
   cwd: string,
   values: Readonly<Record<string, unknown>>,
   inheritedEnv: NodeJS.ProcessEnv
-): Promise<number> {
+): Promise<CliExit> {
   await writeStdout(`Checking ${cwd}. Run any command suggested below from there.\n\n`);
   const flags = ['json', 'quiet', 'verbose'].filter(flag => values[flag]).map(flag => `--${flag}`);
   const env = { ...inheritedEnv };
@@ -23,5 +24,5 @@ export async function doctorInDirectory(
     env,
     stdio: ['inherit', 'inherit', 'inherit'],
   });
-  return await child.exited;
+  return childExit(await child.exited);
 }

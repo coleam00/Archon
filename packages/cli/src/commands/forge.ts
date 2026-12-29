@@ -34,6 +34,7 @@ import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 import type { CliCommandHost } from '../utils/command-host';
+import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 
 /** The operation's audit event on the run, through the store the install selects (database or `store: files`). */
 async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
@@ -220,7 +221,7 @@ export async function forgeCommand(
   subcommand: string | undefined,
   options: ForgeCommandOptions,
   dependencies: ForgeCommandDependencies = {}
-): Promise<number> {
+): Promise<CommandExit<'forge'>> {
   const env = dependencies.env ?? process.env;
   const context: ForgeCommandContext = {
     operationId: randomUUID(),
@@ -247,7 +248,7 @@ export async function forgeCommand(
         // Retain the actual operation outcome on stdout. A failure to record it is a
         // separate failure and never rewrites an observed result as a refusal.
         await writeResponse(response, context);
-        return 2;
+        return COMMAND_EXITS.forge.unrecorded.code;
       }
     }
   } catch (error) {
@@ -295,7 +296,7 @@ export async function discoverInstalledForgePlugins(
  * Host introspection reads the same trusted discovery metadata as dispatch;
  * it is not a plugin operation and never resolves a credential.
  */
-async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): Promise<number> {
+async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): Promise<PlainExit> {
   const { op, supplied } = input;
   const { operationId, write } = context;
   const { host } = cliForgeMetadataRequestSchema.parse({ ...supplied, op, operationId });
@@ -325,7 +326,7 @@ async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): 
  * whose plugin advertises `pr.view` one read with that credential. The read is not audited: a check runs before the run it
  * guards exists.
  */
-async function answerCheck(input: ForgeInput, context: ForgeCommandContext): Promise<number> {
+async function answerCheck(input: ForgeInput, context: ForgeCommandContext): Promise<PlainExit> {
   const { op, supplied } = input;
   const { operationId, env, write } = context;
   const request = cliForgeCheckRequestSchema.parse({ ...supplied, op, operationId });

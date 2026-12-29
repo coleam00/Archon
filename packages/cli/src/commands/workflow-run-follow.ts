@@ -62,9 +62,7 @@ import {
   pendingDurableWait,
   WAIT_CONTINUATION_POLL_MS,
 } from './workflow-wait-continuation';
-
-/** The exit code of a follow Ctrl-C stopped, as a shell reports a SIGINT. */
-const INTERRUPTED_EXIT = 130;
+import { OPERATION_EXITS, type OperationExit, type PlainExit } from '../utils/exit-codes';
 
 type Follow = WorkflowHost;
 
@@ -221,7 +219,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
  * on. A run its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result
  * counts it. A run refused in preflight wrote no transcript, so its refusal comes first.
  */
-function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
+function endOf(run: WorkflowRun): { line: string | undefined; code: PlainExit } {
   if (run.status === 'completed') return { line: undefined, code: 0 };
   const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
   if (byNode !== undefined) return { line: cancelledByNodeLabel(byNode), code: 0 };
@@ -269,7 +267,7 @@ async function followRun(
   runId: string,
   cwd: string,
   signal: AbortSignal
-): Promise<number> {
+): Promise<OperationExit<'runStart'>> {
   const started = await host.deps.store.getWorkflowRun(runId);
   const transcriptPath = started && (await resolveRunTranscriptPath(host, started));
   if (!transcriptPath) {
@@ -300,7 +298,7 @@ async function followRun(
   await finishTranscriptDecode(state);
   if (signal.aborted) {
     printStoppedFollowing(run);
-    return INTERRUPTED_EXIT;
+    return OPERATION_EXITS.runStart.interrupted.code;
   }
   if (lost !== undefined) {
     console.error(ownerLostText(run, lost));
@@ -325,7 +323,7 @@ export async function followStartedRun(
   start: RunStarted,
   cwd: string,
   onAdmitted?: (runId: string) => Promise<void>
-): Promise<number> {
+): Promise<OperationExit<'runStart'>> {
   const controller = new AbortController();
   const stop = (): void => controller.abort();
   process.on('SIGINT', stop);
@@ -336,12 +334,12 @@ export async function followStartedRun(
         console.error(
           `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
         );
-        return INTERRUPTED_EXIT;
+        return OPERATION_EXITS.runStart.interrupted.code;
       case 'queued':
         console.error(
           `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand(state.requestId)}`
         );
-        return INTERRUPTED_EXIT;
+        return OPERATION_EXITS.runStart.interrupted.code;
       case 'admitted':
         await onAdmitted?.(state.runId);
         return await followRun(host, state.runId, cwd, controller.signal);

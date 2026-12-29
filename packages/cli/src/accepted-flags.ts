@@ -183,7 +183,7 @@ const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>
  * Command paths that call an operator operation as their own work, and so read its flags
  * besides theirs: `workflow try` is `runStart` on a local checkout.
  */
-const COMMAND_OPERATIONS: Readonly<Record<string, OperatorOperationName>> = {
+export const COMMAND_OPERATIONS: Readonly<Record<string, OperatorOperationName>> = {
   'workflow try': 'runStart',
 };
 

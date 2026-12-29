@@ -38,7 +38,6 @@ import {
   parseOperationInput,
   type AnyOperation,
   type CliInputFlag,
-  type DepsOf,
   type InputOf,
   type OperationTable,
   type PermissionDeps,
@@ -75,7 +74,7 @@ import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
-import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
+import { operationExit, refusalExit, type CliExit, type OperationExit } from '../utils/exit-codes';
 import {
   ATTENTION_CLAIM_OPERATION_TEXT,
   ATTENTION_OPERATION_TEXT,
@@ -114,17 +113,22 @@ export type OperationTextStore = Pick<
   'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey' | QueuedStartRead
 >;
 
-/** How one operation reads as CLI text, without `--json`. */
-export interface OperationText<Op extends AnyOperation> {
+/**
+ * How operation `N` reads as CLI text, without `--json`. Only one whose name is given may have
+ * an `exitCode`, and only of the codes `OPERATION_EXITS` declares for it.
+ */
+export interface OperationText<Op extends AnyOperation, N = never> {
   text(result: ResultOf<Op>, store: OperationTextStore): Promise<string>;
   /** A refusal's text, when it says more than `Error: <message>`. */
   refusal?(refusal: RefusalOf<Op>): string;
   /** The exit code of a result, when one is not 0, such as a wait whose deadline came first. */
-  exitCode?(result: ResultOf<Op>): number;
+  exitCode?(result: ResultOf<Op>): OperationExit<N>;
 }
 
 /** The text of whichever operations of `T` have one. */
-export type OperationTexts<T extends OperationTable> = { [N in keyof T]?: OperationText<T[N]> };
+export type OperationTexts<T extends OperationTable> = {
+  [N in keyof T]?: OperationText<T[N], N>;
+};
 
 /**
  * This host's part in one operation: `input` fills a default the host knows and core does
@@ -133,18 +137,22 @@ export type OperationTexts<T extends OperationTable> = { [N in keyof T]?: Operat
  * `--no-queue` withdrew); `follow` goes on after it is printed and gives the exit code, such
  * as a start followed to its run's end.
  */
-export interface OperationHost<Op extends AnyOperation> {
+export interface OperationHost<Op extends AnyOperation, N = never> {
   input?(input: InputOf<Op>): Promise<InputOf<Op>>;
   settle?(
     result: ResultOf<Op>,
     flags: OperationFlags
   ): Promise<{ ok: true; result: ResultOf<Op> } | { ok: false; refusal: RefusalOf<Op> }>;
-  follow?(result: ResultOf<Op>, flags: OperationFlags, json: boolean | undefined): Promise<number>;
+  follow?(
+    result: ResultOf<Op>,
+    flags: OperationFlags,
+    json: boolean | undefined
+  ): Promise<OperationExit<N>>;
 }
 
 /** The host's part in whichever operations of `T` have one. */
 export type OperationHosts<T extends OperationTable> = {
-  [N in keyof T]?: OperationHost<T[N]>;
+  [N in keyof T]?: OperationHost<T[N], N>;
 };
 
 /** What an operation command reads and writes through: the table's deps, and the store its text reads. */
@@ -346,63 +354,29 @@ async function printRefusal<R extends Refusal>(
   refusal: R,
   json: boolean | undefined,
   text: ((refusal: R) => string) | undefined
-): Promise<number> {
+): Promise<CliExit> {
   if (json) await writeJsonLine({ ok: false, refusal });
   else console.error(text?.(refusal) ?? `Error: ${refusal.message}`);
-  return OPERATION_REFUSAL_EXIT;
-}
-
-async function execute<Op extends AnyOperation>(
-  operation: Op,
-  text: OperationText<Op> | undefined,
-  host: OperationHost<Op> | undefined,
-  deps: DepsOf<Op>,
-  store: OperationTextStore,
-  flags: OperationFlags,
-  json: boolean | undefined,
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-  caller: CliCaller
-): Promise<number> {
-  let raw: unknown;
-  try {
-    raw = await readInput(operation, flags, cwd);
-  } catch (error) {
-    if (!(error instanceof UsageError)) throw error;
-    if (json) await writeJsonLine({ ok: false, error: error.message });
-    else console.error(error.message);
-    return 1;
-  }
-  const actor = cliActor(string(flags.as), caller, env);
-  const invoked = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input).catch(
-    (error: unknown) => {
-      throw explainCallingRunUnknown(error);
-    }
-  );
-  const outcome =
-    invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
-  if (!outcome.ok) {
-    const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
-    return printRefusal(refusal, json, text?.refusal);
-  }
-  return finish(outcome.result, { json, text, host, store, flags });
+  return refusalExit();
 }
 
 /** Print a result, then follow it when the host does, and give the command's exit code. */
-async function finish<Op extends AnyOperation>(
+async function finish<Op extends AnyOperation, N extends string>(
+  name: N,
   result: ResultOf<Op>,
   context: {
     json: boolean | undefined;
-    text: OperationText<Op> | undefined;
-    host: OperationHost<Op> | undefined;
+    text: OperationText<Op, N> | undefined;
+    host: OperationHost<Op, N> | undefined;
     store: OperationTextStore;
     flags: OperationFlags;
   }
-): Promise<number> {
+): Promise<CliExit> {
   const { json, text, host, store, flags } = context;
   await printResult(result, json, text, store);
-  if (host?.follow !== undefined) return host.follow(result, flags, json);
-  return text?.exitCode?.(result) ?? 0;
+  if (host?.follow !== undefined)
+    return operationExit(name, await host.follow(result, flags, json));
+  return text?.exitCode === undefined ? 0 : operationExit(name, text.exitCode(result));
 }
 
 /** Print an operation's result. */
@@ -437,20 +411,37 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   hosts: OperationHosts<T> = {},
   cwd: string = process.cwd(),
   caller: CliCaller = OPERATOR_CALLER
-): Promise<number> {
+): Promise<CliExit> {
   const operation = table[name];
-  return execute(
+  const text: OperationText<T[N], N> | undefined = texts[name];
+  const host: OperationHost<T[N], N> | undefined = hosts[name];
+  let raw: unknown;
+  try {
+    raw = await readInput(operation, flags, cwd);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    if (json) await writeJsonLine({ ok: false, error: error.message });
+    else console.error(error.message);
+    return 1;
+  }
+  const actor = cliActor(string(flags.as), caller, env);
+  const invoked = await invokeOperation(
     operation,
-    texts[name],
-    hosts[name],
     depsOf(table, deps, name),
-    deps.store,
-    flags,
-    json,
-    env,
-    cwd,
-    caller
-  );
+    raw,
+    actor,
+    'cli',
+    host?.input
+  ).catch((error: unknown) => {
+    throw explainCallingRunUnknown(error);
+  });
+  const outcome =
+    invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
+  if (!outcome.ok) {
+    const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
+    return printRefusal(refusal, json, text?.refusal);
+  }
+  return finish(name, outcome.result, { json, text, host, store: deps.store, flags });
 }
 
 /**
@@ -683,7 +674,7 @@ export async function cliOperatorOperation(
     subcommand: string | undefined;
     caller: CliCaller;
   }
-): Promise<number> {
+): Promise<CliExit> {
   const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
     import('../utils/workflow-host'),
     import('../dispatch-guards'),
@@ -749,7 +740,7 @@ export async function operatorOperationCommand(
   forgeTrustedEnv: NodeJS.ProcessEnv,
   cwd: string = process.cwd(),
   caller: CliCaller = OPERATOR_CALLER
-): Promise<number> {
+): Promise<CliExit> {
   const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller);
   return runOperationCommand(
     operatorOperations,
@@ -775,7 +766,7 @@ export async function workflowTryCommand(
   flags: OperationFlags,
   json: boolean | undefined,
   context: { forgeTrustedEnv: NodeJS.ProcessEnv; cwd: string; source: string }
-): Promise<number> {
+): Promise<CliExit> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { forgeTrustedEnv, cwd, source } = context;
   // As `workflow run`: the start's preparation fetches with the forge credential.

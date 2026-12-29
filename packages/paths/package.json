@@ -34,6 +34,7 @@
     "./windows-process-tree": "./src/windows-process-tree.ts",
     "./owned-tree": "./src/owned-tree.ts",
     "./plugin-id": "./src/plugin-id.ts",
+    "./upgrading-pages": "./src/upgrading-pages.ts",
     "./plugin-command": "./src/plugin-command.ts",
     "./skills": "./src/skills.ts",
     "./process-owner": "./src/process-owner.ts",

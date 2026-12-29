@@ -22,7 +22,7 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'runStart',
-      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it, then follow its output to its end and exit with\nits result (0 completed, 1 failed or cancelled; 0 when it waits for an operator).\nCtrl-C stops following, leaves the run or queued start as it is, and prints how to end it.\nA refusal exits 2. --json does not follow: it prints the start once it is admitted or\nqueued, as --no-follow does, or { ok: false, refusal: { code, message } }"
+      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it, then follow its output to its end and exit with\nits result. Ctrl-C stops following, leaves the run or queued start as it is, and prints how\nto end it. --json does not follow: it prints the start once it is admitted or queued, as\n--no-follow does"
     ),
     {
       kind: 'command',
@@ -30,7 +30,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'dry-run',
       spec: 'workflow dry-run <name> [--json]',
       description:
-        "Trace a workflow's DAG through the simulator, without creating a run or contacting a provider.\nIt reads workflows as a run does: the project's base branch, with the uncommitted files of\nthis directory on top. One committed only on a local branch is not found. A folder project,\nor a directory in no repository, is read as it is",
+        "Trace a workflow's DAG through the simulator, without creating a run or contacting a provider.\nIt looks for the workflow as a run does: on the project's base branch, with the uncommitted\nfiles of this directory on top, so one committed only on a local branch is not found. One that\nsets worktree.enabled: false there is then traced as this directory has it, also when the base\nbranch cannot be read. A folder project, or a directory in no repository, is read as it is",
       prints:
         'the trace, node by node, with its outcome; with --stubs-init, the file it wrote;\nwith --json, the same as one JSON document',
       scopedFlags: [
@@ -186,15 +186,15 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'runPause',
-      "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are"
     ),
     operationEntry(
       'runResume',
-      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }"
+      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal's final says whether resuming again can work without something else\nchanging the run first"
     ),
     operationEntry(
       'runRestart',
-      "Start a stopped run again from its record, without its completed nodes: its workflow,\nmessage, inputs, definitions, item, base branch and checkout hand-off, recorded as\nreplacing it; the new run starts in the background\nWith --item: the run attention lists as the item's stop\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Start a stopped run again from its record, without its completed nodes: its workflow,\nmessage, inputs, definitions, item, base branch and checkout hand-off, recorded as\nreplacing it; the new run starts in the background\nWith --item: the run attention lists as the item's stop"
     ),
     {
       kind: 'command',
@@ -211,7 +211,7 @@ export const workflowHelp: HelpGroup = {
           spec: '--watch',
           description:
             'Repeat serial passes every 5 seconds; drain execution on shutdown;\n' +
-            'exit 75 when Archon is updated, for the supervisor to restart',
+            'exit when Archon is updated, for the supervisor to restart',
         },
         {
           spec: '--sources <file>',
@@ -240,19 +240,19 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'runCancel',
-      "Cancel a pending run before it starts, or a running or paused one while a process executes it\nA run no process executes is refused, unchanged; the refusal says what ends it\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Cancel a pending run before it starts, or a running or paused one while a process executes it\nA run no process executes is refused, unchanged; the refusal says what ends it\nWith --item: the item's pending or running run; refuses when several are"
     ),
     operationEntry(
       'runAbandon',
-      "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are"
     ),
     operationEntry(
       'runReleaseContainer',
-      "Remove again an ended container run's managed container that its own teardown left behind,\nas a container_leaked attention item names it\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Remove again an ended container run's managed container that its own teardown left behind,\nas a container_leaked attention item names it"
     ),
     operationEntry(
       'runDeleteOld',
-      'List runs that ended more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'List runs that ended more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources'
     ),
     operationEntry(
       'runRemoveOrphanFiles',
@@ -264,7 +264,7 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'runEndTurn',
-      "Record a request to end a running run's stalled turns, discarding their unfinished work;\nthe run keeps running, and its owner ends a stall still observed at its next check\nWith --item: the item's running run with a stalled turn\n--data-file may add stalls: the ones you saw; refused if they changed since\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Record a request to end a running run's stalled turns, discarding their unfinished work;\nthe run keeps running, and its owner ends a stall still observed at its next check\nWith --item: the item's running run with a stalled turn\n--data-file may add stalls: the ones you saw; refused if they changed since"
     ),
     operationEntry('attentionAnswer', 'Answer a paused attention wait, or an ask, by its ref'),
     operationEntry(
@@ -285,36 +285,36 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'nodeSessionReset',
-      "Delete a workflow's persisted per-node sessions, so its nodes start fresh: in one scope\n(--scope), or in every scope (--all-scopes); --node narrows it to one node\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Delete a workflow's persisted per-node sessions, so its nodes start fresh: in one scope\n(--scope), or in every scope (--all-scopes); --node narrows it to one node"
     ),
     operationEntry(
       'rulingRecord',
-      'Record a ruling on an item: a decision made without a question. Every later read of the\nitem shows it with the answers; lists the starts already waiting on the item that will run\nwithout it, with how to stop each. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'Record a ruling on an item: a decision made without a question. Every later read of the\nitem shows it with the answers; lists the starts already waiting on the item that will run\nwithout it, with how to stop each. Admin only'
     ),
     operationEntry(
       'rulingWithdraw',
-      'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing. Admin only'
     ),
     operationEntry(
       'itemOrder',
-      "Order an issue or pull request by its URL: finds the project's registered order binding\n(archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.\nRefused when the item is already in work, naming what it is at. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Order an issue or pull request by its URL: finds the project's registered order binding\n(archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.\nRefused when the item is already in work, naming what it is at. Admin only"
     ),
     operationEntry(
       'itemEnd',
       // The operation's own summary, which says what stays listed after an end.
-      `${operatorDeclarations.itemEnd.http.summary}\nReads show who ended it and why. Refused while anything on the item is active or waiting,\nnaming it; --as records who ends it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }`
+      `${operatorDeclarations.itemEnd.http.summary}\nReads show who ended it and why. Refused while anything on the item is active or waiting,\nnaming it; --as records who ends it. Admin only`
     ),
     operationEntry(
       'linkRecord',
-      'Record a link from one item to another of the same project: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'Record a link from one item to another of the same project: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link. Admin only'
     ),
     operationEntry(
       'linkWithdraw',
-      'Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only'
     ),
     operationEntry(
       'itemList',
-      "A project's items, run or not, by where they stand now, most recently active first;\nwithout --state, every item not done or resting, so what is in flight or needs a decision\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "A project's items, run or not, by where they stand now, most recently active first;\nwithout --state, every item not done or resting, so what is in flight or needs a decision"
     ),
     {
       kind: 'command',
@@ -352,31 +352,31 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'itemMergeRecord',
-      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item. Admin only"
     ),
     operationEntry(
       'landingRecord',
-      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote. Admin only"
     ),
     operationEntry(
       'itemConfigSet',
-      'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only'
     ),
     operationEntry(
       'itemTitleSet',
-      'Set what an item is called, writing the item on first use. Every read of the item returns\nit beside the key. Setting it again replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'Set what an item is called, writing the item on first use. Every read of the item returns\nit beside the key. Setting it again replaces it. Admin only'
     ),
     operationEntry(
       'itemPrioritySet',
-      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken. Admin only'
     ),
     operationEntry(
       'itemPriorityWithdraw',
-      "Remove an item's own priority; one it has from a work order it is part_of stays until\nwithdrawn there. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Remove an item's own priority; one it has from a work order it is part_of stays until\nwithdrawn there. Admin only"
     ),
     operationEntry(
       'itemChangeRecord',
-      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it. Admin only"
     ),
     {
       kind: 'command',
@@ -429,7 +429,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'types',
       spec: 'workflow types <name|folder|path> [--json]',
       description:
-        "Generate TypeScript for each node's output_format: the node\noutput types and every enum's values. A pack (by name or\ndirectory path) writes <pack>/.shared/outputs.generated.ts; a single\nworkflow needs --out. --check exits 1 when the file is stale",
+        "Generate TypeScript for each node's output_format: the node\noutput types and every enum's values. A pack (by name or\ndirectory path) writes <pack>/.shared/outputs.generated.ts; a single\nworkflow needs --out. --check fails when the file is stale",
       prints:
         'the file and whether it was written, unchanged, up to date or stale;\nwith --json, { ok, status, path, nodes, workflows, ... }',
       scopedFlags: [
@@ -439,7 +439,7 @@ export const workflowHelp: HelpGroup = {
         },
         {
           spec: '--check',
-          description: 'Write nothing; exit 1 naming the file when it is missing or stale',
+          description: 'Write nothing; fail naming the file when it is missing or stale',
         },
       ],
     },
@@ -461,7 +461,7 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--check',
           description:
-            'With --out: write nothing; exit 1 naming the file when it is missing or stale',
+            'With --out: write nothing; fail naming the file when it is missing or stale',
         },
       ],
     },
@@ -480,7 +480,7 @@ export const workflowHelp: HelpGroup = {
         },
         {
           spec: '--check',
-          description: 'Write nothing; exit 1 naming the file when it is missing or stale',
+          description: 'Write nothing; fail naming the file when it is missing or stale',
         },
       ],
     },

@@ -38,7 +38,7 @@ import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
+import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
 import { awaitAdmission, missingRunLines, readRunTarget } from './run-target';
@@ -146,7 +146,7 @@ export async function workflowWaitCommand(
   json?: boolean,
   cwd?: string,
   timeoutSeconds?: number
-): Promise<number> {
+): Promise<CommandExit<'workflow wait'>> {
   let waited: { resolvedId: string; result: WaitOutcome };
   try {
     waited = await waitForTarget(host, runId, json, cwd, timeoutSeconds);
@@ -168,7 +168,7 @@ export async function workflowWaitCommand(
 
   // 3 keeps "the run is still live" distinguishable from both a real answer (0) and a
   // broken wait (1).
-  return result.kind === 'deadline' ? WAIT_DEADLINE_EXIT : 0;
+  return result.kind === 'deadline' ? COMMAND_EXITS['workflow wait'].deadline.code : 0;
 }
 
 /** Wait until the start is admitted when `runId` names one that waits, then on the run. */
@@ -271,7 +271,7 @@ export async function workflowLogsCommand(
   follow: boolean,
   cwd?: string,
   format: TranscriptFormat = 'jsonl'
-): Promise<number> {
+): Promise<PlainExit> {
   let resolvedId = runId;
   try {
     let run = await readTranscriptRun(host, runId, follow, cwd);
@@ -341,7 +341,7 @@ export async function workflowRunsCommand(
   host: CliReaders,
   cwd: string,
   opts: RunsOptions = {}
-): Promise<number> {
+): Promise<PlainExit> {
   if (opts.open && opts.status) {
     return refuseRuns(
       opts,
@@ -393,7 +393,7 @@ async function refuseRuns(
   opts: RunsOptions,
   error: Error,
   jsonMessage = error.message
-): Promise<number> {
+): Promise<PlainExit> {
   if (!opts.json) throw error;
   await writeJsonLine({ ok: false, error: jsonMessage });
   return 1;
@@ -414,7 +414,7 @@ async function readItemCommand(
   item: string,
   opts: RunsOptions,
   codebase: RunsCodebase
-): Promise<number> {
+): Promise<PlainExit> {
   if (!codebase) {
     return refuseRuns(opts, new Error('--item reads an item in one registered project.'));
   }
@@ -459,7 +459,7 @@ async function readItemOfRunCommand(
   host: CliReaders,
   runId: string,
   opts: RunsOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const read = await readItemOfRun(
     attentionQueueSource(host.deps.store, host.records.isolation),
     runId
@@ -485,7 +485,7 @@ async function listOpenWorkRuns(
   host: CliReaders,
   opts: RunsOptions,
   codebase: RunsCodebase
-): Promise<number> {
+): Promise<PlainExit> {
   const runs = await readOpenWorkRuns(host.deps.store, {
     codebaseId: codebase?.id,
     limit: opts.limit ?? 20,
@@ -524,7 +524,7 @@ async function listRecentRuns(
   opts: RunsOptions,
   codebase: RunsCodebase,
   statusFilter: WorkflowRunStatus | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   let result;
   try {
     // listDashboardRuns ignores undefined filters (truthy-guarded WHERE clauses),

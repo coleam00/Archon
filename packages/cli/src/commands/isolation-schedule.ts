@@ -21,6 +21,7 @@ import {
   type ScheduleOperation,
   type ScheduleOutcome,
 } from './schedule-command';
+import { commandExit, type CliExit } from '../utils/exit-codes';
 
 /** Six hours. */
 export const ISOLATION_CLEANUP_INTERVAL_SECONDS = 21600;
@@ -106,8 +107,8 @@ const OPERATIONS = { install, remove, status } satisfies Record<
 export async function isolationCleanupScheduleCommand(
   args: string[],
   values: Values
-): Promise<number> {
-  return runScheduleCommand(
+): Promise<CliExit> {
+  const code = await runScheduleCommand(
     `isolation cleanup schedule ${args[0] ?? ''}`.trim(),
     values.json === true,
     async () => {
@@ -116,4 +117,5 @@ export async function isolationCleanupScheduleCommand(
       return OPERATIONS[operation](isolationCleanupScheduleConfig(interval));
     }
   );
+  return commandExit('isolation cleanup schedule', code);
 }
