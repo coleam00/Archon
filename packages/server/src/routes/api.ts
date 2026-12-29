@@ -179,14 +179,14 @@ export function registerApiRoutes(
         workflowSource === undefined ? {} : { workflowSource }
       ),
   });
-  const pluginEnvironment = {
+  const pluginEnvironment = () => ({
     pluginsDir: getPluginsPath(),
     configPath: getArchonConfigPath(),
     archonVersion: appVersion,
-  };
+  });
   registerPluginRoutes(app, {
-    installed: options => installedPlugins(pluginEnvironment, options),
-    marketplace: () => marketplacePlugins(pluginEnvironment),
+    installed: options => installedPlugins(pluginEnvironment(), options),
+    marketplace: () => marketplacePlugins(pluginEnvironment()),
   });
   registerArtifactRoutes(app);
   registerConfigRoutes(app);
