@@ -13,7 +13,7 @@
  * rule (`withBasePackSettings`): they are the project's, not the source's.
  */
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   ConfiguredBaseBranchNotFoundError,
   execFileAsync,
@@ -289,26 +289,6 @@ function composedPackSettings(
       checkout: input.checkout,
       local_files: localFiles.filter(file => isPackSettingsFile(file.path)),
     },
-  };
-}
-
-/**
- * Whether a path relative to `checkout` is a file at `commit`: a worktree cut there has it,
- * also when the checkout has not pulled it. git answers with its exit code; a git that did
- * not run throws.
- */
-export function committedFile(
-  checkout: string,
-  commit: string
-): (path: string) => Promise<boolean> {
-  return async path => {
-    if (isAbsolute(path)) return false;
-    try {
-      return (await git(checkout, ['cat-file', '-t', `${commit}:./${path}`])).trim() === 'blob';
-    } catch (error) {
-      if (error instanceof GitFailure && typeof error.code === 'number') return false;
-      throw error;
-    }
   };
 }
 

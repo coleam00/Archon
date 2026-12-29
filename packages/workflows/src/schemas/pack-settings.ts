@@ -171,3 +171,29 @@ export const packForgeNeedsSchema = z
   })
   .strict();
 export type PackForgeNeeds = z.infer<typeof packForgeNeedsSchema>;
+
+/**
+ * One setting the pack declares (`.pack/pack.yaml` `inputs:`) and what this project sets it
+ * to. `value` is the project's own value from its settings file for the pack, null when it
+ * sets none and the `default` applies, or when `settingsFile.read` is false. Values are text,
+ * as every workflow input is.
+ */
+export const packGraphSettingSchema = z.object({
+  name: z.string(),
+  description: z.string().nullable(),
+  type: z.enum(['string', 'bool', 'list', 'enum']),
+  default: z.string().nullable(),
+  value: z.string().nullable(),
+});
+
+/**
+ * The project's settings file for a pack in its graph, as a path within the project, and what
+ * is wrong with it: an unknown key or a value of the wrong type. It may not exist. `read` is
+ * false when the values a run would use could not be read, as `problems` says: each setting's
+ * null `value` is then unknown, not unset.
+ */
+export const packGraphSettingsFileSchema = z.object({
+  path: z.string(),
+  read: z.boolean(),
+  problems: z.array(z.string()),
+});

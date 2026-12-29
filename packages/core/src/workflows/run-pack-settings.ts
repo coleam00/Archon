@@ -1,5 +1,8 @@
-/** The pack settings a run would start with, for the commands that report them. */
+/** The pack settings a run would start with, and where the files they name are looked for. */
+import { isAbsolute } from 'node:path';
+import { execFileAsync, GitFailure } from '@archon/git';
 import type { PackSettingsSource, SettingFiles } from '@archon/workflows/pack-settings';
+import type { RunPackSettings } from '@archon/workflows/schemas/run-definitions';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import {
@@ -9,12 +12,34 @@ import {
 import {
   type BindingDefinitionsDeps,
   bindingDefinitionsPlan,
-  committedFile,
   DefinitionSourceError,
   insideGit,
   withBasePackSettings,
   withLayeredDefinitions,
 } from './definition-source';
+
+/**
+ * Where a start checks the files its settings name, before its worktree exists: the launch
+ * checkout, then the base commit the settings came from, since the worktree is cut there and
+ * the checkout may not have pulled it. git answers with its exit code; a git that did not run
+ * throws.
+ */
+export function worktreeSettingFiles(
+  checkout: string,
+  { commit }: Pick<RunPackSettings, 'commit'>
+): SettingFiles {
+  const alsoHas = async (path: string): Promise<boolean> => {
+    if (isAbsolute(path)) return false;
+    const args = ['-C', checkout, 'cat-file', '-t', `${commit}:./${path}`];
+    try {
+      return (await execFileAsync('git', args, { timeout: 60_000 })).stdout.trim() === 'blob';
+    } catch (error) {
+      if (error instanceof GitFailure && typeof error.code === 'number') return false;
+      throw error;
+    }
+  };
+  return { root: checkout, alsoHas };
+}
 
 /** What a run in a worktree would start with: its workflows, and where its settings are read. */
 export interface RunPackSettingsView {
@@ -51,7 +76,7 @@ export async function withRunPackSettings<T>(
     value: await use({
       discovered: await discover(root),
       settings: frozenPackSettingsSource(frozen),
-      files: { root: cwd, alsoHas: committedFile(cwd, frozen.record.commit) },
+      files: worktreeSettingFiles(cwd, frozen.record),
     }),
   });
   try {

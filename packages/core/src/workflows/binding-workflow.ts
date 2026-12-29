@@ -24,7 +24,7 @@ import {
 } from '@archon/workflows/schemas/workflow';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
-import { committedFile } from './definition-source';
+import { worktreeSettingFiles } from './run-pack-settings';
 
 export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
 
@@ -148,8 +148,10 @@ export async function assertStartSettings(
   const settings = preparedPackSettings(source, cwd);
   if (itemKey === undefined) await assertItemNotNeeded(settings, workflow, supplied);
   if (checkoutFrom) return;
-  const alsoHas = source.packSettings && committedFile(cwd, source.packSettings.commit);
-  await assertReadFileSettings(settings, { root: cwd, alsoHas }, workflow, supplied);
+  const files = source.packSettings
+    ? worktreeSettingFiles(cwd, source.packSettings)
+    : { root: cwd };
+  await assertReadFileSettings(settings, files, workflow, supplied);
 }
 
 /**
