@@ -93,9 +93,21 @@ test('a one-shot waker, whose schedule is not known, leaves it unknown', async (
   expect((await retrier('host')).by).toBe('unknown');
 });
 
-test('a read that fails leaves it unknown and still names the drain', async () => {
+test('while the trigger files cannot be read, a host the install keeps is still answered', async () => {
   await rm(getTriggersPath(), { recursive: true, force: true });
   await writeFile(getTriggersPath(), '');
+  expect(await retrier('file-host')).toMatchObject({
+    by: 'nothing',
+    wakeWith: expect.arrayContaining([expect.stringContaining('archon ')]),
+  });
+  await watcher('watch');
+  expect((await retrier('file-host')).by).toBe('running_process');
+  // Only the trigger files could name this one.
+  expect((await retrier('elsewhere')).by).toBe('unknown');
+});
+
+test('a host file that does not read leaves it unknown and still names the drain', async () => {
+  await writeFile(getTriggerHostPath(), '{');
   expect(await retrier('host')).toEqual({
     by: 'unknown',
     command: 'archon trigger drain --host host',

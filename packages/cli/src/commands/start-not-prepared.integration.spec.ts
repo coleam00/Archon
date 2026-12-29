@@ -51,7 +51,11 @@ test('a start that could not be prepared is refused with its reason, listed, and
   expect(refusal).toMatchObject({
     code: 'start_not_prepared',
     reason: expect.stringContaining('ENOTDIR'),
-    retry: { by: 'unknown', command: drain },
+    retry: {
+      by: 'nothing',
+      command: drain,
+      wakeWith: expect.arrayContaining([expect.stringContaining('archon ')]),
+    },
   });
   const receiptId = String(refusal.receiptId);
 
@@ -59,7 +63,9 @@ test('a start that could not be prepared is refused with its reason, listed, and
   const asText = await withFault(() => cli(...run));
   expect(asText.status).toBe(2);
   expect(asText.stderr).toContain('it did not begin. Do not start it again.');
-  expect(asText.stderr).toContain(`Try it now: ${drain}`);
+  expect(asText.stderr).toContain(
+    `Nothing that runs on this install tries it again. Try it now: ${drain}, or start a waker: archon `
+  );
   expect(asText.stderr).toContain('ENOTDIR');
 
   const inspected = await cli('trigger', 'inspect', receiptId);

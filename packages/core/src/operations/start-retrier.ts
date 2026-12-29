@@ -9,7 +9,7 @@ import { drainCommand } from '@archon/workflows/trigger-commands';
 import { z } from 'zod';
 import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watchers';
 import {
-  drainedHosts,
+  drainsHere,
   installTriggerHost,
   serverDrainedHosts,
   type RecordedHostsStore,
@@ -50,13 +50,13 @@ export async function startRetrier(
   if (deps.drainsHost(hostId)) return { by: 'this_server', command };
   try {
     // No waker of this install would try it, so none is offered.
-    if (!(await drainedHosts(store)).has(hostId)) return { by: 'nothing', command };
+    if (!(await drainsHere(store, hostId))) return { by: 'nothing', command };
     if (await watcherDrains(store, hostId)) return { by: 'running_process', command };
     const by = (await wakerAbsence(new Date())).absent ? 'nothing' : 'unknown';
     return { by, command, wakeWith: await installWakerCommands(deps.hostWaking) };
   } catch (error) {
-    // What failed the preparation can fail these reads too, such as a triggers directory that is
-    // busy; the start's own reason must still reach the caller.
+    // The host file or the wakers' records do not read, or nothing kept names the host and the
+    // trigger files do not read; the start's own reason must still reach the caller.
     log.warn({ err: error as Error, hostId }, 'start_retrier.unknown');
     return { by: 'unknown', command };
   }

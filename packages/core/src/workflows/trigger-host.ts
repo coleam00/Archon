@@ -218,6 +218,11 @@ export async function rememberFileHosts(
   return { failures: named.failures };
 }
 
+/** The hosts this install drains, as `trigger-host.json` keeps them. */
+function keptHosts(install: InstallTriggerHost): string[] {
+  return [...serverDrainedHosts(install), ...install.fileHostIds];
+}
+
 /**
  * The hosts a drain from this install covers, and judges a removed trigger file on, with the
  * trigger files that did not read: the install host, its adopted ids and every host a trigger
@@ -233,12 +238,7 @@ export async function installHosts(
   const install = await installTriggerHost(store);
   return {
     hostIds: [
-      ...new Set([
-        ...(executorHost === undefined ? [] : [executorHost]),
-        install.hostId,
-        ...install.adoptedHostIds,
-        ...install.fileHostIds,
-      ]),
+      ...new Set([...(executorHost === undefined ? [] : [executorHost]), ...keptHosts(install)]),
     ],
     failures,
   };
@@ -261,4 +261,15 @@ export function serverDrainedHosts({
  */
 export async function drainedHosts(store: RecordedHostsStore): Promise<ReadonlySet<string>> {
   return new Set((await installHosts(store)).hostIds);
+}
+
+/**
+ * Whether this install drains host `hostId`. The trigger files are read only for a host
+ * `trigger-host.json` does not keep yet, so a known host is answered while they cannot be read.
+ */
+export async function drainsHere(store: RecordedHostsStore, hostId: string): Promise<boolean> {
+  return (
+    keptHosts(await installTriggerHost(store)).includes(hostId) ||
+    (await drainedHosts(store)).has(hostId)
+  );
 }

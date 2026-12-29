@@ -1395,11 +1395,12 @@ The id of a start that was [sent back](#workflow-run) from the queue answers for
   "codebase_id": "<project-id>",
   "host_id": "<host-id>",
   "receipt_id": "<receipt-id>",
-  "binding_id": "operator-start"
+  "binding_id": "operator-start",
+  "problem": null
 }
 ```
 
-A run can be `pending` too; only a start carries `receipt_id`.
+`problem` is the fault that [stopped its last preparation](#a-start-that-was-not-prepared), or `null` when none did. A run can be `pending` too; only a start carries `receipt_id`.
 
 A paused run can be ready to continue, because its time came, its event was signaled or its question was answered, while other runs keep it out of its resource. Such a run needs no answer: it stays paused until a [wake pass](#workflow-wake) finds room for it. In place of the wait it is past, `workflow get` then prints the resource with its limit, the runs that hold it now when they fill it, each [run hold](#run-holds) on them, and the time after which a wake pass tries the run again:
 
@@ -3443,8 +3444,11 @@ new run with the `cause` `{"kind": "restart", "runId"}`, naming the stopped run.
 A run has one restart open at a time. While an earlier restart of it waits (to be prepared or in
 its resource's queue), or that restart's run has not ended, another restart starts nothing: it
 answers with the earlier one, exits `0`, and names its run or receipt with the commands to inspect
-it and, while it waits, to withdraw it. With `--project` and `--item`, the answer is the same,
-though attention lists no stopped run on the item then. Once that restart was
+it and, while it waits, to withdraw it. When a fault stopped the preparation of the earlier
+restart, the answer is instead the refusal `start_not_prepared`, with exit `2` and the earlier
+restart's receipt: it [did not begin](#a-start-that-was-not-prepared) and is still tried again.
+`archon trigger withdraw --request <receipt-id>` drops it. With `--project` and `--item`, the
+answer is the same, though attention lists no stopped run on the item then. Once that restart was
 [withdrawn](#trigger) or refused, or its run completed, failed or was cancelled, `--run` restarts
 the run again.
 
