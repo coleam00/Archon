@@ -4,7 +4,8 @@
  * Only what real git itself decides is proved here, each once: a failed add keeps the
  * operator's changes, destruction proves ownership before it removes anything, a pull
  * request's head arrives only through the ref the forge named, a create recovers once
- * another git process releases its lock or finishes its worktree entry, and a failed add
+ * another git process releases its lock or finishes its worktree entry, a clone Archon
+ * manages keeps the work it holds, and a failed add
  * leaves no branch of its own, or names commands that show and delete one that holds
  * commits. The logic around those calls (base selection, adoption, rollback order, the
  * setup lock) is proved fast in worktree-create.test.ts and worktree-destroy.test.ts.
@@ -56,7 +57,7 @@ import * as gitModule from '@archon/git';
 import { WorktreeProvider } from './worktree';
 import { postCheckoutHookExists } from './worktree/setup-lock';
 import { gitListsConfiguredHooks } from './git-hook-support';
-import type { IsolationRequest } from '../types';
+import type { IsolationRequest, TaskIsolationRequest } from '../types';
 import {
   classifyIsolationError,
   isKnownIsolationError,
@@ -231,6 +232,19 @@ describe('WorktreeProvider against real git', () => {
   });
 
   let templateRepo: string;
+
+  /** A clone under the Archon workspaces, and the remote it was made from. */
+  const managedClone = async (): Promise<{ remote: string; clone: string }> => {
+    const remote = join(root, 'remote');
+    await cp(templateRepo, remote, { recursive: true });
+    const clone = join(root, 'archon-home', 'workspaces', 'acme', 'widgets', 'source');
+    await mkdir(join(clone, '..'), { recursive: true });
+    await git(root, 'clone', '-q', remote, clone);
+    await git(clone, 'config', 'user.email', 'test@example.com');
+    await git(clone, 'config', 'user.name', 'Archon Test');
+    await git(clone, 'config', 'commit.gpgsign', 'false');
+    return { remote, clone };
+  };
 
   beforeAll(async () => {
     templateRepo = await mkdtemp(join(tmpdir(), 'archon-worktree-template-'));
@@ -1053,45 +1067,131 @@ describe('WorktreeProvider against real git', () => {
     }
   }, 30_000);
 
-  test('--base still resets a managed clone onto the base it cuts from', async () => {
-    // A managed clone's checkout is where workflow discovery reads, so a `--base` cut moves
-    // it as before. Only an item's landing cut leaves it alone (`landing` on the request).
-    const remote = join(root, 'remote');
-    await cp(templateRepo, remote, { recursive: true });
-    await git(remote, 'checkout', '-q', '-b', 'release');
-    await git(remote, 'commit', '-q', '--allow-empty', '-m', 'release');
-    await git(remote, 'checkout', '-q', 'main');
-    const release = (await git(remote, 'rev-parse', 'release')).trim();
-    const clone = join(root, 'archon-home', 'workspaces', 'acme', 'widgets', 'source');
-    await mkdir(join(clone, '..'), { recursive: true });
-    await git(root, 'clone', '-q', remote, clone);
-    const base = {
-      codebaseId: request.codebaseId,
-      project: { name: CODEBASE_NAME, storage_key: null },
-      canonicalRepoPath: toRepoPath(clone),
-      workflowType: 'issue' as const,
-      baseBranch: toBranchName('main'),
+  describe('a clone Archon manages', () => {
+    let remote: string;
+    let clone: string;
+
+    // The remote moves on after the clone is made, so each cut has a fast-forward to consider.
+    beforeEach(async () => {
+      ({ remote, clone } = await managedClone());
+      await git(remote, 'commit', '-q', '--allow-empty', '-m', 'remote advance');
+    });
+
+    const head = async (cwd: string, rev = 'HEAD'): Promise<string> =>
+      (await git(cwd, 'rev-parse', rev)).trim();
+    const commitUnpushed = async (): Promise<string> => {
+      await git(clone, 'commit', '-q', '--allow-empty', '-m', 'unpushed');
+      return head(clone);
     };
+    const edit = (): Promise<void> => writeFile(join(clone, 'README.md'), 'edited\n');
+    const edited = async (): Promise<boolean> =>
+      (await readFile(join(clone, 'README.md'), 'utf8')) === 'edited\n';
 
-    await provider.create({ ...base, identifier: 'cut', baseOverride: toBranchName('release') });
+    const cut = (extra: Partial<TaskIsolationRequest> = {}) =>
+      provider.create({
+        codebaseId: request.codebaseId,
+        project: { name: CODEBASE_NAME, storage_key: null },
+        canonicalRepoPath: toRepoPath(clone),
+        workflowType: 'task',
+        identifier: 'cut',
+        baseBranch: toBranchName('main'),
+        ...extra,
+      });
 
-    expect((await git(clone, 'rev-parse', 'HEAD')).trim()).toBe(release);
-  }, 30_000);
+    test('keeps an unpushed commit on its branch, and the start says where it is', async () => {
+      const unpushed = await commitUnpushed();
+
+      const env = await cut();
+
+      expect(await head(env.workingPath)).toBe(await head(remote));
+      expect(await head(clone, 'main')).toBe(unpushed);
+      expect(env.warnings).toEqual([expect.stringContaining('1 commit ')]);
+      expect(env.warnings?.[0]).toContain(`\`main\` at ${unpushed.slice(0, 8)}`);
+    });
+
+    test('says so too when the start commit is already here and nothing is fetched', async () => {
+      const unpushed = await commitUnpushed();
+      const startCommit = {
+        commit: await head(clone, 'origin/main'),
+        branch: toBranchName('main'),
+      };
+
+      const env = await cut({ startCommit });
+
+      expect(await head(env.workingPath)).toBe(startCommit.commit);
+      expect(env.warnings).toEqual([expect.stringContaining(unpushed.slice(0, 8))]);
+    });
+
+    test('keeps an uncommitted change to a tracked file, and the start says so', async () => {
+      await edit();
+
+      const env = await cut();
+
+      expect(await head(env.workingPath)).toBe(await head(remote));
+      expect(await edited()).toBe(true);
+      expect(env.warnings).toEqual([expect.stringContaining('uncommitted changes')]);
+    });
+
+    test('names a commit on a detached HEAD and an uncommitted change together', async () => {
+      await git(clone, 'checkout', '-q', '--detach');
+      const unpushed = await commitUnpushed();
+      await edit();
+
+      const env = await cut();
+
+      expect(await head(clone)).toBe(unpushed);
+      expect(await edited()).toBe(true);
+      expect(env.warnings).toEqual([
+        expect.stringMatching(/1 commit .*uncommitted changes.*detached HEAD/),
+      ]);
+      expect(env.warnings?.[0]).toContain(unpushed.slice(0, 8));
+    });
+
+    test('is brought up to date without a word when it is clean and only behind', async () => {
+      const env = await cut();
+
+      expect(await head(clone, 'main')).toBe(await head(remote));
+      expect(env.warnings).toBeUndefined();
+    });
+
+    test('stays on a pushed feature branch when --base names another', async () => {
+      await git(clone, 'checkout', '-q', '-b', 'topic');
+      const topic = await commitUnpushed();
+      await git(clone, 'push', '-q', 'origin', 'topic');
+
+      const env = await cut({ baseOverride: toBranchName('main') });
+
+      expect(await head(env.workingPath)).toBe(await head(remote));
+      expect((await git(clone, 'symbolic-ref', '--short', 'HEAD')).trim()).toBe('topic');
+      expect(await head(clone)).toBe(topic);
+      expect(env.warnings).toBeUndefined();
+    });
+
+    test('a fast-forward git refuses does not stop the start', async () => {
+      await writeFile(join(remote, 'notes'), 'from the remote');
+      await git(remote, 'add', 'notes');
+      await git(remote, 'commit', '-qm', 'notes');
+      await writeFile(join(clone, 'notes'), 'untracked');
+
+      const env = await cut();
+
+      expect(await head(env.workingPath)).toBe(await head(remote));
+      expect(await readFile(join(clone, 'notes'), 'utf8')).toBe('untracked');
+    });
+  });
 
   test('two creates on one managed clone at the same moment both get a worktree', async () => {
-    // A clone under the Archon workspaces is reset to its base before each cut, so the
-    // two creates take the clone's index lock together. Git checks ownership, as on
+    // A clone under the Archon workspaces is fast-forwarded to its base before each cut, so
+    // the two creates take the clone's index lock together. Git checks ownership, as on
     // Windows, so each new worktree's grant is also written to the one global config.
-    const remote = join(root, 'remote');
-    await cp(templateRepo, remote, { recursive: true });
-    const clone = join(root, 'archon-home', 'workspaces', 'acme', 'widgets', 'source');
-    await mkdir(join(clone, '..'), { recursive: true });
-    await git(root, 'clone', '-q', remote, clone);
+    const { remote, clone } = await managedClone();
     await git(root, 'config', '--global', '--add', 'safe.directory', clone);
+    await git(root, 'config', '--global', '--add', 'safe.directory', remote);
     const previousOwnerCheck = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
     process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
     try {
       for (let round = 0; round < 2; round++) {
+        await git(remote, 'commit', '-q', '--allow-empty', '-m', 'remote advance');
         const starts = await Promise.allSettled(
           ['1', '2'].map(n =>
             provider.create({
@@ -1104,10 +1204,12 @@ describe('WorktreeProvider against real git', () => {
             })
           )
         );
-        expect(starts.map(start => (start.status === 'rejected' ? start.reason : 'ok'))).toEqual([
-          'ok',
-          'ok',
-        ]);
+        expect(
+          starts.map(start =>
+            start.status === 'rejected' ? start.reason : (start.value.warnings ?? 'no warnings')
+          )
+        ).toEqual(['no warnings', 'no warnings']);
+        expect(await git(clone, 'rev-parse', 'HEAD')).toBe(await git(remote, 'rev-parse', 'HEAD'));
       }
     } finally {
       if (previousOwnerCheck === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;

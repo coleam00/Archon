@@ -18,12 +18,19 @@ import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
 import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
+import { useModelSettingsAccess } from '../lib/use-may-administer';
 import { useStoredForm } from '../lib/use-stored-form';
+import { AdminOnlyNote } from './AdminOnlyNote';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
-import { SELECT_CLASS, SelectShell, UninstalledProviderOption } from './SettingsFormPrimitives';
+import {
+  SELECT_CLASS,
+  SaveBar,
+  SelectShell,
+  UninstalledProviderOption,
+} from './SettingsFormPrimitives';
 import { ModelPickerField } from './ModelPickerField';
 
 /** Seed the editable tier form from a tier map (configured tiers only). */
@@ -64,7 +71,7 @@ function defaultHint(cfg: SafeConfig, t: TierName, scope: SettingsScope): string
 /**
  * Editor for the model tiers (small/medium/large → provider/model) in two
  * scopes: "This install" writes PATCH /api/config/tiers → ~/.archon/config.yaml
- * (ungated; works on solo installs), "Just me" writes the caller's per-user
+ * (read-only unless the caller may administer), "Just me" writes the caller's per-user
  * prefs row via PATCH /api/auth/me/ai-prefs/tiers (highest precedence at run
  * time). The "Just me" scope is hidden when GET /api/auth/me/ai-prefs 401s (no
  * web identity — solo-PAT or logged out), mirroring AgentsPanel; any other
@@ -93,6 +100,8 @@ export function ModelTiersPanel(): ReactElement {
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
+
+  const { readOnly, note } = useModelSettingsAccess(scope);
 
   const { form, setForm, dirty, reset } = useStoredForm(
     storedTiers(scope, config, userPrefs),
@@ -168,7 +177,8 @@ export function ModelTiersPanel(): ReactElement {
         onRemove={onRemove}
       />
 
-      <div className="flex flex-col gap-2.75">
+      <AdminOnlyNote note={note} />
+      <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-2.75">
         {TIER_ORDER.map(tier => {
           const row = form[tier];
           const unset = row.provider === '';
@@ -228,7 +238,7 @@ export function ModelTiersPanel(): ReactElement {
             </div>
           );
         })}
-      </div>
+      </fieldset>
 
       {TIER_ORDER.filter(t => form[t].provider !== '').length === 1 ? (
         <p className="mt-3 font-mono text-console-11 text-text-tertiary">
@@ -239,19 +249,9 @@ export function ModelTiersPanel(): ReactElement {
 
       {scope === 'user' ? <DroppedEntriesNotice column="tiers" dropped={dropped} /> : null}
 
-      <div className="mt-4.5 flex items-center justify-end gap-3">
-        {saveError !== null ? (
-          <span className="font-mono text-console-11 text-error">{saveError}</span>
-        ) : null}
-        <button
-          type="button"
-          onClick={onSave}
-          disabled={!dirty || saving}
-          className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
-        >
-          {saving ? 'Saving…' : 'Save changes'}
-        </button>
-      </div>
+      {readOnly ? null : (
+        <SaveBar dirty={dirty} saving={saving} error={saveError} onSave={onSave} />
+      )}
     </SettingsSection>
   );
 }

@@ -360,7 +360,6 @@ describe('the merge stage settles its item', () => {
 
   test("on a run whose base is an item's landing branch, the stage judges that branch and the gate merges only a pull request that targets it", () => {
     const at = install();
-    git(at.checkout, 'push', '-q', 'upstream', 'dev:release');
     const landing = { BASE_BRANCH: 'release' };
     seed(at, item());
     expect(ok(run(at, 'facts', landing, { pr: { base: 'release' } }))).toMatchObject({ path: 'judge', base: { branch: 'release' } });
@@ -494,6 +493,14 @@ describe('the merge stage settles its item', () => {
     seed(at, item());
     const pending = gate(at, { pr: { baseChecks: 'pending' } });
     expect(pending.outcome).toBe('merged');
+  }, 60_000);
+
+  test('a cancelled run on the base branch reads as pending, neither red nor green, and does not hold a merge', () => {
+    const at = install();
+    const cancelled = { pr: { baseChecks: 'cancelled' } } as const;
+    seed(at, item());
+    expect(ok(run(at, 'facts', {}, cancelled))).toMatchObject({ base: { head: OLD, checks: { state: 'pending', failing: [] } } });
+    expect(gate(at, cancelled).outcome).toBe('merged');
   }, 60_000);
 
   test('a pull request whose checks still run ends waiting for a check at exactly its head, and one asked about leaves the ask and no wait', () => {

@@ -76,9 +76,12 @@ describe('checkGitHubApp', () => {
     const error = spyOn(console, 'error').mockImplementation(() => {});
     try {
       expect(
-        await doctorCommand([
-          () => checkGitHubApp({ GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY_PATH: pastedKey }),
-        ])
+        await doctorCommand({
+          checks: {
+            app: () =>
+              checkGitHubApp({ GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY_PATH: pastedKey }),
+          },
+        })
       ).toBe(1);
       const printed = JSON.stringify([log.mock.calls, error.mock.calls]);
       expect(printed).toContain('GITHUB_APP_PRIVATE_KEY_PATH');
@@ -93,12 +96,16 @@ describe('checkGitHubApp', () => {
     const output = spyOn(console, 'log').mockImplementation(() => {});
     try {
       expect(
-        await doctorCommand([
-          () => checkGitHubApp({ GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY: privateKey }),
-        ])
+        await doctorCommand({
+          checks: {
+            app: () => checkGitHubApp({ GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY: privateKey }),
+          },
+        })
       ).toBe(0);
       expect(JSON.stringify(output.mock.calls)).toContain('GitHub App');
-      expect(await doctorCommand([() => checkGitHubApp({ GITHUB_APP_ID: '123' })])).toBe(1);
+      expect(
+        await doctorCommand({ checks: { app: () => checkGitHubApp({ GITHUB_APP_ID: '123' }) } })
+      ).toBe(1);
       expect(JSON.stringify(output.mock.calls)).not.toContain(privateKey);
     } finally {
       output.mockRestore();

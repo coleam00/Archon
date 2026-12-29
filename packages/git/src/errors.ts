@@ -1,3 +1,5 @@
+import type { BranchName } from './types';
+
 export type GitFailureKind =
   | 'coverage_fetch'
   | 'coverage_ancestry'
@@ -36,6 +38,19 @@ export class RemoteUnreadableError extends GitFailure {
   constructor(...args: ConstructorParameters<typeof GitFailure>) {
     super(...args);
     this.name = 'RemoteUnreadableError';
+  }
+}
+
+/** Git refused to fast-forward a checkout to `target`, which holds the fetched `branch`. */
+export class CheckoutNotMovedError extends Error {
+  constructor(
+    readonly branch: BranchName,
+    target: string,
+    cause: unknown
+  ) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(`Fast-forward to ${target} failed: ${reason}`, { cause });
+    this.name = 'CheckoutNotMovedError';
   }
 }
 

@@ -51,6 +51,8 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | List recent runs (this project) | `archon workflow runs --json` |
 | Across all projects | `archon workflow runs --all --json` |
 | Filter by status / cap rows | `archon workflow runs --status running --limit 50 --json` |
+| What failed since a time, by status or by its boolean outcome, and why | `archon workflow runs --since 7d --failed --json` |
+| Runs that completed with a named outcome since a time | `archon workflow runs --since 7d --outcome <name> --json` |
 | One run's status/error | `archon workflow get <run-id> --json` |
 | One run with per-node detail | `archon workflow get <run-id> --verbose --json` |
 | One run with raw event rows | `archon workflow get <run-id> --verbose --events --json` |

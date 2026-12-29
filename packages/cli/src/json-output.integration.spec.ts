@@ -23,6 +23,7 @@ import * as dataFile from './utils/data-file';
 
 /** Commands whose success needs more than a scratch home, and the test that parses their JSON. */
 const PARSED_ELSEWHERE: Readonly<Record<string, string>> = {
+  doctor: 'commands/doctor-dispatch.test.ts',
   'plugin search': 'commands/plugin-search.test.ts',
   update: 'commands/update.test.ts',
 };

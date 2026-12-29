@@ -938,6 +938,28 @@ describe('flags a command does not read (#7443)', () => {
     }
   });
 
+  // `--status` keeps its meaning by never combining with the list of what ended since a time.
+  it.each([
+    [['--failed'], '--failed does not apply to archon workflow runs. It goes with --since.'],
+    [['--since', '7d'], 'Missing --failed, or --outcome <name>.'],
+    [['--since', '7d', '--failed', '--status', 'failed'], '--status does not apply'],
+    [['--since', '7d', '--failed', '--open'], '--open does not apply'],
+    [['--since', '7d', '--failed', '--item', 'issue-7'], '--item does not apply'],
+  ])('refuses workflow runs %j', async (flags, error) => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-ended-runs-'));
+    try {
+      const argv = ['workflow', 'runs', ...flags, '--json', '--cwd', root];
+      const result = await captureCli(argv, { ARCHON_HOME: root });
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: false,
+        error: expect.stringContaining(error),
+      });
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
   it.each([
     [['workflow', 'attention', '--watch', '--as', 'x'], '--as'],
     // Neither records a declared name, so neither takes --as.

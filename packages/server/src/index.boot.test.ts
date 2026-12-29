@@ -346,6 +346,8 @@ const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
   warmPackDiscovery: mockWarmPackDiscovery,
 }));
+// Its own suite and the attention route suite cover it; it reaches the mocked core's stores.
+mock.module('./request-origin', () => ({ guardRequestOrigin: (): void => undefined }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
 const mockRegisterGithubWebhookRoute = mock(
   (_app: unknown, _github: MockGitHubAdapter): void => undefined

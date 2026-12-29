@@ -325,8 +325,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
       throw new InvalidConfigError(
         'Invalid assistant',
         '.archon/config.yaml',
-        unregisteredProviderDetail('assistant', repo.assistant),
-        { scope: 'repo' }
+        unregisteredProviderDetail('assistant', repo.assistant)
       );
     }
   }

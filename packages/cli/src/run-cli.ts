@@ -475,6 +475,8 @@ const NO_GIT_COMMANDS = [
   'hold',
   // The update acts on the checkout this CLI runs from, never the working directory.
   'update',
+  // The documentation is this build's.
+  'docs',
   'version',
   'help',
   'setup',
@@ -629,6 +631,10 @@ async function dispatchGatedCommand(
       return await routes.runEvent(ctx);
     case 'update':
       return await routes.runUpdate(ctx);
+    case 'docs': {
+      const { runDocs } = await import('./routes/docs');
+      return await runDocs(ctx);
+    }
     case 'version':
       return await routes.runVersion();
     case 'help':

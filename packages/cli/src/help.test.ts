@@ -264,6 +264,13 @@ describe('help shows only flags the command accepts', () => {
     for (const flag of refused) expect(shown).not.toContain(flag);
   });
 
+  it("a command's own account of a global flag is not shown for the operation beside it", () => {
+    const showing = helpOptionGroups(['workflow', 'runs'])
+      .filter(({ flags }) => flags.some(({ spec }) => flagsIn(spec).includes('verbose')))
+      .map(({ title }) => title);
+    expect(showing).toEqual(['Options:']);
+  });
+
   it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
     expect(invocationsOf('trigger schedule <install|remove|status> --binding <file>', [])).toEqual([
       ['trigger', 'schedule', 'install'],
@@ -569,7 +576,7 @@ describe('exit codes in help', () => {
       'the watch of a command',
       ['workflow', 'wake'],
       {},
-      { ...plain, 75: expect.stringContaining('Archon was updated') },
+      { ...plain, 75: expect.stringContaining('Archon changed') },
     ],
     [
       'every code of a command with subcommands',
@@ -1226,7 +1233,9 @@ Commands:
   project config <id|name> [--json] Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
-                             (--folder for a directory to run in place, with or without git)
+                             (--folder for a directory to run in place, with or without git). A taken name or storage folder
+                             is not refused: a new project gets the first free suffix, such as owner/repo-2, _local/<name>-2
+                             for a repository without an owner, or <name>-2 for a folder project
   project rename --project <id|name> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
   project move --project <id|name> --path <path> [--data-file <path|->] [--json]
@@ -1295,7 +1304,10 @@ Commands:
                              Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
                              (<dir>/.archon/workflows, default: the current directory) instead of the project's
   workflow status [--json]   Show running/paused workflows for this project
-  workflow runs [--json]     List recent runs (all statuses) for this project
+  workflow runs [--json]     List recent runs (all statuses) for this project; to ask what failed since a time, use --since
+  workflow runs --since <40m|24h|7d|2w|ISO> [--failed] [--outcome <name>] [--project <id|name|key>] [--all] [--limit <n>] [--data-file <path|->] [--json]
+                             List the runs that failed since a time, by status or by the boolean outcome they completed
+                             with, each with why; or, with --outcome, those that completed with that named outcome
   workflow get <run-id> [--json] Show detail for a single run (any status)
   workflow artifacts <run-id> [path] [--json]
                              List a run's artifact files, or print one
@@ -1455,14 +1467,17 @@ Commands:
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
   plugin search [words] [--json] Find plugins listed on archon.diy/plugins
   plugin check <folder|owner/repo[/path][@tag]> [--json]
-                             For publishers: whether a plugin can be installed, on which platforms, and what to fix
+                             For publishers: whether a plugin can be installed, on which platforms, and what to fix.
+                             It never starts the plugin, so a pass does not prove that it runs
   plugin add <owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
   plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
   plugin remove <id>         Delete the files an installed plugin wrote
-  plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
+  plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
   plugin list [--json]       Show installed plugins with tag and commit
-  doctor                     Verify installed provider diagnostics, DB, and adapters
+  doctor [--json]            Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes
+                             each subscription login stored in Archon that has expired or expires within five minutes and
+                             saves the new grant, and when it checks Pi it runs the key commands Pi is configured with
   update [--json]            Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
                              back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
@@ -1488,6 +1503,8 @@ Commands:
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
+  docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
+                             every page and example pack, or one page as Markdown
   validate workflows [name] [--json] Validate workflow definitions and their references
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)
@@ -1520,7 +1537,7 @@ Options:
   --events                   workflow status|get: With --json --verbose: raw event rows instead of node summaries
   --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     workflow status: Only active runs reported unreachable: their recorded owner on this host does not answer
-  --all                      workflow status|runs: All projects, not only the current one
+  --all                      workflow status: All projects, not only the current one
   --status <status>          workflow runs: Only runs in one status (running, completed, failed, ...)
   --item <key>               workflow runs: Read the item's runs, open questions and answers
                              workflow wait: The item to wait on: its live runs, and its starts still waiting to run
@@ -1528,8 +1545,7 @@ Options:
   --no-item                  trigger fire: Start the run on no item instead of inheriting the firing run's item
   --priority                 trigger fire: Give the start's item priority once, when the fire is accepted
   --open                     workflow runs: The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out
-  --limit <n>                workflow runs: Max rows (default 20)
-                             workflow items: Items a page (default 20, at most 100)
+  --limit <n>                workflow items: Items a page (default 20, at most 100)
   --timeout <seconds>        workflow wait: Give up after N seconds (default: wait indefinitely)
   --follow                   workflow logs: Stream appended rows until the run ends
   --format <jsonl|text>      workflow logs: jsonl (default) prints the exact transcript;
@@ -1548,6 +1564,7 @@ Examples:
   archon workflow dry-run archon-investigate --stubs ./stubs.yaml --json
   archon workflow try --workflow my-draft --project my-app --source ../my-app-draft
   archon workflow runs --json
+  archon workflow runs --since 7d --failed
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md
   archon project list --json

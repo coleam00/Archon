@@ -1,6 +1,5 @@
 /** The `trigger` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-import { START_RESETS_CLONE } from './deletes';
 
 export const triggerDeclarations = declareOperations({
   triggerRetry: {
@@ -9,7 +8,7 @@ export const triggerDeclarations = declareOperations({
     // A refused start has no starter.
     permission: 'admin',
     readOnly: false,
-    deletes: START_RESETS_CLONE,
+    deletes: null,
     cli: {
       input: {
         receipt: {

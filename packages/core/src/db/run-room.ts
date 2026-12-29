@@ -8,6 +8,7 @@
  * resource and takes no `lockAdmission`; the usage-limit report then reads that same decision.
  */
 import {
+  admittedStarts,
   decideHostStarts,
   drainableStarts,
   drainDecision,
@@ -124,22 +125,40 @@ export async function readRunLimitWaiting(
 }
 
 /**
- * The queued starts a provider's usage limit holds now (`usageLimitedStarts`), from the decision
- * their next drain makes (`drainAdmits`): with no run limit each resource's own
- * (`drainDecision`), with one each host's across its resources. A start a hold keeps is out of
- * its slot's queue (`resourceStartOccupancy`), so the hold, not a provider's reset, holds it.
+ * What the next drain of each queued start decides (`drainAdmits`): with no run limit each
+ * resource's own decision (`drainDecision`), with one each host's across its resources. A start
+ * a hold keeps is out of its slot's queue (`resourceStartOccupancy`), so it has no verdict.
+ */
+async function nextDrainVerdicts(
+  query: TransactionQuery,
+  facts: AdmissionFacts,
+  readOnly: boolean
+): Promise<HostStartVerdict[]> {
+  const runLimit = await readRunLimit(query, facts.config);
+  return runLimit
+    ? queuedVerdicts(query, facts, Math.max(0, runLimit.limit - runLimit.live), readOnly)
+    : resourceDrainVerdicts(query, facts, readOnly);
+}
+
+/** The ids of the queued starts their next drain admits now (`nextDrainVerdicts`). */
+export async function readDrainableStarts(
+  query: TransactionQuery,
+  facts: AdmissionFacts,
+  { readOnly = false }: { readOnly?: boolean } = {}
+): Promise<string[]> {
+  return admittedStarts(await nextDrainVerdicts(query, facts, readOnly)).map(start => start.id);
+}
+
+/**
+ * The queued starts a provider's usage limit holds now (`usageLimitedStarts`), as their next
+ * drain decides them (`nextDrainVerdicts`).
  */
 export async function readUsageLimitedStarts(
   query: TransactionQuery,
   facts: AdmissionFacts,
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<UsageLimitedStart[]> {
-  const runLimit = await readRunLimit(query, facts.config);
-  const held = usageLimitedStarts(
-    runLimit
-      ? await queuedVerdicts(query, facts, Math.max(0, runLimit.limit - runLimit.live), readOnly)
-      : await resourceDrainVerdicts(query, facts, readOnly)
-  );
+  const held = usageLimitedStarts(await nextDrainVerdicts(query, facts, readOnly));
   if (held.length === 0) return [];
   const params: unknown[] = [];
   const ids = sqlInList(

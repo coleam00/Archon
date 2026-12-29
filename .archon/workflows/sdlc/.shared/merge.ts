@@ -15,7 +15,7 @@ import { type QualifiedPr } from './identity.ts';
 import { record } from './inputs.ts';
 import { forge } from 'archon:script';
 import { viewPr } from './pr.ts';
-import { fetchBranch, runBase } from './remote.ts';
+import { runBase } from './remote.ts';
 import { type DecisionEntry, withDecision } from './queue.ts';
 import { type ContractCoverage, type ReviewStamp, readReviewStamp } from './review-comment.ts';
 import { itemKey, type WorkItem } from './workitem.ts';
@@ -284,15 +284,17 @@ export function eventWaits(facts: PrFacts, ci: CiMode, reran: boolean): EventWai
 }
 
 /**
- * The run's base branch (`runBase`), its head commit and the checks on it. The head is
- * fetched with git and its checks read at that revision; `checks.commit` can also read a
- * named branch's head directly (`at: {kind: 'branch'}`), which this has not moved to yet.
+ * The run's base branch (`runBase`), its head commit and the checks its pushes ran there. A
+ * cancelled run says nothing about the branch, and its checks are left out of the answer: with
+ * no other check red, the base is pending, not green, and the next finished run decides.
  */
 export function readBase(repo: QualifiedPr['repo']): BaseFacts {
   const branch = runBase();
-  const value = forge('checks.commit', { repo, at: { kind: 'revision', revision: fetchBranch(repo, branch) } });
+  const value = forge('checks.commit', { repo, at: { kind: 'branch', name: branch } });
   if (typeof value?.revision !== 'string') throw new Error(`${repo.path} reports no head for ${branch}`);
-  return { branch, head: value.revision, checks: checksOf(value.units) };
+  const checks = checksOf(value.units);
+  const unknown = value.runsCancelled === true && checks.state !== 'red';
+  return { branch, head: value.revision, checks: unknown ? { ...checks, state: 'pending' } : checks };
 }
 
 interface Comment {

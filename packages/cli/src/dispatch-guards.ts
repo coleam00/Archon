@@ -9,6 +9,8 @@
  * undefined when the invocation is allowed.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import { kebab } from '@archon/core/operations/operation-names';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
   DID_YOU_MEAN,
   NO_JSON_REASONS,
@@ -17,7 +19,7 @@ import {
   workflowSubcommands,
 } from './accepted-flags';
 import type { CliFlag } from './args';
-import { type Declarations, operationUsage } from './routes/operator-operations';
+import { type Declarations, operationFlags, operationUsage } from './routes/operator-operations';
 
 /**
  * `workflow signal` continues an existing run in this process: the run it recorded on
@@ -87,7 +89,26 @@ export function rejectUndeclaredFlag(
   const meant = (DID_YOU_MEAN[stray as CliFlag] ?? []).filter(flag => mode.flags.has(flag));
   const hint =
     meant.length === 0 ? '' : ` Did you mean ${meant.map(flag => `--${flag}`).join(' or ')}?`;
-  return `${refusal}${hint}`;
+  return `${refusal}${hint}${selectingFlagHint(stray, mode.path, declarations)}`;
+}
+
+/**
+ * Where an operation beside command mode `path` reads `stray`, the flag that selects it and its
+ * usage: `workflow runs --failed` without the `--since` it goes with.
+ */
+function selectingFlagHint(
+  stray: string,
+  path: string,
+  declarations: Declarations = operatorDeclarations
+): string {
+  const found = Object.values(declarations).find(
+    ({ cli }) =>
+      cli.selectedBy !== undefined &&
+      cli.command.join(' ') === path &&
+      operationFlags(cli).includes(stray)
+  );
+  if (found?.cli.selectedBy === undefined) return '';
+  return ` It goes with --${kebab(found.cli.selectedBy)}.\n${operationUsage(found.cli)}`;
 }
 
 /** What `archon <command>` prints when the CLI declares no such command. */

@@ -32,8 +32,13 @@ const reads: Record<string, () => unknown> = {
     ],
   }),
   '/api/auth/me/ai-prefs': () => prefs,
+  '/api/operator/whoami': () => ({
+    by: { declared: 'op' },
+    byProof: 'declared',
+    role: 'operator',
+    mayAdmin: true,
+  }),
   '/api/auth/providers': () => ({
-    manage: false,
     available: [],
     subscriptionAvailable: [],
     agents: [],
@@ -328,10 +333,10 @@ test('the editor is read-only while a save runs', async () => {
   await type(container, 'large model', 'opus-y');
   await click(container, 'Save changes');
   // An edit made now would be lost when the stored values load again.
-  expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(true);
+  expect(field(container, 'large model').closest('fieldset:disabled')).not.toBeNull();
   gate.resolve();
   await settle();
-  expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(false);
+  expect(field(container, 'large model').closest('fieldset:disabled')).toBeNull();
 });
 
 test('after a Refresh fails, the picker stops holding the model to the old listing', async () => {
