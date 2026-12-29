@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type * as oauthGrantStore from '../db/oauth-grants';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
 /** What the grant operations read: the grant store. */
 export interface OAuthGrantDeps {
@@ -17,17 +17,16 @@ export interface OAuthGrantDeps {
 export const oauthGrantRefusals = refusalSet({
   name: 'OauthGrantRefusal',
   schema: z.discriminatedUnion('code', [
-    /** Only the operator or an admin may manage OAuth grants. */
     notPermittedRefusalSchema,
-    /** No consent and no live token is held by the pair. */
     z.object({ code: z.literal('unknown_grant'), message: z.string() }),
     inputInvalidRefusalSchema,
   ]),
-  kinds: { not_permitted: 'forbidden', unknown_grant: 'unknown', input_invalid: 'invalid' },
-  described: {
-    forbidden: 'Only the operator or an admin may manage OAuth grants',
-    invalid: 'The input does not fit',
-    unknown: 'No OAuth grant is held by the client for the user',
+  byCode: {
+    ...notPermittedRefusals,
+    unknown_grant: {
+      kind: 'unknown',
+      meaning: 'The client holds no OAuth grant for the user.',
+    },
   },
 });
 const { refuse } = oauthGrantRefusals;

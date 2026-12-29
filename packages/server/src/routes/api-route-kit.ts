@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import type { RefusalKind } from '@archon/core/operations/operation';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   type ProjectTargetRefusal,
   unknownProjectRefusalSchema,
 } from '@archon/core/operations/run-target';
@@ -65,7 +65,7 @@ export const projectAmbiguousErrorSchema = z.object({
 export function refuseProject(c: Context, refusal: ProjectTargetRefusal): Response {
   return c.json(
     { error: refusal.message, refusal },
-    REFUSAL_KIND_STATUS[projectTargetRefusalKinds[refusal.code]]
+    REFUSAL_KIND_STATUS[projectTargetRefusals[refusal.code].kind]
   );
 }
 

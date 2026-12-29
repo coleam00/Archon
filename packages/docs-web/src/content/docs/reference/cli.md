@@ -3340,7 +3340,6 @@ work in the way ends.
 | `run_files_retired` | `true` | Retention retired the run's source snapshot, artifacts and log. |
 | `checkout_released` | `gone` | The run's worktree was removed (`gone: true`) or is being removed. `restartCommand` starts the run, or its parent, again. |
 | `checkout_missing` | `true` | The run's working path (`path`) does not exist on this host. `restartCommand` starts it again. |
-| `outcome_unknown` | `false` | An automatic continuation met a node whose outcome is unknown; check what it did, then resume it by hand. |
 | `source_unavailable` | `true` | The run's stored workflow source (its store entry or its link to it) is gone; the message names which. The resume failed the run with stop reason `source_unavailable` (a paused run too, whether or not it still has a checkout), or found it failed and dropped its scheduled resume. A run that already failed with that stop reason, whatever made its source unusable, is refused from its record and nothing is written. `restartCommand`, when present, starts it again. |
 | `not_continuable_here` | `true` | The surface cannot continue the run (`reason`), such as the server for a container run; the message names where it can be resumed. |
 | `some_refused` | | With `--all`: `resumed` lists the runs resumed, `refused` each other with its refusal. |

@@ -28,8 +28,7 @@ import { actorRole, actorRoleSchema, answererOf, requireStartActor } from './run
 const whoamiRefusals = refusalSet({
   name: 'OperatorWhoamiRefusal',
   schema: z.discriminatedUnion('code', [inputInvalidRefusalSchema]),
-  kinds: { input_invalid: 'invalid' },
-  described: { invalid: 'The input does not fit: it takes nothing' },
+  byCode: {},
 });
 
 const operatorWhoami = operationOver<PermissionDeps>()(operatorDeclarations.operatorWhoami, {
