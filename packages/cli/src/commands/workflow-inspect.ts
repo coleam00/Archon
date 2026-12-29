@@ -58,6 +58,7 @@ import {
   describeWaitingStart,
   unqueuedStartName,
 } from './queued-start-text';
+import { capacityWaitLines, type CapacityWait } from './capacity-wait-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
@@ -611,6 +612,8 @@ export function printRunDetail(
     usage: RunUsageReport;
     /** What a usage-limit wait waits for (`readRunLimit`); absent for any other run. */
     limit?: LimitFailure;
+    /** The full resource a run ready to continue waits for (`readCapacityWaitNow`). */
+    capacityWait?: CapacityWait;
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -629,7 +632,7 @@ export function printRunDetail(
   console.log(runTimeLine(run));
   for (const line of formatUsageReport(detail.usage)) console.log(line);
   printRunThroughput(detail.throughput);
-  printRunPauseLines(run, detail.limit);
+  printRunPauseLines(run, detail);
   printNotices(readWorkflowNotices(events));
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
@@ -663,9 +666,17 @@ function printReason(terminalRecord: TerminalRecord | null): void {
 /**
  * What a paused or running run needs and how to answer it, then the CLI's own facts beside
  * it: an event or time wait, an answered attention wait, and a failed run's scheduled
- * resume.
+ * resume. A run ready to continue while its resource is full is past its wait, so the resource
+ * is all it waits for.
  */
-function printRunPauseLines(run: WorkflowRun, limit: LimitFailure | undefined): void {
+function printRunPauseLines(
+  run: WorkflowRun,
+  { limit, capacityWait }: { limit?: LimitFailure; capacityWait?: CapacityWait }
+): void {
+  if (capacityWait) {
+    for (const line of capacityWaitLines(capacityWait)) console.log(`  ${line}`);
+    return;
+  }
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;

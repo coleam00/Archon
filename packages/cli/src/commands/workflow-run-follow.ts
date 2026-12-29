@@ -10,7 +10,8 @@
  * workflow wake` detached, and another each time the engine lets a refused one be tried again:
  * the pass's claims make it safe beside a server or a wake job, and the run it continues is not
  * this process's, so Ctrl-C still leaves it running. A usage-limit wait is also announced, since
- * an operator can end it sooner by switching the credential.
+ * an operator can end it sooner by switching the credential, and so is the full resource a refused
+ * pass leaves the run waiting for, since the run then looks stuck.
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
@@ -28,6 +29,7 @@ import {
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
 import { readContinuationRetryAt } from '@archon/workflows/schemas/continuation-retry';
+import { readCapacityWait } from '@archon/workflows/schemas/run-metadata';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { pausedUsageLimitWait, workflowWaitDue } from '@archon/workflows/schemas/run-wait';
 import {
@@ -41,6 +43,7 @@ import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
+import { capacityWaitLines, readCapacityWaitNow } from './capacity-wait-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { formatWaitOutcome } from './workflow-inspect';
 import { endedStartText } from './run-target';
@@ -142,17 +145,42 @@ async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<voi
 }
 
 /**
+ * Says, once per capacity wait, which full resource a refused run waits for, as `workflow get`
+ * does. The store is read once per refusal, not at every poll, so a read that failed or found room
+ * is tried again after the next one. The engine records the retry time last, so a refusal without
+ * one is not complete yet. On stderr: stdout carries the transcript.
+ */
+function sayCapacityWaits(host: Follow): (run: WorkflowRun) => Promise<void> {
+  let announced: string | undefined;
+  let lastRead: string | undefined;
+  return async run => {
+    const since = readCapacityWait(run.metadata)?.since;
+    const retryAt = readContinuationRetryAt(run.metadata);
+    if (since === undefined || retryAt === undefined || since === announced) return;
+    const refusal = `${since} ${retryAt}`;
+    if (refusal === lastRead) return;
+    lastRead = refusal;
+    const wait = await readCapacityWaitNow(host.deps.store, run);
+    if (!wait) return;
+    announced = since;
+    for (const line of capacityWaitLines(wait)) console.error(line);
+  };
+}
+
+/**
  * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
  * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself: while
  * the store lists it as due, one detached wake pass is started per attempt. The engine records a
  * retry time on a run whose pass it refused, so a new time is a new attempt. A usage-limit wait
  * that a switch of credential default released before its reset is attempted then, and again at
  * the reset, in case the early pass recorded nothing. A usage-limit wait is announced when first
- * seen, once per wait. A paused run asked to stop has not ended either: its executor records that.
+ * seen, once per wait, and so is a full resource it waits for (`sayCapacityWaits`). A paused run
+ * asked to stop has not ended either: its executor records that.
  */
 function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {
   const announced = new Set<string>();
   const woken = new Set<string>();
+  const sayCapacityWait = sayCapacityWaits(host);
   let nextDueReadAt = 0;
   /** `listedAsDue`, read far less often than the transcript is polled. */
   const listed = async (run: WorkflowRun): Promise<boolean> => {
@@ -170,6 +198,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
       announced.add(key);
       await printUsageLimitPause(host, run);
     }
+    await sayCapacityWait(run);
     const due = workflowWaitDue(wait.context, Date.now());
     // Before its time only a usage-limit wait can be due, so no other reads the list.
     if (!due && pausedUsageLimitWait(run) === undefined) return false;

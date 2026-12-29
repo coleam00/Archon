@@ -15,7 +15,11 @@ import { disposeWorkflowSource } from '@archon/workflows/run-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { Codebase } from '../schemas/codebase';
 import { captureBindingDefinitions } from './binding-definitions';
-import { DefinitionSourceError } from './definition-source';
+import {
+  DefinitionSourceError,
+  discoverBindingWorkflows,
+  withOneDefinitionsRead,
+} from './definition-source';
 import type { WorkflowHost } from './host-store';
 
 const track = trackTempRoots();
@@ -241,6 +245,114 @@ describe('a binding start fired from a scrubbed node', () => {
 
     expect((error as Error).message).toContain("Base branch 'missing' not found on remote");
     expect((error as Error).message).not.toContain('auth github');
+  }, 30_000);
+
+  /** The check of one binding per run-as user on `checkout`, read as one operation. */
+  const check = async (
+    checkout: string,
+    users: readonly string[],
+    deps: Partial<WorkflowHost['deps']> = {},
+    registered = true
+  ) => {
+    const operation = withOneDefinitionsRead({
+      loadConfig: host.deps.loadConfig,
+      githubDeps: () => ({ ...host.deps, ...deps }),
+      projectOf: async () =>
+        registered
+          ? {
+              id: 'cb-1',
+              kind: 'repo' as const,
+              name: 'project',
+              default_cwd: checkout,
+              // As in `capture`: detecting it is a read of its own, before the fetch.
+              default_branch: null,
+              repository_url: 'https://github.com/acme/project',
+              storage_key: null,
+            }
+          : null,
+    });
+    const verdicts = [];
+    for (const runAsUserId of users)
+      verdicts.push(
+        await discoverBindingWorkflows(
+          {
+            runAsUserId,
+            launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
+          },
+          operation
+        )
+      );
+    return verdicts.map(read => ('refused' in read ? read.refused : null));
+  };
+
+  test("a binding's check reads the remote as its run-as user, as its start does", async () => {
+    // The host's login works; the run-as user is not connected.
+    const hostOnly = privateProject('ghu_host');
+    process.env.GH_TOKEN = 'ghu_host';
+    const [refused] = await check(hostOnly.checkout, ['unconnected']);
+    const problem = refused?.problems.join() ?? '';
+    expect(problem).toBe(await refusal(hostOnly.checkout, 'unconnected'));
+    expect(problem).toContain('`archon auth github`');
+    expect(problem).toContain('Web UI Settings page');
+    expect(refused?.fix).toContain('`archon auth github`');
+    expect(refused?.fix).toContain("'unconnected'");
+    expect(new Set(hostOnly.reads())).toEqual(new Set(['token=']));
+
+    // The host's login has no access; the run-as user is connected.
+    const userOnly = privateProject();
+    expect(await check(userOnly.checkout, ['connected'])).toEqual([null]);
+    const source = await capture(userOnly.checkout, 'connected');
+    await disposeWorkflowSource({ captureRoot: source.anchor.root });
+    expect(userOnly.reads()).toEqual(Array(4).fill('token=ghu_runas'));
+  }, 30_000);
+
+  test('bindings checked together are each judged as their own user, sharing only reads of one identity', async () => {
+    for (const users of [
+      ['connected', 'unconnected', 'connected'],
+      ['unconnected', 'connected', 'connected'],
+    ]) {
+      const { checkout, reads } = privateProject();
+      const verdicts = await check(checkout, users);
+      expect(verdicts.map(verdict => verdict === null)).toEqual(
+        users.map(user => user === 'connected')
+      );
+      expect(reads().filter(read => read === 'token=ghu_runas')).toHaveLength(2);
+    }
+
+    // With per-user GitHub off every user reads as the install, so they share one fetch.
+    const { checkout, reads } = privateProject('ghu_host');
+    process.env.GH_TOKEN = 'ghu_host';
+    const off = { isPerUserGitHubEnabled: () => false };
+    expect(await check(checkout, ['connected', 'unconnected'], off)).toEqual([null, null]);
+    expect(reads()).toEqual(['token=ghu_host', 'token=ghu_host']);
+  }, 30_000);
+
+  test('a check reads a checkout no project is registered at with the scrub too', async () => {
+    const { checkout, reads } = privateProject('ghu_host');
+    process.env.GH_TOKEN = 'ghu_host';
+
+    const [refused] = await check(checkout, ['unconnected'], {}, false);
+
+    expect(refused?.fix).toContain('`archon auth github`');
+    expect(new Set(reads())).toEqual(new Set(['token=']));
+  }, 30_000);
+
+  test("a GitHub identity that cannot be resolved is that binding's problem, not a failed check", async () => {
+    const { checkout, reads } = privateProject('""');
+    const failing = {
+      ...app(async () => {
+        throw new Error('the App is not installed on acme/project');
+      }),
+      isPerUserGitHubEnabled: () => false,
+    };
+
+    const [refused] = await check(checkout, ['connected'], failing);
+
+    expect(refused?.problems).toEqual([
+      expect.stringContaining('the App is not installed on acme/project'),
+    ]);
+    expect(refused?.fix).toBeDefined();
+    expect(reads()).toEqual([]);
   }, 30_000);
 
   test("a project's missing default branch names the command that changes it", async () => {

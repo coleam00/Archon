@@ -496,6 +496,99 @@ describe('tells a missing triggers directory, an empty one and registered bindin
   });
 });
 
+describe('a base whose remote cannot be read', () => {
+  const git = (...args: string[]): void => {
+    const result = Bun.spawnSync(['git', ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  };
+  /** The fixture's project as a repository whose `origin` is a path that does not exist. */
+  async function unreadable() {
+    const base = await fixture();
+    const project = join(base.root, 'project');
+    git('init', '-q', '--initial-branch=dev', project);
+    git('-C', project, 'add', '-A');
+    git('-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+    git('-C', project, 'remote', 'add', 'origin', join(base.root, 'gone.git'));
+    const file = (id: string, on?: unknown) => {
+      const { schedule: _, ...config } = base.config({ a: 1 });
+      return JSON.stringify({
+        ...config,
+        sourceInstanceId: id,
+        binding: {
+          ...config.binding,
+          bindingId: id,
+          launch: { ...config.binding.launch, isolation: { kind: 'default' } },
+        },
+        ...(on === undefined ? {} : { on }),
+      });
+    };
+    const register = (id: string, on?: unknown) =>
+      writeFile(join(base.archonHome, 'triggers', `${id}.json`), file(id, on));
+    return { ...base, file, register };
+  }
+
+  test('no fix removes a binding or its timer', async () => {
+    const { root, file, register, installTimer, check } = await unreadable();
+    // It starts the workflow that ends it: a second problem, which removal would fix.
+    await register('ended', { runEnded: { workflowName: 'stage', outcome: 'done' } });
+    await register('failed', { runFailed: { workflowName: 'other' } });
+    await register('settled', { asksSettled: { workflowName: 'stage', settled: 'any' } });
+    await register('fire-only');
+    const timer = join(root, 'timer.json');
+    await writeFile(timer, file('timer'));
+    await installTimer(timer);
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    const { runEnded, runFailed, asksSettled } = checked as unknown as Record<
+      'runEnded' | 'runFailed' | 'asksSettled',
+      CheckedBinding[]
+    >;
+    const entries = [...runEnded, ...runFailed, ...asksSettled, ...checked.bindings];
+    expect(entries.map(entry => entry.bindingId).sort()).toEqual(
+      ['ended', 'failed', 'fire-only', 'settled', 'timer'].sort()
+    );
+    expect(runEnded[0]?.problems).toHaveLength(2);
+    for (const { problems, fix } of entries) {
+      expect(problems[0]).toContain('base branch');
+      expect(fix).toStartWith('restore access to the remote');
+      expect(fix).not.toContain('remove');
+    }
+  }, 30_000);
+
+  test('with per-user GitHub on, the report tells an unconnected run-as user to connect, and holds no token', async () => {
+    const { register, check } = await unreadable();
+    await register('ended', { runEnded: { workflowName: 'other', outcome: 'done' } });
+    const host = await hostForTest();
+    const previousToken = process.env.GH_TOKEN;
+    process.env.GH_TOKEN = 'ghu_hosttoken';
+    try {
+      const checked = await check({
+        operatorHost: {
+          ...host,
+          deps: {
+            ...host.deps,
+            isPerUserGitHubEnabled: () => true,
+            getUserGithubToken: async () => undefined,
+          },
+        },
+      });
+
+      const [entry] = (checked as unknown as { runEnded: CheckedBinding[] }).runEnded;
+      for (const text of [entry?.problems[0], entry?.fix]) {
+        expect(text).toContain('`archon auth github`');
+        expect(text).toContain('Web UI Settings page');
+      }
+      expect(JSON.stringify(checked)).not.toContain('ghu_hosttoken');
+      expect(checked.exitCode).toBe(1);
+    } finally {
+      if (previousToken === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = previousToken;
+    }
+  }, 30_000);
+});
+
 test('reports a timer that omits a required input, naming it', async () => {
   const { root, config, installTimer, check } = await fixture();
   const path = join(root, 'timer.json');

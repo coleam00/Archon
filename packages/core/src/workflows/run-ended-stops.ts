@@ -125,7 +125,7 @@ async function bindingStops(
   bound: ReadonlySet<string>,
   deps: BindingDefinitionsDeps
 ): Promise<RunEndedStop[]> {
-  const found = await discoverBindingWorkflows(candidate.binding.launch, deps);
+  const found = await discoverBindingWorkflows(candidate.binding, deps);
   // Definitions that cannot be read are reported by the binding checks.
   if ('refused' in found) return [];
   return found.discovered.workflows

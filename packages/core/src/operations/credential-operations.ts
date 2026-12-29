@@ -70,17 +70,24 @@ export const credentialRefusals = refusalSet({
 const operation = operationOver<CredentialDeps>();
 const { refuse } = credentialRefusals;
 
+const CREDENTIAL_OR_CLEAR =
+  'Name the credential with name, or clear the default with clear: true: one of the two.';
+const credentialScope = { vendor: z.string().min(1), project: z.string().min(1).optional() };
+
+/** `clear: false` says the same as leaving it out, so both forms take a boolean and the rule is one refine. */
 export const useCredentialInputSchema = z
-  .strictObject({
-    vendor: z.string().min(1),
-    name: z.string().min(1).optional(),
-    project: z.string().min(1).optional(),
-    clear: z.boolean().optional(),
-  })
-  .refine(input => (input.name !== undefined) !== (input.clear === true), {
-    message: 'give name to name the credential, or clear to clear the default, but not both',
-    path: ['name'],
-  });
+  .union(
+    [
+      z.strictObject({
+        ...credentialScope,
+        name: z.string().min(1),
+        clear: z.boolean().optional(),
+      }),
+      z.strictObject({ ...credentialScope, clear: z.boolean() }),
+    ],
+    { error: CREDENTIAL_OR_CLEAR }
+  )
+  .refine(input => 'name' in input !== (input.clear === true), CREDENTIAL_OR_CLEAR);
 
 const credentialDefaultSchema = z.object({
   vendor: z.string(),
@@ -128,7 +135,7 @@ const credentialUse = operation(operatorDeclarations.credentialUse, {
     const previous = (await store.listDefaults()).find(
       entry => entry.vendor === vendor && entry.projectKey === projectKey
     );
-    if (input.name === undefined) {
+    if (!('name' in input)) {
       await store.clearDefault(vendor, projectKey);
       return {
         ok: true,

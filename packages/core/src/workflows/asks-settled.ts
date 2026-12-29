@@ -38,7 +38,11 @@ import { readAsksResult, readSubrunMetadata } from '@archon/workflows/schemas/ru
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { StartsOnSettle } from '../db/item-asks';
-import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
+import {
+  discoverBindingWorkflows,
+  type BindingCheck,
+  type BindingDefinitionsDeps,
+} from './definition-source';
 import {
   bindingProjectKey,
   bindingReceipt,
@@ -399,19 +403,21 @@ async function withWorktree(
 export async function asksSettledBindingCheck(
   { binding, asksSettled }: AsksSettledBinding,
   deps: BindingDefinitionsDeps
-): Promise<string[]> {
-  const read = await discoverBindingWorkflows(binding.launch, deps);
-  if ('refused' in read) return [read.refused];
+): Promise<BindingCheck> {
+  const read = await discoverBindingWorkflows(binding, deps);
+  if ('refused' in read) return read.refused;
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
   const started = selectStartedWorkflow(binding.launch, discovered);
-  return [
-    ...askingWorkflowProblems(asksSettled, workflows),
-    ...checkoutProblems(asksSettled, started, workflows),
-    ...startedWorkflowInputProblems(started, binding.launch.inputs, {
-      mapped: Object.keys(asksSettled.inputs ?? {}),
-    }),
-  ];
+  return {
+    problems: [
+      ...askingWorkflowProblems(asksSettled, workflows),
+      ...checkoutProblems(asksSettled, started, workflows),
+      ...startedWorkflowInputProblems(started, binding.launch.inputs, {
+        mapped: Object.keys(asksSettled.inputs ?? {}),
+      }),
+    ],
+  };
 }
 
 /** With `checkout`, both runs need a worktree: one to leave it, one to take it. */
@@ -479,7 +485,7 @@ function undeclaredOptionProblems(
 }
 
 /**
- * What `trigger check` prints for asks-settled bindings, one problems list per binding in
+ * What `trigger check` prints for asks-settled bindings, one check per binding in
  * input order: the binding check, a missing `launch.cwd`, two files
  * that start the same stage for the same settlement, and two files that would both start
  * when one option is chosen (`optionOverlaps`). A binding that starts the workflow
@@ -489,16 +495,18 @@ function undeclaredOptionProblems(
 export async function asksSettledTriggerCheck(
   bindings: readonly AsksSettledBinding[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
-): Promise<string[][]> {
-  const problems: string[][] = [];
+): Promise<BindingCheck[]> {
+  const checks: BindingCheck[] = [];
   const stages: string[][] = [];
   const projects: (string | null)[] = [];
   for (const candidate of bindings) {
     const { binding } = candidate;
     if (!existsSync(binding.launch.cwd)) {
-      problems.push([
-        `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-      ]);
+      checks.push({
+        problems: [
+          `binding.launch.cwd '${binding.launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
+        ],
+      });
       stages.push([]);
       projects.push(null);
       continue;
@@ -506,16 +514,16 @@ export async function asksSettledTriggerCheck(
     const project = (await bindingProjectKey(candidate, deps)) ?? binding.launch.cwd;
     stages.push(stageKeys(candidate, project));
     projects.push(project);
-    problems.push(await asksSettledBindingCheck(candidate, deps));
+    checks.push(await asksSettledBindingCheck(candidate, deps));
   }
   for (const [index, others] of sharingFiles(bindings, stages).entries())
     if (others.length > 0)
-      problems[index].push(
+      checks[index].problems.push(
         `binds the same settlement to the same stage as ${others.join(', ')}: the stage starts once per file on the item`
       );
   for (const [index, overlaps] of optionOverlaps(bindings, projects).entries())
-    problems[index].push(...overlaps);
-  return problems;
+    checks[index].problems.push(...overlaps);
+  return checks;
 }
 
 /**

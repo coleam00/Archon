@@ -17,6 +17,9 @@ import type {
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { runEndedBindingProblem } from '@archon/workflows/pack-binding-rule';
+import { createCliGithubDeps } from '../utils/command-host';
+
+type RunCheckDeps = Parameters<typeof runEndedTriggerCheck>[1];
 
 /**
  * Check every run-ended file as `archon trigger check` checks it before any is written: a
@@ -24,22 +27,18 @@ import { runEndedBindingProblem } from '@archon/workflows/pack-binding-rule';
  * triggers directory, and one that never starts or loops is refused with it.
  */
 async function assertRunEndedChecks(
-  ended: readonly { id: string; check: RunEndedBinding }[]
+  ended: readonly { id: string; check: RunEndedBinding }[],
+  deps: RunCheckDeps
 ): Promise<void> {
   if (ended.length === 0) return;
   const found = await runEndedTriggerCheck(
     ended.map(item => item.check),
-    // Without the install's codebase records each checkout is its own project: a duplicate
-    // of an installed file, or one in another checkout, is left to `archon trigger check`.
-    withOneDefinitionsRead({
-      loadConfig,
-      projectKeyOf: async () => null,
-      // The base is the one a start reads: the binding's, else the registered default.
-      projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
-    })
+    deps
   );
   const problems = ended.flatMap(({ id, check }, index) =>
-    found[index].map(problem => `  ${runEndedBindingProblem(id, check.runEnded.outcome, problem)}`)
+    found[index].problems.map(
+      problem => `  ${runEndedBindingProblem(id, check.runEnded.outcome, problem)}`
+    )
   );
   if (problems.length > 0)
     throw new Error(
@@ -49,21 +48,16 @@ async function assertRunEndedChecks(
 
 /** The same check for every asks-settled file, as `archon trigger check` checks it. */
 async function assertAsksSettledChecks(
-  asks: readonly { id: string; check: AsksSettledBinding }[]
+  asks: readonly { id: string; check: AsksSettledBinding }[],
+  deps: RunCheckDeps
 ): Promise<void> {
   if (asks.length === 0) return;
   const found = await asksSettledTriggerCheck(
     asks.map(item => item.check),
-    // As for run-ended bindings, a duplicate among installed files is left to `trigger check`.
-    withOneDefinitionsRead({
-      loadConfig,
-      projectKeyOf: async () => null,
-      // The base is the one a start reads: the binding's, else the registered default.
-      projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
-    })
+    deps
   );
   const problems = asks.flatMap(({ id, check }, index) =>
-    found[index].map(
+    found[index].problems.map(
       problem =>
         `  Binding '${id}'${check.asksSettled.option === undefined ? '' : ` (option '${check.asksSettled.option}')`}: ${problem}`
     )
@@ -101,10 +95,22 @@ export async function assertRunChecksSupported(
 export async function assertRunChecks(
   checks: readonly { id: string; check: OnBinding }[]
 ): Promise<void> {
+  // One read of each base for both kinds.
+  const deps = withOneDefinitionsRead({
+    loadConfig,
+    // Without the install's codebase records each checkout is its own project: a duplicate
+    // of an installed file, or one in another checkout, is left to `archon trigger check`.
+    projectKeyOf: async () => null,
+    // The base is the one a start reads: the binding's, else the registered default.
+    projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
+    githubDeps: createCliGithubDeps,
+  });
   await assertRunEndedChecks(
-    checks.flatMap(({ id, check }) => ('runEnded' in check ? [{ id, check }] : []))
+    checks.flatMap(({ id, check }) => ('runEnded' in check ? [{ id, check }] : [])),
+    deps
   );
   await assertAsksSettledChecks(
-    checks.flatMap(({ id, check }) => ('asksSettled' in check ? [{ id, check }] : []))
+    checks.flatMap(({ id, check }) => ('asksSettled' in check ? [{ id, check }] : [])),
+    deps
   );
 }

@@ -9,7 +9,7 @@ import { INVOKE_WORKFLOW_SCHEMA } from './chat-tools';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { roleAdmits } from '../operations/operation';
 import { ADMIN_GRANT } from '../operations/run-authorization';
-import type { addProjectInputSchema } from '../operations/project-operations';
+import type { addLocalProjectInputSchema } from '../operations/project-operations';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
@@ -285,7 +285,7 @@ function toolsProjectSetup(taught: TaughtOperations, workspaces: string): string
   const registerExample = {
     path: `${workspaces}/user/my-new-app/source`,
     name: 'my-new-app',
-  } satisfies Partial<Record<keyof typeof addProjectInputSchema.shape, string>>;
+  } satisfies Partial<Record<keyof typeof addLocalProjectInputSchema.shape, string>>;
   const withheld = withheldLine(taught);
   return `${withheld && `${withheld}\n`}${
     taught.projectAdd

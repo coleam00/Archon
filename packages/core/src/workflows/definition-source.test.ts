@@ -676,14 +676,18 @@ describe("a run's definitions", () => {
       name: 'project',
       default_cwd: checkout,
       default_branch,
+      repository_url: null,
+      storage_key: null,
     }),
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
   });
+  const binding = <T>(launch: T) => ({ runAsUserId: 'operator', launch });
   const stage = (name: string, pin = '') =>
     `name: ${name}\ndescription: stage\n${pin}nodes:\n  - id: one\n    bash: echo ${name}\n`;
   const names = async (
     read: Awaited<ReturnType<typeof discoverBindingWorkflows>>
   ): Promise<string[]> => {
-    if ('refused' in read) throw new Error(read.refused);
+    if ('refused' in read) throw new Error(read.refused.problems.join());
     return read.discovered.workflows.map(entry => entry.workflow.name);
   };
 
@@ -700,7 +704,9 @@ describe("a run's definitions", () => {
       isolation: { kind: 'default' as const },
     };
 
-    expect(await names(await discoverBindingWorkflows(launch, deps))).toContain('release-stage');
+    expect(await names(await discoverBindingWorkflows(binding(launch), deps))).toContain(
+      'release-stage'
+    );
   }, 30_000);
 
   test('bindings checked in one operation share one read of the base; the next operation reads it afresh', async () => {
@@ -718,16 +724,13 @@ describe("a run's definitions", () => {
         return base.projectOf();
       },
     };
-    const launch = (workflowName: string) => ({
-      cwd: checkout,
-      workflowName,
-      isolation: { kind: 'default' as const },
-    });
+    const stageBinding = (workflowName: string) =>
+      binding({ cwd: checkout, workflowName, isolation: { kind: 'default' as const } });
 
     const operation = withOneDefinitionsRead(deps);
     const [first, second] = await Promise.all([
-      discoverBindingWorkflows(launch('release-stage'), operation),
-      discoverBindingWorkflows(launch('other-stage'), operation),
+      discoverBindingWorkflows(stageBinding('release-stage'), operation),
+      discoverBindingWorkflows(stageBinding('other-stage'), operation),
     ]);
     if (!('discovered' in first) || !('discovered' in second)) throw new Error('refused');
     expect(second.discovered).toBe(first.discovered);
@@ -738,7 +741,7 @@ describe("a run's definitions", () => {
     commitAll(upstream, 'later');
     git(upstream, 'push', '-q', 'origin', 'release');
     const next = await names(
-      await discoverBindingWorkflows(launch('later-stage'), withOneDefinitionsRead(deps))
+      await discoverBindingWorkflows(stageBinding('later-stage'), withOneDefinitionsRead(deps))
     );
     expect(next).toContain('later-stage');
     expect(projectReads).toBe(2);
@@ -758,9 +761,9 @@ describe("a run's definitions", () => {
       isolation: { kind: 'default' as const },
     };
 
-    const read = await discoverBindingWorkflows(launch, checkDeps(checkout, 'dev'));
+    const read = await discoverBindingWorkflows(binding(launch), checkDeps(checkout, 'dev'));
 
-    if ('refused' in read) throw new Error(read.refused);
+    if ('refused' in read) throw new Error(read.refused.problems.join());
     const found = read.discovered.workflows.find(entry => entry.workflow.name === 'inplace');
     expect(found?.workflow.description).toBe('checkout');
   });
@@ -790,9 +793,9 @@ describe("a run's definitions", () => {
     git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
     const launch = { cwd: root, workflowName: 'inplace', isolation: { kind: 'default' as const } };
 
-    expect(await names(await discoverBindingWorkflows(launch, checkDeps(root, null)))).toContain(
-      'inplace'
-    );
+    expect(
+      await names(await discoverBindingWorkflows(binding(launch), checkDeps(root, null)))
+    ).toContain('inplace');
   });
 });
 
