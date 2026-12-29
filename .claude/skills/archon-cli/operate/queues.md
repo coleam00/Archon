@@ -49,6 +49,9 @@ archon workflow wake schedule install                    # or a running archon s
 After that, the label `sdlc-triage` on an issue starts triage and each outcome starts
 the next stage.
 
+Run `--apply` again after a pack update. A binding the user turned off, with
+`archon trigger remove` or `archon event remove`, stays off.
+
 ## Answer what a stage asks
 
 An ask is on the item, with no paused run behind it. The answer starts the next stage:
