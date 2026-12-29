@@ -12,6 +12,7 @@ addressable.
 ## Output contract
 
 - `--json` → one clean JSON object on stdout; logs suppressed. Use when parsing.
+  A command whose usage does not show `[--json]` refuses it.
 - No flag → human-readable text; diagnostics on stderr.
 
 ## Overriding models for one run
