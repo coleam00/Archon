@@ -68,7 +68,8 @@ The project rail is the main navigation surface:
   `/console/p/:projectId/metrics` scopes them to that project.
 - **Plugins** at `/console/plugins` shows the installed plugins, what an update would
   install, and the [marketplace](https://archon.diy/plugins/). It changes nothing: copy the
-  `archon plugin` command it offers and run it on the machine Archon runs on.
+  `archon plugin` command it offers and run it on the machine Archon runs on. With
+  Docker, run it [inside the container](/deployment/docker/#plugins).
 - **Settings** at `/console/settings` manages assistant defaults, model tiers,
   aliases, provider credentials, system status, GitHub identity, and alerts.
 

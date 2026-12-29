@@ -13,6 +13,8 @@ import { acceptsArchon } from '@archon/plugin-manifest/release';
 import { readSiteJson } from '../utils/site-json';
 import type { PluginEnvironment } from './common';
 
+export { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
+
 async function fetchCatalog(url: string): Promise<PluginCatalog> {
   try {
     return await readSiteJson('the plugin catalog', url, pluginCatalogSchema);
@@ -35,10 +37,25 @@ export interface MarketplacePlugin extends CatalogPlugin {
   installCommand: string;
 }
 
+export interface Marketplace {
+  generatedAt: string;
+  plugins: MarketplacePlugin[];
+}
+
+/** The plugins that have every word of `search` in their id, name, kind or description. */
+export function matchingPlugins(
+  plugins: readonly MarketplacePlugin[],
+  search: string
+): MarketplacePlugin[] {
+  const words = search.toLowerCase().split(/\s+/);
+  return plugins.filter(({ id, name, kind, description }) => {
+    const text = [id, name, kind, description].join(' ').toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+}
+
 /** Every listed plugin, in the order a search shows them, and when the catalog was made. */
-export async function marketplacePlugins(
-  env: PluginEnvironment
-): Promise<{ generatedAt: string; plugins: MarketplacePlugin[] }> {
+export async function marketplacePlugins(env: PluginEnvironment): Promise<Marketplace> {
   const { generatedAt, plugins } = await fetchCatalog(env.catalogUrl ?? PLUGIN_CATALOG_URL);
   return {
     generatedAt,

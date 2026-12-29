@@ -915,7 +915,7 @@ What the console's Plugins page reads. Neither route changes anything: plugins a
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/plugins` | The installed plugins, those whose receipt cannot be used with why, and those the config runs from a command (without the command). `?updates=true` also asks GitHub what `archon plugin update` would install for each, as `archon plugin list --updates` does, which can take seconds |
-| GET | `/api/plugins/marketplace` | The plugins [archon.diy](https://archon.diy/plugins/) lists, with whether each accepts this Archon version. 503 with the reason when the catalog cannot be read |
+| GET | `/api/plugins/marketplace` | The plugins [archon.diy](https://archon.diy/plugins/) lists, with whether each accepts this Archon version. `?search=` keeps those `archon plugin search` finds for the same words. 503 with the reason when the catalog cannot be read |
 
 ## Configuration
 

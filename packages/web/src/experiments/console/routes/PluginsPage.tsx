@@ -3,7 +3,7 @@
  * marketplace lists. It changes nothing: each action is an `archon` command to copy and run
  * on the machine Archon runs on.
  */
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { ReadFailure } from '../components/ReadFailure';
 import * as skill from '../skills';
 import type { InstalledPlugins, PluginMarketplace } from '../skills';
@@ -14,33 +14,21 @@ type Installed = InstalledPlugins['plugins'][number];
 type Update = NonNullable<Installed['update']>;
 type Listed = PluginMarketplace['plugins'][number];
 
-const KIND_LABELS: Record<string, string> = {
-  'workflow-pack': 'Workflow pack',
-  provider: 'Coding agent',
-  forge: 'Git host',
-  chat: 'Chat platform',
-};
-/** A kind this console does not know yet keeps its own name. */
-const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
-
 export function PluginsPage(): ReactElement {
   const plain = useEntity(K.plugins, () => skill.listPlugins(), { revalidateOnSubscribe: true });
   const updates = useEntity(K.pluginUpdates, () => skill.listPlugins({ updates: true }), {
     revalidateOnSubscribe: true,
   });
-  const market = useEntity(K.pluginMarketplace, skill.listMarketplace, {
-    revalidateOnSubscribe: true,
-  });
-  const updateOf = new Map(
-    updates.data?.plugins.map(plugin => [versionKey(plugin), plugin.update])
-  );
+  // After a failed check the last answers may be out of date, so none is shown.
+  const checked = updates.error === undefined ? updates.data?.plugins : undefined;
+  const updateOf = new Map(checked?.map(plugin => [versionKey(plugin), plugin.update]));
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-4 border-b border-border px-4 py-4 md:px-6">
         <div className="min-w-0 flex-1">
           <h1 className="text-base font-medium text-text-primary">Plugins</h1>
           <p className="text-xs text-text-tertiary">
-            Run the commands on the machine Archon runs on, then refresh.
+            Run the commands where Archon runs (in its container, for Docker), then refresh.
           </p>
         </div>
         <button
@@ -77,15 +65,7 @@ export function PluginsPage(): ReactElement {
           )}
         </Section>
         <Section title="Marketplace">
-          {market.error && <ReadFailure retry={market.refetch}>{market.error.message}</ReadFailure>}
-          {market.data ? (
-            <Marketplace
-              plugins={market.data.plugins}
-              installed={new Set(plain.data?.plugins.map(({ id }) => id.toLowerCase()))}
-            />
-          ) : (
-            !market.error && <Note>Loading the marketplace…</Note>
-          )}
+          <Marketplace installed={plain.data} />
         </Section>
       </div>
     </section>
@@ -180,13 +160,13 @@ function InstalledList({
         <li key={plugin.id} className="flex flex-col gap-2 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-console-14 font-semibold text-text-primary">{plugin.name}</span>
-            <Tag>{kindLabel(plugin.kind)}</Tag>
+            <Tag>{plugin.kind}</Tag>
             <span className="font-mono text-console-12 text-text-tertiary">
               {plugin.tag ?? plugin.commit.slice(0, 12)}
             </span>
           </div>
           <PluginId id={plugin.id} />
-          <UpdateLine id={plugin.id} update={updateOf(plugin)} checking={checking} />
+          <UpdateLine plugin={plugin} update={updateOf(plugin)} checking={checking} />
         </li>
       ))}
       {broken.map(({ id, message }) => (
@@ -202,9 +182,9 @@ function InstalledList({
         <li key={`${kind}:${source ?? ''}`} className="flex flex-col gap-1 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-console-14 font-semibold text-text-primary">
-              {plugin ?? kindLabel(kind)}
+              {plugin ?? kind}
             </span>
-            <Tag>{kindLabel(kind)}</Tag>
+            <Tag>{kind}</Tag>
             {problem === undefined ? (
               <Tag>From config</Tag>
             ) : (
@@ -242,11 +222,11 @@ function PluginId({ id }: { id: string }): ReactElement {
 }
 
 function UpdateLine({
-  id,
+  plugin: { id, commit },
   update,
   checking,
 }: {
-  id: string;
+  plugin: Installed;
   update: Update | undefined;
   checking: boolean;
 }): ReactElement | null {
@@ -272,7 +252,10 @@ function UpdateLine({
     case 'blocked':
       return (
         <p className="text-console-13 text-warning [overflow-wrap:anywhere]">
-          Can't update to {update.tag ?? update.commit.slice(0, 12)}: {update.reason}
+          {update.commit === commit
+            ? 'The installed version does not accept this Archon'
+            : `Can't update to ${update.tag ?? update.commit.slice(0, 12)}`}
+          : {update.reason}
         </p>
       );
     case 'unknown':
@@ -284,35 +267,38 @@ function UpdateLine({
   }
 }
 
-/** Every word appears somewhere in the plugin's name, id, kind or description. */
-function matches(plugin: Listed, query: string): boolean {
-  const text = [plugin.name, plugin.id, plugin.kind, kindLabel(plugin.kind), plugin.description]
-    .join(' ')
-    .toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every(word => text.includes(word));
-}
+/** How long typing must pause before the server is asked. */
+const SEARCH_PAUSE_MS = 250;
 
-function Marketplace({
-  plugins,
-  installed,
-}: {
-  plugins: readonly Listed[];
-  installed: ReadonlySet<string>;
-}): ReactElement {
+/** The marketplace and its search, which the server answers with the rule the CLI uses. */
+function Marketplace({ installed }: { installed: InstalledPlugins | undefined }): ReactElement {
   const [query, setQuery] = useState('');
-  const shown = plugins.filter(plugin => matches(plugin, query));
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(query.trim());
+    }, SEARCH_PAUSE_MS);
+    return (): void => {
+      clearTimeout(timer);
+    };
+  }, [query]);
+  const market = useEntity(K.pluginSearch(search), () => skill.listMarketplace(search), {
+    revalidateOnSubscribe: true,
+  });
+  // The last answer stays on screen while the next search is read.
+  const [last, setLast] = useState<PluginMarketplace>();
+  if (market.data !== undefined && market.data !== last) setLast(market.data);
+  const shown = market.data ?? last;
   return (
     <>
-      <p
-        role="note"
-        className="rounded-lg border border-warning/40 px-4 py-2.5 text-console-13 text-warning"
-      >
-        Community plugins are not reviewed by the Archon team. A plugin runs code as the user Archon
-        runs as. Read its source before you install it.
-      </p>
+      {shown && (
+        <p
+          role="note"
+          className="rounded-lg border border-warning/40 px-4 py-2.5 text-console-13 text-warning"
+        >
+          {shown.notice}
+        </p>
+      )}
       <input
         type="search"
         aria-label="Search the marketplace"
@@ -323,37 +309,68 @@ function Marketplace({
         }}
         className="w-full max-w-md rounded-lg border border-border bg-surface px-3 py-2 text-console-13 text-text-primary placeholder:text-text-tertiary"
       />
-      {shown.length === 0 && <Note>No plugin matches.</Note>}
-      <ul className="grid gap-3 lg:grid-cols-2">
-        {shown.map(plugin => (
-          <li
-            key={plugin.id}
-            className="flex min-w-0 flex-col gap-2 rounded-lg border border-border px-4 py-3"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-console-14 font-semibold text-text-primary">{plugin.name}</span>
-              <Tag>{kindLabel(plugin.kind)}</Tag>
-              {plugin.official ? (
-                <Tag tone="good">Official</Tag>
-              ) : (
-                <Tag tone="warning">Unvetted</Tag>
-              )}
-              {plugin.archived && <Tag tone="warning">Archived</Tag>}
-            </div>
-            <PluginId id={plugin.id} />
-            <p className="flex-1 text-console-13 text-text-secondary [overflow-wrap:anywhere]">
-              {plugin.description}
-            </p>
-            <InstallLine plugin={plugin} installed={installed.has(plugin.id.toLowerCase())} />
-          </li>
-        ))}
-      </ul>
+      {market.error && <ReadFailure retry={market.refetch}>{market.error.message}</ReadFailure>}
+      {shown ? (
+        <MarketplaceList plugins={shown.plugins} installed={installed} />
+      ) : (
+        !market.error && <Note>Loading the marketplace…</Note>
+      )}
     </>
   );
 }
 
-function InstallLine({ plugin, installed }: { plugin: Listed; installed: boolean }): ReactElement {
+const lowerIds = (plugins: readonly { id: string }[] = []): Set<string> =>
+  new Set(plugins.map(({ id }) => id.toLowerCase()));
+
+function MarketplaceList({
+  plugins,
+  installed,
+}: {
+  plugins: readonly Listed[];
+  installed: InstalledPlugins | undefined;
+}): ReactElement {
+  if (plugins.length === 0) return <Note>No plugin matches.</Note>;
+  const usable = lowerIds(installed?.plugins);
+  const broken = lowerIds(installed?.broken);
+  return (
+    <ul className="grid gap-3 lg:grid-cols-2">
+      {plugins.map(plugin => (
+        <li
+          key={plugin.id}
+          className="flex min-w-0 flex-col gap-2 rounded-lg border border-border px-4 py-3"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-console-14 font-semibold text-text-primary">{plugin.name}</span>
+            <Tag>{plugin.kind}</Tag>
+            {plugin.official ? <Tag tone="good">Official</Tag> : <Tag tone="warning">Unvetted</Tag>}
+            {plugin.archived && <Tag tone="warning">Archived</Tag>}
+          </div>
+          <PluginId id={plugin.id} />
+          <p className="flex-1 text-console-13 text-text-secondary [overflow-wrap:anywhere]">
+            {plugin.description}
+          </p>
+          <InstallLine
+            plugin={plugin}
+            installed={usable.has(plugin.id.toLowerCase())}
+            broken={broken.has(plugin.id.toLowerCase())}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function InstallLine({
+  plugin,
+  installed,
+  broken,
+}: {
+  plugin: Listed;
+  installed: boolean;
+  broken: boolean;
+}): ReactElement {
   if (installed) return <Note>Installed</Note>;
+  if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
   if (!plugin.compatible)
     return <Note>Needs Archon {plugin.archon}, which this install is not</Note>;
   return <Command command={plugin.installCommand} />;

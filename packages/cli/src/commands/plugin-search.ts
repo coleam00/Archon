@@ -2,8 +2,8 @@
  * `archon plugin search`: finds plugins in the marketplace's catalog. Only search reads the
  * catalog; add and update resolve from GitHub, so they work when archon.diy does not.
  */
-import { UNVETTED_PLUGIN_NOTICE, type CatalogPlugin } from '@archon/plugin-manifest/catalog';
-import { marketplacePlugins } from '@archon/core/plugins/catalog';
+import { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
+import { marketplacePlugins, matchingPlugins } from '@archon/core/plugins/catalog';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { writeJsonLine } from '../utils/stdout';
 
@@ -11,12 +11,6 @@ export interface SearchOptions {
   json?: boolean;
   /** Only plugins of this kind, such as `provider`. */
   kind?: string;
-}
-
-/** Every word appears somewhere in the plugin's id, name, kind or description. */
-function matches(plugin: CatalogPlugin, words: readonly string[]): boolean {
-  const text = [plugin.id, plugin.name, plugin.kind, plugin.description].join(' ').toLowerCase();
-  return words.every(word => text.includes(word));
 }
 
 /**
@@ -38,9 +32,8 @@ export async function searchPlugins(
   if (kind !== undefined && !kinds.includes(kind)) {
     throw new Error(`No plugin of kind '${kind}' is listed. Listed kinds: ${kinds.join(', ')}`);
   }
-  const words = query.flatMap(part => part.toLowerCase().split(/\s+/)).filter(Boolean);
-  const found = catalog.plugins.filter(
-    plugin => (kind === undefined || plugin.kind === kind) && matches(plugin, words)
+  const found = matchingPlugins(catalog.plugins, query.join(' ')).filter(
+    plugin => kind === undefined || plugin.kind === kind
   );
   if (json) {
     await writeJsonLine({ generatedAt: catalog.generatedAt, plugins: found });

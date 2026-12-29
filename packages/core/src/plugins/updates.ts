@@ -1,6 +1,6 @@
 /**
  * What `archon plugin update <id>` would install for each installed plugin, for
- * `archon plugin list --updates`. It resolves through `resolveSource`, the installer's own
+ * `archon plugin list --updates` and the console. It resolves through `resolveSource`, the installer's own
  * lookup, so the answer is current, covers plugins no catalog lists, and cannot disagree
  * with the update it describes. Nothing is downloaded or written, so the checks an install
  * makes on the downloaded files, such as who owns an executable, still happen in `update`.

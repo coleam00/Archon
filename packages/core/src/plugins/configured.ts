@@ -1,4 +1,4 @@
-/** The plugins the install's config runs from a command, for `archon plugin list` and `archon doctor`. */
+/** The plugins the install's config runs from a command, for the plugin list and `archon doctor`. */
 
 /** Never carries `args`, which can hold a secret. `source` names the config file and the entry. */
 export type ConfiguredPlugin = { source: string } & (

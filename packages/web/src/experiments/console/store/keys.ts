@@ -66,6 +66,8 @@ export const K = {
   /** The same list with what an update would install, which waits on GitHub. */
   pluginUpdates: 'plugins:updates' as const,
   pluginMarketplace: 'plugin-marketplace' as const,
+  /** One search of the marketplace; under `plugin-marketplace`, so a refresh reads it again. */
+  pluginSearch: (search: string): string => `plugin-marketplace:${encodeURIComponent(search)}`,
   observing: 'observing' as const,
   events: (projectId: string): string => `events:${projectId}`,
   updateCheck: 'update-check' as const,

@@ -13,7 +13,7 @@ export function listPlugins({
   return requestJson('/api/plugins', 'get', { query: updates ? { updates: 'true' } : {} });
 }
 
-/** The plugins archon.diy lists, each judged for the server's Archon. */
-export function listMarketplace(): Promise<PluginMarketplace> {
-  return requestJson('/api/plugins/marketplace', 'get');
+/** The plugins archon.diy lists, each judged for the server's Archon, by the CLI's search. */
+export function listMarketplace(search = ''): Promise<PluginMarketplace> {
+  return requestJson('/api/plugins/marketplace', 'get', { query: search ? { search } : {} });
 }

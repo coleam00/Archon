@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { InstalledPlugins } from '@archon/core/plugins/installed';
-import { registerPluginRoutes, type PluginRouteDeps } from './api.plugins';
+import type { MarketplacePlugin } from '@archon/core/plugins/catalog';
+import { keptMarketplace, registerPluginRoutes, type PluginRouteDeps } from './api.plugins';
 
 const installed: InstalledPlugins = {
   plugins: [
@@ -68,4 +69,47 @@ test('a catalog that cannot be read is an error with its reason, not an empty ma
   expect(await response.json()).toMatchObject({
     error: 'Could not read the plugin catalog: HTTP 500',
   });
+});
+
+const listed = (id: string, kind: string): MarketplacePlugin => ({
+  id,
+  kind,
+  name: id,
+  description: '',
+  official: false,
+  archived: false,
+  archon: null,
+  pushedAt: '2026-12-01T00:00:00Z',
+  compatible: true,
+  installCommand: `archon plugin add ${id}`,
+});
+
+test('a search is answered by every word, with the notice for unvetted plugins', async () => {
+  const response = await app({
+    marketplace: async () => ({
+      generatedAt: '',
+      plugins: [listed('acme/one', 'forge'), listed('acme/two', 'chat')],
+    }),
+  }).request('/api/plugins/marketplace?search=FORGE+acme');
+  const body = (await response.json()) as { notice: string; plugins: { id: string }[] };
+  expect(body.plugins.map(({ id }) => id)).toEqual(['acme/one']);
+  expect(body.notice).toContain('not reviewed');
+});
+
+test('the catalog is kept for a minute, and a failed read is not kept', async () => {
+  let at = 0;
+  let reads = 0;
+  const read = keptMarketplace(
+    async () => {
+      reads++;
+      if (reads === 1) throw new Error('down');
+      return { generatedAt: String(reads), plugins: [] };
+    },
+    () => at
+  );
+  await expect(read()).rejects.toThrow('down');
+  expect((await read()).generatedAt).toBe('2');
+  expect((await read()).generatedAt).toBe('2');
+  at = 60_000;
+  expect((await read()).generatedAt).toBe('3');
 });

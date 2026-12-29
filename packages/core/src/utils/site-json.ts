@@ -1,4 +1,4 @@
-/** The one reader of the JSON files archon.diy publishes for the CLI, checked by their schema. */
+/** The one reader of the JSON files archon.diy publishes for Archon, checked by their schema. */
 import { describeIssues } from '@archon/plugin-manifest';
 import type { z } from 'zod';
 

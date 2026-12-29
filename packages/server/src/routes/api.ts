@@ -47,7 +47,7 @@ import { registerMessageRoutes } from './api.messages';
 import { registerObservingRoute } from './api.observing';
 import { registerMetricViewsRoute, registerMetricsRoute } from './api.metrics';
 import { registerPackGraphRoute } from './api.packs';
-import { registerPluginRoutes } from './api.plugins';
+import { keptMarketplace, registerPluginRoutes } from './api.plugins';
 import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
@@ -186,7 +186,7 @@ export function registerApiRoutes(
   });
   registerPluginRoutes(app, {
     installed: options => installedPlugins(pluginEnvironment(), options),
-    marketplace: () => marketplacePlugins(pluginEnvironment()),
+    marketplace: keptMarketplace(() => marketplacePlugins(pluginEnvironment())),
   });
   registerArtifactRoutes(app);
   registerConfigRoutes(app);

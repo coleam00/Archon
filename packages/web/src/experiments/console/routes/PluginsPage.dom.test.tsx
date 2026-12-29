@@ -61,16 +61,17 @@ afterEach(async () => {
 });
 
 async function page(
-  plugins: Installed[],
+  { plugins, broken = [] }: { plugins: Installed[]; broken?: InstalledPlugins['broken'] },
   market: PluginMarketplace['plugins'],
   overrides: Record<string, () => Response> = {}
 ): Promise<HTMLElement> {
-  installed = { plugins, broken: [], configured: [] };
+  installed = { plugins, broken, configured: [] };
   const plain = { ...installed, plugins: plugins.map(({ update: _update, ...rest }) => rest) };
   answers = {
     '/api/plugins': () => json(plain),
     '/api/plugins?updates=true': () => json(installed),
-    '/api/plugins/marketplace': () => json({ generatedAt: '', plugins: market }),
+    '/api/plugins/marketplace': () =>
+      json({ generatedAt: '', notice: 'Read the source', plugins: market }),
     ...overrides,
   };
   const mounted = await mount(
@@ -87,13 +88,15 @@ const commands = (root: HTMLElement): (string | null)[] =>
 
 test('only a plugin with an update offers the update command', async () => {
   const root = await page(
-    [
-      plugin('acme/old', { update: { state: 'available', tag: 'v2', commit: 'b'.repeat(40) } }),
-      plugin('acme/new', { update: { state: 'current' } }),
-      plugin('acme/stuck', {
-        update: { state: 'blocked', tag: 'v3', commit: 'c'.repeat(40), reason: 'needs Archon 9' },
-      }),
-    ],
+    {
+      plugins: [
+        plugin('acme/old', { update: { state: 'available', tag: 'v2', commit: 'b'.repeat(40) } }),
+        plugin('acme/new', { update: { state: 'current' } }),
+        plugin('acme/stuck', {
+          update: { state: 'blocked', tag: 'v3', commit: 'c'.repeat(40), reason: 'needs Archon 9' },
+        }),
+      ],
+    },
     []
   );
   expect(commands(root)).toEqual(['archon plugin update acme/old']);
@@ -104,34 +107,57 @@ test('only a plugin with an update offers the update command', async () => {
 
 test('the marketplace offers an install only where it fits', async () => {
   const root = await page(
-    [plugin('Acme/Here')],
+    {
+      plugins: [plugin('Acme/Here')],
+      broken: [{ id: 'acme/bad', state: 'unreadable', message: 'Repair acme/bad' }],
+    },
     [
       listed('acme/here'),
+      listed('acme/bad'),
       listed('acme/fits'),
       listed('acme/newer', { compatible: false, archon: '>=9.0.0' }),
     ]
   );
   expect(commands(root)).toEqual(['archon plugin add acme/fits']);
   expect(root.textContent).toContain('Needs Archon >=9.0.0');
-  expect(root.textContent).toContain('not reviewed by the Archon team');
+  expect(root.textContent).toContain('Read the source');
+  expect(root.textContent).toContain('Repair acme/bad');
 });
 
-test('search narrows the marketplace by every word', async () => {
-  const root = await page([], [listed('acme/one'), listed('acme/two', { kind: 'forge' })]);
+test("a search is the server's answer, and the last one stays until it arrives", async () => {
+  const root = await page({ plugins: [] }, [listed('acme/one'), listed('acme/two')], {
+    '/api/plugins/marketplace?search=two+acme': () =>
+      json({ generatedAt: '', notice: '', plugins: [listed('acme/two')] }),
+  });
   const input = root.querySelector('input');
   if (input === null) throw new Error('no search field');
   await act(async () => {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set?.call(
       input,
-      'git acme'
+      'two acme '
     );
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
   });
+  expect(commands(root)).toHaveLength(2);
+  await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+  await settle();
   expect(commands(root)).toEqual(['archon plugin add acme/two']);
 });
 
+test('a failed update check does not leave the earlier answer on the page', async () => {
+  const root = await page({ plugins: [plugin('acme/here', { update: { state: 'current' } })] }, []);
+  expect(root.textContent).toContain('Up to date');
+  answers['/api/plugins?updates=true'] = () => json({ error: 'no git' }, 500);
+  await act(async () => {
+    invalidate(K.plugins);
+  });
+  await settle();
+  expect(root.textContent).toContain('no git');
+  expect(root.textContent).not.toContain('Up to date');
+});
+
 test('a failed read of one part leaves the others on the page', async () => {
-  const root = await page([plugin('acme/here')], [], {
+  const root = await page({ plugins: [plugin('acme/here')] }, [], {
     '/api/plugins?updates=true': () => json({ error: 'no git' }, 500),
     '/api/plugins/marketplace': () => json({ error: 'archon.diy is down' }, 503),
   });

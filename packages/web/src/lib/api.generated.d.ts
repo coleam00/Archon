@@ -9200,7 +9200,10 @@ export interface paths {
     /** The plugins archon.diy lists, each judged for this Archon */
     get: {
       parameters: {
-        query?: never;
+        query?: {
+          /** @description Only plugins with every one of these words, as `archon plugin search` finds them */
+          search?: string;
+        };
         header?: never;
         path?: never;
         cookie?: never;
@@ -24491,6 +24494,7 @@ export interface components {
     };
     PluginMarketplace: {
       generatedAt: string;
+      notice: string;
       plugins: {
         id: string;
         kind: string;

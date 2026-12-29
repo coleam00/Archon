@@ -1,4 +1,4 @@
-/** Which installed plugins a release binary moves with itself, for `archon update` and `plugin list --updates`. */
+/** Which installed plugins a release binary moves with itself, for `archon update` and the update check. */
 import {
   FIRST_PARTY_PLUGIN_REPO,
   isBinaryReceipt,

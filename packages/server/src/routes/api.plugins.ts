@@ -5,7 +5,11 @@
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { InstalledPlugins } from '@archon/core/plugins/installed';
-import type { MarketplacePlugin } from '@archon/core/plugins/catalog';
+import {
+  matchingPlugins,
+  UNVETTED_PLUGIN_NOTICE,
+  type Marketplace,
+} from '@archon/core/plugins/catalog';
 import {
   apiError,
   getLog,
@@ -64,6 +68,8 @@ type InstalledPluginsResponse = z.infer<typeof installedPluginsSchema>;
 const marketplaceSchema = z
   .object({
     generatedAt: z.string(),
+    /** What to show wherever a plugin that is not official is offered. */
+    notice: z.string(),
     plugins: z.array(
       z.object({
         id: z.string(),
@@ -88,6 +94,12 @@ const installedQuerySchema = z.object({
   }),
 });
 
+const marketplaceQuerySchema = z.object({
+  search: z.string().max(200).optional().openapi({
+    description: 'Only plugins with every one of these words, as `archon plugin search` finds them',
+  }),
+});
+
 const installedRoute = createRoute({
   method: 'get',
   path: '/api/plugins',
@@ -108,6 +120,7 @@ const marketplaceRoute = createRoute({
   path: '/api/plugins/marketplace',
   tags: ['Plugins'],
   summary: 'The plugins archon.diy lists, each judged for this Archon',
+  request: { query: marketplaceQuerySchema },
   responses: {
     200: {
       content: { 'application/json': { schema: marketplaceSchema } },
@@ -119,7 +132,28 @@ const marketplaceRoute = createRoute({
 
 export interface PluginRouteDeps {
   installed(options: { updates: boolean }): Promise<InstalledPlugins>;
-  marketplace(): Promise<{ generatedAt: string; plugins: MarketplacePlugin[] }>;
+  marketplace(): Promise<Marketplace>;
+}
+
+/** The site makes a new catalog once a day. */
+const CATALOG_KEPT_MS = 60_000;
+
+/** `read`, its last answer kept for a minute so a search does not fetch the catalog per word. */
+export function keptMarketplace(
+  read: () => Promise<Marketplace>,
+  now: () => number = Date.now
+): () => Promise<Marketplace> {
+  let kept: { until: number; answer: Promise<Marketplace> } | undefined;
+  return () => {
+    if (kept !== undefined && now() < kept.until) return kept.answer;
+    const entry = { until: now() + CATALOG_KEPT_MS, answer: read() };
+    kept = entry;
+    // A failed read is not kept, so the next request tries again.
+    entry.answer.catch(() => {
+      if (kept === entry) kept = undefined;
+    });
+    return entry.answer;
+  };
 }
 
 /** A plugin the config runs, without its command line, which is the host's business. */
@@ -151,8 +185,14 @@ export function registerPluginRoutes(app: OpenAPIHono, deps: PluginRouteDeps): v
   });
 
   registerOpenApiRoute(marketplaceRoute, async c => {
+    const { search = '' } = getValidatedQuery(c, marketplaceQuerySchema);
     try {
-      const body: MarketplaceResponse = await deps.marketplace();
+      const { generatedAt, plugins } = await deps.marketplace();
+      const body: MarketplaceResponse = {
+        generatedAt,
+        notice: UNVETTED_PLUGIN_NOTICE,
+        plugins: matchingPlugins(plugins, search),
+      };
       return c.json(body);
     } catch (error) {
       getLog().warn({ err: error }, 'plugins.marketplace_failed');
