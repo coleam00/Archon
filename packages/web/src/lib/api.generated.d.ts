@@ -22129,6 +22129,117 @@ export interface components {
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
+        capacityWait?: {
+          since: string;
+          slot: {
+            resource: string;
+            limit: number;
+            /** @enum {string} */
+            source: 'install_config' | 'start';
+            holders: {
+              runId: string;
+              workflowName: string | null;
+            }[];
+            waiters: {
+              runId: string;
+              workflowName: string | null;
+              since: string;
+            }[];
+            queued: {
+              requestId: string;
+              hostId: string;
+              workflowName: string | null;
+            }[];
+          };
+          ahead: {
+            runId: string;
+            workflowName: string | null;
+            since: string;
+          } | null;
+          runHolds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
+          }[];
+        } | null;
         operatorPause: {
           /** @enum {string} */
           state: 'requested' | 'paused';
@@ -23103,6 +23214,117 @@ export interface components {
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           /** @enum {string|null} */
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        } | null;
+        capacityWait?: {
+          since: string;
+          slot: {
+            resource: string;
+            limit: number;
+            /** @enum {string} */
+            source: 'install_config' | 'start';
+            holders: {
+              runId: string;
+              workflowName: string | null;
+            }[];
+            waiters: {
+              runId: string;
+              workflowName: string | null;
+              since: string;
+            }[];
+            queued: {
+              requestId: string;
+              hostId: string;
+              workflowName: string | null;
+            }[];
+          };
+          ahead: {
+            runId: string;
+            workflowName: string | null;
+            since: string;
+          } | null;
+          runHolds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | unknown;
+          }[];
         } | null;
         operatorPause: {
           /** @enum {string} */

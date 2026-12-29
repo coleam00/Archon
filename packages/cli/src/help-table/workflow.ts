@@ -215,7 +215,7 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--watch',
           description:
-            'Repeat serial passes every 5 seconds; drain execution on shutdown;\n' +
+            'Repeat a pass every 5 seconds; on shutdown, finish the runs it resumed;\n' +
             'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
             'watch you ran by hand stays stopped until you start it',
         },

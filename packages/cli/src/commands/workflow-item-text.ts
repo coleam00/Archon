@@ -28,6 +28,7 @@ import { runStopRecordLines } from '@archon/workflows/attention-text';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
+import { capacityWaitLines } from './capacity-wait-text';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
 /** How the CLI names where an item's priority comes from: `own`, `part_of <key>`, or both. */
@@ -344,13 +345,25 @@ function answerLine(answer: ItemAnswer): string {
   return `  ${minute(answer.at)}  ${answer.runId.slice(0, 8)}  ${answer.node ?? '(node not recorded)'}  ${answerText(answer)}${via}`;
 }
 
-/** What the item waits for outside Archon, each open wait with when it falls due. */
+/**
+ * What the item waits for: outside Archon, each open wait with when it falls due, and each run
+ * that is ready to continue but kept out of its resource.
+ */
 function waitLines(read: WindowItem): string[] {
-  if (read.waits.length === 0) return ['  none'];
-  return read.waits.map(
+  const waits = read.waits.map(
     wait =>
       `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}${wait.sinceCommit === null ? '' : `, green at ${wait.sinceCommit} or newer`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
   );
+  const runs = read.runs.flatMap(({ id, workflow, capacityWait }) =>
+    capacityWait
+      ? [
+          `  run ${id.slice(0, 8)} (${workflow})`,
+          ...capacityWaitLines(capacityWait).map(line => `    ${line}`),
+        ]
+      : []
+  );
+  const lines = [...waits, ...runs];
+  return lines.length === 0 ? ['  none'] : lines;
 }
 
 /**
