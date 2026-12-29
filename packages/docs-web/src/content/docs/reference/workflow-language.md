@@ -958,7 +958,7 @@ curl -X POST http://localhost:3090/api/wait/signal \
 
 Use a Better Auth session cookie instead of `X-Archon-User` when browser authentication is enabled. The header is only for a trusted reverse proxy or loopback client; an auth-disabled local install can omit it. `data` is optional and becomes the wait's `payload`. The signal and its audit event are committed together. A ref whose wait was already signaled, expired, or ended is refused as `item_closed`, one to an earlier wait of a run now at another as `item_moved`, and one to a pause that is not an event wait as `not_event_wait`; nothing is written.
 
-The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself, and notices a signal, while it is alive. A run `archon workflow run` started and still follows needs no server either: at the wait's deadline the follower starts a detached pass of `archon workflow wake`, which continues the run, and another after the engine's retry time if that pass is refused, for example for a full resource. A run started with `--no-follow` on a CLI-only install continues through a wake job or `archon serve`. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due and signaled waits without a server; a running `archon serve` performs the same scan automatically unless started with `--no-wake`. The signal records the event; `archon workflow signal` then tries to continue the run at once in its own process. A signal sent over HTTP is continued by the server's scan, or, on a server started with `--no-wake`, only recorded: its response then reports `not_scheduled`, and `archon workflow wake`, a watch, the wake job or another server continues the run ([API reference](/reference/api/#attention-queue)). The same scan continues an attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume --run <run-id>`. An event wait an older version recorded without a `pauseId` cannot be signaled and is not continued on its deadline: attention lists it as needing the operator, who abandons it. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
+The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself, and notices a signal, while it is alive. A run `archon workflow run` started and still follows needs no server either: at the wait's deadline the follower starts a detached pass of `archon workflow wake`, which continues the run, and another after the engine's retry time if that pass is refused, for example for a full resource. A run started with `--no-follow` on a CLI-only install continues through a wake job or `archon serve`. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due and signaled waits without a server; a running `archon serve` performs the same scan automatically unless started with `--no-wake`. The signal records the event; `archon workflow signal` then tries to continue the run at once in its own process. A signal sent over HTTP is continued by the server's scan, or, on a server started with `--no-wake`, only recorded: `archon workflow wake`, a watch, the wake job or another server then continues the run, and the response's `continuation` says whether one is known to run ([API reference](/reference/api/#attention-queue)). The same scan continues an attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume --run <run-id>`. An event wait an older version recorded without a `pauseId` cannot be signaled and is not continued on its deadline: attention lists it as needing the operator, who abandons it. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
 
 A wait may be the sole terminal sink in a `loop_group` body. Archon then escalates the persisted cursor to the group and rechecks the group's completion condition after the wait completes. `max_iterations` still bounds uninterrupted autonomous iterations, but continuing past a terminal `attention` wait (an answer) permits one fresh iteration even after that bound; each further probe needs another answer. The next iteration reads the answer as `$LOOP_PREV.<wait-id>.output`. A non-terminal body wait is rejected because resuming a partial iteration would otherwise require replaying already-completed sibling work. A terminal `attention` wait is read past for the group's output, so `$group.output` is the work the wait depends on; see [Pausing to ask inside the body](/guides/loop-nodes/#pausing-to-ask-inside-the-body). Waits below more than one nested `loop_group` boundary are not supported.
 
@@ -1421,11 +1421,16 @@ value from a producer that was **skipped**. Declare that case per binding with t
 coalescing decision ("ready if either branch said so") stays in the consuming script, which
 is the YAML-coordinates / code-computes split. A skipped producer with **no**
 `if_skipped` fails the node with the
-binding, producer, and fix named: a binding never silently resolves to `''`.
+binding, producer, and fix named: a binding never silently resolves to `''`. The plain form
+`initial: $initial-ready.output` is the same read with no `if_skipped`, so it fails too. An
+empty output of a producer that did run stays an empty text. A value that mixes a reference
+with other text, such as `"Plan: $plan.output"`, is a template and not a binding to one
+output: there the whole output of a skipped node is empty text.
 `if_skipped` is literal data, so reference-looking text there is neither substituted nor
 validated as an output reference.
-The same directive works in an include's or a `workflow:` node's `with:` (see
-[Passing values into an included block](#passing-values-into-an-included-block)).
+The same rule and directive hold in an include's or a `workflow:` node's `with:` (see
+[Passing values into an included block](#passing-values-into-an-included-block)). A
+`workflow:` or `fan_out:` node fails before any child starts.
 
 `if_skipped` covers a producer that completed as **skipped**, including an exec node that
 ran until an opted-in timeout. A producer that **failed** always fails the binding too,
@@ -2520,6 +2525,15 @@ value can go: a `command:` or `script:` node's `with:` value that is exactly
 `until_bash:` check, and an AI node's prompt or command body. Any other surface that names the input, such as `when:`, `systemPrompt:`, a
 `loop:` prompt, or an attention message, is substituted at load, so it is a load error that
 names the node and field.
+
+A plain value that is exactly one `$node.output[.field]` reference follows the same rule
+wherever the block reads the input as a value: a `with:` value that is exactly
+`$INPUTS.<name>`, or an `INPUTS_<UPPER_SNAKE>` variable. When the producer did not run, the
+reading node fails. Every `bash:` and `script:` node of the block, and every `until_bash:`
+check, receives all of the block's inputs, so each of them fails, also one that never reads
+that input. Where `$INPUTS.<name>` stands in a prompt or other text, the reference itself is
+inserted there at load, and the whole output of a skipped node is empty text. Pass
+`{ from: $node.output }` to make an AI node's prompt fail instead.
 
 The second exception is `{ outputs }` with an optional `if_unreadable`: only a script
 node's own `with:` reads it (see
@@ -3820,7 +3834,9 @@ A `workflow:` node has **one** input channel per invocation: either the untyped 
 Setting both on one node is a load error. Values follow the same rule as an include's `with:`:
 JSON literals, except that `{ from, if_skipped }` is the binding directive, resolved before the
 child starts (see
-[Passing values into an included block](#passing-values-into-an-included-block)). Use `with:`
+[Passing values into an included block](#passing-values-into-an-included-block)). A plain
+`$node.output` value whose node did not run fails the node, and no child starts. `input:` is a
+text template, where the whole output of a skipped node is empty text. Use `with:`
 when the child declares named `inputs:` or when its `command:` bodies need named values:
 
 ```yaml

@@ -10,7 +10,7 @@ The pull request: $INPUTS.pr. Its URL names the repository (host and
 through the Archon CLI, whose argv is the JSON string array in
 `$ARCHON_CLI_COMMAND`, run as `<argv...> forge <op> --json …`, with `<ref>` =
 `{"repo":{"host":…,"path":…},"number":…}`. Read with `pr.view` and
-`--data '{"selector":{"kind":"number","ref":<ref>}}'`; write with `pr.edit-body`
+`--data '{"selector":{"kind":"number","ref":<ref>}}'`; write with `pr.edit`
 and `--data-file`, so the description never reaches a command line. Read an issue
 with `workitem.view` and `--data '{"ref":<issue ref>}'`. A failed operation is the
 answer: report it, and never repeat it through another tool.
@@ -49,8 +49,10 @@ answer: report it, and never repeat it through another tool.
    when its own body's dated ruling keeps it open. Change no other
    reference, and add none when the description links no issue.
 5. When something changed, apply the complete description: write the request
-   `{"ref":<ref>,"body":<description>}` to `$ARTIFACTS_DIR/pr-body-final.json` and
-   pass it to `pr.edit-body` with `--data-file`. When nothing changed, edit nothing.
+   `{"ref":<ref>,"headRevision":<head>,"body":<description>}` to
+   `$ARTIFACTS_DIR/pr-body-final.json` and pass it to `pr.edit` with `--data-file`.
+   `<head>` is the full commit whose diff you read (`git rev-parse HEAD`); the edit is
+   refused when the pull request is at another. When nothing changed, edit nothing.
 
 Never modify files in the checkout, commit, push, change the pull request's draft
 state, or touch the review comment.

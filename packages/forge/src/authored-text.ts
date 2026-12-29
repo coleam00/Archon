@@ -20,7 +20,12 @@ const exact = <R extends ForgeMutationRequest>(request: R): R => request;
 /** Which text of each write its author wrote for people to read. Every write must say. */
 const authoredText: { [Op in ForgeMutationRequest['op']]: AuthoredTextMask<Op> } = {
   'pr.create': (r, mask) => ({ ...r, title: mask(r.title), body: mask(r.body) }),
-  'pr.edit-body': (r, mask) => ({ ...r, body: mask(r.body) }),
+  // An edit may name only one of the two; the other stays absent.
+  'pr.edit': (r, mask) => ({
+    ...r,
+    ...(r.title === undefined ? {} : { title: mask(r.title) }),
+    ...(r.body === undefined ? {} : { body: mask(r.body) }),
+  }),
   'workitem.edit-body': (r, mask) => ({ ...r, body: mask(r.body) }),
   'pr.thread.reply': (r, mask) => ({ ...r, body: mask(r.body) }),
   // The marker is the body's first line, so both are masked or a plugin finds them apart.

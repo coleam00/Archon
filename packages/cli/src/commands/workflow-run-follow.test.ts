@@ -14,7 +14,7 @@ import { removeCredential, saveCredential, setDefault } from '@archon/core/db/na
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createCodebase } from '@archon/core/db/codebases';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { wakerAbsence } from '@archon/core/workflows/wake-last-pass';
+import { wakerStanding } from '@archon/core/workflows/wake-last-pass';
 import { bindingRefusalText, runAttentionLines } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
@@ -808,7 +808,7 @@ test("a follower's own wake pass leaves no sign that another waker comes, as a w
     onScratchStore(async store => {
       const host = { deps: { store } } as unknown as WorkflowHost;
       expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
-      return (await wakerAbsence(new Date())).absent;
+      return (await wakerStanding(new Date())).standing === 'absent';
     });
   Object.assign(process.env, followWakeEnv);
   expect(await pass()).toBe(true);

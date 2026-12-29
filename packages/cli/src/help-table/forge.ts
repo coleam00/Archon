@@ -31,7 +31,7 @@ const forgeOperationDescriptions = {
   'repo.label.ensure': 'Explicitly ensure one repository label exists',
   'pr.view': 'Read a pull request by number or by qualified head',
   'pr.create': 'Open a pull request and verify it by reading it back',
-  'pr.edit-body': 'Replace a pull request body and verify the result',
+  'pr.edit': 'Replace a pull request title, body or both at its head and verify the result',
   'pr.ready': 'Take a pull request out of draft and verify the result',
   'pr.draft': 'Convert a pull request to draft and verify the result',
   'pr.close': 'Close a pull request without merging and verify the result',

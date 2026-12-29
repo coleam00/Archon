@@ -3,20 +3,18 @@ import type { NodeFailureKind } from '../../schemas/node-execution';
 import type { JsonValue } from '../../output-ref';
 import { substituteWorkflowVariables } from '../../workflow-variables';
 import type { ChildWorkflowOutcome } from '../child-run';
-import { isBindingDirectiveShape } from '../../schemas';
 import {
   resolveRunInputs,
   nodeTemplateReferences,
   type ShellInputContext,
-  resolveBindingDirective,
   resolveWorkflowValue,
 } from '../references';
 
 /**
  * Resolve a `workflow:` node's or runtime-width include's `with:` map for its child runs.
- * A binding directive (#5760) resolves as on a command/script node, so a failed or
- * fallback-less skipped producer throws before any child spawns; every other value keeps
- * the lenient {@link resolveWorkflowValue} path. Executor and dry-run both call this.
+ * A value that reads one node's output, plain or as a binding directive, throws before any
+ * child spawns when that node failed, or did not run and has no `if_skipped`. Executor and
+ * dry-run both call this.
  */
 export function resolveChildRunInputs(
   consumerId: string,
@@ -26,9 +24,7 @@ export function resolveChildRunInputs(
 ): Record<string, JsonValue> {
   const resolved: Record<string, JsonValue> = {};
   for (const [name, rawValue] of Object.entries(withMap)) {
-    resolved[name] = isBindingDirectiveShape(rawValue)
-      ? resolveBindingDirective(consumerId, name, rawValue, ctx)
-      : resolveWorkflowValue(rawValue, ctx, runInputs, false);
+    resolved[name] = resolveWorkflowValue(consumerId, name, rawValue, ctx, runInputs, false);
   }
   return resolved;
 }

@@ -296,6 +296,12 @@ describe('publish-pr writes the description section a delivery round prepared', 
     expect(result.bodies).toEqual([`Written by hand.\n\n${START}\n| case | ms |\n| --- | --- |\n| a | 12 |\n\n${END}\n`]);
   });
 
+  it('writes the section for the pushed commit while the forge still reports the previous head', () => {
+    const result = publishSection({ tracker: { pr: { headRefOid: 'previous' } } });
+    expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
+    expect(forgeCalls(result).find(call => call.op === 'pr.edit')?.request.headRevision).toBe(result.head);
+  });
+
   it('preserves fenced and inline marker examples', () => {
     const live = `Author text.  \n\n\`\`\`md\n${START}\nexample\n${END}\n\`\`\`\nInline: \`${START}\` and \`${END}\`.  \n\n`;
     const result = publishSection({
@@ -303,11 +309,12 @@ describe('publish-pr writes the description section a delivery round prepared', 
       forgeAt: head => ({ kind: 'fake', response: [
         forgeOperation('pr.view', { pr: forgePrRecord({ head_revision: head }), title: 'A title', body: live }),
         forgeOperation('pr.view', { pr: forgePrRecord({ head_revision: head }), title: 'A title', body: live }),
-        forgeOperation('pr.edit-body', {
+        forgeOperation('pr.edit', {
           target: PR,
           outcome: 'applied',
           changed: true,
           pr: forgePrRecord({ head_revision: head }),
+          titleDigest: 'sha256:title',
           bodyDigest: 'sha256:body',
         }),
       ] }),
@@ -378,7 +385,7 @@ describe('publish-pr writes the description section a delivery round prepared', 
         forgeOperation('pr.view', null),
         forgeOperation('pr.create', { target: PR.repo, outcome: 'applied', changed: true, pr: forgePrRecord({ head_revision: head }) }),
         forgeOperation('pr.view', { pr: forgePrRecord({ head_revision: head }), title: 'A title', body: 'A body' }),
-        forgeFailure('pr.edit-body', 'refused', 'edit unavailable'),
+        forgeFailure('pr.edit', 'refused', 'edit unavailable'),
       ] }),
     });
     expect(result.code).toBe(1);
