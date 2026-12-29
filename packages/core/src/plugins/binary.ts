@@ -40,7 +40,7 @@ import {
   RESERVED_CHAT_PLATFORMS,
   type ChatPluginDescriptor,
 } from '@archon/chat-contract/descriptor';
-import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
+import { maintainedDescriptors } from '@archon/providers';
 import { bunTarget } from '@archon/paths/release-asset';
 import type { PluginRef, ResolvedBinarySource } from './source';
 import { downloadVerifiedAsset, githubRelease } from './github-release';
@@ -82,8 +82,8 @@ async function inspectInstallableProvider(
     processProviderRegistration(maintainedDescriptors[entry], [stagedBinary])
   );
   const installed = receipts.filter(isProviderReceipt).filter(receipt => receipt.id !== id);
+  // The receipts on disk, not this process's registry: a server has the version it replaces loaded.
   const registrations = [
-    ...getRegisteredProviders().filter(provider => !isMaintainedProvider(provider.id)),
     ...reserved,
     ...installed.map(receipt => processProviderRegistration(receipt.descriptor, [stagedBinary])),
   ];

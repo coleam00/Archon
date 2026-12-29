@@ -9752,7 +9752,67 @@ export interface paths {
       };
     };
     put?: never;
-    post?: never;
+    /** Add, update or remove a plugin, which runs its publisher's code on this machine */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['PluginChangeInput'];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['PluginChangeResult'];
+          };
+        };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change plugins */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The change was refused or failed; the error says why */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
     delete?: never;
     options?: never;
     head?: never;
@@ -26361,6 +26421,19 @@ export interface components {
         source?: string;
         problem?: string;
       }[];
+    };
+    PluginChangeResult: {
+      report: string[];
+      needsRestart: boolean;
+    };
+    PluginChangeInput: {
+      /** @enum {string} */
+      change: 'add' | 'update' | 'remove';
+      /**
+       * @description The plugin as `archon plugin` takes it: `owner/repo[/path][@tag]`
+       * @example coleam00/Archon/plugins/forge-github
+       */
+      plugin: string;
     };
     PluginMarketplace: {
       generatedAt: string;

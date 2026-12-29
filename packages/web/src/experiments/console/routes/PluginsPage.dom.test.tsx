@@ -42,10 +42,18 @@ const json = (body: unknown, status = 200): Response =>
     status,
     headers: { 'Content-Type': 'application/json' },
   });
+const whoami = (mayAdmin: boolean): unknown => ({ by: null, byProof: null, role: null, mayAdmin });
 let installed: InstalledPlugins;
 let answers: Record<string, () => Response | Promise<Response>>;
+let sent: unknown[] = [];
+let answerChange: () => Response | Promise<Response>;
 globalThis.fetch = Object.assign(
-  async (input: RequestInfo | URL): Promise<Response> => {
+  async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (init?.method?.toLowerCase() === 'post') {
+      expect(String(input)).toBe('/api/plugins');
+      sent.push(JSON.parse(String(init.body)));
+      return answerChange();
+    }
     const answer = answers[String(input)];
     if (answer === undefined) throw new Error(`the test fetched ${String(input)}`);
     return answer();
@@ -57,7 +65,8 @@ let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await unmount?.();
   unmount = undefined;
-  for (const key of [K.plugins, K.pluginMarketplace]) invalidate(key);
+  sent = [];
+  for (const key of [K.plugins, K.pluginMarketplace, K.whoami]) invalidate(key);
 });
 
 async function page(
@@ -68,6 +77,7 @@ async function page(
   installed = { plugins, broken, configured: [] };
   const plain = { ...installed, plugins: plugins.map(({ update: _update, ...rest }) => rest) };
   answers = {
+    '/api/operator/whoami': () => json(whoami(true)),
     '/api/plugins': () => json(plain),
     '/api/plugins?updates=true': () => json(installed),
     '/api/plugins/marketplace': () =>
@@ -83,10 +93,26 @@ async function page(
   await settle();
   return mounted.container;
 }
-const commands = (root: HTMLElement): (string | null)[] =>
-  [...root.querySelectorAll('code')].map(code => code.textContent);
+const button = (root: HTMLElement, label: string): HTMLButtonElement => {
+  const found = [...root.querySelectorAll('button')].find(
+    each => (each.getAttribute('aria-label') ?? each.textContent) === label
+  );
+  if (found === undefined) throw new Error(`no button '${label}'`);
+  return found;
+};
+const click = async (root: HTMLElement, label: string): Promise<void> => {
+  await act(async () => {
+    button(root, label).click();
+  });
+  await settle();
+};
+/** What the page offers to do, but not Remove, which every installed plugin has. */
+const offers = (root: HTMLElement): string[] =>
+  [...root.querySelectorAll('button[aria-label]')]
+    .map(each => each.getAttribute('aria-label') ?? '')
+    .filter(label => /^(Install|Update) /.test(label));
 
-test('only a plugin with an update offers the update command', async () => {
+test('only a plugin with an update offers the update', async () => {
   const root = await page(
     {
       plugins: [
@@ -99,7 +125,7 @@ test('only a plugin with an update offers the update command', async () => {
     },
     []
   );
-  expect(commands(root)).toEqual(['archon plugin update acme/old']);
+  expect(offers(root)).toEqual(['Update acme/old']);
   expect(root.textContent).toContain('An update installs v2');
   expect(root.textContent).toContain('Up to date');
   expect(root.textContent).toContain('needs Archon 9');
@@ -118,7 +144,7 @@ test('the marketplace offers an install only where it fits', async () => {
       listed('acme/newer', { compatible: false, archon: '>=9.0.0' }),
     ]
   );
-  expect(commands(root)).toEqual(['archon plugin add acme/fits']);
+  expect(offers(root)).toEqual(['Update acme/bad', 'Install acme/fits']);
   expect(root.textContent).toContain('Needs Archon >=9.0.0');
   expect(root.textContent).toContain('Read the source');
   expect(root.textContent).toContain('Repair acme/bad');
@@ -143,12 +169,12 @@ test('a search keeps the last results, marked as searching, until the server ans
   });
   await act(() => new Promise(resolve => setTimeout(resolve, 300)));
   expect(root.textContent).toContain('Searching…');
-  expect(commands(root)).toHaveLength(2);
+  expect(offers(root)).toHaveLength(2);
 
   answer(json({ generatedAt: '', notice: '', plugins: [listed('acme/two')] }));
   await settle();
   expect(root.textContent).not.toContain('Searching…');
-  expect(commands(root)).toEqual(['archon plugin add acme/two']);
+  expect(offers(root)).toEqual(['Install acme/two']);
 });
 
 test('no install is offered while the installed plugins are unknown', async () => {
@@ -156,7 +182,7 @@ test('no install is offered while the installed plugins are unknown', async () =
     '/api/plugins': () => json({ error: 'unreadable' }, 500),
   });
   expect(root.textContent).toContain('acme/one');
-  expect(commands(root)).toEqual([]);
+  expect(offers(root)).toEqual([]);
 });
 
 test('a failed update check does not leave the earlier answer on the page', async () => {
@@ -182,4 +208,58 @@ test('a failed read of one part leaves the others on the page', async () => {
   expect(alerts).toHaveLength(2);
   expect(alerts.join()).toContain('no git');
   expect(alerts.join()).toContain('archon.diy is down');
+});
+
+test('installing an unreviewed plugin asks first, then says what was done', async () => {
+  const root = await page({ plugins: [] }, [listed('acme/one')]);
+  answerChange = () => json({ report: ['Installed acme/one'], needsRestart: true });
+  await click(root, 'Install acme/one');
+  expect(root.textContent).toContain('Nobody at Archon has reviewed acme/one');
+  await click(root, 'Cancel');
+  expect(sent).toEqual([]);
+
+  await click(root, 'Install acme/one');
+  await click(root, 'Install');
+  expect(sent).toEqual([{ change: 'add', plugin: 'acme/one' }]);
+  const status = root.querySelector('[role="status"]')?.textContent;
+  expect(status).toContain('Installed acme/one');
+  expect(status).toContain('Restart Archon');
+});
+
+test('an official plugin installs at once, and a workflow pack asks for no restart', async () => {
+  const root = await page({ plugins: [] }, [listed('coleam00/pack', { official: true })]);
+  answerChange = () => json({ report: ['Installed it'], needsRestart: false });
+  await click(root, 'Install coleam00/pack');
+  expect(sent).toEqual([{ change: 'add', plugin: 'coleam00/pack' }]);
+  expect(root.textContent).toContain('Installed it');
+  expect(root.textContent).not.toContain('Restart Archon');
+});
+
+test('removing asks first, reads the list again and shows why a change was refused', async () => {
+  const root = await page({ plugins: [plugin('acme/here')] }, []);
+  answerChange = () => json({ error: 'another change is running' }, 422);
+  await click(root, 'Remove acme/here');
+  expect(sent).toEqual([]);
+  await click(root, 'Remove');
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain('another change is running');
+
+  answerChange = () => {
+    answers['/api/plugins'] = answers['/api/plugins?updates=true'] = () =>
+      json({ plugins: [], broken: [], configured: [] });
+    return json({ report: ['Removed acme/here'], needsRestart: true });
+  };
+  await click(root, 'Remove acme/here');
+  await click(root, 'Remove');
+  expect(root.querySelector('[role="status"]')?.textContent).toContain('Removed acme/here');
+  expect(root.querySelector('[aria-label="Remove acme/here"]')).toBeNull();
+});
+
+test('a member sees the plugins, why they cannot change them, and no buttons', async () => {
+  const root = await page({ plugins: [plugin('acme/here')] }, [listed('acme/one')], {
+    '/api/operator/whoami': () => json(whoami(false)),
+  });
+  expect(root.textContent).toContain('acme/here');
+  expect(root.textContent).toContain('Only the operator or an admin may change plugins.');
+  expect(root.querySelectorAll('button[aria-label^="Remove"]')).toHaveLength(0);
+  expect(offers(root)).toEqual([]);
 });

@@ -28,6 +28,7 @@ function app(deps: Partial<PluginRouteDeps>): OpenAPIHono {
   registerPluginRoutes(hono, {
     installed: async () => installed,
     marketplace: async () => ({ generatedAt: '2026-12-29T00:00:00Z', plugins: [] }),
+    change: async () => ({ report: [], needsRestart: false }),
     ...deps,
   });
   return hono;
@@ -113,4 +114,26 @@ test('the catalog is kept for a minute, and a failed read is not kept', async ()
   expect((await read()).generatedAt).toBe('2');
   at = 60_000;
   expect((await read()).generatedAt).toBe('3');
+});
+
+test('a change is passed on, and a refused one answers with the reason', async () => {
+  const hono = app({
+    change: async (change, plugin) => {
+      if (plugin === 'acme/no') throw new Error('acme/no is not installed');
+      return { report: [`${change} ${plugin}`], needsRestart: true };
+    },
+  });
+  const send = (body: unknown): Response | Promise<Response> =>
+    hono.request('/api/plugins', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const done = await send({ change: 'add', plugin: 'acme/tools@v1' });
+  expect(done.status).toBe(200);
+  expect(await done.json()).toEqual({ report: ['add acme/tools@v1'], needsRestart: true });
+  const refused = await send({ change: 'remove', plugin: 'acme/no' });
+  expect(refused.status).toBe(422);
+  expect(await refused.json()).toMatchObject({ error: 'acme/no is not installed' });
+  expect((await send({ change: 'copy', plugin: 'acme/tools' })).status).toBe(400);
 });

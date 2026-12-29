@@ -913,12 +913,17 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 
 ## Plugins
 
-What the console's Plugins page reads. Neither route changes anything: plugins are added, updated and removed with [`archon plugin`](/reference/cli/).
+What the console's Plugins page uses, and what [`archon plugin`](/reference/cli/) does on the command line.
 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/plugins` | The installed plugins, those whose receipt cannot be used with why, and those the config runs from a command (without the command). `?updates=true` also asks GitHub what `archon plugin update` would install for each, as `archon plugin list --updates` does, which can take seconds |
 | GET | `/api/plugins/marketplace` | The plugins [archon.diy](https://archon.diy/plugins/) lists, with whether each accepts this Archon version. `?search=` keeps those `archon plugin search` finds for the same words. 503 with the reason when the catalog cannot be read |
+| POST | `/api/plugins` | Add, update or remove a plugin; operator or admin only |
+
+`POST /api/plugins` takes `{"change": "add" | "update" | "remove", "plugin": "owner/repo[/path][@tag]"}` and does what the `archon plugin` command of that name does, on the server's machine. An add or update downloads the publisher's code, and a provider or chat plugin is run once to check it, so the route follows the [admin rule](#ai-provider-credentials) of the stored credentials. It asks for no confirmation: the console asks before it adds a plugin nobody at Archon has reviewed.
+
+It answers `report`, what was done a line each, and `needsRestart`: a running server uses a workflow pack at once, and any other kind once it restarts. A change that is refused or fails answers **422** with the reason in `error`.
 
 ## Configuration
 

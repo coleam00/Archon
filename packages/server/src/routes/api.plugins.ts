@@ -1,9 +1,12 @@
 /**
  * `GET /api/plugins` and `GET /api/plugins/marketplace`: what this install has and what
- * archon.diy lists, the reads `archon plugin list` and `archon plugin search` print. They
- * change nothing. Plugins are added, updated and removed with the CLI.
+ * archon.diy lists, the reads `archon plugin list` and `archon plugin search` print.
+ * `POST /api/plugins` adds, updates or removes one as `archon plugin` does. It runs a
+ * publisher's code on this machine, so it is for the operator or an admin; it is no operator
+ * operation, so no model is offered it.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { PLUGIN_CHANGES, type ChangedPlugin, type PluginChange } from '@archon/core/plugins/change';
 import type { InstalledPlugins } from '@archon/core/plugins/installed';
 import {
   matchingPlugins,
@@ -13,10 +16,12 @@ import {
 import {
   apiError,
   getLog,
+  getValidatedBody,
   getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { createAdminRoute } from './route-access';
 
 const target = {
   /** Absent when the update would install a workflow pack's default branch. */
@@ -130,9 +135,40 @@ const marketplaceRoute = createRoute({
   },
 });
 
+const changeSchema = z
+  .strictObject({
+    change: z.enum(PLUGIN_CHANGES),
+    plugin: z.string().min(1).openapi({
+      description: 'The plugin as `archon plugin` takes it: `owner/repo[/path][@tag]`',
+      example: 'coleam00/Archon/plugins/forge-github',
+    }),
+  })
+  .openapi('PluginChangeInput');
+const changedSchema = z
+  .object({
+    /** What was done, a line each, as `archon plugin` prints it. */
+    report: z.array(z.string()),
+    /** Whether this server uses the change only once it restarts. */
+    needsRestart: z.boolean(),
+  })
+  .openapi('PluginChangeResult');
+
+const changeRoute = createAdminRoute('change plugins', {
+  method: 'post',
+  path: '/api/plugins',
+  tags: ['Plugins'],
+  summary: "Add, update or remove a plugin, which runs its publisher's code on this machine",
+  request: { body: { content: { 'application/json': { schema: changeSchema } }, required: true } },
+  responses: {
+    200: { content: { 'application/json': { schema: changedSchema } }, description: 'OK' },
+    422: jsonError('The change was refused or failed; the error says why'),
+  },
+});
+
 export interface PluginRouteDeps {
   installed(options: { updates: boolean }): Promise<InstalledPlugins>;
   marketplace(): Promise<Marketplace>;
+  change(change: PluginChange, plugin: string): Promise<ChangedPlugin>;
 }
 
 /** The site makes a new catalog once a day. */
@@ -181,6 +217,19 @@ export function registerPluginRoutes(app: OpenAPIHono, deps: PluginRouteDeps): v
     } catch (error) {
       getLog().error({ err: error }, 'plugins.list_failed');
       return apiError(c, 500, 'Failed to read the installed plugins');
+    }
+  });
+
+  registerOpenApiRoute(changeRoute, async c => {
+    const { change, plugin } = getValidatedBody(c, changeSchema);
+    try {
+      const body: z.infer<typeof changedSchema> = await deps.change(change, plugin);
+      getLog().info({ change, plugin }, 'plugins.changed');
+      return c.json(body);
+    } catch (error) {
+      // The installer's errors are written for the operator, and nobody else gets here.
+      getLog().warn({ err: error, change, plugin }, 'plugins.change_failed');
+      return apiError(c, 422, (error as Error).message);
     }
   });
 

@@ -8,6 +8,7 @@ import { changeMergeState, viewWorkItem } from '@archon/adapters/forge-host';
 import { getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { marketplacePlugins } from '@archon/core/plugins/catalog';
+import { changePlugin } from '@archon/core/plugins/change';
 import { installedPlugins } from '@archon/core/plugins/installed';
 import { appVersion } from '../app-version';
 import {
@@ -181,6 +182,7 @@ export function registerApiRoutes(
   });
   registerPluginRoutes(app, {
     installed: options => installedPlugins(pluginEnvironment(), options),
+    change: (change, plugin) => changePlugin(change, plugin, pluginEnvironment()),
     marketplace: keptMarketplace(() => marketplacePlugins(pluginEnvironment())),
   });
   registerArtifactRoutes(app);

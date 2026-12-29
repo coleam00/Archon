@@ -63,7 +63,8 @@ export async function pluginCommand(
       await withPluginMutationLock(env.pluginsDir, () => copyPlugin(ref, env));
       return 0;
     }
-    for (const line of await changePlugin(subcommand, target, env)) console.log(line);
+    const { report } = await changePlugin(subcommand, target, env);
+    for (const line of report) console.log(line);
     return 0;
   } catch (error) {
     console.error(`Error: ${(error as Error).message}`);

@@ -1,9 +1,9 @@
 /**
  * `/console/plugins`: what this install has, what an update would bring, and what the
- * marketplace lists. It changes nothing: each action is an `archon` command to copy and run
- * on the machine Archon runs on.
+ * marketplace lists. An admin adds, updates and removes plugins here, as `archon plugin` does.
  */
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { PLUGIN_BUTTON, PluginChangeButton, PluginChanges } from '../components/PluginChange';
 import { ReadFailure } from '../components/ReadFailure';
 import * as skill from '../skills';
 import type { InstalledPlugins, PluginMarketplace } from '../skills';
@@ -25,48 +25,45 @@ export function PluginsPage(): ReactElement {
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-4 border-b border-border px-4 py-4 md:px-6">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-base font-medium text-text-primary">Plugins</h1>
-          <p className="text-xs text-text-tertiary">
-            Run the commands where Archon runs (in its container, for Docker), then refresh.
-          </p>
-        </div>
+        <h1 className="min-w-0 flex-1 text-base font-medium text-text-primary">Plugins</h1>
         <button
           type="button"
           onClick={() => {
             invalidate(K.plugins);
             invalidate(K.pluginMarketplace);
           }}
-          className={BUTTON}
+          className={PLUGIN_BUTTON}
         >
           Refresh
         </button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 pb-10 pt-5 md:px-6">
-        <Section title="Installed">
-          {plain.error && (
-            <ReadFailure retry={plain.refetch}>
-              The installed plugins could not be read: {plain.error.message}
-            </ReadFailure>
-          )}
-          {plain.data && updates.error && (
-            <ReadFailure retry={updates.refetch}>
-              Updates could not be checked: {updates.error.message}
-            </ReadFailure>
-          )}
-          {plain.data ? (
-            <InstalledList
-              installed={plain.data}
-              updateOf={plugin => updateOf.get(versionKey(plugin))}
-              checking={updates.error === undefined}
-            />
-          ) : (
-            !plain.error && <Note>Loading the installed plugins…</Note>
-          )}
-        </Section>
-        <Section title="Marketplace">
-          <Marketplace installed={plain.data} />
-        </Section>
+        <PluginChanges>
+          <Section title="Installed">
+            {plain.error && (
+              <ReadFailure retry={plain.refetch}>
+                The installed plugins could not be read: {plain.error.message}
+              </ReadFailure>
+            )}
+            {plain.data && updates.error && (
+              <ReadFailure retry={updates.refetch}>
+                Updates could not be checked: {updates.error.message}
+              </ReadFailure>
+            )}
+            {plain.data ? (
+              <InstalledList
+                installed={plain.data}
+                updateOf={plugin => updateOf.get(versionKey(plugin))}
+                checking={updates.error === undefined}
+              />
+            ) : (
+              !plain.error && <Note>Loading the installed plugins…</Note>
+            )}
+          </Section>
+          <Section title="Marketplace">
+            <Marketplace installed={plain.data} />
+          </Section>
+        </PluginChanges>
       </div>
     </section>
   );
@@ -74,9 +71,6 @@ export function PluginsPage(): ReactElement {
 
 /** An update answer belongs to the version it was asked for, not to one installed since. */
 const versionKey = ({ id, tag, commit }: Installed): string => `${id}@${tag ?? ''}#${commit}`;
-
-const BUTTON =
-  'shrink-0 rounded-md border border-border bg-surface px-2.5 py-1 text-console-13 text-text-primary transition-colors duration-150 ease-out hover:bg-surface-hover';
 
 function Section({ title, children }: { title: string; children: ReactNode }): ReactElement {
   return (
@@ -112,37 +106,6 @@ function Tag({
   );
 }
 
-/** A command to run on Archon's machine. Selectable, for a browser that refuses the clipboard. */
-function Command({ command }: { command: string }): ReactElement {
-  const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
-  const copy = async (): Promise<void> => {
-    try {
-      // Undefined on a console served over plain HTTP from another machine.
-      await navigator.clipboard.writeText(command);
-      setCopied('yes');
-    } catch {
-      setCopied('failed');
-    }
-  };
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <code className="min-w-0 flex-1 select-all rounded-md bg-surface-elevated px-2 py-1 font-mono text-console-12 text-text-secondary [overflow-wrap:anywhere]">
-        {command}
-      </code>
-      <button
-        type="button"
-        aria-label={`Copy ${command}`}
-        onClick={() => void copy()}
-        className={BUTTON}
-      >
-        <span aria-live="polite">
-          {{ no: 'Copy', yes: 'Copied', failed: 'Select it to copy' }[copied]}
-        </span>
-      </button>
-    </div>
-  );
-}
-
 function InstalledList({
   installed: { plugins, broken, configured },
   updateOf,
@@ -167,15 +130,28 @@ function InstalledList({
           </div>
           <PluginId id={plugin.id} />
           <UpdateLine plugin={plugin} update={updateOf(plugin)} checking={checking} />
+          <PluginChangeButton
+            change="remove"
+            plugin={plugin.id}
+            confirm={`Remove ${plugin.id} and the files it installed?`}
+          />
         </li>
       ))}
-      {broken.map(({ id, message }) => (
+      {broken.map(({ id, state, message }) => (
         <li key={id} className="flex flex-col gap-1 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-console-13 text-text-primary">{id}</span>
             <Tag tone="warning">Can't be used</Tag>
           </div>
           <p className="text-console-13 text-text-secondary [overflow-wrap:anywhere]">{message}</p>
+          <div className="flex flex-wrap items-start gap-2">
+            {state === 'unreadable' && <PluginChangeButton change="update" plugin={id} />}
+            <PluginChangeButton
+              change="remove"
+              plugin={id}
+              confirm={`Remove the receipt of ${id}? The files it installed stay, because the receipt can't say which they are.`}
+            />
+          </div>
         </li>
       ))}
       {configured.map(({ kind, plugin, source, problem }) => (
@@ -246,7 +222,7 @@ function UpdateLine({
           <p className="text-console-13 text-text-primary">
             An update installs {update.tag ?? update.commit.slice(0, 12)}
           </p>
-          <Command command={`archon plugin update ${id}`} />
+          <PluginChangeButton change="update" plugin={id} />
         </div>
       );
     case 'blocked':
@@ -379,5 +355,15 @@ function InstallLine({
   if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
   if (!plugin.compatible)
     return <Note>Needs Archon {plugin.archon}, which this install is not</Note>;
-  return <Command command={plugin.installCommand} />;
+  return (
+    <PluginChangeButton
+      change="add"
+      plugin={plugin.id}
+      confirm={
+        plugin.official
+          ? undefined
+          : `Nobody at Archon has reviewed ${plugin.id}. Installing it runs its publisher's code as the user Archon runs as.`
+      }
+    />
+  );
 }
