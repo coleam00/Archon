@@ -692,6 +692,49 @@ test('an unprepared start names what prepares it: the install hold, or its host'
   expect(held).not.toContain('archon trigger drain');
 });
 
+test('the waiting section lists every open condition, and a hold only a person ends is none', () => {
+  const at = '2026-11-01T09:30:00.000Z';
+  const holdOn = (key: string, until: ItemRead['holds'][number]['until']) => ({
+    id: `on-${key}`,
+    target: {
+      scope: 'item' as const,
+      item: { id: key, projectKey: 'acme/web', key },
+      project: { id: 'cb-1', name: 'acme/renamed' },
+    },
+    setBy: 'stage',
+    setAt: at,
+    reason: null,
+    setId: `on-${key}`,
+    until,
+  });
+  const waiting = (holds: ItemRead['holds']): string[] => {
+    const lines = itemReadLines({ ...read, holds }, SERVED);
+    const section = lines.slice(lines.indexOf('Waiting for:') + 1);
+    return section.slice(0, section.indexOf(''));
+  };
+  const pullRequest = 'https://forge.test/acme/app/pull/7';
+  const notYet = (why: string) => ({ answer: 'not_yet' as const, why, at });
+  const plain = holdOn('issue-7', null);
+  expect(
+    waiting([
+      plain,
+      holdOn('issue-7', { kind: 'pull_request_merged', pullRequest, read: notYet('it is open') }),
+      // One set on the order this item is part of.
+      holdOn('order', {
+        kind: 'item_landed',
+        item: { id: 'b', projectKey: 'acme/web', key: 'issue-9' },
+        read: notYet('issue-9 is open'),
+      }),
+      holdOn('issue-7', { kind: 'unreadable', read: notYet('a newer version set it') }),
+    ])
+  ).toEqual([
+    `  pull request ${pullRequest} to merge: it is open, read 2026-11-01T09:30Z (hold on-issue-7 on item issue-7 in project acme/renamed)`,
+    '  item issue-9 to land: issue-9 is open, read 2026-11-01T09:30Z (hold on-order on item order in project acme/renamed)',
+    '  something this version of Archon cannot read: a newer version set it, read 2026-11-01T09:30Z (hold on-issue-7 on item issue-7 in project acme/renamed)',
+  ]);
+  expect(waiting([plain])).toEqual(['  none']);
+});
+
 test('a start being prepared names its owner and the recovery for when that process stopped', () => {
   const start = {
     receiptId: 'receipt-1',

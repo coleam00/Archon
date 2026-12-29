@@ -239,7 +239,7 @@ export function createFileAdmissionStore(
     liftMetHolds: async () => [],
     duePullRequests: async () => [],
     claimPullRequestRead: async () => false,
-    recordPullRequestRead: async () => [],
+    recordPullRequestRead: async () => ({ items: [], change: null }),
     setRunHold: (runId, reason) =>
       commit(root, [], async () => {
         const existing = await readRunHold(root, runId);

@@ -5,7 +5,14 @@
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
-import { describeHoldRead, describeHolds } from '@archon/workflows/schemas/hold';
+import {
+  describeAwaited,
+  describeHoldRead,
+  describeHoldScope,
+  describeHolds,
+  type Hold,
+  type HoldUntil,
+} from '@archon/workflows/schemas/hold';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import type { ItemReadLink } from '@archon/workflows/schemas/item-link';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
@@ -345,14 +352,27 @@ function answerLine(answer: ItemAnswer): string {
   return `  ${minute(answer.at)}  ${answer.runId.slice(0, 8)}  ${answer.node ?? '(node not recorded)'}  ${answerText(answer)}${via}`;
 }
 
+/** What a condition waits for, what its last read found, and which hold it is. */
+export function openConditionText(
+  { id, target }: Pick<Hold, 'id' | 'target'>,
+  until: HoldUntil
+): string {
+  return `${describeAwaited(until)}: ${until.read.why}, read ${minute(until.read.at)} (hold ${id} on ${describeHoldScope(target)})`;
+}
+
 /**
- * What the item waits for: outside Archon, each open wait with when it falls due, and each run
- * that is ready to continue but kept out of its resource.
+ * What the item waits for: the events its runs wait for, each with when it falls due, then the
+ * conditions that hold it, its own and those of the items it is part of, then each run that is
+ * ready to continue but kept out of its resource. A hold only a person ends waits for nothing; the
+ * item's facts name it.
  */
 function waitLines(read: WindowItem): string[] {
-  const waits = read.waits.map(
+  const events = read.waits.map(
     wait =>
       `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}${wait.sinceCommit === null ? '' : `, green at ${wait.sinceCommit} or newer`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
+  );
+  const conditions = read.holds.flatMap(hold =>
+    hold.until === null ? [] : [`  ${openConditionText(hold, hold.until)}`]
   );
   const runs = read.runs.flatMap(({ id, workflow, capacityWait }) =>
     capacityWait
@@ -362,7 +382,7 @@ function waitLines(read: WindowItem): string[] {
         ]
       : []
   );
-  const lines = [...waits, ...runs];
+  const lines = [...events, ...conditions, ...runs];
   return lines.length === 0 ? ['  none'] : lines;
 }
 
