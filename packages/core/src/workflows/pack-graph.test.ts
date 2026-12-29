@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,6 +86,7 @@ async function fixture(packIn: 'project' | 'source') {
       commands: {},
     }),
     projectOf: async () => null,
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
     triggersDirectory: () => triggers,
     projectKeyOf: async (cwd: string) => (cwd === project ? 'acme/widgets' : 'acme/other'),
   };
@@ -275,6 +277,19 @@ describe('readPackGraph', () => {
       ends: false,
       stops: true,
     });
+  });
+
+  test('an arrow whose base cannot be read has the problem, and no fix', async () => {
+    const { root, project, write, deps } = await fixture('project');
+    await write('here', trigger('here', project));
+    execFileSync('git', ['init', '-q', project]);
+    execFileSync('git', ['-C', project, 'remote', 'add', 'origin', join(root, 'gone.git')]);
+
+    const [arrow] = (await readPackGraph(project, 'chain', deps)).arrows;
+
+    if (!arrow?.active) throw new Error('the installed file is not an active arrow');
+    expect(arrow.installed.problems).toHaveLength(1);
+    expect(arrow.installed).not.toHaveProperty('fix');
   });
 
   test('a declared stage that fails to load leaves the graph, its arrow and the load error', async () => {

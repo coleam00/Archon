@@ -6,7 +6,10 @@ import { bindingFix, readUnknownTriggerKeys } from '@archon/core/workflows/trigg
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
-import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
+import {
+  type BindingCheck,
+  withOneDefinitionsRead,
+} from '@archon/core/workflows/definition-source';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
@@ -25,8 +28,8 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * the ended workflow declares the outcome and every input the binding reads from it; for
  * asks-settled, the asking workflow declares `returns.asks` and every input the
  * binding reads; for run-failed, the failed workflow declares every input the binding reads.
- * A binding with a problem refuses only its own starts, and is listed with the `fix` that
- * removes or reconciles it. It also reports a missing
+ * A binding with a problem refuses only its own starts, and is listed with its `fix`: what
+ * removes or reconciles it, or, when its base's remote could not be read, what restores the read. It also reports a missing
  * `launch.cwd`, a run-ended binding that starts the workflow that ended, and two files that
  * start the same stage. Each file with `on` that does not read (or that shares its source
  * with another) is listed under `unread`, with why and the command that fixes it, and fails
@@ -66,14 +69,15 @@ export async function checkTriggers(
     ...host.deps,
     projectKeyOf: (cwd: string) => registeredProjectKeyForPath(cwd, host.records.codebases),
     projectOf: (cwd: string) => registeredProjectForPath(cwd, host.records.codebases),
+    githubDeps: () => host.deps,
   });
   const runEnded = bindings.filter(entry => 'runEnded' in entry);
   const runFailed = bindings.filter(entry => 'runFailed' in entry);
   const asksSettled = bindings.filter(entry => 'asksSettled' in entry);
-  const runEndedProblems = await runEndedTriggerCheck(runEnded, deps);
-  const runFailedProblems = await runFailedTriggerCheck(runFailed, deps);
-  const asksSettledProblems = await asksSettledTriggerCheck(asksSettled, deps);
-  const listed = (entry: OnBinding, problems: string[] | undefined) => ({
+  const runEndedChecks = await runEndedTriggerCheck(runEnded, deps);
+  const runFailedChecks = await runFailedTriggerCheck(runFailed, deps);
+  const asksSettledChecks = await asksSettledTriggerCheck(asksSettled, deps);
+  const listed = (entry: OnBinding, { problems, fix }: BindingCheck) => ({
     file: entry.file,
     sourceInstanceId: entry.sourceInstanceId,
     bindingId: entry.binding.bindingId,
@@ -85,9 +89,10 @@ export async function checkTriggers(
         : { asksSettled: entry.asksSettled }),
     workflowName: entry.binding.launch.workflowName,
     cwd: entry.binding.launch.cwd,
-    problems: problems ?? [],
-    // What fixes a binding that cannot start, such as one whose started workflow is gone.
-    ...(problems !== undefined && problems.length > 0 ? { fix: bindingFix(entry) } : {}),
+    problems,
+    // What fixes a binding that cannot start, such as one whose started workflow is gone,
+    // unless the check says the binding is not what is broken.
+    ...(problems.length > 0 ? { fix: fix ?? bindingFix(entry) } : {}),
   });
   const fire = await checkFireBindings(deps, schedules);
   const unknownKeys = await readUnknownTriggerKeys(triggersPath);
@@ -101,9 +106,9 @@ export async function checkTriggers(
     options.settleMs ?? 2 * WAKE_PASS_INTERVAL_MS
   );
   const checked = {
-    runEnded: runEnded.map((entry, index) => listed(entry, runEndedProblems[index])),
-    runFailed: runFailed.map((entry, index) => listed(entry, runFailedProblems[index])),
-    asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledProblems[index])),
+    runEnded: runEnded.map((entry, index) => listed(entry, runEndedChecks[index])),
+    runFailed: runFailed.map((entry, index) => listed(entry, runFailedChecks[index])),
+    asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledChecks[index])),
     bindings: fire.checked,
   };
   await writeJsonLine({
@@ -116,7 +121,7 @@ export async function checkTriggers(
     },
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:
-      "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
+      "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now by the binding's run-as user, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
     // Each starts nothing, and fails nothing else.
     unread,
     ...checked,

@@ -23,10 +23,12 @@ import {
 } from '@archon/git';
 import { baseBranchFix, resolveWorktreeBase, type BaseBranchSource } from '@archon/isolation';
 import { getArchonTempPath } from '@archon/paths';
+import { redactKnownSecrets } from '@archon/paths/credential-redaction';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-metadata';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
+import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import {
   changedPaths,
   commitView,
@@ -44,7 +46,13 @@ import { loadRepoConfig } from '../config/config-loader';
 import { ConfigParseError, isConfigRecord } from '../config/config-validation';
 import { oncePerCheckout } from '../services/codebase-checkout-resolver';
 import { selectStartedWorkflow } from './binding-workflow';
-import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
+import {
+  readRemoteAs,
+  type RemoteReadIdentity,
+  remoteReadIdentity,
+  remoteWasUnreadable,
+  unreadableRemoteFix,
+} from './remote-read';
 import type { Codebase } from '../schemas/codebase';
 
 const PROJECT_CONFIG = '.archon/config.yaml';
@@ -71,8 +79,8 @@ export interface LayeredDefinitionsInput {
   project?: { id: string; name: string };
   /**
    * Who the base's remote reads (default-branch detection and the fetch) authenticate as;
-   * this process when unset. A binding start sets it to its run-as user's GitHub identity,
-   * so they never borrow the caller's credential, nor its scrub. Local reads stay on this
+   * this process when unset. A binding's start and its check set it to the binding's run-as
+   * user's GitHub identity, so they never borrow the caller's credential, nor its scrub. Local reads stay on this
    * process's env. Called only when the remote is read, since resolving it can fail.
    */
   remoteIdentity?: () => Promise<RemoteReadIdentity>;
@@ -427,7 +435,7 @@ async function readView<T>(read: () => Promise<T>): Promise<T> {
 /** What a binding's definitions need to know about the registered project it launches in. */
 export type DefinitionsProject = Pick<
   Codebase,
-  'id' | 'kind' | 'name' | 'default_cwd' | 'default_branch'
+  'id' | 'kind' | 'name' | 'default_cwd' | 'default_branch' | 'repository_url' | 'storage_key'
 >;
 
 type BindingLaunch = Pick<ResourceStartBindingIntent['launch'], 'discoveryCwd' | 'isolation'>;
@@ -442,7 +450,8 @@ export type BindingDefinitionsPlan =
  * `discoveryCwd` is read as it is. A folder project or an in-place binding reads its
  * checkout. Anything else reads the base branch with the checkout's uncommitted changes
  * on top: the item's landing branch when it records one, else the binding's base, else
- * the registered project's default branch.
+ * the registered project's default branch. A base's remote is read as the binding's run-as
+ * user (`remoteReadIdentity`), which each caller adds to `input`.
  */
 export function bindingDefinitionsPlan(
   launch: BindingLaunch,
@@ -474,8 +483,13 @@ export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'>
   /** The registered project at a launch path, or null when none is registered there. */
   projectOf: (cwd: string) => Promise<DefinitionsProject | null>;
   /**
+   * What a binding's run-as user's GitHub identity is resolved with, as its start resolves it.
+   * Called only when a base is read, once per operation, so it may start a host.
+   */
+  githubDeps: () => WorkflowGithubDeps | Promise<WorkflowGithubDeps>;
+  /**
    * Reads shared by one operation that checks many bindings (`withOneDefinitionsRead`): each
-   * base is fetched and each tree discovered once for that operation, not once per binding.
+   * base is fetched and each tree discovered once per identity that reads it, not per binding.
    * Absent, every check reads afresh, as a start does.
    */
   definitionsReads?: Map<string, Promise<unknown>>;
@@ -483,8 +497,9 @@ export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'>
 
 /**
  * `deps` for one operation that checks many bindings, such as `trigger check` or the graph
- * read: bindings that read the same definitions share one fetch and one discovery. The map
- * lives only as long as the operation, so a later operation reads the base as it is then.
+ * read: bindings that read the same definitions as the same GitHub identity share one fetch
+ * and one discovery. The map lives only as long as the operation, so a later operation reads
+ * the base as it is then.
  */
 export function withOneDefinitionsRead<T extends BindingDefinitionsDeps>(deps: T): T {
   if (deps.definitionsReads) return deps;
@@ -517,20 +532,33 @@ function readOnce<T>(
   return started;
 }
 
+/** What a check found wrong with one binding. */
+export interface BindingCheck {
+  problems: string[];
+  /** Set when the binding is not what is broken: it replaces the binding's own fix. */
+  fix?: string;
+}
+
+/** What `discoverBindingWorkflows` reads of a binding. */
+type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
+  launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
+};
+
 /**
  * The workflows a binding's start would run, discovered by {@link bindingDefinitionsPlan}:
- * the binding's base, else the registered project's default branch, as fetched now, with the
- * checkout's uncommitted changes on top.
+ * the binding's base, else the registered project's default branch, as fetched now by the
+ * binding's run-as user, with the checkout's uncommitted changes on top.
  *
  * A checkout outside git with no registered project is read as it is. When the base
  * cannot be composed and the workflow the binding starts pins itself in place, the
  * checkout is read as it is, as its start reads it. Any other composition failure comes
- * back as the problem; nothing falls back to the checkout.
+ * back as the problem, as does a run-as identity that cannot be resolved; nothing falls
+ * back to the checkout or to the credential of the process that checks.
  */
 export async function discoverBindingWorkflows(
-  launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>,
+  { runAsUserId, launch }: CheckedBinding,
   deps: BindingDefinitionsDeps
-): Promise<{ discovered: WorkflowLoadResult } | { refused: string }> {
+): Promise<{ discovered: WorkflowLoadResult } | { refused: BindingCheck }> {
   const discover = async (root: string): Promise<WorkflowLoadResult> => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     return discoverWorkflowsWithConfig(root, deps.loadConfig);
@@ -542,9 +570,27 @@ export async function discoverBindingWorkflows(
     return { discovered: await discoverOnce(launch.discoveryCwd ?? launch.cwd) };
   const plan = bindingDefinitionsPlan(launch, launch.cwd, project, undefined);
   if (plan.kind === 'directory') return { discovered: await discoverOnce(plan.root) };
+  // Resolved before the read, as the start does, so a failure never reaches the fallback to
+  // the checkout.
+  let identity: RemoteReadIdentity;
+  try {
+    identity = await runAsIdentity(project, runAsUserId, deps);
+  } catch (error) {
+    return {
+      refused: {
+        problems: [
+          `The GitHub credential to read the base branch as run-as user '${runAsUserId}' could not be resolved: ${redactKnownSecrets((error as Error).message)}`,
+        ],
+        fix: 'fix why the GitHub credential could not be resolved, then check again',
+      },
+    };
+  }
+  // `none` is the install's own access, the same for every user. The key holds no credential.
+  const readsAs = identity.user === 'none' ? null : runAsUserId;
+  const input = { ...plan.input, remoteIdentity: async () => identity };
   const fromBase = async (): Promise<{ discovered: WorkflowLoadResult }> => ({
-    discovered: await readOnce(deps, `base:${JSON.stringify(plan.input)}`, () =>
-      withLayeredDefinitions(plan.input, composed => discover(composed.root))
+    discovered: await readOnce(deps, `base:${JSON.stringify([plan.input, readsAs])}`, () =>
+      withLayeredDefinitions(input, composed => discover(composed.root))
     ),
   });
   try {
@@ -553,8 +599,29 @@ export async function discoverBindingWorkflows(
     }));
   } catch (error) {
     if (!(error instanceof DefinitionSourceError)) throw error;
-    return { refused: error.message };
+    return {
+      refused: {
+        problems: [error.message],
+        ...(remoteWasUnreadable(error) ? { fix: unreadableRemoteFix(identity, runAsUserId) } : {}),
+      },
+    };
   }
+}
+
+/** Who a start of a binding in `project` reads its remote as, resolved once per operation. */
+function runAsIdentity(
+  project: DefinitionsProject | null,
+  runAsUserId: string,
+  deps: BindingDefinitionsDeps
+): Promise<RemoteReadIdentity> {
+  return readOnce(
+    deps,
+    `identity:${JSON.stringify([project?.id ?? null, runAsUserId])}`,
+    async () => {
+      const github = await readOnce(deps, 'github', async () => deps.githubDeps());
+      return remoteReadIdentity(github, project, runAsUserId);
+    }
+  );
 }
 
 /**

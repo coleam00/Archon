@@ -99,6 +99,7 @@ describe('trigger check refuses what a fire refuses', () => {
       commands: {},
     }),
     projectOf: async () => null,
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
   };
 
   test.each([
@@ -149,15 +150,17 @@ describe('trigger check refuses what a fire refuses', () => {
                 deps
               )
             ).problems
-          : await asksSettledBindingCheck(
-              {
-                file: 'b.json',
-                sourceInstanceId: 'b',
-                binding,
-                asksSettled: { workflowName: 'plan', settled: 'any' },
-              },
-              deps
-            );
+          : (
+              await asksSettledBindingCheck(
+                {
+                  file: 'b.json',
+                  sourceInstanceId: 'b',
+                  binding,
+                  asksSettled: { workflowName: 'plan', settled: 'any' },
+                },
+                deps
+              )
+            ).problems;
       expect(problems).toContainEqual(expect.stringContaining(workflowsDir));
       if (state === 'cannot load')
         expect(problems).toContainEqual(
@@ -218,29 +221,31 @@ describe('trigger check refuses what a fire refuses', () => {
       join(workflowsDir, 'build.yaml'),
       'name: build\ndescription: build\nnodes:\n  - id: one\n    bash: echo one\n'
     );
-    const check = (option: string) =>
-      asksSettledBindingCheck(
-        {
-          file: 'b.json',
-          sourceInstanceId: 'b',
-          binding: {
-            bindingId: 'b',
-            bindingRevision: null,
-            hostId: 'host',
-            runAsUserId: 'operator',
-            resource: 'r',
-            overlap: 'queue' as const,
-            launch: {
-              cwd: root,
-              workflowName: 'build',
-              inputs: {},
-              isolation: { kind: 'default' },
+    const check = async (option: string) =>
+      (
+        await asksSettledBindingCheck(
+          {
+            file: 'b.json',
+            sourceInstanceId: 'b',
+            binding: {
+              bindingId: 'b',
+              bindingRevision: null,
+              hostId: 'host',
+              runAsUserId: 'operator',
+              resource: 'r',
+              overlap: 'queue' as const,
+              launch: {
+                cwd: root,
+                workflowName: 'build',
+                inputs: {},
+                isolation: { kind: 'default' },
+              },
             },
+            asksSettled: { workflowName: 'plan', settled: 'answered', option },
           },
-          asksSettled: { workflowName: 'plan', settled: 'answered', option },
-        },
-        deps
-      );
+          deps
+        )
+      ).problems;
 
     await writeFile(
       join(workflowsDir, 'plan.yaml'),

@@ -70,6 +70,7 @@ import {
 import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
 import { listInstalledPacks, liveSourceRoots } from '@archon/workflows/workflow-source';
 import { arrowText, groupLines } from './pack-graph-text';
+import { createCliGithubDeps } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
@@ -746,6 +747,7 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
       triggersDirectory: getTriggersPath,
       projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
+      githubDeps: createCliGithubDeps,
     },
     workflowSource === undefined ? {} : { workflowSource }
   );

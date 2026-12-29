@@ -160,6 +160,7 @@ export function registerApiRoutes(
     triggersDirectory: getTriggersPath,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
+    githubDeps: stores.githubDeps,
     // Discovery is kept while the files it reads are unchanged (discovery-cache.ts).
     discover: packDiscovery,
   };

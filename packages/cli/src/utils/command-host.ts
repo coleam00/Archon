@@ -10,6 +10,7 @@
  */
 import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
+import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import type { ProjectForgeAccess } from '@archon/adapters/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
 
@@ -54,20 +55,34 @@ export async function createCliStoreReader(): Promise<WorkflowStoreReader> {
 }
 
 /**
+ * What a command that reads a project's remote or forge resolves a GitHub identity with, as a
+ * start does. GitHub App mode needs the host that registers the App and serves its tokens
+ * (`preparesOnly`, as this process executes no run); a command gets only the lookup, never
+ * that host.
+ */
+export async function createCliGithubDeps(): Promise<WorkflowGithubDeps> {
+  const { createCliWorkflowHost } = await import('./workflow-host');
+  const {
+    deps: { store, githubApp, isPerUserGitHubEnabled, getUserGithubToken, getUserGithubAuthor },
+  } = await createCliWorkflowHost({ forgeTrustedEnv: process.env, preparesOnly: true });
+  return {
+    githubApp,
+    isPerUserGitHubEnabled,
+    getUserGithubToken,
+    getUserGithubAuthor,
+    store: { getCodebase: id => store.getCodebase(id) },
+  };
+}
+
+/**
  * What a command's own forge read of a project takes its credential from: the same one the
- * server gives the project's page. GitHub App mode needs the host that registers the App and
- * serves its tokens (`preparesOnly`, as this process executes no run); a command gets only the
- * lookup, never that host.
+ * server gives the project's page.
  */
 export async function createProjectCredentialEnv(): Promise<ProjectForgeAccess['credentialEnv']> {
-  const [{ createCliWorkflowHost }, { projectCredentialEnv }] = await Promise.all([
-    import('./workflow-host'),
+  const [deps, { projectCredentialEnv }] = await Promise.all([
+    createCliGithubDeps(),
     import('@archon/adapters/project-forge-access'),
   ]);
-  const { deps } = await createCliWorkflowHost({
-    forgeTrustedEnv: process.env,
-    preparesOnly: true,
-  });
   return projectCredentialEnv(() => deps);
 }
 

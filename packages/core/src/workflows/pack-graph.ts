@@ -155,11 +155,11 @@ async function installedArrows(
     if (launches !== project) continue;
     // The binding check: a binding with a problem refuses its own starts. An asks arrow
     // starts on answers, so the role of what it starts is never read.
-    const reading =
+    const { problems, startsStep } =
       'runEnded' in file
         ? await runEndedBindingCheck(file, deps)
-        : { problems: await asksSettledBindingCheck(file, deps), startsStep: true };
-    installed.push({ ...entry, ...reading });
+        : { ...(await asksSettledBindingCheck(file, deps)), startsStep: true };
+    installed.push({ ...entry, startsStep, problems });
   }
   return { arrows: installed, unread };
 }
