@@ -1,0 +1,118 @@
+---
+title: When a node fails
+description: Read this when a node failed, or you set retries, a budget, or what a resume runs again.
+category: guides
+area: workflows
+audience: [user, operator]
+sidebar:
+  order: 18
+---
+
+When a node fails, the nodes that depend on it are skipped, other branches finish, and the run ends as `failed`. The run keeps what completed. You find the cause, fix it and resume the run, and only the unfinished part runs again.
+
+```bash
+archon workflow get <run-id>             # which node failed, and why
+archon workflow logs <run-id> --format text
+archon workflow resume --run <run-id>
+```
+
+This page is about what a workflow does by itself on a failure, and what you can set. [Stop and resume](/guides/stop-and-resume/) covers runs that are stuck, cancelled or no longer wanted.
+
+## Which failures are retried
+
+Agent nodes, and each round of a `loop`, retry by themselves. `bash` and `script` nodes run once, because running a deploy twice can do harm.
+
+| Kind of failure | Agent node | `bash`, `script` |
+|---|---|---|
+| Dropped connection, server error, timeout | 2 retries, after 3 and 6 seconds | Only with `retry:` |
+| Provider rate limit or overload | At least 5 retries, over several minutes | Does not apply |
+| Output does not fit `output_format` | With `on_error: schema_unmet` or `all` | Never |
+| Exit code other than 0 | Does not apply | Only with `on_error: all` |
+| Unknown error | Only with `on_error: all` | Only with `on_error: all` |
+| Login, wrong setup, budget, usage limit, cancel | Never | Never |
+
+A hung agent node counts as a timeout after 30 minutes without any sign of life. Change that with `idle_timeout`, in milliseconds.
+
+### Retry a node
+
+```yaml
+- id: fetch
+  bash: curl -fsS https://example.com/data.json -o "$ARTIFACTS_DIR/data.json"
+  retry:
+    max_attempts: 3
+    delay_ms: 5000
+    on_error: all
+```
+
+| Key | What it does |
+|---|---|
+| `max_attempts` | Required. Retries after the first try, 1 to 5 |
+| `delay_ms` | The first wait, 1000 to 60000. Doubles each time. Default 3000. A `loop` may use 0 |
+| `on_error` | `transient` (default), `schema_unmet` or `all`. Each includes the one before |
+
+- For a `bash` or `script` node, use `on_error: all`. Any exit code other than 0 is an unknown error, so without it only a timeout is retried.
+- Set `retry:` on such a node only when running it twice is safe.
+- `loop_group` and `workflow` nodes take no `retry:`. Put it on the nodes inside. A `loop` does not take `on_error: all`.
+- An agent retry starts the node again from the beginning: it reads and does everything a second time.
+
+**On Pi**, a dropped connection arrives as an unknown error, so a node that should survive one needs `on_error: all`. Pi also retries each model call itself, 3 times by default, and the two multiply. Turn Pi's own retry off with `"retry": { "enabled": false }` in `~/.pi/agent/settings.json`.
+
+## A usage limit pauses the run
+
+When a Claude or Codex subscription runs out and the provider says when it resets, the run does not fail. It pauses until then and runs the node again. The same happens when a rate limit outlasts the retries. `archon workflow attention` lists the run as `usage_limit`, with the time.
+
+Something must wake the run at that time: `archon serve`, or `archon workflow wake`. A command that still follows the run does it too. A run in a container fails instead of waiting.
+
+## Cap what a run may use
+
+```yaml
+name: tidy
+description: Tidy the code, with a cap
+budget:
+  max_work_units: 20
+  max_spend_usd: 5
+nodes:
+  - id: tidy
+    prompt: Remove dead code in the files that changed this week.
+```
+
+`max_work_units` counts each start of an agent, `bash` or `script` node, retries included. `max_spend_usd` counts what the provider says the agents cost. Set one or both. At the cap Archon starts nothing more and the run fails. Nodes that are already running finish, so the cost can go a little over.
+
+- **A cost cap needs a provider that reports cost.** Codex does not, so a run with a Codex node is refused at the start.
+- **An unknown cost fails the run.** A crash or a rate limit in the middle of an agent node is enough, or Claude continuing a session after a pause or resume. Use `max_work_units` alone if you want retries.
+- **It does not work with** `loop`, `loop_group`, `workflow:` or any `fan_out`. The workflow does not load.
+- **Resuming does not raise the cap.** The run keeps its count and the cap it started with. Start a new run with a higher one.
+
+For one Claude node, use `maxBudgetUsd` on the node.
+
+## What a resume runs again
+
+`archon workflow resume --run <run-id>` continues a failed run, always because you say so. It uses the workflow files, inputs and base branch the run started with. To run changed workflow files, start a new run. With `--adopt <run-id>` it continues in the failed run's checkout, so the files are there, but every node runs again.
+
+- Nodes that completed are skipped, and their output is used again.
+- The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
+- A `loop` or `loop_group` goes on in the round it stopped in. Used rounds still count.
+- Files that nodes changed in the worktree are still there.
+- A cancelled or abandoned run cannot resume. `archon workflow restart --run <run-id>` starts a new run from its record.
+
+### Run a completed node again
+
+`always_run: true` runs a node again on each resume. Use it when exit code 0 says nothing about what the node wrote:
+
+```yaml
+nodes:
+  - id: download
+    bash: ./scripts/download.sh > "$ARTIFACTS_DIR/data.json"
+    always_run: true
+  - id: summary
+    depends_on: [download]
+    prompt: Summarize $ARTIFACTS_DIR/data.json.
+```
+
+Without it, a bad file from the first try would be used in every resume. The field changes nothing in a normal run.
+
+## A failure whose outcome is unknown
+
+A run can stop with the reason `outcome_unknown`: a node may have written something, or not, and Archon cannot tell. An unreadable record of a node counts as one too. Nothing continues such a run by itself, and `archon workflow attention` lists it as `stopped`.
+
+Look at what the node did, outside Archon. Then resume the run, which runs the node again, or end it with `archon workflow abandon --run <run-id>`. Abandoning also deletes uncommitted files in the run's worktree.
