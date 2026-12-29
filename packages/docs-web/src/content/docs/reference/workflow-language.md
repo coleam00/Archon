@@ -3893,9 +3893,10 @@ when the child declares named `inputs:` or when its `command:` bodies need named
 - **Failure & recovery.** A failed child fails the node and the parent run. Recovery is
   resume-through-parent: `archon workflow resume --run <parentRunId>` re-drives the failed child once.
   `retry:` is **not** allowed on a `workflow:` node (a retry would orphan the first child
-  run). When the parent's process died while the child was running, the child is left
-  `running`: resuming the parent pauses it blocked on that child and names
-  `archon workflow resume --run <childRunId>`, which continues the child and then the parent.
+  run). When the parent's process died while the child was running, resuming the parent runs
+  the child again in its own row and then goes on. If the child's process may still run, the
+  parent pauses on it instead and names the child's `resume` command, as for
+  [a fan-out's children](#resume-and-what-child_index-keys).
 - **Cancel cascade.** Cancelling or abandoning the parent ends every descendant except completed
   and cancelled runs, a descendant paused at a gate included. Detached processes are stopped
   first. When a server, or another process that must stay, executes one of the runs, abandoning
