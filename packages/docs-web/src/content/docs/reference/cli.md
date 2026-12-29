@@ -4332,8 +4332,8 @@ resumable: a resume reuses the child's recorded worktree and fails if it has bee
 ### `isolation cleanup`
 
 `isolation cleanup` runs one of two cleanups, so it needs `--days <n>` or `--merged`; with
-neither, or with a positional such as `isolation cleanup 7`, it prints both usages and exits
-`1`.
+neither, it prints both usages and exits `1`. With an extra word, such as `isolation cleanup 7`,
+it refuses the word as an unknown subcommand and exits `1`.
 
 `isolation cleanup --days <n>` removes eligible worktrees inactive for `n` or more days and
 eligible containers created `n` or more days ago. `n` is a whole number, `0` or more: text
