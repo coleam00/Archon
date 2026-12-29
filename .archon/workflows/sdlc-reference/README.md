@@ -63,7 +63,7 @@ Open [`land/sdlc-land.yaml`](land/sdlc-land.yaml). It is the only stage with cod
 3. **`judge`** (`command:`) is the agent. It reads what a script cannot decide: whether an open thread raises a real defect, whether the change caused a failed check, and what the land policy says. When the gate leaves nothing to judge, its `when:` skips it and no model is paid.
 4. **`finish`** (`script:`) acts. It merges at exactly the commit the gate read. The function `next`, beside `decide`, refuses a `merge` the gate did not find ready.
 
-When a change is not proved, say because a check failed in code it does not touch, the agent asks. The run's result carries the `problems` it asked about. An operator who answers `land` accepts the unproved checks among them at that commit, and the next gate lets them pass. A check that failed since, or ran again, is a new problem and blocks. A conflict, a wrong base branch, a missing review or a CI run waiting for approval always blocks. The function `decide` says all of this in one place.
+When a change is not proved, say because a check failed in code it does not touch, the agent asks. The run's result carries the `problems` it asked about. An operator who answers `land` accepts the unproved checks among them at that commit, and the next gate lets them pass. A check that failed since, or ran again, is a new problem and blocks. A conflict, a wrong base branch, a missing review or, where CI is the proof, a CI run waiting for approval always blocks. The function `decide` says all of this in one place.
 
 Around the nodes:
 
@@ -132,7 +132,7 @@ A forge plugin serves the repository's host. For github.com:
 archon plugin add coleam00/Archon/plugins/forge-github
 ```
 
-**No CI?** The land stage merges what the pull request's checks prove. A project whose checks do not build or test the change sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says so.
+**No CI?** The land stage merges what the pull request's checks prove. A project whose checks do not build or test the change sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says so. A run reads the setting from the branch it works on, so a change can edit the command that proves it: set one only where you trust everyone whose changes land, and have review look at changes to `.archon/`.
 
 `validate workflows` warns `[stops]` on `ask`, `waiting` and `not_triaged`. That is intended: a stage that ends there without leaving an ask or a wait should stop the item and show in attention.
 

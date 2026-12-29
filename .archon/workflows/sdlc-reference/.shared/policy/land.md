@@ -6,10 +6,11 @@ conflict, the project's line wins.
 
 The land stage's gate is not policy. A script checks it, and nothing here can loosen it: the
 pull request is open and targets the base branch, it merges cleanly, the latest review
-approved its head (or an operator took it as it is there), no CI run waits for approval, and
-its checks prove that head. Only the last can be settled without proof: an operator answers
-`land` to an ask that names the checks. That holds for that commit and those checks. This policy decides what
-happens once the gate holds.
+approved its head (or an operator took it as it is there), and that head is proved. The
+project's own command proves it, or, without one, the pull request's checks, none of them
+waiting for a maintainer to approve its run. Only missing proof can be settled without a fix:
+an operator answers `land` to an ask that names it. That holds for that commit and what the
+ask named. This policy decides what happens once the gate holds.
 
 ## Ask before every merge
 
