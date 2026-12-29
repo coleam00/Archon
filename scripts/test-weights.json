@@ -624,7 +624,6 @@
     "src/script-discovery.test.ts": 0.3,
     "src/script-invocation-runtime.test.ts": 2,
     "src/script-node-deps.test.ts": 0.5,
-    "src/scripts/generate-node-execution-reference.test.ts": 0.4,
     "src/shared-source.run.test.ts": 1.2,
     "src/source-release.test.ts": 0.7,
     "src/stale-resume.test.ts": 0.1,
