@@ -656,30 +656,17 @@ function assertPublicUrlAtBoot(): void {
 }
 
 /**
- * Security guardrail (advisory): the web identity header (ARCHON_WEB_AUTH_HEADER,
- * see webAuthHeaderName) is trusted as-is — Archon attributes web requests to
- * whoever the header names. That is only sound when Archon is reachable SOLELY
- * through a reverse proxy that authenticates and sets the header (loopback bind).
- * On a non-loopback bind any client that can reach the port can forge it:
- * cosmetic misattribution without per-user GitHub, but in per-user mode a forged
- * header can read/disconnect another user's GitHub connection or bind a
- * device-flow token under their identity. WARN (not fatal) so existing exposed
- * installs without per-user identity keep starting — but the misconfiguration is
- * surfaced. The default header name means the trust is live even when
- * ARCHON_WEB_AUTH_HEADER is unset, so per-user mode alone arms this check.
- * Web auth (Better Auth) also keeps the header active as a fallback (proxy
- * deploys / auth-service sidecar), so an enabled install on a public bind
- * gets the same advisory.
+ * Security guardrail (advisory): a configured web identity header (`webAuthHeaderName`) is
+ * trusted as-is, so Archon acts for whoever it names. That is only sound when Archon is
+ * reachable SOLELY through a reverse proxy that authenticates and sets the header. On a
+ * non-loopback bind any client that can reach the port can forge it and act as another
+ * user. WARN, not fatal: a container binds every interface behind its proxy, and Archon
+ * cannot see whether the port is published.
  */
 function warnWebAuthHeaderTrust(bind: BindHost): void {
-  const webAuthHeaderTrustActive =
-    Boolean(process.env.ARCHON_WEB_AUTH_HEADER) || isPerUserGitHubEnabled() || isWebAuthEnabled();
-  if (webAuthHeaderTrustActive && !bind.loopbackOnly) {
-    getLog().warn(
-      { hostname: bind.hostname, headerName: webAuthHeaderName() },
-      'web_auth.header_trust_on_public_bind'
-    );
-  }
+  const headerName = webAuthHeaderName();
+  if (headerName === undefined || bind.loopbackOnly) return;
+  getLog().warn({ hostname: bind.hostname, headerName }, 'web_auth.header_trust_on_public_bind');
 }
 
 interface ServerServices {

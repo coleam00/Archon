@@ -19,8 +19,8 @@ import { UserLookupFailedError } from '@archon/core/operations/run-authorization
 import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
-import { DEFAULT_WEB_AUTH_HEADER, webAuthHeaderName } from '../auth/config';
 import { httpSurface, operatorApp } from '../test-support/operation-surface';
+import { asProxyUser } from '../test-support/proxy-identity';
 import { getLog } from './api-route-kit';
 import { errorSchema } from './schemas/common.schemas';
 
@@ -169,20 +169,19 @@ const REFUSAL_STATUS = {
 let operatorDeps: OperatorDeps | undefined;
 
 /**
- * The operations as the web user `name`, identified by the trusted-proxy header, with the
+ * The operations as the web user `name`, identified by the configured proxy header, with the
  * role `role` on their user record: the caller the CLI can never be.
  */
 async function asUser(
   name: string,
   role: 'member' | 'admin'
-): Promise<OperationSurface<OperatorOperationName>> {
+): Promise<Pick<OperationSurface<OperatorOperationName>, 'call'>> {
   const { findOrCreateUserByPlatformIdentity, setUserRole } = await import('@archon/core/db/users');
   const user = await findOrCreateUserByPlatformIdentity('web', name, name);
   await setUserRole(user.id, role);
   if (operatorDeps === undefined) throw new Error('The conformance install is not open yet.');
-  return httpSurface(operatorOperations, operatorApp(operatorDeps), REFUSAL_STATUS, {
-    [webAuthHeaderName()]: name,
-  });
+  const surface = httpSurface(operatorOperations, operatorApp(operatorDeps), REFUSAL_STATUS);
+  return { call: (operation, input) => surface.callAs(name, operation, input) };
 }
 
 /**
@@ -285,11 +284,13 @@ function callerOnTheRequest(host: ConformanceHost): void {
     caller: string,
     body: object
   ) {
-    return operatorApp(host.deps).request(`/api/run/${verb}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
-      body: JSON.stringify(body),
-    });
+    return asProxyUser(caller, async identity =>
+      operatorApp(host.deps).request(`/api/run/${verb}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...identity },
+        body: JSON.stringify(body),
+      })
+    );
   }
   const cancelAs = (caller: string, body: object) => postAs('cancel', caller, body);
   const statusOf = async (runId: string) => (await host.store.getWorkflowRun(runId))?.status;

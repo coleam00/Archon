@@ -9,7 +9,7 @@
  * /webhooks/* (HMAC-verified) is outside both and untouched. Without the gate (solo/local),
  * every request passes as before.
  *
- * An identity on /api is one of three: a Better Auth session, the trusted proxy header, or a
+ * An identity on /api is one of three: a Better Auth session, the configured proxy header, or a
  * named operator token (`Authorization: Bearer archon_op_…`). A token passes only on
  * `TOKEN_ROUTES`: the operator table and the attention queue, where it acts as the operator.
  * Conversation, message and credential routes stay sign-in only, by the maintainer ruling of
@@ -27,11 +27,11 @@
  * client follows to sign in; otherwise it is a bare `WWW-Authenticate: Bearer` and the message
  * says why OAuth is off.
  *
- * SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
- * (`webAuthHeaderName()`) as an identity. That header is only safe to trust when the app is
- * reachable solely through a proxy that STRIPS it from inbound requests (or the app binds
- * 127.0.0.1). If you retire the proxy auth sidecar, the proxy MUST still strip that header —
- * otherwise a client can forge it and walk straight through this gate.
+ * SECURITY: when the operator set ARCHON_WEB_AUTH_HEADER, resolveAuthContext also accepts
+ * that header as an identity. It is only safe to trust when the app is reachable solely
+ * through a proxy that STRIPS it from inbound requests (or the app binds 127.0.0.1). An
+ * operator who retires that proxy login unsets the variable, or a client can forge the
+ * header and walk straight through this gate.
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context, MiddlewareHandler } from 'hono';
