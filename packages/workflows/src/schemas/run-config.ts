@@ -103,16 +103,18 @@ export type ResolvedWorkflowPolicy = WorkflowContinuationConfig & {
  * The load error for a raw `workflows:` block that sets a retired quota key, or undefined
  * when it sets none. Read before the schema parses: the keys are no longer in it.
  */
-export function retiredQuotaPolicyError(workflows: unknown): string | undefined {
+export function retiredQuotaPolicyError(
+  workflows: unknown
+): { message: string; fix: string } | undefined {
   if (!isRecord(workflows)) return undefined;
   const keys = RETIRED_QUOTA_POLICY_KEYS.filter(key => Object.hasOwn(workflows, key));
   if (keys.length === 0) return undefined;
-  return (
+  const fix = keys.length === 1 ? 'Delete the line.' : 'Delete the lines.';
+  const message =
     `workflows.${keys.join(', workflows.')} ` +
     (keys.length === 1 ? 'has been removed. ' : 'have been removed. ') +
     'A run that hits a provider usage limit waits until the reset time the ' +
     'provider reports, and one whose rate limit outlasts its retries waits and tries again; ' +
-    "'workflows.autoResumeOnQuotaReset: false' turns that off. " +
-    (keys.length === 1 ? 'Delete the line.' : 'Delete the lines.')
-  );
+    `'workflows.autoResumeOnQuotaReset: false' turns that off. ${fix}`;
+  return { message, fix };
 }

@@ -124,9 +124,10 @@ export function getEncryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   const hex = env.TOKEN_ENCRYPTION_KEY;
   if (hex) {
     if (!HEX_KEY_RE.test(hex)) {
-      throw new Error(
-        'TOKEN_ENCRYPTION_KEY must be a 64-character hex string (32 bytes). ' +
-          'Generate with: openssl rand -hex 32'
+      const fix = 'Generate with: openssl rand -hex 32';
+      throw Object.assign(
+        new Error(`TOKEN_ENCRYPTION_KEY must be a 64-character hex string (32 bytes). ${fix}`),
+        { fixes: [fix] }
       );
     }
     return Buffer.from(hex, 'hex');
