@@ -15,8 +15,12 @@ import {
   type WaitNode,
 } from '../../schemas';
 import { workflowWaitDue } from '../../schemas/run-wait';
-import { workflowWaitResultSchema, type AttentionOption } from '../../schemas/wait-node';
-import { hasAuthoredStub, stubFor, type DryRunContext } from '../context';
+import {
+  workflowWaitResultSchema,
+  type AttentionOption,
+  type WorkflowWaitResult,
+} from '../../schemas/wait-node';
+import { authoredStub, hasAuthoredStub, stubFor, type DryRunContext } from '../context';
 import { completedOutput, type DryRunStubValue } from '../stubs';
 import { nodeTypeName } from '../../node-type-name';
 
@@ -32,7 +36,10 @@ export function simulateWait(
   const attentionAsk = attention?.trace;
   // An authored stub completes the wait, as an answer, a signal or the clock does in a
   // real run. Without one the simulation stops where the run would pause.
-  const stub = hasAuthoredStub(node, ctx) ? stubFor(node, ctx, iteration) : undefined;
+  const stub =
+    condition.kind === 'attention' && hasAuthoredStub(node, ctx)
+      ? stubFor(node, ctx, iteration)
+      : authoredStub(node, ctx, iteration);
   if (stub !== undefined) {
     const hydrated = completedOutput(
       node,
@@ -97,7 +104,8 @@ function resolveSimulatedAttentionAsk(
 /**
  * Hold a stubbed time or event wait to what the real wait can return: the wait is armed and
  * settled by the functions a run uses, on a clock that reads the stub's `waited_ms`, and the
- * stub must equal their result.
+ * stub must equal their result. This is the stub's only check, so every refusal can say what
+ * the wait returns; the node's output contract is wider and names a field no author wrote.
  */
 function stubWaitResult(
   node: WaitNode,
@@ -105,15 +113,8 @@ function stubWaitResult(
   stub: DryRunStubValue,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext
-): DryRunStubValue {
-  // The output contract already held, so a string stub is one JSON document.
-  const authored: unknown = typeof stub === 'string' ? JSON.parse(stub) : stub;
-  const parsed = workflowWaitResultSchema.safeParse(authored);
-  if (!parsed.success) {
-    const problems = parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`);
-    throw new Error(`Stub for node '${node.id}' is not a wait's result: ${problems.join('; ')}`);
-  }
-  const { status, waited_ms: waitedMs, payload } = parsed.data;
+): WorkflowWaitResult {
+  ctx.consumedStubs.add(node.id);
   const armed = armTimedWait(
     node.id,
     condition,
@@ -123,6 +124,18 @@ function stubWaitResult(
   );
   // An `until` wait starts at its own timestamp, so no verdict depends on today's date.
   const waitingSince = condition.kind === 'until' ? armed.resumeAt : armed.waitingSince;
+  const authored = parsedStub(stub);
+  const parsed = workflowWaitResultSchema.safeParse(authored);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map(({ path, message }) =>
+      path.length === 0 ? message : `'${path.join('.')}': ${message}`
+    );
+    const example = waitResult(new Date(armed.resumeAt), { ...armed, waitingSince });
+    throw new Error(
+      `Stub for node '${node.id}' is not a wait's result (${problems.join('; ')}); this wait can give ${JSON.stringify(example)}`
+    );
+  }
+  const { status, waited_ms: waitedMs, payload } = parsed.data;
   const wait = {
     ...armed,
     waitingSince,
@@ -144,6 +157,16 @@ function stubWaitResult(
     );
   }
   return result;
+}
+
+/** A string stub stands for a JSON document; text that is not one is judged as it is. */
+function parsedStub(stub: DryRunStubValue): unknown {
+  if (typeof stub !== 'string') return stub;
+  try {
+    return JSON.parse(stub);
+  } catch {
+    return stub;
+  }
 }
 
 /**

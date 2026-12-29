@@ -34,6 +34,15 @@ describe('dry-run waits', () => {
     const until = { until: '2026-01-01T00:00:00Z' };
     const event = { event: 'checks.done', deadline_ms: 5_000 };
     const cases: [wait: object, stub: DryRunStubValue, reason: string][] = [
+      [time, { status: 'met', waited_ms: 60_000 }, `'status': Invalid option: expected one of`],
+      [time, { status: 'satisfied' }, 'can give {"status":"satisfied","waited_ms":60000}'],
+      [time, 'done', 'can give {"status":"satisfied","waited_ms":60000}'],
+      [
+        time,
+        { status: 'satisfied', waited_ms: 60_000, note: 'x' },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [event, null, 'can give {"status":"expired","waited_ms":5000,"event":"checks.done"}'],
       [time, { status: 'satisfied', waited_ms: 59_999 }, 'must be at least 60000'],
       [time, { status: 'satisfied', waited_ms: 1e300 }, 'must be at least 60000'],
       [time, { status: 'satisfied', waited_ms: 60_000.5 }, '"waited_ms":60000}'],
@@ -83,6 +92,7 @@ describe('dry-run waits', () => {
       expect(result.trace).toMatchObject([
         { nodeId: 'hold', state: 'failed', reason: expect.stringContaining(reason) },
       ]);
+      expect(result.unusedStubs).toEqual([]);
     }
   });
 

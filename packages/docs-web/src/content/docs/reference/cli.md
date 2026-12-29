@@ -2330,7 +2330,8 @@ not running (`run_not_running`), and, with no `reason`, when a label is not `key
 it is not called from a workflow node: it reads
 `WORKFLOW_ID` and `ARCHON_NODE_EXECUTION` from the node's environment, and the two must
 name the same run. In [`workflow dry-run --exec-code`](#workflow-dry-run-name) the command checks
-the notice the same way and the dry run lists it; nothing is recorded. Put the text after
+the notice the same way and the dry run lists it; nothing is recorded, the printed line says
+so, and `runId` is `dry-run`. Put the text after
 `--` when it may start with a dash.
 
 ### `ruling`

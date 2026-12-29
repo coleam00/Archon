@@ -54,6 +54,9 @@ nodes:
   expect(run.status, run.output).toBe(0);
   const result = dryRunResultSchema.parse(JSON.parse(run.stdout));
   expect(result.outcome, run.output).toBe('completed');
+  expect(result.trace.find(entry => entry.nodeId === 'bash-says')?.output).toBe(
+    'Dry run: notice listed, not recorded (2 of 50 for this run).'
+  );
   expect(result.notices).toEqual([
     { text: 'Merged 7', labels: { kind: 'merged' }, node: 'script-says' },
     { text: 'Merged 8', labels: {}, node: 'rounds.bash-says' },
