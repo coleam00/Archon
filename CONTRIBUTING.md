@@ -279,7 +279,7 @@ request or a push to `dev`) skips the marked files and prints how many it skippe
 `scheduled-tests` job runs them on Linux in the daily scheduled run on `dev`, on a push to
 `main`, on a pull request whose change runs every job, and on a dispatch with
 `-f scheduled-tests=true`; a failure there reaches the scheduled failure issue. Run the set
-with `bun run test --scheduled`. A marked file you name, `bun run test <path>`, runs as usual.
+with `bun run test --scheduled`; it runs one file at a time. A marked file you name, `bun run test <path>`, runs as usual.
 
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
