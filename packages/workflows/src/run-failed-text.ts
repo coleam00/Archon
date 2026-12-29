@@ -5,25 +5,57 @@
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
+import type { FailedResumeRefusal } from './schemas/workflow-run';
 import type { OpenRestart, ReportedOpenRestart } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
-/** The resume that clears a run its error says to fix and resume (`failed.resumeAfterFix`). */
-export const resumeAfterFixLine = (runId: string): string =>
-  `fix what its error names, then resume it, which continues in its worktree with its completed steps: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+/** What every restart does, said wherever one is offered: it repeats what already acted outside. */
+export const RESTART_REPEATS = 'which runs every step again, the completed ones too';
+
+/** Why a failed run cannot be resumed, in words (`failed.resumeRefusal`). */
+const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, string> = {
+  files_retired: 'run-file retention removed its files',
+  source_unavailable: 'its workflow source is gone or could not be used',
+  no_checkout: 'it failed before its checkout was prepared',
+  checkout_released: 'its worktree was removed or is being removed',
+  checkout_missing:
+    'its working directory does not exist on this host; if another host has it, resume it there',
+};
+
+/**
+ * How a failed run goes on, the same on an item's stop and on a run's own entry. The resume
+ * leads, since it keeps the completed steps; a run it refuses (`resumeRefusal`) says why
+ * instead. The restart follows, from its record, or for a run on a pull request's head from
+ * its binding (`restartFrom`).
+ */
+export function resumeOrRestartLines(
+  runId: string,
+  resumeRefusal: FailedResumeRefusal | null,
+  restart: RunFailedQueueItem['restart']
+): string[] {
+  const again =
+    restart === 'record'
+      ? `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
+      : `start it again with a new event its binding matches, ${RESTART_REPEATS}: it ran on a pull request's head, which a restart from its record cannot read`;
+  return resumeRefusal === null
+    ? [
+        `to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step or one whose input changed: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
+        `or ${again}`,
+      ]
+    : [`it cannot be resumed: ${RESUME_REFUSAL_TEXT[resumeRefusal]}`, `to clear this, ${again}`];
+}
 
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
- * launch: its error, why nothing else shows it, and the ways to clear the entry the engine
- * accepts (`restart`, `resumable`). No other step on an item clears it. A run its error says
- * to fix and resume (`resumeAfterFix`) leads with that resume, the restart second. While a
+ * launch: its error, why nothing else shows it, and the ways to clear the entry
+ * (`resumeOrRestartLines`, or an abandon). No other step on an item clears it. While a
  * restart of it is open (`openRestart`), it names that restart and offers neither.
  */
 export function runFailedLines(item: RunFailedQueueItem): string[] {
   const {
     failedIn: { runId, workflow },
-    failed: { error },
+    failed: { error, resumeRefusal },
   } = item;
   return [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
@@ -31,33 +63,14 @@ export function runFailedLines(item: RunFailedQueueItem): string[] {
       ? 'it ran on no item, so nothing else shows this failure'
       : 'no stop on the item shows this failure, and no other step on it clears it',
     ...(item.openRestart === undefined
-      ? clearFailureLines(item)
+      ? [
+          ...resumeOrRestartLines(runId, resumeRefusal, item.restart),
+          `or abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+        ]
       : openRestartLines(item.openRestart, runId)),
     `show the run: ${command(`get ${runId}`)}`,
     ...(item.item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
   ];
-}
-
-/** The ways to clear a failed run's entry that the engine accepts, while no restart is open. */
-function clearFailureLines({
-  failedIn: { runId },
-  failed: { resumeAfterFix },
-  restart,
-  resumable,
-}: RunFailedQueueItem): string[] {
-  const abandon = `abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
-  const again =
-    restart === 'record'
-      ? `start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-      : "start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read";
-  return resumeAfterFix
-    ? [`to clear this, ${resumeAfterFixLine(runId)}`, `or ${again}`, `or ${abandon}`]
-    : [
-        `to clear this, ${again}`,
-        resumable
-          ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`
-          : `or ${abandon}`,
-      ];
 }
 
 /** Where an open restart stands, to follow "is", and the command that inspects it there. */

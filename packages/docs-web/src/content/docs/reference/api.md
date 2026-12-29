@@ -738,11 +738,10 @@ older version handed out, reads this item rather than `item_moved`; abandon the 
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
 and its text is in `lines`. A `run_failed` item is a failed top-level run no stop shows,
 one that only observes its item, one on no item or one that failed at launch (`failedIn`,
-`failed`, `restart`, `resumable`, `item` when it has one, and `openRestart`,
+`failed`, `restart`, `item` when it has one, and `openRestart`,
 `{ receiptId, status, runId, withdrawCommand? }`, while a restart of the run waits or runs
 (`withdrawCommand` only while it waits); `restart` is `binding`
-for a run on a pull request's head, which `archon workflow restart` cannot start again, and `resumable` is
-false for a run that failed before its checkout was prepared or whose files retention retired); its text is in `lines` too. Outside answerers can submit an
+for a run on a pull request's head, which `archon workflow restart` cannot start again); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/attention/answer` by the item's `ref`. An answer whose ref names a pause that is over, and a label write that names a stale occurrence, return `409`.
 
 ---

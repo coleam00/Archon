@@ -52,7 +52,7 @@ test('a failed item names the run its stop names, not a later run that completed
       {
         kind: 'stopped',
         stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
-        failed: { error: null, outcomeUnknown: ['write'] },
+        failed: { error: null, outcomeUnknown: ['write'], resumeRefusal: null },
       },
     ],
   } as unknown as ItemRead;

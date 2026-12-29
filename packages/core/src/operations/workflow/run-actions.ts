@@ -85,8 +85,8 @@ export async function resumeWorkflow(
 ): Promise<WorkflowRun> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_resume_lookup_failed');
   await ctx.assertMayAct(run, actor, 'resume');
-  // What the record alone refuses, decided where attention's `resumable` decides it. A
-  // missing checkout is refused only after the source probe (`admitWithSource`).
+  // What the record alone refuses, by the rule attention reads too (`readFailedResumeRefusal`).
+  // A missing checkout is refused only after the source probe (`admitWithSource`).
   const refusal = recordedResumeRefusal(run);
   if (refusal === 'files_retired' || refusal === 'source_unavailable') {
     throw recordRefusalError(run, refusal);

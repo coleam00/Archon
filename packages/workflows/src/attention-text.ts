@@ -11,7 +11,7 @@ import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
 import { noWakerLines } from './no-waker-item';
-import { resumeAfterFixLine, runFailedLines } from './run-failed-text';
+import { RESTART_REPEATS, resumeOrRestartLines, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
@@ -216,7 +216,7 @@ const inspectLine = (receiptId: string): string =>
 
 /** The restart that answers a refused restart, on its stop or its own entry. */
 const restartAgainLine = (runId: string): string =>
-  `once that is fixed, restart it again: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
+  `once that is fixed, restart it again, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
 
 /** Whether a refused start on a stop is a restart of its run (`archon workflow restart`). */
 const isRestart = (start: { bindingId: string }) => start.bindingId === RESTART_BINDING_ID;
@@ -509,17 +509,17 @@ function stoppedItemLines(item: StoppedItem): string[] {
 }
 
 /**
- * A failed run that is the newest on its item: its error, restarts and the item's end. A run
- * its error says to fix and resume leads with that resume. A restart repeats its inputs or
- * names others; ending the item leaves it resting on the failed run. An unknown outcome is
- * resumed or abandoned after checking what the node did; a restart would not close it.
+ * A failed run that is the newest on its item: its error, its resume and restart
+ * (`resumeOrRestartLines`) and the item's end. A new run may name other inputs; ending the
+ * item leaves it resting on the failed run. An unknown outcome is resumed or abandoned after
+ * checking what the node did; a restart would not close it.
  */
 function failedLines(
   item: StoppedItem,
-  { error, outcomeUnknown, resumeAfterFix }: NonNullable<StoppedItem['failed']>
+  { error, outcomeUnknown, resumeRefusal }: NonNullable<StoppedItem['failed']>
 ): string[] {
   const { runId, workflow } = item.stoppedIn;
-  // Its refused starts follow its error; a refused restart's answer is the `again` line.
+  // Its refused starts follow its error; a refused restart's answer is the restart line.
   const failed = [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     ...refusedStartLines(item.refused ?? []),
@@ -535,11 +535,10 @@ function failedLines(
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
-  const again = `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
   return [
     ...failed,
-    ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
-    `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
+    ...resumeOrRestartLines(runId, resumeRefusal, 'record'),
+    `or start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
     ...(item.item
       ? [`or end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
       : []),

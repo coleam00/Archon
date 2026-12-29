@@ -38,16 +38,16 @@ export function StuckRunActions({
 }
 
 /**
- * A stopped item's actions: restart its run from its record, with resume offered first when the
- * run's error says to fix and then resume it (`resumeAfterFix`). Once a restart is made, resume
- * is not offered: it would run beside the restart.
+ * A stopped item's actions: restart its run from its record, with resume offered first when it
+ * failed and can be resumed (`resumable`). Once a restart is made, resume is not offered: it
+ * would run beside the restart.
  */
 export function StoppedRunActions({
   run,
-  resumeAfterFix = false,
+  resumable = false,
 }: {
   run: Pick<StuckRun, 'runId' | 'workflow'>;
-  resumeAfterFix?: boolean;
+  resumable?: boolean;
 }): ReactElement {
   const { busy, error, notice, resumeRefused, restarted, call } = useRunActions({
     id: run.runId,
@@ -55,7 +55,7 @@ export function StoppedRunActions({
   });
   return (
     <div className="flex flex-wrap items-center gap-2.75">
-      {resumeAfterFix && restarted === null && resumeRefused?.closed !== true ? (
+      {resumable && restarted === null && resumeRefused?.closed !== true ? (
         <ResumeButton busy={busy} onClick={() => void call('resume')} />
       ) : null}
       <RestartButton busy={busy} onClick={() => void call('restart')} />

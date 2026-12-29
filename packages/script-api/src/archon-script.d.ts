@@ -3509,7 +3509,7 @@ declare module 'archon:script' {
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeAfterFix?: true;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | null;
       };
       readonly cancelled?: true;
       readonly restartable?: true;
@@ -3538,10 +3538,9 @@ declare module 'archon:script' {
       readonly failed: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeAfterFix?: true;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | null;
       };
       readonly restart: 'record' | 'binding';
-      readonly resumable: boolean;
       readonly openRestart?: {
         readonly status: 'admitted' | 'queued' | 'pending';
         readonly runId: string | null;
@@ -5088,7 +5087,7 @@ declare module 'archon:script' {
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeAfterFix?: true;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | null;
         };
         readonly cancelled?: true;
         readonly restartable?: true;
@@ -5117,10 +5116,9 @@ declare module 'archon:script' {
         readonly failed: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeAfterFix?: true;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | null;
         };
         readonly restart: 'record' | 'binding';
-        readonly resumable: boolean;
         readonly openRestart?: {
           readonly status: 'admitted' | 'queued' | 'pending';
           readonly runId: string | null;

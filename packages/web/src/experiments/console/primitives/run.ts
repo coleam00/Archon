@@ -521,7 +521,7 @@ export interface TextEntry extends EntryFacts {
 
 /**
  * A stopped item: its card draws the server's text, links the run that stopped it, and offers
- * its resume and its restart where the text does (`resumeAfterFix`, `restartable`).
+ * its resume and its restart where the text does (`resumable`, `restartable`).
  */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
@@ -533,10 +533,10 @@ export interface StoppedEntry extends EntryFacts {
    */
   restartable: boolean;
   /**
-   * The run's error says to fix and then resume it (`failed.resumeAfterFix` on the item): its
-   * text leads with `archon workflow resume`, the restart second.
+   * The run failed with a known outcome and can be resumed (`failed.resumeRefusal` is null on
+   * the item): its text leads with `archon workflow resume`, the restart second.
    */
-  resumeAfterFix: boolean;
+  resumable: boolean;
 }
 
 /**
@@ -548,7 +548,8 @@ export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
   lines: string[];
   failedIn: RunFailedItem['failedIn'];
-  resumable: RunFailedItem['resumable'];
+  /** Whether the run can be resumed (`failed.resumeRefusal` is null on the item). */
+  resumable: boolean;
   restart: RunFailedItem['restart'];
   /** The run's restart that waits or runs now: while it is set, neither step is offered. */
   openRestart: RunFailedItem['openRestart'];
@@ -614,11 +615,15 @@ export function toAttentionEntries(
         lines: text,
         stoppedIn: { runId, workflow },
         restartable: item.restartable === true,
-        resumeAfterFix: item.failed?.resumeAfterFix === true,
+        resumable:
+          item.failed !== undefined &&
+          item.failed.outcomeUnknown === undefined &&
+          item.failed.resumeRefusal === null,
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, resumable, restart, openRestart } = item;
+      const { failedIn, failed, restart, openRestart } = item;
+      const resumable = failed.resumeRefusal === null;
       return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart, openRestart };
     }
     if (item.kind === 'refused_start') {

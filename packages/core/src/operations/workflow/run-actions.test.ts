@@ -277,9 +277,13 @@ describe('resumeWorkflow', () => {
       getHoldingItemEnd: async () => null,
       listItemStarts: async () => [],
       openRestarts: async () => new Map(),
+      readCheckoutRefusal: async () => undefined,
       listItemLinks: async () => [],
     } satisfies RunFailedItemStore);
-    expect(entry).toMatchObject({ kind: 'run_failed', resumable: false });
+    expect(entry).toMatchObject({
+      kind: 'run_failed',
+      failed: { resumeRefusal: 'files_retired' },
+    });
 
     mockGetWorkflowRun.mockResolvedValueOnce(run);
     const error = (await resumeWorkflow('run-1', operator).catch(

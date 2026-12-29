@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { checkoutObservationSchema } from './checkout-observation';
 import { workflowRunOutcomeSchema, workflowRunStatusSchema } from './run-status';
 import { readRunStopReason } from './run-metadata';
-import { exitReasonAsksResume } from './run-terminal-reason';
 
 export * from './run-status';
 export * from './run-wait';
@@ -191,7 +190,7 @@ export type RecordedResumeRefusal = z.infer<typeof recordedResumeRefusalSchema>;
  * or one that could not be captured; the link is never recreated, and a resume without a
  * record would run live source); or it has no checkout to continue in, as a run that failed
  * before its checkout was prepared. Undefined when the record allows one. The resume route,
- * attention's `resumable`, chat's continuation candidates and the run API's `resume_refusal`
+ * attention (`readFailedResumeRefusal`), chat's continuation candidates and the run API's `resume_refusal`
  * all read it, so none offers a resume the route refuses from the record. The route still
  * checks status, owner, waits and the source on disk.
  */
@@ -205,18 +204,16 @@ export function recordedResumeRefusal(
 }
 
 /**
- * Whether a failed run is cleared by the fix its error names and then a resume: its recorded
- * stop reason asks for one (`exitReasonAsksResume`) and its record allows one. A resume
- * continues in its worktree with its completed nodes; a restart would start over without them.
+ * Why a failed run cannot be resumed from this host (`readFailedResumeRefusal`): what its
+ * record refuses, or its worktree was released (`checkout_released`) or is not on this host
+ * (`checkout_missing`).
  */
-export function resumesAfterFix(
-  run: Pick<WorkflowRun, 'metadata' | 'files_retired_at' | 'working_path'>
-): boolean {
-  return (
-    exitReasonAsksResume(readRunStopReason(run.metadata)?.reason) &&
-    recordedResumeRefusal(run) === undefined
-  );
-}
+export const failedResumeRefusalSchema = z.enum([
+  ...recordedResumeRefusalSchema.options,
+  'checkout_released',
+  'checkout_missing',
+]);
+export type FailedResumeRefusal = z.infer<typeof failedResumeRefusalSchema>;
 
 /** A refusal of a run whose files retention retired; the message is `runFilesRetiredMessage`. */
 export class RunFilesRetiredError extends Error {}

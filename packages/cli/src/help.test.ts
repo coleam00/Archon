@@ -436,7 +436,13 @@ describe('the refusal of an order for an item in work', () => {
     ['an open question', read('waiting', asked({ kind: 'ask' })), [attention, end], false],
     [
       'a failure with an unknown outcome',
-      read('failed', asked({ kind: 'stopped', failed: { error: null, outcomeUnknown: ['n'] } })),
+      read(
+        'failed',
+        asked({
+          kind: 'stopped',
+          failed: { error: null, outcomeUnknown: ['n'], resumeRefusal: null },
+        })
+      ),
       [attention, end],
       false,
     ],

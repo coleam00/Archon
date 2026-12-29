@@ -13186,8 +13186,14 @@ export interface components {
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | null;
       };
       /** @enum {boolean} */
       cancelled?: true;
@@ -13292,12 +13298,17 @@ export interface components {
       failed: {
         error: string | null;
         outcomeUnknown?: string[];
-        /** @enum {boolean} */
-        resumeAfterFix?: true;
+        /** @enum {string|null} */
+        resumeRefusal:
+          | 'files_retired'
+          | 'source_unavailable'
+          | 'no_checkout'
+          | 'checkout_released'
+          | 'checkout_missing'
+          | null;
       };
       /** @enum {string} */
       restart: 'record' | 'binding';
-      resumable: boolean;
       openRestart?: {
         /** @enum {string} */
         status: 'admitted' | 'queued' | 'pending';

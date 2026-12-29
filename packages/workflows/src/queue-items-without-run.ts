@@ -62,7 +62,8 @@ import { restartFrom } from './schemas/start-checkout';
 import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
-import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
+import type { WorkflowRun } from './schemas/workflow-run';
+import { readFailedResumeRefusal } from './failed-run-resume';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -239,6 +240,7 @@ export type StoppedItemStore = Pick<
   | 'getItemMerge'
   | 'listItemLinks'
   | 'getWorkflowRunItemIds'
+  | 'readCheckoutRefusal'
 > &
   ItemEndStore;
 
@@ -257,7 +259,10 @@ export type StoppedItemStore = Pick<
  * or end it, either of which closes the item.
  */
 export async function stoppedQueueItem(
-  store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getProjectIdentity'>,
+  store: Pick<
+    StoppedItemStore,
+    'getItem' | 'getItemPriority' | 'getProjectIdentity' | 'readCheckoutRefusal'
+  >,
   run: WorkflowRun,
   codebases: CodebaseCache = new Map(),
   /** A failed run's `workflow_failed` events, which carry what failed first. */
@@ -268,7 +273,7 @@ export async function stoppedQueueItem(
   if (run.item_id === null && !isOutcomeUnknownRun(run)) return null;
   const failed = run.status === 'failed';
   const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
-  const failure = failed ? failedStop(run, failedEvents, unknownOutcomes) : undefined;
+  const failure = failed ? await failedStop(store, run, failedEvents, unknownOutcomes) : undefined;
   const restartable =
     (failure !== undefined && failure.outcomeUnknown === undefined) ||
     (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
@@ -300,20 +305,22 @@ export async function stoppedQueueItem(
  * outcomes (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's
  * stored record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
- * A run its error says to fix and resume (`resumesAfterFix`) carries `resumeAfterFix`.
+ * Any says whether it can be resumed (`resumeRefusal`).
  */
-function failedStop(
+async function failedStop(
+  store: Pick<IWorkflowStore, 'readCheckoutRefusal'>,
   run: WorkflowRun,
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
-): NonNullable<StoppedQueueItem['failed']> {
+): Promise<NonNullable<StoppedQueueItem['failed']>> {
   const { cause, rerun } = describeUnknownOutcomes(unknownOutcomes);
   const error = unknownOutcomes.some(outcome => outcome.recordUnreadable)
     ? `${cause}.${rerun}`
     : (runFailureReason(run, events)[0] ?? null);
-  if (isOutcomeUnknownRun(run))
-    return { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) };
-  return resumesAfterFix(run) ? { error, resumeAfterFix: true } : { error };
+  const resumeRefusal = await readFailedResumeRefusal(store, run);
+  return isOutcomeUnknownRun(run)
+    ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path), resumeRefusal }
+    : { error, resumeRefusal };
 }
 
 /**
@@ -417,6 +424,7 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getProjectIdentity'
     | 'getWorkflowRunForAttention'
     | 'openRestarts'
+    | 'readCheckoutRefusal'
   >;
 
 /**
@@ -466,9 +474,8 @@ export async function runFailedItems(
       labels: {},
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
-      failed: failedStop(run, events.get(run.id) ?? [], []),
+      failed: await failedStop(store, run, events.get(run.id) ?? [], []),
       restart: restartFrom(run),
-      resumable: recordedResumeRefusal(run) === undefined,
       ...(openRestart === undefined ? {} : { openRestart }),
     });
   }

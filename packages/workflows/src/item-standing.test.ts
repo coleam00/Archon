@@ -58,7 +58,7 @@ function standing(
         ? [
             {
               kind: 'stopped' as const,
-              failed: { error: null },
+              failed: { error: null, resumeRefusal: null },
               // The stop names the newest failed run, as the stop rule lists it.
               stoppedIn: {
                 runId: runs.filter(entry => entry.status === 'failed').at(-1)?.id ?? 'none',
@@ -137,7 +137,7 @@ describe('where an item stands', () => {
       questions: [
         {
           kind: 'stopped',
-          failed: { error: null },
+          failed: { error: null, resumeRefusal: null },
           stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
         },
       ],
