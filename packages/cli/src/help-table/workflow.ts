@@ -30,7 +30,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'dry-run',
       spec: 'workflow dry-run <name> [--json]',
       description:
-        "Trace a workflow's DAG through the simulator from this directory's workflows,\nwithout creating a run or contacting a provider",
+        "Trace a workflow's DAG through the simulator, without creating a run or contacting a provider.\nIt reads workflows as a run does: the project's base branch, with the uncommitted files of\nthis directory on top. One committed only on a local branch is not found. A folder project,\nor a directory in no repository, is read as it is",
       prints:
         'the trace, node by node, with its outcome; with --stubs-init, the file it wrote;\nwith --json, the same as one JSON document',
       scopedFlags: [

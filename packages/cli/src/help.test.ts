@@ -970,8 +970,10 @@ Commands:
                              Ctrl-C stops following, leaves the run or queued start as it is, and prints how to end it.
                              A refusal exits 2. --json does not follow: it prints the start once it is admitted or
                              queued, as --no-follow does, or { ok: false, refusal: { code, message } }
-  workflow dry-run <name> [--json] Trace a workflow's DAG through the simulator from this directory's workflows,
-                             without creating a run or contacting a provider
+  workflow dry-run <name> [--json] Trace a workflow's DAG through the simulator, without creating a run or contacting a provider.
+                             It reads workflows as a run does: the project's base branch, with the uncommitted files of
+                             this directory on top. One committed only on a local branch is not found. A folder project,
+                             or a directory in no repository, is read as it is
   workflow try --workflow <name> --project <project> [--source <dir>] [--json]
                              Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
                              (<dir>/.archon/workflows, default: the current directory) instead of the project's
