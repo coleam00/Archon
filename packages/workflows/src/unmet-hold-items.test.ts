@@ -41,25 +41,48 @@ const REMEDIES: Record<UnmetHoldQueueItem['cause']['kind'], string> = {
   pull_request_unreadable: 'repair what the first line says',
   waits_on_each_other: 'archon link withdraw --link <id>',
 };
-const cases: [UnmetHoldQueueItem['until'], UnmetHoldQueueItem['cause'], boolean][] = [
+const cases: [UnmetHoldQueueItem['until'], UnmetHoldQueueItem['cause']][] = [
   // The awaited order cannot land because its part ended.
-  [{ kind: 'item_landed', item: item('order') }, { kind: 'item_ended', item: item('part') }, true],
-  [forPullRequest, { kind: 'pull_request_closed' }, true],
-  [forPullRequest, { kind: 'pull_request_unreadable' }, false],
-  [{ kind: 'item_landed', item: item('other') }, { kind: 'waits_on_each_other' }, true],
+  [
+    { kind: 'item_landed', item: item('order') },
+    { kind: 'item_ended', item: item('part') },
+  ],
+  [forPullRequest, { kind: 'pull_request_closed' }],
+  [forPullRequest, { kind: 'pull_request_unreadable' }],
+  // The unreadable one is the recorded change of the awaited item.
+  [{ kind: 'item_landed', item: item('other') }, { kind: 'pull_request_unreadable' }],
+  [{ kind: 'item_landed', item: item('other') }, { kind: 'waits_on_each_other' }],
 ];
-test.each(cases)('%j, %j: names what is wrong and that remedy alone', (until, cause, withdraws) => {
-  const [first, , ...remedy] = unmetHoldLines(unmet(until, cause));
-  expect(first).toEndWith('what is wrong');
-  const said = remedy.join('\n');
-  for (const [kind, text] of Object.entries(REMEDIES))
-    expect({ kind, said: said.includes(text) }).toEqual({ kind, said: kind === cause.kind });
-  expect(said.includes(WITHDRAW)).toBe(withdraws);
-});
+test.each(cases)(
+  '%j, %j: names what is wrong, that remedy alone, and the way out',
+  (until, cause) => {
+    const [first, , ...remedy] = unmetHoldLines(unmet(until, cause));
+    expect(first).toEndWith('what is wrong');
+    const said = remedy.join('\n');
+    for (const [kind, text] of Object.entries(REMEDIES))
+      expect({ kind, said: said.includes(text) }).toEqual({ kind, said: kind === cause.kind });
+    expect(said).toContain(WITHDRAW);
+  }
+);
 
 test('the item to work on again is the one that ended, not the order it is part of', () => {
   const lines = unmetHoldLines(
     unmet({ kind: 'item_landed', item: item('order') }, { kind: 'item_ended', item: item('part') })
   );
   expect(lines[2]).toEndWith('run --workflow <workflow> --project acme --item part');
+});
+
+test('a wrong pull request is corrected where it was named: on the hold, or on the awaited item', () => {
+  const remedy = (until: UnmetHoldQueueItem['until']) =>
+    unmetHoldLines(unmet(until, { kind: 'pull_request_unreadable' })).join('\n');
+  const set = 'archon hold set --project acme --item held --until-pull-request <url>';
+  const record = 'archon item change-record --project acme';
+  const named = remedy(forPullRequest);
+  // Withdrawing starts the held work, so the right wait is set before it.
+  expect(named.indexOf(set)).toBeGreaterThan(-1);
+  expect(named.indexOf(set)).toBeLessThan(named.indexOf(WITHDRAW));
+  expect(named).not.toContain(record);
+  const recorded = remedy({ kind: 'item_landed', item: item('other') });
+  expect(recorded).toContain(record);
+  expect(recorded).not.toContain(set);
 });
