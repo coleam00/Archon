@@ -103,9 +103,9 @@ settings:
   validate_command: make test   # empty, the default: the pull request's own checks prove the change
 ```
 
-Commit it to the base branch before the work starts. A stage reads the settings of the branch it works on, so an open pull request sees a new value only after the base branch is merged into it.
+Land it on the base branch. A run in a worktree, as every stage is, reads the settings there as it starts, with the uncommitted files of your checkout on top. So a new value counts for open pull requests too, and a change that edits the file is judged by the old value until it lands.
 
-Everything else a project has an opinion about is text an agent reads. A stage reads the pack's default in [`.shared/policy/`](.shared/policy), then the project's `.archon/sdlc/policy/<name>.md`, which adds to it and wins where they conflict:
+Everything else a project has an opinion about is text an agent reads. A stage reads the pack's default in [`.shared/policy/`](.shared/policy), then the project's `.archon/sdlc/policy/<name>.md`, which adds to it and wins where they conflict. The land stage reads the project's `land.md` from the base branch, so a change cannot loosen the policy it lands under. The other stages read the project's files in their own checkout, where the change can have edited them:
 
 | Policy | Read by | Says |
 |---|---|---|
@@ -132,7 +132,7 @@ A forge plugin serves the repository's host. For github.com:
 archon plugin add coleam00/Archon/plugins/forge-github
 ```
 
-**No CI?** The land stage merges what the pull request's checks prove. A project whose checks do not build or test the change sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says so. A run reads the setting from the branch it works on, so a change can edit the command that proves it: set one only where you trust everyone whose changes land, and have review look at changes to `.archon/`.
+**No CI?** The land stage merges what the pull request's checks prove. A project whose checks do not build or test the change sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says so. The setting comes from the base branch, so a change cannot replace the command. It can still change what the command runs, such as a Makefile or the tests, so review looks at those.
 
 `validate workflows` warns `[stops]` on `ask`, `waiting` and `not_triaged`. That is intended: a stage that ends there without leaving an ask or a wait should stop the item and show in attention.
 
