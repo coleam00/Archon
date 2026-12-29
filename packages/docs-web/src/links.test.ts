@@ -11,14 +11,14 @@ const check = (
 const page = (body: string): string => `---\ntitle: A page\n---\n\n${body}\n`;
 
 test('a renamed heading breaks the link from another page, and both ends are named', async () => {
-  const guide = page('See [the check](/reference/cli/#trigger-check).');
+  const guide = page('See [the check](/reference/tool/#trigger-check).');
   expect(
-    await check({ 'guides/a.md': guide, 'reference/cli.md': page('## Trigger check') })
+    await check({ 'topics/a.md': guide, 'reference/tool.md': page('## Trigger check') })
   ).toEqual([]);
   expect(
-    await check({ 'guides/a.md': guide, 'reference/cli.md': page('## Trigger list') })
+    await check({ 'topics/a.md': guide, 'reference/tool.md': page('## Trigger list') })
   ).toEqual([
-    'guides/a.md links to /reference/cli/#trigger-check: /reference/cli/ has no heading "trigger-check"',
+    'topics/a.md links to /reference/tool/#trigger-check: /reference/tool/ has no heading "trigger-check"',
   ]);
 });
 
@@ -27,16 +27,16 @@ test('a link to a missing page is reported however it is written', async () => {
     await check({
       'docs.mdx':
         '---\ntitle: Docs\nhero:\n  actions:\n    - text: Go\n      link: /hero-gone/\n---\n\n<LinkCard title="Card" href="/card-gone/" />\n',
-      'guides/index.md': page(
-        '[a](./b.md), [b](../guides/b/), [no slash](/guides/b), [out](https://example.com/x#y)'
+      'topics/index.md': page(
+        '[a](./b.md), [b](../topics/b/), [no slash](/topics/b), [out](https://example.com/x#y)'
       ),
-      'guides/b.md': page('[missing](#here)'),
+      'topics/b.md': page('[missing](#here)'),
     })
   ).toEqual([
     'docs.mdx links to /hero-gone/: no such page',
     'docs.mdx links to /card-gone/: no such page',
-    'guides/index.md links to ./b.md: no such page',
-    'guides/b.md links to #here: /guides/b/ has no heading "here"',
+    'topics/index.md links to ./b.md: no such page',
+    'topics/b.md links to #here: /topics/b/ has no heading "here"',
   ]);
 });
 

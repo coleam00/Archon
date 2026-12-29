@@ -365,7 +365,7 @@ describe('checkRatchet', () => {
     /** Operator pages of 120 and 80 words: one page and the total are above their ceilings. */
     function docsRepo(): string {
       const repo = repoOnBranch();
-      write(repo, doc('reference/cli.md'), words(120));
+      write(repo, doc('reference/tool.md'), words(120));
       write(repo, doc('guides/a.md'), words(80));
       commitAll(repo, 'docs');
       git(repo, 'branch', '-f', 'main');
@@ -374,15 +374,15 @@ describe('checkRatchet', () => {
 
     test('refuses growth above both ceilings, says what to do, and passes with both trailers', () => {
       const repo = docsRepo();
-      write(repo, doc('reference/cli.md'), words(170));
+      write(repo, doc('reference/tool.md'), words(170));
       commitAll(repo, 'grow');
       const result = check(repo);
       expect(result.failures).toEqual([
-        `${doc('reference/cli.md')}: 120 -> 170 words (+50)`,
-        `${DOCS_DIR}: 200 -> 250 words in the operator pages together (+50): reference/cli.md +50`,
+        `${doc('reference/tool.md')}: 120 -> 170 words (+50)`,
+        `${DOCS_DIR}: 200 -> 250 words in the operator pages together (+50): reference/tool.md +50`,
       ]);
       expect(result.remedies).toEqual([
-        `Ratchet-Allow: ${doc('reference/cli.md')}`,
+        `Ratchet-Allow: ${doc('reference/tool.md')}`,
         `Ratchet-Allow: ${DOCS_DIR}`,
       ]);
       expect([...result.advice]).toEqual([expect.stringContaining('remove what is told twice')]);
@@ -393,7 +393,7 @@ describe('checkRatchet', () => {
 
     test('accepts a new page paid for by a cut elsewhere, and refuses one word more', () => {
       const repo = docsRepo();
-      write(repo, doc('reference/cli.md'), words(70));
+      write(repo, doc('reference/tool.md'), words(70));
       write(repo, doc('guides/new.md'), words(50));
       expect(check(repo).failures).toEqual([]);
 
@@ -405,7 +405,7 @@ describe('checkRatchet', () => {
 
     test('holds a new page to the page ceiling and compares a renamed one with its old self', () => {
       const repo = docsRepo();
-      renameSync(join(repo, doc('reference/cli.md')), join(repo, doc('reference/commands.md')));
+      renameSync(join(repo, doc('reference/tool.md')), join(repo, doc('reference/renamed.md')));
       write(repo, doc('upgrading/at.md'), words(100));
       write(repo, doc('upgrading/over.md'), 'other '.repeat(101));
       commitAll(repo, 'rename and add');

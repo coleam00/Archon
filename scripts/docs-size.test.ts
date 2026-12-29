@@ -16,7 +16,7 @@ test('each folder counts for the rules it is held to', () => {
   expect(grow('guides/a.md', 20, 'guides/a.md', 21)).toEqual([`${DOCS_DIR}/guides/a.md`, DOCS_DIR]);
   expect(grow('upgrading/a.md', 20, 'upgrading/a.md', 21)).toEqual([`${DOCS_DIR}/upgrading/a.md`]);
   expect(grow('contributing/a.md', 20, 'contributing/a.md', 21)).toEqual([]);
-  expect(grow('brand/index.md', 20, 'brand/index.md', 21)).toEqual([]);
+  expect(grow('brand/a.md', 20, 'brand/a.md', 21)).toEqual([]);
 });
 
 test('a page moved into the operator docs raises the total, and one moved out does not', () => {
