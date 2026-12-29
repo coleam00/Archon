@@ -63,8 +63,7 @@ export interface DeclaredRefusal {
 const inputInvalidRefusals = {
   input_invalid: {
     kind: 'invalid',
-    meaning:
-      'The input does not fit the operation. The message names each field that is missing or wrong.',
+    meaning: 'The input does not fit the operation. The message says what is missing or wrong.',
   },
 } as const satisfies Record<InputInvalidRefusal['code'], DeclaredRefusal>;
 

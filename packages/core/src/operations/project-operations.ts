@@ -162,7 +162,7 @@ export const projectRefusals = refusalSet({
     registration_refused: {
       kind: 'invalid',
       meaning:
-        'The project cannot be registered at, or moved to, the URL or path given: the checkout there, a project that already has it, or an option given with it does not allow it. The message says why.',
+        'The URL or path given cannot be registered, or moved to, as asked. The message says why.',
     },
     kind_detection_failed: {
       kind: 'failed',
@@ -180,7 +180,7 @@ export const projectRefusals = refusalSet({
     follow_refused: {
       kind: 'invalid',
       meaning:
-        'The project cannot follow the repository given: it is a folder project, has no recorded remote, or its checkout does not allow it. Nothing was changed; the message says why.',
+        'The project cannot follow the repository given. Nothing was changed; the message says why.',
     },
     storage_would_move: {
       kind: 'conflict',
@@ -190,7 +190,7 @@ export const projectRefusals = refusalSet({
     base_branch_invalid: {
       kind: 'invalid',
       meaning:
-        'The project is a folder project, which has no base branch, or the name is not a valid branch name.',
+        'The base branch cannot be set on this project, for example because it is a folder project or the name is not valid. The message says why.',
     },
     base_branch_not_found: {
       kind: 'invalid',

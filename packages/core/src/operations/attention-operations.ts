@@ -161,8 +161,7 @@ export const attentionRefusals = refusalSet({
     },
     answer_invalid: {
       kind: 'invalid',
-      meaning:
-        "The answer does not fit the item's form, so nothing was recorded. The message says what does not fit.",
+      meaning: 'The answer does not fit the item, so nothing was recorded. The message says why.',
     },
   },
 });

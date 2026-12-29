@@ -91,7 +91,7 @@ export const triggerRetryRefusals = refusalSet({
     not_refused: {
       kind: 'conflict',
       meaning:
-        'The receipt has no refused start, or the binding named was not refused or cannot be read.',
+        'The receipt has no refused start, or the binding named is not a refused one that can be read.',
     },
     binding_required: {
       kind: 'invalid',
@@ -101,7 +101,7 @@ export const triggerRetryRefusals = refusalSet({
     not_retryable: {
       kind: 'conflict',
       meaning:
-        'The refused start cannot be started again: none was recorded, or the trigger file that made it was removed or changed since. The message says what to do instead.',
+        'The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.',
     },
     refused_again: {
       kind: 'conflict',
@@ -112,7 +112,7 @@ export const triggerRetryRefusals = refusalSet({
     not_grantable: {
       kind: 'conflict',
       meaning:
-        'grant was asked for a start that cannot be granted one more: it was not refused at a start limit, it no longer stops its item, or it was already retried or granted. Nothing was written; the message says which.',
+        'grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.',
     },
     unknown_ref: {
       kind: 'unknown',
@@ -121,7 +121,7 @@ export const triggerRetryRefusals = refusalSet({
     not_incomplete: {
       kind: 'conflict',
       meaning:
-        "The run's hand-off is complete: its stop lists no trigger file that could not be read.",
+        "The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.",
     },
     not_handed_on: {
       kind: 'conflict',
@@ -369,7 +369,7 @@ const triggerWithdrawRefusals = refusalSet({
     not_queued: {
       kind: 'conflict',
       meaning:
-        'No start is left to withdraw: it was admitted, skipped, refused or already withdrawn. The message says where it stands.',
+        'Nothing is left to withdraw under this id. The message says where the start stands.',
     },
     preparing: {
       kind: 'conflict',

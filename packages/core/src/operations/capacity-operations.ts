@@ -59,7 +59,7 @@ export const capacityRefusals = refusalSet({
     config_refused: {
       kind: 'conflict',
       meaning:
-        'The install config cannot be read, or cannot take the change. Nothing was written; the message says what is wrong.',
+        'The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong.',
     },
   },
 });

@@ -70,7 +70,8 @@ export const itemConfigSetRefusals = refusalSet({
     ...notPermittedRefusals,
     config_invalid: {
       kind: 'invalid',
-      meaning: 'The config file cannot be read, or it is not a run config. Nothing was written.',
+      meaning:
+        'The config file cannot be used as a run config. Nothing was written; the message says why.',
     },
     ...projectTargetRefusals,
     ...itemTargetRefusals,

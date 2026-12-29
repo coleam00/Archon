@@ -1846,7 +1846,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionGetResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -1928,8 +1928,8 @@ export interface paths {
           };
         };
         /**
-         * @description - `answer_invalid`: The answer does not fit the item's form, so nothing was recorded. The message says what does not fit.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         * @description - `answer_invalid`: The answer does not fit the item, so nothing was recorded. The message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -2040,7 +2040,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionWithdrawResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2150,7 +2150,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionLabelResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2262,7 +2262,7 @@ export interface paths {
         /**
          * @description - `cursor_invalid`: The cursor is not one this install handed out. Leave out after to get the current set and a new cursor.
          *     - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -2339,7 +2339,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionClaimResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2448,7 +2448,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionReleaseResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2559,7 +2559,7 @@ export interface paths {
         };
         /**
          * @description - `not_event_wait`: The ref names an item that is not an event wait, so it takes no signal.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -2661,7 +2661,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2723,9 +2723,9 @@ export interface paths {
         };
         /**
          * @description - `not_a_repository`: The path is in no git repository. Set folder to add it as a folder project; a repository project moves only to a checkout.
-         *     - `registration_refused`: The project cannot be registered at, or moved to, the URL or path given: the checkout there, a project that already has it, or an option given with it does not allow it. The message says why.
+         *     - `registration_refused`: The URL or path given cannot be registered, or moved to, as asked. The message says why.
          *     - `base_branch_not_found`: The project's remote has no branch of this name or, with no remote, the repository has none. The message says how to choose another.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -2819,8 +2819,8 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `follow_refused`: The project cannot follow the repository given: it is a folder project, has no recorded remote, or its checkout does not allow it. Nothing was changed; the message says why.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `follow_refused`: The project cannot follow the repository given. Nothing was changed; the message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -2931,8 +2931,8 @@ export interface paths {
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
          *     - `path_missing`: The path to move the project to does not exist.
          *     - `not_a_repository`: The path is in no git repository. Set folder to add it as a folder project; a repository project moves only to a checkout.
-         *     - `registration_refused`: The project cannot be registered at, or moved to, the URL or path given: the checkout there, a project that already has it, or an option given with it does not allow it. The message says why.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `registration_refused`: The URL or path given cannot be registered, or moved to, as asked. The message says why.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3047,9 +3047,9 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `base_branch_invalid`: The project is a folder project, which has no base branch, or the name is not a valid branch name.
+         *     - `base_branch_invalid`: The base branch cannot be set on this project, for example because it is a folder project or the name is not valid. The message says why.
          *     - `base_branch_not_found`: The project's remote has no branch of this name or, with no remote, the repository has none. The message says how to choose another.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3146,7 +3146,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3266,7 +3266,7 @@ export interface paths {
         };
         /**
          * @description - `binding_required`: The receipt refused several starts. refused lists their bindings; name the one to retry as binding.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3298,12 +3298,12 @@ export interface paths {
           };
         };
         /**
-         * @description - `not_refused`: The receipt has no refused start, or the binding named was not refused or cannot be read.
-         *     - `not_retryable`: The refused start cannot be started again: none was recorded, or the trigger file that made it was removed or changed since. The message says what to do instead.
+         * @description - `not_refused`: The receipt has no refused start, or the binding named is not a refused one that can be read.
+         *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
-         *     - `not_grantable`: grant was asked for a start that cannot be granted one more: it was not refused at a start limit, it no longer stops its item, or it was already retried or granted. Nothing was written; the message says which.
-         *     - `not_incomplete`: The run's hand-off is complete: its stop lists no trigger file that could not be read.
+         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
+         *     - `not_incomplete`: The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.
          *     - `not_handed_on`: No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.
          *     - `end_unreadable`: The run's end cannot be read again from its recorded workflow, so nothing was handed on. The message gives the cause.
          */
@@ -3384,7 +3384,7 @@ export interface paths {
         };
         /**
          * @description - `binding_required`: The receipt has several starts that can be withdrawn. bindings lists them; name one as binding.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3413,7 +3413,7 @@ export interface paths {
           };
         };
         /**
-         * @description - `not_queued`: No start is left to withdraw: it was admitted, skipped, refused or already withdrawn. The message says where it stands.
+         * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
          *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
          */
@@ -3492,7 +3492,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerRecoverPreparationResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3584,7 +3584,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3656,7 +3656,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3775,7 +3775,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -3892,7 +3892,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -4011,7 +4011,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -4141,7 +4141,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -4265,7 +4265,7 @@ export interface paths {
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
          *     - `missing_inputs`: The workflow requires inputs that got no value. inputs names them.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -4379,7 +4379,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -4495,7 +4495,7 @@ export interface paths {
             'application/json': components['schemas']['RunReleaseContainerResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4603,7 +4603,7 @@ export interface paths {
             'application/json': components['schemas']['RunDeleteOldResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4694,7 +4694,7 @@ export interface paths {
             'application/json': components['schemas']['RunRemoveOrphanFilesResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4794,7 +4794,7 @@ export interface paths {
             'application/json': components['schemas']['RunRetireFilesResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4894,7 +4894,7 @@ export interface paths {
             'application/json': components['schemas']['NodeSessionResetResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4989,9 +4989,9 @@ export interface paths {
           };
         };
         /**
-         * @description - `config_invalid`: The config file cannot be read, or it is not a run config. Nothing was written.
+         * @description - `config_invalid`: The config file cannot be used as a run config. Nothing was written; the message says why.
          *     - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5093,7 +5093,7 @@ export interface paths {
          * @description - `url_unresolved`: The URL could not be read as an issue or a pull request. The message gives the reason.
          *     - `wrong_subject`: The repository's binding takes orders for issues or for pull requests, and the URL names the other kind.
          *     - `undeclared_input`: inputs names an input the binding does not accept. accepts lists those it does.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5206,7 +5206,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5303,7 +5303,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5400,7 +5400,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5500,7 +5500,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5597,7 +5597,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5697,7 +5697,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5806,7 +5806,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5885,7 +5885,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -5980,7 +5980,7 @@ export interface paths {
             'application/json': components['schemas']['RulingWithdrawResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6085,7 +6085,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          *     - `unknown_start_point`: The start point given as from names no commit in the project. Nothing was created or recorded.
          */
         400: {
@@ -6190,7 +6190,7 @@ export interface paths {
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
          *     - `self_link`: Both keys name the same item. A link joins two different items.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -6287,7 +6287,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -6391,7 +6391,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6400,7 +6400,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description - `config_refused`: The install config cannot be read, or cannot take the change. Nothing was written; the message says what is wrong. */
+        /** @description - `config_refused`: The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6460,7 +6460,7 @@ export interface paths {
             'application/json': components['schemas']['CapacitySetResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6478,7 +6478,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description - `config_refused`: The install config cannot be read, or cannot take the change. Nothing was written; the message says what is wrong. */
+        /** @description - `config_refused`: The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6554,7 +6554,7 @@ export interface paths {
             'application/json': components['schemas']['CapacityReleaseResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6657,7 +6657,7 @@ export interface paths {
             'application/json': components['schemas']['TrackerReleaseResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6754,7 +6754,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6814,7 +6814,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupStaleResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6899,7 +6899,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupMergedResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6986,7 +6986,7 @@ export interface paths {
         };
         /**
          * @description - `not_a_worktree`: The branch's environment is not a worktree but, for example, a container. Nothing was removed.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -7102,7 +7102,7 @@ export interface paths {
         };
         /**
          * @description - `destination_inside_home`: The destination is inside the Archon home, where deleting the home would delete the backup too, or inside something the backup copies. Choose a directory outside the home; insideHome allows only the first.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -7202,7 +7202,7 @@ export interface paths {
             'application/json': components['schemas']['BackupListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7291,7 +7291,7 @@ export interface paths {
         };
         /**
          * @description - `backup_unreadable`: The directory is not a backup, or its manifest cannot be read. reason says which.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -7410,7 +7410,7 @@ export interface paths {
             'application/json': components['schemas']['BackupCompactResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7514,7 +7514,7 @@ export interface paths {
             'application/json': components['schemas']['DatabaseRecreateTablesResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7610,7 +7610,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -7716,7 +7716,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -7825,7 +7825,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -7923,7 +7923,7 @@ export interface paths {
             'application/json': components['schemas']['HoldListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -7985,7 +7985,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
-         *     - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
           headers: {
@@ -8078,7 +8078,7 @@ export interface paths {
             'application/json': components['schemas']['CredentialListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8132,7 +8132,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorWhoamiResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8192,7 +8192,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenCreateResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8271,7 +8271,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8349,7 +8349,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRevokeResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8437,7 +8437,7 @@ export interface paths {
             'application/json': components['schemas']['OauthGrantListResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8515,7 +8515,7 @@ export interface paths {
             'application/json': components['schemas']['OauthGrantRevokeResult'];
           };
         };
-        /** @description - `input_invalid`: The input does not fit the operation. The message names each field that is missing or wrong. */
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
         400: {
           headers: {
             [name: string]: unknown;
