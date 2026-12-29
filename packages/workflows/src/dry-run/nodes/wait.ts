@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
 import { resolveAttentionAsk } from '../../dag/attention-ask';
+import { armTimedWait, waitResult, type TimedWaitCondition } from '../../dag/timed-wait';
 import { substituteWaitMessage } from '../../dag/references';
 import {
   type AttentionAnswer,
@@ -12,7 +14,8 @@ import {
   type WaitCondition,
   type WaitNode,
 } from '../../schemas';
-import type { AttentionOption } from '../../schemas/wait-node';
+import { workflowWaitDue } from '../../schemas/run-wait';
+import { workflowWaitResultSchema, type AttentionOption } from '../../schemas/wait-node';
 import { hasAuthoredStub, stubFor, type DryRunContext } from '../context';
 import { completedOutput, type DryRunStubValue } from '../stubs';
 import { nodeTypeName } from '../../node-type-name';
@@ -27,26 +30,23 @@ export function simulateWait(
   const attention = resolveSimulatedAttentionAsk(node, outputs, ctx);
   const resolvedText = attention?.message;
   const attentionAsk = attention?.trace;
-  // An authored stub answers an attention wait, as an answer completes it in a real
-  // run. Without one the simulation stops where the run would pause.
-  const answer =
-    condition.kind === 'attention' && hasAuthoredStub(node, ctx)
-      ? stubFor(node, ctx, iteration)
-      : undefined;
-  if (answer !== undefined) {
+  // An authored stub completes the wait, as an answer, a signal or the clock does in a
+  // real run. Without one the simulation stops where the run would pause.
+  const stub = hasAuthoredStub(node, ctx) ? stubFor(node, ctx, iteration) : undefined;
+  if (stub !== undefined) {
     const hydrated = completedOutput(
       node,
       condition.kind === 'attention'
-        ? stubAnswerOutput(node, condition, answer, attention?.options)
-        : answer
+        ? stubAnswerOutput(node, condition, stub, attention?.options)
+        : stubWaitResult(node, condition, stub, outputs, ctx)
     );
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
       nodeType: nodeTypeName(node),
       state: 'stubbed',
-      reason: 'answered by stub',
-      resolvedText,
+      reason: condition.kind === 'attention' ? 'answered by stub' : 'completed by stub',
+      ...(resolvedText !== undefined ? { resolvedText } : {}),
       output: hydrated.output,
       ...(attentionAsk !== undefined ? { attentionAsk } : {}),
       ...(iteration ? { iteration } : {}),
@@ -92,6 +92,58 @@ function resolveSimulatedAttentionAsk(
       ...(condition.other === true ? { other: true as const } : {}),
     },
   };
+}
+
+/**
+ * Hold a stubbed time or event wait to what the real wait can return: the wait is armed and
+ * settled by the functions a run uses, on a clock that reads the stub's `waited_ms`, and the
+ * stub must equal their result.
+ */
+function stubWaitResult(
+  node: WaitNode,
+  condition: TimedWaitCondition,
+  stub: DryRunStubValue,
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext
+): DryRunStubValue {
+  // The output contract already held, so a string stub is one JSON document.
+  const authored: unknown = typeof stub === 'string' ? JSON.parse(stub) : stub;
+  const parsed = workflowWaitResultSchema.safeParse(authored);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`);
+    throw new Error(`Stub for node '${node.id}' is not a wait's result: ${problems.join('; ')}`);
+  }
+  const { status, waited_ms: waitedMs, payload } = parsed.data;
+  const armed = armTimedWait(
+    node.id,
+    condition,
+    new Date(0),
+    { nodeOutputs: outputs, loopBodyScopes: ctx.loopBodyScopes },
+    ctx.inputs
+  );
+  // An `until` wait starts at its own timestamp, so no verdict depends on today's date.
+  const waitingSince = condition.kind === 'until' ? armed.resumeAt : armed.waitingSince;
+  const wait = {
+    ...armed,
+    waitingSince,
+    ...(armed.kind === 'event' && status === 'satisfied'
+      ? { signaledAt: waitingSince, ...(payload !== undefined ? { payload } : {}) }
+      : {}),
+  };
+  const now = new Date(Date.parse(waitingSince) + waitedMs);
+  if (!workflowWaitDue(wait, now.getTime())) {
+    const shortest = Date.parse(wait.resumeAt) - Date.parse(waitingSince);
+    throw new Error(
+      `Stub for node '${node.id}' ends the wait before it is due: 'waited_ms' must be at least ${String(shortest)}`
+    );
+  }
+  const result = waitResult(now, wait);
+  if (!isDeepStrictEqual(authored, result)) {
+    throw new Error(
+      `Stub for node '${node.id}' is not a result this wait can give; it would give ${JSON.stringify(result)}`
+    );
+  }
+  return result;
 }
 
 /**

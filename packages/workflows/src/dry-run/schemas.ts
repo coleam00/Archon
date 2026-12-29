@@ -7,6 +7,7 @@ import {
   attentionOptionSchema,
   attentionRecommendationSchema,
 } from '../schemas/wait-node';
+import { workflowNoticeDataSchema } from '../workflow-notice';
 
 /**
  * Where a node's provider/model will come from at run time.
@@ -119,6 +120,8 @@ export const dryRunResultSchema = z.object({
    */
   toleratedMissingStubs: z.array(z.string()),
   unusedStubs: z.array(z.string()),
+  /** The notices executed code emitted, in order. None was sent. */
+  notices: z.array(workflowNoticeDataSchema),
   summary: z.string().optional(),
 });
 export type DryRunResult = z.infer<typeof dryRunResultSchema>;

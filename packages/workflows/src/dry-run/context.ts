@@ -100,6 +100,8 @@ export interface DryRunContext
   artifactsDir: string;
   stateDir: string;
   logDir: string;
+  /** Where executed code's notices go instead of the store, beside those directories. */
+  noticesFile: string;
   execCode: boolean;
   defaultStubs: boolean;
   trace: DryRunTraceEntry[];
@@ -337,6 +339,11 @@ export function firstOperationalFailure(
  */
 export const TOLERATED_STUB_REASON =
   'Missing stub tolerated by trigger_rule: all_done — using a generated placeholder';
+
+/** The path a real run records for a node: its enclosing loop groups, then its id. */
+export function simulatedNodePath(nodeId: string, ctx: DryRunContext): string {
+  return [...ctx.loopGroupPath.map(frame => frame.groupId), nodeId].join('.');
+}
 
 export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
   return Object.hasOwn(ctx.stubs, node.id) || Object.hasOwn(ctx.iterationStubs, node.id);

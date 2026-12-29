@@ -1219,7 +1219,18 @@ A workflow's declared `inputs:` resolve exactly as in a real run: omitted inputs
 
 With `--exec-code`, child processes inherit Archon's process environment, then apply file-configured `env`, registered-project environment values, and per-run `env` overrides from `--config`, in that order (later values win). Node input variables and engine-owned variables such as `ARTIFACTS_DIR` take precedence over those layers. Registered-project values come from the project resolved for the invocation's working directory. See [configuration](/reference/configuration/) for file configuration and [managed environment variables](/reference/security/#secrets-handling) for stored credentials. Executable fixtures use the same layers, without per-run CLI overrides.
 
-By default, bash/script bodies and loop probes are never executed. `--exec-code` is an explicit opt-in for trusted local workflow code and is the only dry-run mode that can cause code-level side effects. An executed node that declares `output_format` is certified exactly as in a real run: stdout must be one JSON document that satisfies the schema, and downstream `$node.output.field` references read that certified value. Executed bodies and probes receive `$ARTIFACTS_DIR` and `$STATE_DIR` under an ephemeral per-simulation directory in `~/.archon/temp/` (honoring `ARCHON_HOME`), created lazily and removed when the simulation ends. Engine-owned observations stay outside the repository; authored executable code can write to its execution checkout or external paths. With execution enabled, authored typed stubs are also published to disposable simulation storage even when no body or probe executes; publication failures fail the simulation. Disabled execution creates no simulation directory. If a probe process tree cannot be confirmed stopped, the simulation fails and retains its writable scratch and fixture checkout, reporting their paths for cleanup. An attention wait pauses the simulation where a real run would pause, unless the stub file gives that wait node a stub; the stub then stands in for its answer and must match the form's output, for example `review: { decision: approve, text: "" }`.
+By default, bash/script bodies and loop probes are never executed. `--exec-code` is an explicit opt-in for trusted local workflow code and is the only dry-run mode that can cause code-level side effects. An executed node that declares `output_format` is certified exactly as in a real run: stdout must be one JSON document that satisfies the schema, and downstream `$node.output.field` references read that certified value. Executed bodies and probes receive `$ARTIFACTS_DIR` and `$STATE_DIR` under an ephemeral per-simulation directory in `~/.archon/temp/` (honoring `ARCHON_HOME`), created lazily and removed when the simulation ends. Engine-owned observations stay outside the repository; authored executable code can write to its execution checkout or external paths. With execution enabled, authored typed stubs are also published to disposable simulation storage even when no body or probe executes; publication failures fail the simulation. Disabled execution creates no simulation directory. If a probe process tree cannot be confirmed stopped, the simulation fails and retains its writable scratch and fixture checkout, reporting their paths for cleanup. A notice that executed code emits is checked against the bounds of [`workflow notice`](#workflow-notice) and listed, in the output and under `notices` with `--json`, but not recorded or sent.
+
+A wait pauses the simulation where a real run would pause, unless the stub file gives that wait node a stub. A stub for an attention wait stands in for its answer and must match the form's output. A stub for a time or event wait is the result the wait ends with, and nothing is waited for:
+
+```yaml
+review: { decision: approve, text: "" }                       # wait.attention, form approval
+cool-down: { status: satisfied, waited_ms: 3600000 }          # wait.duration_ms or wait.until
+checks: { status: satisfied, waited_ms: 5000, event: checks.complete, payload: { green: true } }
+late-checks: { status: expired, waited_ms: 86400000, event: checks.complete }
+```
+
+A result the real wait cannot give fails the node, and the reason names what to change. `waited_ms` is a whole number of at least the wait's `duration_ms`, or of its `deadline_ms` when an event wait expired. Only an event wait can expire, `event` is the event the wait declares, and only one that arrived carries a `payload`.
 
 An attention wait's question, referenced options and recommendation, and labels are resolved and validated with the same code a real pause uses, before the dry run checks for an answer stub. Invalid asks fail on the wait with the real run's reason, including when no answer is supplied. A legal unanswered wait still pauses the simulation, while its `resolvedText` and structured `attentionAsk` show the resolved question, form, options, recommendation, labels, and reserved `other` option. A fixture can assert one wait's complete resolved label map with `fixture.wait-labels.<node-id>`; equality is exact. Failed fixture summaries retain only their narrow trace projection, not the resolved ask values.
 
@@ -2299,7 +2310,9 @@ exits 1 without recording anything when the text or labels are outside those bou
 not running (`run_not_running`), and, with no `reason`, when a label is not `key=value` or
 it is not called from a workflow node: it reads
 `WORKFLOW_ID` and `ARCHON_NODE_EXECUTION` from the node's environment, and the two must
-name the same run. Put the text after `--` when it may start with a dash.
+name the same run. In [`workflow dry-run --exec-code`](#workflow-dry-run-name) the command checks
+the notice the same way and the dry run lists it; nothing is recorded. Put the text after
+`--` when it may start with a dash.
 
 ### `ruling`
 

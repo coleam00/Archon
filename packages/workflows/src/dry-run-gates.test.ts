@@ -29,6 +29,134 @@ describe('dry-run waits', () => {
     expect(result.unusedStubs).toEqual([]);
   });
 
+  test('refuses a stub a real time or event wait cannot return, naming what it would return', async () => {
+    const time = { duration_ms: 60_000 };
+    const until = { until: '2026-01-01T00:00:00Z' };
+    const event = { event: 'checks.done', deadline_ms: 5_000 };
+    const cases: [wait: object, stub: DryRunStubValue, reason: string][] = [
+      [time, { status: 'satisfied', waited_ms: 59_999 }, 'must be at least 60000'],
+      [time, { status: 'satisfied', waited_ms: 1e300 }, 'must be at least 60000'],
+      [time, { status: 'satisfied', waited_ms: 60_000.5 }, '"waited_ms":60000}'],
+      [
+        time,
+        { status: 'expired', waited_ms: 60_000 },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [
+        time,
+        { status: 'satisfied', waited_ms: 60_000, event: 'checks.done' },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [
+        time,
+        { status: 'satisfied', waited_ms: 60_000, payload: 1 },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [until, { status: 'expired', waited_ms: 0 }, 'it would give {"status":"satisfied"'],
+      [until, { status: 'satisfied', waited_ms: -1 }, 'waited_ms'],
+      [
+        event,
+        { status: 'satisfied', waited_ms: 10 },
+        'it would give {"status":"satisfied","waited_ms":10,"event":"checks.done"}',
+      ],
+      [
+        event,
+        { status: 'satisfied', waited_ms: 10, event: 'other' },
+        'it would give {"status":"satisfied","waited_ms":10,"event":"checks.done"}',
+      ],
+      [
+        event,
+        { status: 'expired', waited_ms: 4_999, event: 'checks.done' },
+        'must be at least 5000',
+      ],
+      [
+        event,
+        { status: 'expired', waited_ms: 5_000, event: 'checks.done', payload: {} },
+        'it would give {"status":"expired","waited_ms":5000,"event":"checks.done"}',
+      ],
+    ];
+    for (const [wait, stub, reason] of cases) {
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({ name: 'refused', nodes: [{ id: 'hold', wait }] }),
+        stubs: { hold: stub },
+      });
+      expect(result.trace).toMatchObject([
+        { nodeId: 'hold', state: 'failed', reason: expect.stringContaining(reason) },
+      ]);
+    }
+  });
+
+  test('settles an until stub the same whether its timestamp is past or to come', async () => {
+    for (const until of ['1999-01-01T00:00:00Z', '2999-01-01T00:00:00Z']) {
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({ name: 'until', nodes: [{ id: 'hold', wait: { until } }] }),
+        stubs: { hold: '{"waited_ms":0,"status":"satisfied"}' },
+      });
+      expect(result.trace).toMatchObject([
+        {
+          state: 'stubbed',
+          reason: 'completed by stub',
+          output: '{"status":"satisfied","waited_ms":0}',
+        },
+      ]);
+    }
+  });
+
+  test('a stubbed wait fails on what the real wait refuses to render', async () => {
+    const run = async (wait: object) =>
+      (
+        await dryRunWorkflow({
+          workflow: makeTestWorkflow({
+            name: 'render',
+            nodes: [
+              { id: 'plan', prompt: 'plan' },
+              { id: 'hold', depends_on: ['plan'], wait },
+            ],
+          }),
+          stubs: { plan: ' ', hold: { status: 'satisfied', waited_ms: 0 } },
+        })
+      ).trace.at(-1);
+    expect(await run({ until: '$plan.output' })).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining("invalid 'until' timestamp after substitution"),
+    });
+    expect(await run({ event: '$plan.output', deadline_ms: 5 })).toMatchObject({
+      state: 'failed',
+      reason: "Wait node 'hold' resolved 'event' to an empty string",
+    });
+  });
+
+  test('a wait ending a loop body takes one stub per iteration', async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'poll',
+        nodes: [
+          {
+            id: 'poll',
+            loop_group: {
+              max_iterations: 3,
+              until_bash: '[ $hold.output.status = satisfied ]',
+              nodes: [{ id: 'hold', wait: { event: 'checks.done', deadline_ms: 5 } }],
+            },
+          },
+        ],
+      }),
+      execCode: true,
+      iterationStubs: {
+        hold: [
+          { status: 'expired', waited_ms: 5, event: 'checks.done' },
+          { status: 'satisfied', waited_ms: 1, event: 'checks.done' },
+        ],
+      },
+    });
+    expect(
+      result.trace.filter(entry => entry.nodeId === 'hold').map(entry => entry.output)
+    ).toEqual([
+      '{"status":"expired","waited_ms":5,"event":"checks.done"}',
+      '{"status":"satisfied","waited_ms":1,"event":"checks.done"}',
+    ]);
+  });
+
   test('resolves an attention wait message before pausing', async () => {
     const workflow = makeTestWorkflow({
       name: 'attention-wait',

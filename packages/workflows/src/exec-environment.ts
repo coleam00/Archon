@@ -2,7 +2,7 @@ import type { ExecutionContext } from '@archon/provider-contract';
 import { archonHomeEnv, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import { CHILD_TELEMETRY_OFF } from '@archon/paths/telemetry-env';
-import type { NodeExecutionMetadata } from './schemas/node-execution';
+import type { NodeExecutionMetadata, NodeSimulation } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import { currentNodeScratchDir, currentPackDir, currentRunRepository } from './workflow-variables';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
@@ -11,7 +11,10 @@ import { packDirOrThrow, type PackDirScope } from './pack-dir';
 export type NodeExecutionIdentity = Pick<
   NodeExecutionMetadata,
   'runId' | 'path' | 'invocation' | 'attempt'
->;
+> & {
+  /** Set when a dry run executes the process, never by a run. */
+  simulation?: NodeSimulation;
+};
 
 /**
  * The engine key mapping each run value (input, binding, user-controlled variable) to the
@@ -96,6 +99,7 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
     path: execution.path,
     invocation: execution.invocation,
     attempt: execution.attempt,
+    simulation: execution.simulation,
   });
 }
 
