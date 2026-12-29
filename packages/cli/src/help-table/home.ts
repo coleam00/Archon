@@ -4,10 +4,13 @@ import type { HelpGroup } from './types';
 export const homeHelp: HelpGroup = {
   entries: [
     {
+      kind: 'command',
       command: 'home',
       subcommand: 'status',
-      spec: 'home status',
+      spec: 'home status [--json]',
       description: 'Show what the home holds per project and what the next retention pass frees',
+      prints:
+        'the sizes per project and what the next retention pass frees;\nwith --json, the same report as one JSON document',
     },
     operationEntry(
       'backupCreate',
@@ -30,11 +33,16 @@ export const homeHelp: HelpGroup = {
       'Recreate the engine tables a PostgreSQL database has lost, empty; their rows come back only from a backup'
     ),
     {
+      kind: 'command',
       command: 'home',
       subcommand: 'backup-schedule',
-      spec: 'home backup-schedule install|remove|status',
+      spec: 'home backup-schedule install|remove|status [--json]',
       description:
         'Manage the OS timer that backs up the install to a directory and keeps its newest backups there',
+      prints:
+        'what it did, or for status the job, its settings and its last run;\nwith --json, { ok, action, ... } with the same facts',
+      deletes:
+        "with remove, the timer and its last-result record, never a backup. Each timed run, once\nits own backup checked, deletes this schedule's backups beyond --keep",
       scopedFlags: [
         { spec: 'install --to <dir>', description: 'Where it backs up to (absolute)' },
         {

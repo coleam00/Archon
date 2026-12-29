@@ -17,7 +17,7 @@ import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operatio
 import { operatorDeclarations } from './operator-declarations';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
@@ -30,10 +30,8 @@ export const eventListRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { ...projectTargetRefusalKinds, input_invalid: 'invalid' },
-  described: {
-    unknown: 'No project matches the target',
-    invalid: 'The project name is shared by several projects, or the input does not fit',
+  byCode: {
+    ...projectTargetRefusals,
   },
 });
 

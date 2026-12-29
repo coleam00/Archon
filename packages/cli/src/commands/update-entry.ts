@@ -14,6 +14,7 @@ import {
 import { stableExecutable } from '../utils/cli-program-arguments';
 import { writeStdout } from '../utils/stdout';
 import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } from './update';
+import { releaseLookup } from './update-pages';
 import { renderResult } from './update-report';
 import type { PlainExit } from '../utils/exit-codes';
 
@@ -79,7 +80,8 @@ export function updateEntry(
   connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
 ): UpdateEntry {
   const installKind = resolveInstallKind(running);
-  if (installKind === 'docker') return { installKind };
+  if (installKind === 'docker')
+    return { installKind, version: running.version, lookup: releaseLookup };
   if (installKind === 'homebrew') {
     const executable = stableExecutable(running.execPath);
     // The brew of the prefix this keg sits under, so a launchd job and a shell find the same.
@@ -111,7 +113,7 @@ export function updateEntry(
   };
 }
 
-/** `archon update` from its command line. Docker is refused before anything is read. */
+/** `archon update` from its command line. Docker is refused without opening the install. */
 export async function updateFromCommandLine(
   values: Record<string, unknown>,
   archonHome: string,

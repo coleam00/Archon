@@ -51,7 +51,7 @@ export function permissionConformance(host: ConformanceHost): void {
           continue;
         }
         expect({ name, code }).toEqual({ name, code: 'not_permitted' });
-        expect(entry.refusals.set.kinds.not_permitted).toBe('forbidden');
+        expect(entry.refusals.set.byCode.not_permitted?.kind).toBe('forbidden');
         const asAdmin = await host.callAs(admin, name, REFUSED_INPUT);
         expect({ name, code: asAdmin.ok ? 'ok' : asAdmin.refusal.code }).toEqual({
           name,

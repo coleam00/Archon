@@ -138,6 +138,7 @@ describe('auth/config', () => {
 
     test('false on a solo install', () => {
       expect(installHasDistinctUsers({})).toBe(false);
+      expect(installHasDistinctUsers({ ARCHON_WEB_AUTH_HEADER: ' ' })).toBe(false);
     });
   });
 

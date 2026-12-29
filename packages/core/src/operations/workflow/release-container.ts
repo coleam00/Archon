@@ -18,15 +18,7 @@ import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import { getLog, type OperationContext } from './context';
 
-export type ReleaseContainerRefusal =
-  /** The run has not ended: its owner removes the container when it ends. */
-  | 'not_ended'
-  /** The run ran in no container, or its container is already removed. */
-  | 'no_container'
-  /** Its container is kept on purpose: no removal of it has failed. */
-  | 'not_leaked'
-  /** The removal failed again; the failure stays on attention. */
-  | 'not_released';
+export type ReleaseContainerRefusal = 'not_ended' | 'no_container' | 'not_leaked' | 'not_released';
 
 export class ReleaseContainerRefusedError extends Error {
   constructor(

@@ -1,8 +1,19 @@
+import type { CommandHelp } from './help-table/types';
+
+/** A subcommand of `skill`, `provider` or `plugin`: its arguments and its help. */
+export interface AttachmentCommand
+  extends Pick<CommandHelp, 'description' | 'prints' | 'deletes' | 'scopedFlags'> {
+  args: string;
+}
+
 export const attachmentCommands = {
   skill: {
     add: {
       args: '[path]',
       description: 'Add archon-cli into .claude/skills and .agents/skills',
+      prints: 'the folders it writes and that it is done',
+      deletes:
+        "the archon-cli skill folders already there, with any edit in them, before it writes them\nagain, and the folders of skills Archon has retired. With --pack, only the folders that pack's\nskill was added to before",
       scopedFlags: [
         {
           spec: '--pack <id>',
@@ -14,6 +25,14 @@ export const attachmentCommands = {
     export: {
       args: '--out <dir>',
       description: 'Write the archon-attention skill /mcp serves into <dir>/archon-attention/',
+      prints: 'the folder and how many files it wrote',
+      deletes: '<dir>/archon-attention/, which it replaces whole',
+      scopedFlags: [
+        {
+          spec: '--out <dir>',
+          description: 'The directory to write the skill folder into (required)',
+        },
+      ],
     },
   },
   provider: {
@@ -21,12 +40,15 @@ export const attachmentCommands = {
       args: '<id...>',
       description:
         'Add maintained providers matching this Archon release (connects your agent CLI or SDK)',
+      prints: 'for each, the version and the files it installed',
+      deletes: 'for a provider already installed, the files of its previous version',
     },
   },
   plugin: {
     search: {
-      args: '[words]',
+      args: '[words] [--json]',
       description: 'Find plugins listed on archon.diy/plugins',
+      prints: 'each plugin with its kind and description; with --json, { generatedAt, plugins }',
       scopedFlags: [
         {
           spec: '--kind <kind>',
@@ -35,31 +57,42 @@ export const attachmentCommands = {
       ],
     },
     check: {
-      args: '<folder|owner/repo[/path][@tag]>',
+      args: '<folder|owner/repo[/path][@tag]> [--json]',
       description:
         'For publishers: whether a plugin can be installed, on which platforms, and what to fix',
+      prints:
+        'the plugin, its platforms, problems and warnings;\nwith --json, { installable, ... } with the same facts',
     },
     add: {
       args: '<owner/repo[/path][@tag]>',
       description:
         'Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)',
+      prints: 'the version and the files or workflows it installed',
     },
     update: {
       args: '<id>[@tag]',
       description:
         'Reinstall an installed plugin at a tag, or its latest release or default branch',
+      prints: 'the versions and the files or workflows it installed',
+      deletes: 'the files of the previous version',
     },
     remove: {
       args: '<id>',
       description: 'Delete the files an installed plugin wrote',
+      prints: 'the files it removed',
+      deletes:
+        'the files its receipt lists, and the receipt; when the receipt does not read, only the receipt',
     },
     copy: {
       args: '<id>',
       description: "Copy an installed workflow pack into this project's .archon/workflows/",
+      prints: 'where the copy is; it refuses a folder already there',
     },
     list: {
-      args: '',
+      args: '[--json]',
       description: 'Show installed plugins with tag and commit',
+      prints:
+        'one line per plugin, installed or set in the config; with --json, { plugins, broken, configured }',
       scopedFlags: [
         {
           spec: '--updates',
@@ -68,7 +101,7 @@ export const attachmentCommands = {
       ],
     },
   },
-} as const;
+} as const satisfies Record<string, Record<string, AttachmentCommand>>;
 
 export function attachmentUsage(command: keyof typeof attachmentCommands): string {
   const specs = Object.entries(attachmentCommands[command]).map(([verb, entry]) =>

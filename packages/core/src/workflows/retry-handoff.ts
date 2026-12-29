@@ -53,9 +53,7 @@ export type HandOffFile =
 export type RetryHandOffResult =
   | { kind: 'retried'; runId: string; files: HandOffFile[] }
   | { kind: 'unknown_ref' | 'not_incomplete'; message: string }
-  /** The run's recorded workflow could not be read, so its end cannot be rebuilt. */
   | EndUnreadable
-  /** No listed file could be handed on; nothing was written. */
   | { kind: 'not_handed_on'; message: string; files: HandOffFile[] };
 
 type EndUnreadable = { kind: 'end_unreadable'; message: string };

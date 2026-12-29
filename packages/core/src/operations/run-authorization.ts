@@ -252,6 +252,15 @@ export const notPermittedRefusalSchema = z.object({
 });
 export type NotPermittedRefusal = z.infer<typeof notPermittedRefusalSchema>;
 
+/** What every set that carries {@link notPermittedRefusalSchema} declares for it. */
+export const notPermittedRefusals = {
+  not_permitted: {
+    kind: 'forbidden',
+    meaning:
+      'The caller may not do this, and nothing was done. The message says who may, or what to ask for instead.',
+  },
+} as const;
+
 export function notPermittedRefusal(error: RunActionForbiddenError): NotPermittedRefusal {
   return { code: 'not_permitted', message: error.message };
 }

@@ -40,9 +40,18 @@ type WebUserLookup =
   | { kind: 'failed'; error: Error };
 
 /**
- * Trusted proxy headers require a proxy that strips client-supplied values, or
- * a loopback-only server. Missing identity leaves solo requests unattributed;
- * the API gate maps it to 401 when authentication is required.
+ * The user a reverse proxy names on this request, when the operator configured its header
+ * (`webAuthHeaderName`). That is only sound behind a proxy that strips client-supplied
+ * values, or on a loopback-only server.
+ */
+function proxyIdentity(c: Context): string | undefined {
+  const headerName = webAuthHeaderName();
+  return headerName === undefined ? undefined : c.req.header(headerName)?.trim() || undefined;
+}
+
+/**
+ * The signed-in user, else the one the proxy names. Missing identity leaves solo requests
+ * unattributed; the API gate maps it to 401 when authentication is required.
  */
 async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
   const auth = getAuth();
@@ -62,9 +71,8 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     }
   }
 
-  const headerName = webAuthHeaderName();
-  const headerVal = c.req.header(headerName)?.trim();
-  if (!headerVal) {
+  const headerVal = proxyIdentity(c);
+  if (headerVal === undefined) {
     return sessionError ? { kind: 'failed', error: sessionError } : { kind: 'absent' };
   }
   try {
@@ -316,9 +324,8 @@ export async function requireWebUser(
     }
   }
 
-  const headerName = webAuthHeaderName();
-  const headerVal = c.req.header(headerName)?.trim();
-  if (!headerVal) return { error: apiError(c, 401, failMessage) };
+  const headerVal = proxyIdentity(c);
+  if (headerVal === undefined) return { error: apiError(c, 401, failMessage) };
   try {
     const user = await routeWriters.findOrCreateWebUser(headerVal, { name: headerVal });
     return { userId: user.id, role: user.role };
