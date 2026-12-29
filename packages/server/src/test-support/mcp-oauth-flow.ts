@@ -116,7 +116,7 @@ export function mcpOAuthFlow(app: OpenAPIHono, { clientId = CLIENT_ID } = {}) {
       return { code: consent.searchParams.get('code') ?? '', verifier, redirect: consent };
     const accepted = await fetch_(`${ISSUER}/oauth2/consent`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      headers: { 'Content-Type': 'application/json', Origin: PUBLIC, Cookie: cookie },
       body: JSON.stringify({ accept: true, oauth_query: consent.search.slice(1) }),
     });
     const { url } = (await accepted.json()) as { url: string };
