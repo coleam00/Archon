@@ -544,7 +544,10 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       expect(await store.holdsKeeping({ projectKey: site.key, itemKey: 'a' })).toEqual([]);
       expect(await prepare(store, receipt, site)).toMatchObject({ status: 'admitted' });
 
-      expect(await store.liftMetHolds()).toHaveLength(1);
+      // The landing is recorded again and two passes look at once: the condition goes once.
+      await merge('c');
+      const lifted = await Promise.all([store.liftMetHolds(), store.liftMetHolds()]);
+      expect(lifted.flat()).toHaveLength(1);
       expect(await rows()).toBe(0);
       expect(await store.withdrawHold(target('a'))).toEqual({ withdrawn: null });
     });
@@ -601,7 +604,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
     await withStore(async (store, db) => {
       const { item, until, part, rows, refusal } = await conditions(store, db);
       expect(await refusal(until('a', 'typo'))).toMatchObject({ code: 'unknown_item' });
-      for (const key of ['a', 'b', 'c']) await item(key);
+      for (const key of ['a', 'b', 'c', 'x1', 'x2']) await item(key);
       await until('b', 'c');
       await until('c', 'a');
       await part('m', 'o');
@@ -618,6 +621,11 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
           message: expect.stringContaining(chain),
         });
       expect(await rows()).toBe(2);
+
+      // Set at the same time, one of two opposite conditions wins; the other sees it.
+      const set = await Promise.all([refusal(until('x1', 'x2')), refusal(until('x2', 'x1'))]);
+      expect(set.map(found => found?.code).sort()).toEqual(['waits_on_itself', undefined]);
+      expect(await rows()).toBe(3);
     });
   });
 
