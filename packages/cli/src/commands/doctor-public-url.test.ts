@@ -16,9 +16,6 @@ describe('checkPublicUrl', () => {
     const result = await checkPublicUrl({}, fetchFn);
     expect(result).toMatchObject({ label: 'Public URL', status: 'skip' });
     expect(result.message).toContain('ARCHON_PUBLIC_URL not set');
-    expect(result).toMatchObject({
-      fixes: ['Set ARCHON_PUBLIC_URL: https://archon.diy/deployment/public-url/'],
-    });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
@@ -29,9 +26,6 @@ describe('checkPublicUrl', () => {
     );
     expect(result.status).toBe('fail');
     expect(result.message).toContain('must be an https URL');
-    expect(result).toMatchObject({
-      fixes: ['Set ARCHON_PUBLIC_URL: https://archon.diy/deployment/public-url/'],
-    });
   });
 
   test('a loopback URL warns that only this machine can reach it', async () => {
@@ -64,17 +58,11 @@ describe('checkPublicUrl', () => {
     const result = await checkPublicUrl(PUBLIC, answering(response));
     expect(result.status).toBe('fail');
     expect(result.message).toContain(`answered ${response.status}`);
-    expect(result).toMatchObject({
-      fixes: ['check the host, and that no login proxy sits in front of /mcp'],
-    });
   });
 
   test('no answer warns and asks whether serve and the tunnel are up', async () => {
     const result = await checkPublicUrl(PUBLIC, answering(new Error('connection refused')));
     expect(result.status).toBe('warn');
     expect(result.message).toContain('connection refused');
-    expect(result).toMatchObject({
-      fixes: ['Check that `archon serve` is running and that the proxy or tunnel is up'],
-    });
   });
 });

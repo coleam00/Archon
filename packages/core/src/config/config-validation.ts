@@ -21,22 +21,16 @@ const REPO_CONFIG_FILE = '.archon/config.yaml';
  * server's filesystem path, so it is safe to return to a web client; `message`
  * adds the path for logs and the CLI. With `scope: 'repo'` the value is in the
  * repository's own file, so the refusal is public too, naming the file relative
- * to the repository. The operator's own config marks nothing public. `fixes` holds each repair
- * that the detail names, when the validator has it as a value.
+ * to the repository. The operator's own config marks nothing public.
  */
 export class InvalidConfigError extends PublicMessageError {
   readonly summary: string;
-  readonly fixes: readonly string[];
 
   constructor(
     label: string,
     configPath: string,
     detail: string,
-    {
-      scope,
-      fixes = [],
-      ...options
-    }: ErrorOptions & { scope?: ConfigFileScope; fixes?: readonly string[] } = {}
+    { scope, ...options }: ErrorOptions & { scope?: ConfigFileScope } = {}
   ) {
     super(`${label} in '${configPath}': ${detail}`, {
       ...options,
@@ -48,7 +42,6 @@ export class InvalidConfigError extends PublicMessageError {
     });
     this.name = 'InvalidConfigError';
     this.summary = `${label}: ${detail}`;
-    this.fixes = fixes;
   }
 }
 

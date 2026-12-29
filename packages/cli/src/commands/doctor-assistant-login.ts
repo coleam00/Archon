@@ -2,13 +2,12 @@ import {
   consumesStoredCredential,
   NoDefaultProviderError,
   type ProviderCredentialCatalog,
-  type ProviderProblem,
   type StoredCredentialKind,
-  unconsumedStoredCredential,
+  unconsumedStoredCredentialReason,
 } from '@archon/provider-contract';
 import { getRegistration, providerRegistry } from '@archon/providers';
 import type { IAgentProvider } from '@archon/providers';
-import { doctorLog, loadMergedConfig, problemOf, type CheckResult } from './doctor-check';
+import { doctorLog, loadMergedConfig, type CheckResult } from './doctor-check';
 import { loadProviderDeps } from './doctor-connected-providers';
 import {
   diagnosisFor,
@@ -25,7 +24,7 @@ export interface AssistantLoginTarget {
    */
   vendor?: string;
   /** Why the install's stored credential for `vendor` cannot be used by this assistant, when it spends one. */
-  unconsumedConnection?: ProviderProblem;
+  unconsumedConnectionReason?: string;
 }
 
 export interface AssistantLoginDeps {
@@ -77,7 +76,7 @@ export async function checkAssistantLogin(
       {
         label: LABEL,
         status: 'warn',
-        ...problemOf(error, message => `could not check assistant login: ${message}`),
+        message: `could not check assistant login: ${error instanceof Error ? error.message : String(error)}`,
       },
     ];
   }
@@ -110,24 +109,21 @@ async function checkTarget(
   // A run receives every stored credential its install spends, and the model picks the one
   // it uses. With no model resolved (Pi falls back to its own default), doctor cannot tell
   // whether a stored credential covers a missing native login, so it warns instead.
-  const setModel = `set a model in assistants.${deps.assistant}`;
   const connectedHint =
     target.model === undefined && deps.connectedVendors.length > 0
-      ? ` A run also receives the install's stored ${deps.connectedVendors.join(', ')} credential and uses it if its model is from that vendor; ${setModel} so doctor can tell.`
+      ? ` A run also receives the install's stored ${deps.connectedVendors.join(', ')} credential and uses it if its model is from that vendor; set a model in assistants.${deps.assistant} so doctor can tell.`
       : undefined;
-  const connect = `Log in through ${deps.assistant} or connect a credential with \`archon ai\`.`;
   switch (status.state) {
     case 'usable':
       return { label, status: 'pass', message: `${subject}: usable` };
     case 'not_checked':
       // Nothing was verified, so this is not a pass.
-      return { label, status: 'skip', message: `${subject}: not checked`, fixes: [] };
+      return { label, status: 'skip', message: `${subject}: not checked` };
     case 'check_failed':
       return {
         label,
         status: 'warn',
         message: `${subject}: could not be verified. ${status.evidence}`,
-        fixes: [],
       };
     case 'unusable':
       return connectedHint
@@ -135,21 +131,18 @@ async function checkTarget(
             label,
             status: 'warn',
             message: `${subject}: native login cannot be used. ${status.evidence}${connectedHint}`,
-            fixes: [setModel],
           }
         : {
             label,
             status: 'fail',
-            message: `${subject}: cannot be used. ${status.evidence} ${connect}`,
-            fixes: [connect],
+            message: `${subject}: cannot be used. ${status.evidence} Log in through ${deps.assistant} or connect a credential with \`archon ai\`.`,
           };
     case 'not_connected':
-      if (target.unconsumedConnection) {
+      if (target.unconsumedConnectionReason) {
         return {
           label,
           status: 'fail',
-          message: `${subject}: no native credential, and ${target.unconsumedConnection.message}`,
-          fixes: target.unconsumedConnection.fixes,
+          message: `${subject}: no native credential, and ${target.unconsumedConnectionReason}`,
         };
       }
       return connectedHint
@@ -157,13 +150,11 @@ async function checkTarget(
             label,
             status: 'warn',
             message: `${subject}: no native credential.${connectedHint}`,
-            fixes: [setModel],
           }
         : {
             label,
             status: 'fail',
-            message: `${subject}: no native credential. ${connect}`,
-            fixes: [connect],
+            message: `${subject}: no native credential. Log in through ${deps.assistant} or connect a credential with \`archon ai\`.`,
           };
   }
 }
@@ -195,7 +186,7 @@ export async function loadAssistantLoginDeps(
     return unconsumed
       ? {
           ...target,
-          unconsumedConnection: unconsumedStoredCredential(
+          unconsumedConnectionReason: unconsumedStoredCredentialReason(
             providerRegistry,
             assistant,
             unconsumed.vendor,

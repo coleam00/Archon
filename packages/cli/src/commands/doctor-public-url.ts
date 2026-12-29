@@ -1,10 +1,9 @@
 import { isLoopbackHost } from '@archon/paths/loopback';
 import { publicUrl } from '@archon/paths/public-url';
-import { problemOf, type CheckResult } from './doctor-check';
+import type { CheckResult } from './doctor-check';
 
 const label = 'Public URL';
 const DOCS = 'https://archon.diy/deployment/public-url/';
-const SET_URL = `Set ARCHON_PUBLIC_URL: ${DOCS}`;
 
 /** The one fetch call the check makes; injected by tests. */
 export type ProbeFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -22,21 +21,19 @@ export async function checkPublicUrl(
   try {
     url = publicUrl(env);
   } catch (error) {
-    return { label, status: 'fail', ...problemOf(error), fixes: [SET_URL] };
+    return { label, status: 'fail', message: (error as Error).message };
   }
   if (url === undefined)
     return {
       label,
       status: 'skip',
       message: `ARCHON_PUBLIC_URL not set; hosted AI clients (claude.ai, ChatGPT) and chat console links need it (${DOCS})`,
-      fixes: [SET_URL],
     };
   if (isLoopbackHost(new URL(url.origin).hostname))
     return {
       label,
       status: 'warn',
       message: `${url.base} is loopback: only clients on this machine can reach it`,
-      fixes: [],
     };
   const mcp = `${url.base}/mcp`;
   let res: Response;
@@ -46,23 +43,16 @@ export async function checkPublicUrl(
     return {
       label,
       status: 'warn',
-      ...problemOf(
-        error,
-        message =>
-          `${mcp} did not answer: ${message}; is \`archon serve\` running and the proxy or tunnel up?`
-      ),
-      fixes: ['Check that `archon serve` is running and that the proxy or tunnel is up'],
+      message: `${mcp} did not answer: ${(error as Error).message}; is \`archon serve\` running and the proxy or tunnel up?`,
     };
   }
   // The auth-scheme token of the challenge, never the body's prose.
   const scheme = res.headers.get('www-authenticate')?.trim().split(/[\s,]/, 1)[0];
   if (res.status === 401 && scheme?.toLowerCase() === 'bearer')
     return { label, status: 'pass', message: `${mcp} answers with Archon's Bearer challenge` };
-  const fix = 'check the host, and that no login proxy sits in front of /mcp';
   return {
     label,
     status: 'fail',
-    message: `${mcp} answered ${res.status}${scheme ? ` (${scheme} challenge)` : ' without a Bearer challenge'}, not Archon's 401 Bearer challenge: ${fix}`,
-    fixes: [fix],
+    message: `${mcp} answered ${res.status}${scheme ? ` (${scheme} challenge)` : ' without a Bearer challenge'}, not Archon's 401 Bearer challenge: check the host, and that no login proxy sits in front of /mcp`,
   };
 }

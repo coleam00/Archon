@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { getArchonHome, getTelemetryStatus } from '@archon/paths';
 import { resolveInstallKind } from '@archon/paths/install-kind';
-import { doctorLog, problemOf, type CheckResult } from './doctor-check';
+import { doctorLog, type CheckResult } from './doctor-check';
 import { runningCheckout } from './update-entry';
 
 export async function checkWorkspaceWritable(): Promise<CheckResult> {
@@ -13,11 +13,7 @@ export async function checkWorkspaceWritable(): Promise<CheckResult> {
     mkdirSync(home, { recursive: true });
     writeFileSync(probe, 'ok');
   } catch (err) {
-    return {
-      label,
-      status: 'fail',
-      ...problemOf(err, message => `${home} not writable: ${message}`),
-    };
+    return { label, status: 'fail', message: `${home} not writable: ${(err as Error).message}` };
   }
   try {
     rmSync(probe, { force: true });
@@ -42,11 +38,7 @@ export async function checkBundledDefaults(): Promise<CheckResult> {
       message: `${workflows} workflow(s), ${commands} command(s) loaded`,
     };
   } catch (err) {
-    return {
-      label,
-      status: 'fail',
-      ...problemOf(err, message => `failed to load: ${message}`),
-    };
+    return { label, status: 'fail', message: `failed to load: ${(err as Error).message}` };
   }
 }
 
@@ -60,7 +52,6 @@ export async function checkTelemetry(): Promise<CheckResult> {
       message: `anonymous, ${status.keySource} key (opt out: DO_NOT_TRACK=1)`,
     };
   }
-  const setOwn = 'set your own in ~/.archon/.env';
   // `status` is narrowed to the disabled arm here, so `disabledReason` is
   // guaranteed non-null — no fallback branch needed.
   const reasonText: Record<typeof status.disabledReason, string> = {
@@ -70,17 +61,12 @@ export async function checkTelemetry(): Promise<CheckResult> {
     POSTHOG_API_KEY: 'POSTHOG_API_KEY set to an opt-out value',
     ARCHON_TELEMETRY_VALUES_DROPPED:
       'an exported telemetry variable (POSTHOG_HOST, POSTHOG_API_KEY or an opt-out) may be from an env ' +
-      `file in this directory or one above it; ${setOwn}`,
+      'file in this directory or one above it; set your own in ~/.archon/.env',
     ARCHON_TELEMETRY_PARENT_OFF:
       'turned off by the Archon process that started this command: telemetry is off there, this ' +
       "project's configured env sets a telemetry variable, or this is a container run",
   };
-  return {
-    label,
-    status: 'skip',
-    message: `disabled (${reasonText[status.disabledReason]})`,
-    fixes: status.disabledReason === 'ARCHON_TELEMETRY_VALUES_DROPPED' ? [setOwn] : [],
-  };
+  return { label, status: 'skip', message: `disabled (${reasonText[status.disabledReason]})` };
 }
 
 /** How this Archon was installed, which decides how it is updated. */

@@ -3,7 +3,6 @@
  * the error and setup guidance when it resolves to nothing, and the alias-name rule that
  * keeps a custom alias from taking a tier's name.
  */
-import { errorWithFixes } from '@archon/paths/error-fixes';
 import { NoDefaultProviderError } from '@archon/provider-contract';
 import {
   TIER_NAMES,
@@ -32,7 +31,6 @@ export function isTierName(value: string): value is TierName {
 // The two halves of the alias-name rule. Every message that states the rule is built from
 // these, so the named refusals and the nameless one cannot disagree.
 const ALIAS_PREFIX_RULE = "'@' followed by a name";
-const RENAME_ALIAS = 'Use a different name.';
 const TIER_KEYWORDS_RULE = `${TIER_NAMES.join('/')} are tier keywords`;
 
 /**
@@ -45,19 +43,13 @@ const TIER_KEYWORDS_RULE = `${TIER_NAMES.join('/')} are tier keywords`;
  */
 export function aliasNameError(name: string): string | null {
   if (isTierName(name)) {
-    return `Alias name '${name}' is reserved (${TIER_KEYWORDS_RULE}). ${RENAME_ALIAS}`;
+    return `Alias name '${name}' is reserved (${TIER_KEYWORDS_RULE}). Use a different name.`;
   }
   if (!name.startsWith('@') || name === '@') {
     const bare = name.startsWith('@') ? name.slice(1) : name;
     return `Alias name '${name}' must be ${ALIAS_PREFIX_RULE} (e.g. '@${bare || 'fast'}').`;
   }
   return null;
-}
-
-/** Throws {@link aliasNameError}'s refusal. */
-export function assertAliasName(name: string): void {
-  const error = aliasNameError(name);
-  if (error !== null) throw errorWithFixes(error, isTierName(name) ? [RENAME_ALIAS] : []);
 }
 
 /**
@@ -71,24 +63,12 @@ export const ALIAS_NAME_RULE = `An alias name is ${ALIAS_PREFIX_RULE}, not a tie
  * is authored configuration guidance, not a runtime fault: consumers that
  * format errors for users (core's classifyAndFormatError) deliver instances
  * verbatim so the CLI command, console panel, and docs pointers survive. The
- * message is shown as is, also on public threads: name no server path in it. `purpose` names
- * what needed the tier ("chat", "conversation titles"), so the operator learns which tier to
- * set and why.
+ * message is shown as is, also on public threads: name no server path in it.
  */
 export class TierResolutionError extends Error {
-  readonly fixes: readonly string[];
-
-  constructor(tier: TierName, provider: string, purpose?: string) {
-    const need =
-      purpose === undefined
-        ? `Tier '${tier}' has no configured preset and no built-in default for provider '${provider}'.`
-        : `The '${tier}' model tier (used for ${purpose}) is not set for provider '${provider}'.`;
-    const fix = tierSetupInstructions(tier, provider);
-    super(
-      `${need} Built-in tier defaults exist only for claude and codex; every other provider must configure its own. ${fix}`
-    );
+  constructor(message: string) {
+    super(message);
     this.name = 'TierResolutionError';
-    this.fixes = [fix];
   }
 }
 
@@ -110,6 +90,21 @@ export function tierSetupInstructions(tier: TierName | '<tier>', provider: strin
 }
 
 /**
+ * The tier error's message. `purpose` names what needed the tier ("chat",
+ * "conversation titles"), so the operator learns which tier to set and why.
+ */
+export function tierResolutionMessage(tier: TierName, provider: string, purpose?: string): string {
+  const need =
+    purpose === undefined
+      ? `Tier '${tier}' has no configured preset and no built-in default for provider '${provider}'.`
+      : `The '${tier}' model tier (used for ${purpose}) is not set for provider '${provider}'.`;
+  return (
+    `${need} Built-in tier defaults exist only for claude and codex; every other provider must configure its own. ` +
+    tierSetupInstructions(tier, provider)
+  );
+}
+
+/**
  * Resolve a tier ref against the profile, reporting WHICH tier in the
  * fallback chain actually matched — `matchedTier !== requested` means the
  * requested tier is unset and a sibling preset was used. Callers that want
@@ -123,7 +118,7 @@ export function resolveTierWithFallback(
   const found = findTierPreset(profile, tier);
   if (found) return found;
   if (profile.defaultProvider === undefined) throw new NoDefaultProviderError();
-  throw new TierResolutionError(tier, profile.defaultProvider);
+  throw new TierResolutionError(tierResolutionMessage(tier, profile.defaultProvider));
 }
 
 /**

@@ -95,10 +95,8 @@ export async function findRegisteredCheckout(
   }
   if (inside.length > 1) {
     const paths = inside.map(codebase => codebase.default_cwd).join(', ');
-    const fix = 'Remove all but one.';
     throw new ProjectRegistrationError(
-      `Repository ${root} is registered as several projects at its subdirectories: ${paths}. ${fix}`,
-      { fixes: [fix] }
+      `Repository ${root} is registered as several projects at its subdirectories: ${paths}. Remove all but one.`
     );
   }
   return inside[0] ?? null;
@@ -137,19 +135,15 @@ export async function repositoryRegistrationPath(checkout: string): Promise<stri
  * without matching the message.
  */
 export class CheckoutCodebaseAmbiguousError extends Error {
-  readonly fixes: readonly string[];
-
   constructor(
     readonly cwd: string,
     readonly commonGitDir: string,
     paths: string
   ) {
-    const fix = 'Register this exact checkout or remove the ambiguity.';
     super(
       `Checkout ${cwd} matches multiple registered codebases through Git directory ` +
-        `${commonGitDir}: ${paths}. ${fix}`
+        `${commonGitDir}: ${paths}. Register this exact checkout or remove the ambiguity.`
     );
-    this.fixes = [fix];
     this.name = 'CheckoutCodebaseAmbiguousError';
   }
 }

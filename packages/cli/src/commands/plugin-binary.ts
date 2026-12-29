@@ -32,7 +32,7 @@ import {
   assertProviderRegistrationAllowed,
   isMaintainedProvider,
   MAINTAINED_PROVIDER_IDS,
-  providerVersionMismatch,
+  providerVersionMismatchMessage,
 } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import type { ProviderPluginDescriptor } from '@archon/provider-contract/plugin';
@@ -74,7 +74,7 @@ async function inspectInstallableProvider(
     );
   }
   if (maintained && descriptor.version !== version) {
-    throw new Error(providerVersionMismatch(descriptor.id, descriptor.version, version).message);
+    throw new Error(providerVersionMismatchMessage(descriptor.id, descriptor.version, version));
   }
   const registration = processProviderRegistration(descriptor, [stagedBinary]);
   // Maintained ids stay reserved whether this host runs them from source or from receipts.

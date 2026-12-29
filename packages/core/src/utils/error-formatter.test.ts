@@ -232,7 +232,7 @@ describe('classifyAndFormatError on public threads', () => {
   });
 
   test('still delivers tier guidance', () => {
-    const error = new TierResolutionError('large', 'pi');
+    const error = new TierResolutionError('Set a tier with `archon ai tier set`.');
     expect(classifyAndFormatError(error, PUBLIC)).toBe(`⚠️ ${error.message}`);
   });
 

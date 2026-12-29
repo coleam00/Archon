@@ -162,7 +162,6 @@ test('archon doctor --cwd reports what doctor run inside the directory reports',
       label: 'Archon skill',
       status: 'skip',
       message: 'not installed (run `archon skill add .` if you use Claude Code or Codex skills)',
-      fixes: ['archon skill add .'],
     });
     // A relative home stays the one the shell named.
     expect(doctor(shell, '../home', '--cwd', project)).toEqual({

@@ -12,7 +12,6 @@ import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { providerVersionMismatch } from '@archon/provider-contract';
 import { clearRegistry, providerRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { descriptor } from '@archon/providers/claude/descriptor';
@@ -28,7 +27,6 @@ const hostCheck = async (): Promise<CheckResult> => ({
   label: 'Host check',
   status: 'skip',
   message: 'isolated from workflow-provider acceptance tests',
-  fixes: [],
 });
 mock.module('./doctor-database', () => ({ checkDatabase: hostCheck }));
 mock.module('./doctor-folder-project', () => ({ checkFolderProject: hostCheck }));
@@ -283,28 +281,20 @@ test('script and bash workflows, or no workflows, pass with no providers; broken
       providerRegistry,
       async () => ({
         versions: new Map(),
-        notices: [{ message: 'broken provider receipt', fixes: ['repair the receipt'] }],
+        notices: ['broken provider receipt'],
       }),
       result.allowEmptyProviderInventory
     );
-    expect(broken).toMatchObject({
-      status: 'fail',
-      fixes: expect.arrayContaining(['repair the receipt']),
-    });
+    expect(broken.status).toBe('fail');
     const unavailable = await checkInstalledProviders(
       {
         ...providerRegistry,
-        unavailable: id =>
-          id === 'codex' ? providerVersionMismatch('codex', '0.20.0', '0.21.0') : undefined,
+        unavailable: id => (id === 'codex' ? 'codex plugin unavailable' : undefined),
       },
       async () => ({ versions: new Map(), notices: [] }),
       result.allowEmptyProviderInventory
     );
-    expect(unavailable).toMatchObject({
-      status: 'fail',
-      message: expect.stringContaining('Run: archon provider add codex'),
-      fixes: expect.arrayContaining(['archon provider add codex']),
-    });
+    expect(unavailable.status).toBe('fail');
   }
 });
 
@@ -374,10 +364,6 @@ test('Script runtimes warns once per runtime a run would not find, counting work
   expect(empty.files.message).toBe('3 workflow(s) load');
   expect(empty.printed).toContain(notFound('bun', 2));
   expect(empty.printed).toContain(`${notFound('uv', 1)}https://docs.astral.sh`);
-  expect(empty.scriptRuntimes).toMatchObject([
-    { fixes: [expect.stringContaining('https://bun.sh')] },
-    { fixes: [expect.stringContaining('https://docs.astral.sh')] },
-  ]);
   expect(empty.printed).not.toMatch(/container|image/i);
   // A warning only: the run of a workflow that needs neither is not at risk.
   expect(empty.exit).toBe(0);
@@ -468,12 +454,6 @@ test('preferences that cannot be used fail the row and the other rows still prin
     expect(files.status).toBe('pass');
     expect(providers.status).toBe('fail');
     expect(providers.message).toContain(repair);
-    expect(providers).toMatchObject({
-      fixes:
-        repair === 'Database'
-          ? ['Fix the Database check if it fails', expect.stringContaining('without --json')]
-          : [expect.stringContaining(repair)],
-    });
     expect(providers.message).not.toContain('archon doctor');
     expect(printed).toContain(providers.message);
     expect(printed).toContain('Workflow files');
@@ -511,26 +491,12 @@ test.each([
     expect(exit).toBe(status === 'fail' ? 1 : 0);
     expect(providers.message).toContain(repair);
     expect(providers.message).not.toContain('secret-provider');
-    if (providers.status !== 'pass')
-      expect(providers.fixes).toEqual(repair ? [expect.stringContaining(repair)] : []);
     if (status === 'fail') {
       expect(providers.message).toContain('probe');
       expect(providers.message).toContain("'ask'");
     }
   }
 );
-
-test('a tier that nothing sets fails the row with where to set it', async () => {
-  registerFixtureProvider();
-  await workflow(node('large'));
-  readPrefs = async () => ({ defaultProvider: 'fixture' });
-  const { providers } = await focusedDoctor();
-  expect(providers).toMatchObject({
-    status: 'fail',
-    fixes: [expect.stringContaining("'archon ai tier set large fixture <model>'")],
-  });
-  expect(providers.message).toContain("Tier 'large' has no configured preset");
-});
 
 /** The install default lives in the home config; a repo config cannot set it. */
 async function homeConfig(defaultProvider: string, extra = '') {
@@ -709,7 +675,6 @@ test('a workflow that does not resolve keeps the models of the ones discovered a
     status: 'fail',
     message:
       'probe needs a default provider. Run `archon ai default <provider>` or `archon setup`.',
-    fixes: ['archon ai default <provider>', 'archon setup'],
   });
   expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
   expect(selection.unresolved).toEqual([

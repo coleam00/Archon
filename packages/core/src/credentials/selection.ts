@@ -51,14 +51,7 @@ export type CredentialSelection =
       kind: StoredCredentialKind;
     }
   | { state: 'native'; vendor: string }
-  | {
-      state: 'refused';
-      vendor: string;
-      scope: CredentialScope;
-      message: string;
-      /** The CLI command that sets another default, which `message` names. */
-      fixes: readonly string[];
-    };
+  | { state: 'refused'; vendor: string; scope: CredentialScope; message: string };
 
 /** What the choice reads: every stored credential's metadata and every default. No secret. */
 interface CredentialSnapshot {
@@ -87,15 +80,13 @@ function chooseCredential(
   const installDefault = defaultOf(null);
   if (installDefault !== undefined) return named(snapshot, vendor, installDefault, 'install');
   if (snapshot.credentials.some(entry => entry.vendor === vendor)) {
-    const command = credentialUseCommand(vendor, 'install');
     return {
       state: 'refused',
       vendor,
       scope: 'install',
       message:
         `No default ${vendor} credential is set for ${projectKey === null ? 'the install' : 'this project or the install'}. ` +
-        `Set one with credentialUse (on the CLI: \`${command}\`).`,
-      fixes: [command],
+        `Set one with credentialUse (on the CLI: \`${credentialUseCommand(vendor, 'install')}\`).`,
     };
   }
   return { state: 'native', vendor };
@@ -113,15 +104,13 @@ function named(
   if (credential) {
     return { state: 'named', vendor, name, scope, id: credential.id, kind: credential.kind };
   }
-  const command = credentialUseCommand(vendor, scope);
   return {
     state: 'refused',
     vendor,
     scope,
     message:
       `The ${scope === 'project' ? "project's" : "install's"} default ${vendor} credential '${name}' no longer exists. ` +
-      `Store it again, or set another with credentialUse (on the CLI: \`${command}\`).`,
-    fixes: [command],
+      `Store it again, or set another with credentialUse (on the CLI: \`${credentialUseCommand(vendor, scope)}\`).`,
   };
 }
 

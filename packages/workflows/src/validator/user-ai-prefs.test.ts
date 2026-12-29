@@ -70,13 +70,7 @@ describe("the validating user's AI preferences", () => {
       },
     });
     expect(issues.filter(issue => issue.level === 'error')).toEqual([
-      {
-        level: 'error',
-        nodeId: 'broken',
-        field: 'model',
-        message: error.problem,
-        hint: error.fixes[0],
-      },
+      { level: 'error', nodeId: 'broken', field: 'model', message: error.problem, hint: error.fix },
     ]);
   });
 
@@ -96,13 +90,7 @@ describe("the validating user's AI preferences", () => {
       },
     });
     expect(issues.filter(issue => issue.level === 'error')).toEqual([
-      {
-        level: 'error',
-        nodeId: 'broken',
-        field: 'model',
-        message: error.problem,
-        hint: error.fixes[0],
-      },
+      { level: 'error', nodeId: 'broken', field: 'model', message: error.problem, hint: error.fix },
     ]);
   });
 

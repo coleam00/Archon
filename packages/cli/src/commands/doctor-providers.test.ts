@@ -13,8 +13,7 @@ describe('provider diagnostics', () => {
       'No providers installed. Run: archon provider add <claude|codex|pi>'
     );
     expect(check.message).toContain('it does not install that CLI.');
-    expect(check).toMatchObject({ fixes: ['archon provider add <claude|codex|pi>'] });
-    expect(await doctorCommand({ checks: { installed: () => check } })).toBe(1);
+    expect(await doctorCommand({ checks: { providers: () => check } })).toBe(1);
   });
 
   it('maps provider statuses, preserves remedies, and forwards its configured defaults', async () => {
@@ -46,8 +45,7 @@ describe('provider diagnostics', () => {
       signal: expect.any(AbortSignal),
     });
     expect(checks.map(check => check.status)).toEqual(['pass', 'fail', 'warn', 'skip']);
-    expect(checks[1]).toMatchObject({ message: 'broken Remedy: repair', fixes: ['repair'] });
-    expect(checks[2]).toMatchObject({ fixes: [] });
+    expect(checks[1].message).toBe('broken Remedy: repair');
     const output = spyOn(console, 'log').mockImplementation(() => undefined);
     try {
       expect(await doctorCommand({ checks: { custom: () => checks } })).toBe(1);
@@ -72,7 +70,7 @@ describe('provider diagnostics', () => {
       load: async () => ({ assistants: { claude: {}, codex: {} } }),
     });
     expect(checks).toEqual([
-      { label: 'custom diagnostics', status: 'fail', message: 'plugin failed', fixes: [] },
+      { label: 'custom diagnostics', status: 'fail', message: 'plugin failed' },
     ]);
   });
 });
@@ -91,7 +89,7 @@ it('a diagnostic deadline fails with the caller evidence', async () => {
     signal: abort.signal,
   });
   expect(checks).toEqual([
-    { label: 'custom diagnostics', status: 'fail', message: 'diagnostic deadline', fixes: [] },
+    { label: 'custom diagnostics', status: 'fail', message: 'diagnostic deadline' },
   ]);
 });
 
@@ -117,7 +115,6 @@ it('rows name what selection could not read only when no model resolved', async 
         'pi (model not resolved: broken.yaml did not load; stored AI settings cannot be used): credentials',
       status: 'fail',
       message: 'requires a model Remedy: set a model',
-      fixes: ['set a model'],
     },
   ]);
   expect(

@@ -45,21 +45,14 @@ export async function findMissingTables(db: IDatabase): Promise<string[]> {
   return expected.filter(table => !have.has(table)).sort();
 }
 
-/** What missing engine tables mean; `message` ends with `fixes`, what to do about it. */
-export interface MissingTables {
-  message: string;
-  fixes: readonly string[];
-}
-
-/** Describes `tables` missing from an open store of this dialect. */
-export function describeMissingTables(
+/** What `tables` missing from an open store of this dialect means, and what to do about it. */
+export function missingTablesMessage(
   dialect: IDatabase['dialect'],
   tables: readonly string[]
-): MissingTables {
-  if (dialect === 'postgres') return new EngineTablesLostError(tables);
-  const fix = 'This is a bug in Archon: report it with this output.';
-  const message =
+): string {
+  if (dialect === 'postgres') return new EngineTablesLostError(tables).message;
+  return (
     `The database lacks ${tables.length} engine table(s): ${tables.join(', ')}. Opening it just ` +
-    `ran schema setup, which did not create them. ${fix}`;
-  return { message, fixes: [fix] };
+    'ran schema setup, which did not create them. This is a bug in Archon: report it with this output.'
+  );
 }

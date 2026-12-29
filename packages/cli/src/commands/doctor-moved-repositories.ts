@@ -18,9 +18,9 @@ import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeError } from '@archon/forge/operations';
 import { mapWithLimit } from '@archon/workflows/utils/map-with-limit';
 import { shellWord } from '@archon/paths/shell-word';
-import { doctorLog, problemOf, resultsOf, type CheckResult } from './doctor-check';
+import { doctorLog, type CheckResult } from './doctor-check';
 
-const { pass, warn, skip } = resultsOf('Project repositories');
+const LABEL = 'Project repositories';
 const DOCS =
   'https://archon.diy/reference/troubleshooting/#a-repository-was-renamed-or-transferred';
 const READS_AT_ONCE = 8;
@@ -67,16 +67,14 @@ async function loadMovedRepositoriesDeps(): Promise<MovedRepositoriesDeps> {
 type Whereabouts =
   | { kind: 'same' }
   | { kind: 'moved'; host: string; from: string; to: string }
-  | { kind: 'unknown'; reason: string; fixes?: readonly string[] };
+  | { kind: 'unknown'; reason: string };
 
 interface Located {
   project: Codebase;
   at: Whereabouts;
 }
 
-const MAYBE_MOVED = `A renamed or transferred repository can look like this: ${DOCS}`;
-/** Prints the log line that names the cause. */
-const SHOW_WHY = 'archon --verbose doctor';
+const MAYBE_MOVED = `. A renamed or transferred repository can look like this: ${DOCS}`;
 
 /**
  * Report each project whose recorded remote its forge now answers under another repository,
@@ -96,12 +94,11 @@ export async function checkMovedRepositories(
     doctorLog().debug({ err }, 'doctor.moved_repositories_unavailable');
     return [
       skip(
-        `could not check whether a repository was renamed or transferred: the projects or their forge plugins could not be read (${SHOW_WHY} shows why)`,
-        [SHOW_WHY]
+        'could not check whether a repository was renamed or transferred: the projects or their forge plugins could not be read (archon --verbose doctor shows why)'
       ),
     ];
   }
-  if (located.length === 0) return [skip('no project has a recorded remote', [])];
+  if (located.length === 0) return [skip('no project has a recorded remote')];
 
   const results = await movedResults(deps, located, remoteAliases);
   const unknown = located.flatMap(({ project, at }) =>
@@ -109,16 +106,19 @@ export async function checkMovedRepositories(
   );
   if (unknown.length > 0)
     results.push(
-      skip(
-        `could not check whether these repositories moved:\n  ${unknown.join('\n  ')}`,
-        located.flatMap(({ at }) => (at.kind === 'unknown' ? (at.fixes ?? []) : []))
-      )
+      skip(`could not check whether these repositories moved:\n  ${unknown.join('\n  ')}`)
     );
   const same = located.filter(({ at }) => at.kind === 'same').length;
   if (same > 0)
-    results.push(pass(`${String(same)} recorded remote(s) lead to the same repository`));
+    results.push({
+      label: LABEL,
+      status: 'pass',
+      message: `${String(same)} recorded remote(s) lead to the same repository`,
+    });
   return results;
 }
+
+const skip = (message: string): CheckResult => ({ label: LABEL, status: 'skip', message });
 
 /**
  * Ask each project's forge where its recorded remote leads; one failure keeps the others'
@@ -163,16 +163,12 @@ async function movedResults(
     known ??= await readRemoteIdentities(projects, remoteAliases);
     const step = renames
       ? await followStep(project, at, projects, remoteAliases, known)
-      : {
-          text: 'This install keeps its records in files, and that store cannot rename a project.',
-          fixes: [],
-        };
-    results.push(
-      warn(
-        `project "${project.name}" (${project.id}) records ${at.host}/${at.from}, which is now ${at.host}/${at.to}. ${step.text}`,
-        step.fixes
-      )
-    );
+      : 'This install keeps its records in files, and that store cannot rename a project.';
+    results.push({
+      label: LABEL,
+      status: 'warn',
+      message: `project "${project.name}" (${project.id}) records ${at.host}/${at.from}, which is now ${at.host}/${at.to}. ${step}`,
+    });
   }
   return results;
 }
@@ -201,13 +197,11 @@ async function whereabouts(
   signal: AbortSignal
 ): Promise<Whereabouts> {
   const options = { discovery, signal, timeoutMs: READ_TIMEOUT_MS };
-  const failed = (error: ForgeError): Whereabouts => {
-    const reason = publicError(error).message;
+  const failed = (error: ForgeError): Whereabouts => ({
+    kind: 'unknown',
     // Not found also means the credential cannot see where the repository went.
-    return error.kind === 'not_found'
-      ? { kind: 'unknown', reason: `${reason}. ${MAYBE_MOVED}`, fixes: [MAYBE_MOVED] }
-      : { kind: 'unknown', reason };
-  };
+    reason: publicError(error).message + (error.kind === 'not_found' ? MAYBE_MOVED : ''),
+  });
   const { response: resolved } = await access.dispatch(
     { operationId: randomUUID(), op: 'resolve', remote: remoteWithoutCredentials(remote) },
     options
@@ -226,8 +220,7 @@ async function whereabouts(
       doctorLog().debug({ err, project: project.id }, 'doctor.repository_credential_failed');
       return {
         kind: 'unknown',
-        reason: `Archon could not resolve the forge credential for this project (${SHOW_WHY} shows why). ${MAYBE_MOVED}`,
-        fixes: [SHOW_WHY, MAYBE_MOVED],
+        reason: `Archon could not resolve the forge credential for this project (archon --verbose doctor shows why)${MAYBE_MOVED}`,
       };
     }
   }
@@ -244,14 +237,14 @@ async function whereabouts(
     : { kind: 'moved', host: repo.host, from: repo.path, to };
 }
 
-/** What the operator does next: the command that follows the move, or what stands in its way. */
+/** The command that follows the move, alone on its line, or what stands in its way. */
 async function followStep(
   project: Codebase,
   { from, to }: { from: string; to: string },
   projects: readonly Codebase[],
   remoteAliases: RemoteAliases,
   known: RemoteIdentities
-): Promise<{ text: string; fixes: readonly string[] }> {
+): Promise<string> {
   // A name of the operator's own stays; one that is the old repository follows it.
   const name = project.name.toLowerCase() === from.toLowerCase() ? to : project.name;
   let plan: Awaited<ReturnType<typeof planProjectFollow>>;
@@ -264,23 +257,18 @@ async function followStep(
       known
     );
   } catch (err) {
-    const { message, fixes } = problemOf(err);
-    plan = { kind: 'refused', reason: message, fixes };
+    plan = { kind: 'refused', reason: err instanceof Error ? err.message : String(err) };
   }
-  if (plan.kind === 'refused')
-    return { text: `The project cannot follow it yet: ${plan.reason}`, fixes: plan.fixes };
-  if (plan.kind === 'blocked') {
-    const fix = `How to resolve it: ${DOCS}`;
-    const text =
+  if (plan.kind === 'refused') return `The project cannot follow it yet: ${plan.reason}`;
+  if (plan.kind === 'blocked')
+    return (
       `The rename is blocked: project "${plan.by.name}" (${plan.by.id}) already has ` +
-      `${plan.holds === 'name' ? `the name "${name}"` : 'that repository'}. ${fix}`;
-    return { text, fixes: [fix] };
-  }
+      `${plan.holds === 'name' ? `the name "${name}"` : 'that repository'}. How to resolve it: ${DOCS}`
+    );
   const { command } = operatorDeclarations.projectRename.cli;
-  const follow = `archon ${command.join(' ')} --project ${shellWord(project.id)} --name ${shellWord(name)} --repository ${shellWord(to)}`;
-  // The command is alone on its line, so it can be copied.
-  const text =
+  return (
     'To follow it, run this command. It changes the project, and the git remotes in ' +
-    `${project.default_cwd} that point at the old repository:\n${follow}`;
-  return { text, fixes: [follow] };
+    `${project.default_cwd} that point at the old repository:\n` +
+    `archon ${command.join(' ')} --project ${shellWord(project.id)} --name ${shellWord(name)} --repository ${shellWord(to)}`
+  );
 }

@@ -69,33 +69,6 @@ describe('checkGitHubApp', () => {
     expect(execSpy).not.toHaveBeenCalled();
   });
 
-  it('gives both ways out of an App and PAT conflict', async () => {
-    expect(
-      await checkGitHubApp({
-        GITHUB_APP_ID: '123',
-        GITHUB_APP_PRIVATE_KEY: privateKey,
-        GITHUB_TOKEN: 'pat-secret',
-      })
-    ).toMatchObject({
-      fixes: [
-        expect.stringContaining('for App mode unset'),
-        'for PAT mode unset GITHUB_APP_ID and its private key',
-      ],
-    });
-  });
-
-  it('gives the command that makes a valid encryption key', async () => {
-    const result = await checkGitHubApp({
-      GITHUB_APP_ID: '123',
-      GITHUB_APP_PRIVATE_KEY: privateKey,
-      TOKEN_ENCRYPTION_KEY: 'short',
-    });
-    expect(result).toMatchObject({
-      status: 'fail',
-      fixes: ['Generate with: openssl rand -hex 32'],
-    });
-  });
-
   it('does not print a private key pasted into GITHUB_APP_PRIVATE_KEY_PATH', async () => {
     const sentinel = 'sentinel-private-key-material';
     const pastedKey = `-----BEGIN PRIVATE KEY-----\n${sentinel}\n-----END PRIVATE KEY-----`;

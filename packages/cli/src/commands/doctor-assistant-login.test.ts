@@ -55,7 +55,7 @@ async function spyInstallCredentials() {
       };
     }
     if (stored.some(entry => entry.vendor === vendor)) {
-      return { state: 'refused', vendor, scope: 'install', message: 'none chosen', fixes: [] };
+      return { state: 'refused', vendor, scope: 'install', message: 'none chosen' };
     }
     return { state: 'native', vendor };
   });
@@ -266,9 +266,6 @@ describe('checkAssistantLogin', () => {
       const subscription = await check();
       expect(subscription.status).toBe('fail');
       expect(subscription.message).toContain('`provider: claude`');
-      expect(subscription).toMatchObject({
-        fixes: ['Use `provider: claude`', 'give pi its own anthropic API key'],
-      });
       expect(native).toHaveBeenCalledTimes(3);
       // With no model selected, doctor cannot tell which stored vendor the run uses, so a
       // missing native login is a warning that names the stored one.
@@ -320,7 +317,6 @@ describe('checkAssistantLogin', () => {
     expect(result.status).toBe('warn');
     expect(result.message).toContain('dead native login');
     expect(result.message).toContain('anthropic, openai');
-    expect(result).toMatchObject({ fixes: ['set a model in assistants.pi'] });
   });
 
   it('fails a dead native login for a configured model with no credential vendor', async () => {
@@ -346,19 +342,8 @@ describe('checkAssistantLogin', () => {
         label: 'Assistant login',
         status: 'warn',
         message: expect.stringContaining('config unavailable'),
-        fixes: [],
       },
     ]);
-  });
-
-  it('names the install command when no provider is installed', async () => {
-    const [result] = await checkAssistantLogin({}, complete, async () => {
-      throw new NoDefaultProviderError({ get: () => undefined, list: () => [] });
-    });
-    expect(result).toMatchObject({
-      status: 'warn',
-      fixes: ['archon provider add <claude|codex|pi>'],
-    });
   });
 
   it('refuses with the no-default-provider refusal when the install has no default assistant', async () => {
@@ -375,7 +360,6 @@ describe('checkAssistantLogin', () => {
           label: 'Assistant login',
           status: 'warn',
           message: `could not check assistant login: ${NO_DEFAULT_PROVIDER_MESSAGE}`,
-          fixes: ['archon ai default <provider>', 'archon setup'],
         },
       ]);
     } finally {
@@ -431,7 +415,6 @@ describe('checkAssistantLogin', () => {
           status: 'fail',
           message:
             'pi: no native credential. Log in through pi or connect a credential with `archon ai`.',
-          fixes: ['Log in through pi or connect a credential with `archon ai`.'],
         },
       ]);
       const connected = await withPi(tierOnly, [

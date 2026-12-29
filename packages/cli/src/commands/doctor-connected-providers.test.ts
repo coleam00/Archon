@@ -35,12 +35,7 @@ describe('checkConnectedProviders', () => {
   it('skips with a store hint when no credential is stored', async () => {
     const result = await checkConnectedProviders(depsWith([]).load);
     expect(result.status).toBe('skip');
-    expect(result.message).toBe(
-      'none stored — run: archon ai login <vendor> --name <name>  or  archon ai key set <vendor> --name <name>'
-    );
-    expect(result).toMatchObject({
-      fixes: ['archon ai login <vendor> --name <name>', 'archon ai key set <vendor> --name <name>'],
-    });
+    expect(result.message).toContain('archon ai login <vendor> --name <name>');
   });
 
   it("passes with each credential and what the install spends per vendor, asking each vendor's install selection once", async () => {
@@ -76,15 +71,12 @@ describe('checkConnectedProviders', () => {
         [row('openrouter', 'ci', 'api_key')],
         {},
         {
-          openrouter: { state: 'refused', message, fixes: ['choose one'] },
+          openrouter: { state: 'refused', message },
         }
       ).load
     );
     expect(result.status).toBe('fail');
     expect(result.message).toContain(`openrouter: runs refuse. ${message}`);
-    expect(result).toMatchObject({
-      fixes: ['choose one'],
-    });
   });
 
   it('fails naming the credential, its evidence and the restore command when one is unusable', async () => {
@@ -102,9 +94,6 @@ describe('checkConnectedProviders', () => {
     expect(result.message).toContain(
       'openai/team (oauth): cannot be used. Store it again: archon ai login openai --name team. Cause: OpenAI token refresh failed (401): invalid_grant.'
     );
-    expect(result).toMatchObject({
-      fixes: ['archon ai login anthropic --name work', 'archon ai login openai --name team'],
-    });
   });
 
   it('warns when a credential could not be verified', async () => {
@@ -129,21 +118,6 @@ describe('checkConnectedProviders', () => {
     });
     expect(result.status).toBe('skip');
     expect(result.message).toContain('module load failed');
-  });
-
-  it('gives the repair of an encryption key that cannot be used', async () => {
-    const { getEncryptionKey } = await import('@archon/core/utils/token-crypto');
-    const result = await checkConnectedProviders(async () => ({
-      ...(await depsWith([row('anthropic', 'work', 'api_key')]).load()),
-      getCredentialStatus: async () => {
-        getEncryptionKey({ TOKEN_ENCRYPTION_KEY: 'abc' });
-        throw new Error('the key was accepted');
-      },
-    }));
-    expect(result).toMatchObject({
-      status: 'skip',
-      fixes: ['Generate with: openssl rand -hex 32'],
-    });
   });
 
   it('returns skip (not fail) when reading credentials throws', async () => {

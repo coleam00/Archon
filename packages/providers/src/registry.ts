@@ -19,8 +19,7 @@ import {
   type ProviderRegistry,
   parseProviderRunModel as parseRegisteredRunModel,
   UnknownProviderError,
-  missingProvider,
-  type ProviderProblem,
+  missingProviderMessage,
 } from '@archon/provider-contract';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -33,10 +32,10 @@ function getLog(): ReturnType<typeof createLogger> {
 /** Backing store for registered providers. */
 const registry = new Map<string, ProviderRegistration>();
 
-const unavailableProviders = new Map<string, ProviderProblem>();
+const unavailableProviders = new Map<string, string>();
 
-export function markProviderUnavailable(id: string, problem: ProviderProblem): void {
-  unavailableProviders.set(id, problem);
+export function markProviderUnavailable(id: string, reason: string): void {
+  unavailableProviders.set(id, reason);
 }
 
 export const providerRegistry: ProviderRegistry = {
@@ -90,7 +89,11 @@ export function getAgentProvider(id: string): IAgentProvider {
 export function getRegistration(id: string): ProviderRegistration {
   const entry = registry.get(id);
   if (!entry) {
-    throw new UnknownProviderError(id, [...registry.keys()], missingProvider(providerRegistry, id));
+    throw new UnknownProviderError(
+      id,
+      [...registry.keys()],
+      missingProviderMessage(providerRegistry, id)
+    );
   }
   return entry;
 }

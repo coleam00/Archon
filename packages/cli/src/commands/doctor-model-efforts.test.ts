@@ -30,7 +30,6 @@ describe('checkModelEfforts', () => {
       status: 'fail',
       message:
         "Tier 'large' sets effort 'max' on claude model 'm', which the model does not offer. Offered: low, high. Change the effort or the model in Settings or with `archon ai tier set`.",
-      fixes: ['Change the effort or the model in Settings or with `archon ai tier set`.'],
     });
   });
 
@@ -77,7 +76,6 @@ describe('checkModelEfforts', () => {
       status: 'fail',
       message:
         "assistants.codex.modelReasoningEffort sets effort 'max' on codex model 'gpt-6.1-sol', which the model does not offer. Offered: low, high. Change the effort or the model in `assistants.codex` in config.yaml.",
-      fixes: ['Change the effort or the model in `assistants.codex` in config.yaml.'],
     });
   });
 

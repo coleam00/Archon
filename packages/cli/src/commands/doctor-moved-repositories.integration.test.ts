@@ -152,7 +152,7 @@ function world({ github = named(NEW), token = TOKEN, ...options }: World) {
 /** What `archon doctor` prints for this check, which never changes its exit code here. */
 async function doctor(options: World = {}): Promise<string> {
   const { status: code, output } = await captureCommand({}, () =>
-    doctorCommand({ checks: { moved: () => checkMovedRepositories(world(options)) } })
+    doctorCommand({ checks: { projects: () => checkMovedRepositories(world(options)) } })
   );
   expect(code).toBe(0);
   return output;
@@ -185,7 +185,6 @@ test('the printed command makes the project follow its repository, and events re
   expect(report).toContain('and the git remotes in');
   const [command, ...rest] = commandIn(report);
   expect(rest).toEqual([]);
-  expect(await checkMovedRepositories(world({}))).toMatchObject([{ fixes: [command] }]);
   // Doctor only reads.
   expect(await codebases.getCodebase(before.id)).toEqual(before);
 
@@ -238,10 +237,6 @@ test('a rename without its repository leaves a second project for the next event
   expect(report).toContain(
     `The rename is blocked: project "${NEW}-2" (${event.codebase.id}) already has that repository`
   );
-  expect(await checkMovedRepositories(world({}))).toMatchObject([
-    { status: 'warn', fixes: [expect.stringContaining('How to resolve it: https://')] },
-    { status: 'pass' },
-  ]);
   expect(report).toContain(`project "${NEW}" (${id})`);
   expect(commandIn(report)).toEqual([]);
 });
@@ -303,18 +298,6 @@ test.each<[string, World, string]>([
   expect(text).toContain(reason);
   expect(text).not.toContain('which is now');
   expect(text).not.toContain(TOKEN);
-});
-
-test('a repository that cannot be found, or whose credential fails, says where to look', async () => {
-  await registered(OLD, `https://github.com/${OLD}`);
-  const docs = expect.stringContaining('can look like this: https://');
-  expect(await checkMovedRepositories(world({ github: status(404) }))).toMatchObject([
-    { status: 'skip', fixes: [docs] },
-  ]);
-  const failing = { credential: () => Promise.reject(new Error('no installation')) };
-  expect(await checkMovedRepositories(world(failing))).toMatchObject([
-    { status: 'skip', fixes: ['archon --verbose doctor', docs] },
-  ]);
 });
 
 test('folders, projects with no remote and forges that cannot answer do not fail doctor', async () => {

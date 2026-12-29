@@ -1,21 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { getLogLevel, setLogLevel } from '@archon/paths';
-import { errorWithFixes } from '@archon/paths/error-fixes';
 import { captureStreams } from '../test-support/command';
 import type { CheckResult } from './doctor-check';
 import { doctorCommand, type DoctorChecks, type DoctorReport } from './doctor';
 
 const pass = (label: string) => (): CheckResult => ({ label, status: 'pass', message: 'ok' });
-const problem =
-  (label: string, status: 'warn' | 'fail' | 'skip', ...fixes: string[]) =>
-  (): CheckResult => ({
-    label,
-    status,
-    message: `${label} says ${status}`,
-    fixes,
-  });
+const problem = (label: string, status: 'warn' | 'fail' | 'skip') => (): CheckResult => ({
+  label,
+  status,
+  message: `${label} says ${status}`,
+});
 const throwing = (): never => {
-  throw errorWithFixes('blew up', ['calm it']);
+  throw new Error('blew up');
 };
 const rejecting = async (): Promise<never> => throwing();
 
@@ -55,10 +51,10 @@ describe('doctorCommand', () => {
     expect(
       await text({
         a: pass('A'),
-        b: () => [problem('B', 'warn', 'fix b')(), problem('C', 'skip')()],
+        b: () => [problem('B', 'warn')(), problem('C', 'skip')()],
         d: rejecting,
         e: throwing,
-        f: problem('F', 'fail', 'fix f'),
+        f: problem('F', 'fail'),
       })
     ).toEqual({
       exit: 1,
@@ -77,34 +73,28 @@ describe('doctorCommand', () => {
     });
   });
 
-  it('with --json, prints each result with its check, state and fixes', async () => {
+  it('with --json, prints each result with its check and state', async () => {
     expect(await json({ a: pass('A'), b: pass('B') })).toEqual({
       exit: 0,
       report: {
         ok: true,
         directory: process.cwd(),
         checks: [
-          { check: 'a', label: 'A', status: 'pass', message: 'ok', fixes: [] },
-          { check: 'b', label: 'B', status: 'pass', message: 'ok', fixes: [] },
+          { check: 'a', label: 'A', status: 'pass', message: 'ok' },
+          { check: 'b', label: 'B', status: 'pass', message: 'ok' },
         ],
       },
     });
     const { exit, report } = await json({
-      several: () => [problem('A', 'fail', 'one', 'two')(), problem('B', 'fail')()],
+      several: () => [problem('A', 'fail')(), problem('B', 'fail')()],
       c: pass('C'),
     });
     expect(exit).toBe(1);
     expect(report.ok).toBe(false);
-    expect(report.checks).toMatchObject([
-      {
-        check: 'several',
-        label: 'A',
-        status: 'fail',
-        message: 'A says fail',
-        fixes: ['one', 'two'],
-      },
-      { check: 'several', label: 'B', status: 'fail', fixes: [] },
-      { check: 'c', label: 'C', status: 'pass', fixes: [] },
+    expect(report.checks).toEqual([
+      { check: 'several', label: 'A', status: 'fail', message: 'A says fail' },
+      { check: 'several', label: 'B', status: 'fail', message: 'B says fail' },
+      { check: 'c', label: 'C', status: 'pass', message: 'ok' },
     ]);
   });
 
@@ -112,16 +102,11 @@ describe('doctorCommand', () => {
     const { exit, report } = await json({ a: rejecting, b: throwing, c: pass('C') });
     expect(exit).toBe(1);
     expect(report.ok).toBe(false);
-    const threw = {
-      label: 'unknown',
-      status: 'fail',
-      message: 'check threw: blew up',
-      fixes: ['calm it'],
-    };
-    expect(report.checks).toMatchObject([
+    const threw = { label: 'unknown', status: 'fail', message: 'check threw: blew up' } as const;
+    expect(report.checks).toEqual([
       { check: 'a', ...threw },
       { check: 'b', ...threw },
-      { check: 'c', status: 'pass' },
+      { check: 'c', label: 'C', status: 'pass', message: 'ok' },
     ]);
   });
 

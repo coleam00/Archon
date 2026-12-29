@@ -1,4 +1,3 @@
-import { errorWithFixes } from '@archon/paths/error-fixes';
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 import { readFileSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -83,11 +82,9 @@ export function readOrCreateLocalKey(keyPath: string): Buffer {
   try {
     const content = readFileSync(keyPath, 'utf8').trim();
     if (!HEX_KEY_RE.test(content)) {
-      const fix =
-        'Delete the file to generate a new key — stored credentials will need to be re-connected.';
-      throw errorWithFixes(
-        `Credential key file at ${keyPath} contains malformed content (expected 64-char hex). ${fix}`,
-        [fix]
+      throw new Error(
+        `Credential key file at ${keyPath} contains malformed content (expected 64-char hex). ` +
+          'Delete the file to generate a new key — stored credentials will need to be re-connected.'
       );
     }
     const key = Buffer.from(content, 'hex');
@@ -127,10 +124,9 @@ export function getEncryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   const hex = env.TOKEN_ENCRYPTION_KEY;
   if (hex) {
     if (!HEX_KEY_RE.test(hex)) {
-      const fix = 'Generate with: openssl rand -hex 32';
-      throw errorWithFixes(
-        `TOKEN_ENCRYPTION_KEY must be a 64-character hex string (32 bytes). ${fix}`,
-        [fix]
+      throw new Error(
+        'TOKEN_ENCRYPTION_KEY must be a 64-character hex string (32 bytes). ' +
+          'Generate with: openssl rand -hex 32'
       );
     }
     return Buffer.from(hex, 'hex');

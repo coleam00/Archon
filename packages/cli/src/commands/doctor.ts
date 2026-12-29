@@ -7,7 +7,7 @@
  */
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
-import { doctorLog, problemOf, type CheckResult } from './doctor-check';
+import { doctorLog, type CheckResult } from './doctor-check';
 import {
   checkChatConfig,
   checkConfigFiles,
@@ -44,19 +44,15 @@ type CheckOutcome = CheckResult | CheckResult[];
 export type DoctorChecks = Readonly<Record<string, () => CheckOutcome | Promise<CheckOutcome>>>;
 
 /** One result of a check; a check that reports several things has several rows. */
-interface DoctorRow {
+interface DoctorRow extends CheckResult {
   check: string;
-  label: string;
-  status: CheckResult['status'];
-  message: string;
-  fixes: readonly string[];
 }
 
 /** The document `archon doctor --json` prints. */
 export interface DoctorReport {
   /** False exactly when doctor exits 1. */
   ok: boolean;
-  /** The directory that was checked, where a fix is meant to be run. */
+  /** The directory that was checked, where a command a message suggests is meant to be run. */
   directory: string;
   checks: DoctorRow[];
 }
@@ -111,18 +107,16 @@ async function runChecks(checks: DoctorChecks): Promise<DoctorRow[]> {
   const rows = await Promise.all(
     Object.entries(checks).map(async ([check, run]): Promise<DoctorRow[]> => {
       try {
-        return [await run()].flat().map(result => ({
+        return [await run()].flat().map(({ label, status, message }) => ({
           check,
-          label: result.label,
-          status: result.status,
-          message: result.message,
-          // Two problems of one result can share a fix.
-          fixes: result.status === 'pass' ? [] : [...new Set(result.fixes)],
+          label,
+          status,
+          message,
         }));
       } catch (error) {
         doctorLog().error({ check, reason: error }, 'doctor.check_threw_unexpectedly');
-        const problem = problemOf(error, message => `check threw: ${message}`);
-        return [{ check, label: 'unknown', status: 'fail', ...problem }];
+        const reason = error instanceof Error ? error.message : String(error);
+        return [{ check, label: 'unknown', status: 'fail', message: `check threw: ${reason}` }];
       }
     })
   );

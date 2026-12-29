@@ -24,11 +24,7 @@ export class AppNotInstalledError extends PublicMessageError {
 }
 
 export class AppPrivateKeyError extends Error {
-  constructor(
-    message: string,
-    /** Each repair the message names. */
-    readonly fixes: readonly string[] = []
-  ) {
+  constructor(message: string) {
     super(message);
     this.name = 'AppPrivateKeyError';
   }

@@ -542,7 +542,6 @@ describe('chat turn credential delivery', () => {
       scope: 'install',
       message:
         'No default anthropic credential is set for the install. Set one with credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`).',
-      fixes: ['archon credential use --vendor anthropic --name <name>'],
     });
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', {
@@ -910,7 +909,7 @@ describe('resolveChatModelRequest', () => {
       error = caught;
     }
     if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
-    expect(error.fixes[0]).toContain('archon ai default');
+    expect(error.fix).toContain('archon ai default');
     const logged = JSON.stringify(serializeLoggedError(error));
     expect(logged).toContain('UserAiPrefsError');
     expect(logged).not.toContain('private-pin');

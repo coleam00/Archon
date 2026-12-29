@@ -14,11 +14,7 @@ import {
 import { getManagedSourcePath } from '@archon/paths';
 import { maskRemoteCredentials, withRepository } from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
-import {
-  assertAbsoluteDefaultCwd,
-  missingCheckoutFix,
-  missingCheckoutMessage,
-} from '../utils/codebase-path';
+import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
 import { remoteIdentity, type RemoteAliases } from './project-registration-identity';
 import {
   assertSavedCheckoutRemote,
@@ -47,8 +43,7 @@ export type ProjectFollow =
       release: boolean;
     }
   | { kind: 'blocked'; by: Codebase; holds: 'name' | 'remote' }
-  /** `reason` ends with each of `fixes`, which are empty when it names no repair. */
-  | { kind: 'refused'; reason: string; fixes: readonly string[] };
+  | { kind: 'refused'; reason: string };
 
 /** A follow refused because another project already holds the repository it leads to. */
 export class ProjectRemoteHeldError extends Error {
@@ -109,8 +104,7 @@ export async function planProjectFollow(
   const requested = withRepository(recorded, repository);
   if (requested === null)
     return refused(
-      `The recorded remote ${maskRemoteCredentials(recorded)} cannot be pointed at "${repository}".`,
-      'Give the repository as its path on that host, such as owner/repo.'
+      `The recorded remote ${maskRemoteCredentials(recorded)} cannot be pointed at "${repository}". Give the repository as its path on that host, such as owner/repo.`
     );
   const named = projectNameHolder(registered, project, name);
   if (named) return { kind: 'blocked', by: named, holds: 'name' };
@@ -120,11 +114,7 @@ export async function planProjectFollow(
   return planInCheckout(project, recorded, requested, repository, remoteAliases);
 }
 
-const refused = (problem: string, fix?: string): ProjectFollow => ({
-  kind: 'refused',
-  reason: fix === undefined ? problem : `${problem} ${fix}`,
-  fixes: fix === undefined ? [] : [fix],
-});
+const refused = (reason: string): ProjectFollow => ({ kind: 'refused', reason });
 
 /** The part of {@link planProjectFollow} that the project's own checkout decides. */
 async function planInCheckout(
@@ -143,12 +133,7 @@ async function planInCheckout(
   const managedSource = getManagedSourcePath(project);
   const state = await savedCheckoutState(cwd, managedSource);
   // Its remotes would no longer match when it comes back.
-  if (state === 'missing')
-    return {
-      kind: 'refused',
-      reason: missingCheckoutMessage(project.name, cwd),
-      fixes: [missingCheckoutFix(project.name)],
-    };
+  if (state === 'missing') return refused(missingCheckoutMessage(project.name, cwd));
   if (state === 'empty')
     return { kind: 'ready', recorded, repositoryUrl, edits: [], release: false };
 
@@ -170,18 +155,15 @@ async function planInCheckout(
   );
   if (astray !== undefined)
     return refused(
-      `${astray} in ${cwd} would not lead to ${repository} with its repository path replaced.`,
-      'Write that URL out in full, without a git insteadOf shorthand and still naming the old repository, then run the command again.'
+      `${astray} in ${cwd} would not lead to ${repository} with its repository path replaced. Write that URL out in full, without a git insteadOf shorthand and still naming the old repository, then run the command again.`
     );
   if (notRequested !== undefined && !edits.some(({ key }) => key.endsWith('.url')))
     return refused(
-      `The git remote of ${cwd} that points at ${maskRemoteCredentials(recorded)} is not in that checkout's own git config.`,
-      'Add a git remote for the new repository there, then run the command again.'
+      `The git remote of ${cwd} that points at ${maskRemoteCredentials(recorded)} is not in that checkout's own git config. Add a git remote for the new repository there, then run the command again.`
     );
   if (edits.length > 0 && previous === 'operator')
     return refused(
-      `${cwd} has a git remote named ${PREVIOUS_REMOTE}, a name Archon needs while it changes the others.`,
-      'Rename that remote, then run the command again.'
+      `${cwd} has a git remote named ${PREVIOUS_REMOTE}, a name Archon needs while it changes the others. Rename that remote, then run the command again.`
     );
   return { kind: 'ready', recorded, repositoryUrl, edits, release: held || edits.length > 0 };
 }

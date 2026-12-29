@@ -7,9 +7,6 @@ import {
 import { projectSkillSearchRoots } from '@archon/paths/skills';
 import type { CheckResult } from './doctor-check';
 
-/** Installs the current skill in this project and replaces a retired or changed one. */
-const ADD_SKILL = 'archon skill add .';
-
 type LoadBundledSkillFiles = () => Promise<Record<string, string>>;
 
 const loadBundledSkillFiles: LoadBundledSkillFiles = async () =>
@@ -76,8 +73,7 @@ export async function checkArchonSkill(
     return {
       label,
       status: 'fail',
-      message: `retired skill root(s) still present. Run \`${ADD_SKILL}\` to replace them with ${CURRENT_SKILL_ROOT}.`,
-      fixes: [ADD_SKILL],
+      message: `retired skill root(s) still present. Run \`archon skill add .\` to replace them with ${CURRENT_SKILL_ROOT}.`,
     };
   }
 
@@ -85,8 +81,7 @@ export async function checkArchonSkill(
     return {
       label,
       status: 'fail',
-      message: `${CURRENT_SKILL_ROOT} is missing from ${missingRoots.join(', ')}. Run \`${ADD_SKILL}\` to install the current skill in this project.`,
-      fixes: [ADD_SKILL],
+      message: `${CURRENT_SKILL_ROOT} is missing from ${missingRoots.join(', ')}. Run \`archon skill add .\` to install the current skill in this project.`,
     };
   }
 
@@ -94,8 +89,7 @@ export async function checkArchonSkill(
     return {
       label,
       status: 'skip',
-      message: `not installed (run \`${ADD_SKILL}\` if you use Claude Code or Codex skills)`,
-      fixes: [ADD_SKILL],
+      message: 'not installed (run `archon skill add .` if you use Claude Code or Codex skills)',
     };
   }
 
@@ -106,8 +100,7 @@ export async function checkArchonSkill(
       return {
         label,
         status: 'fail',
-        message: `${currentRoot} differs from the skill bundled with this Archon build. Run \`${ADD_SKILL}\` to update it.`,
-        fixes: [ADD_SKILL],
+        message: `${currentRoot} differs from the skill bundled with this Archon build. Run \`archon skill add .\` to update it.`,
       };
     }
   }

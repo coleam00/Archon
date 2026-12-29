@@ -16,7 +16,7 @@ import {
   type StoredCredentialKind,
   consumesStoredCredential,
   requireProvider,
-  unconsumedStoredCredential,
+  unconsumedStoredCredentialReason,
   NoDefaultProviderError,
 } from '@archon/provider-contract';
 import {
@@ -775,7 +775,7 @@ async function assertNativeCredential(
   if (unconsumedKind && vendor && status.state === 'not_connected') {
     throw new WorkflowCredentialPreflightError(
       requirement,
-      unconsumedStoredCredential(deps.providers, provider, vendor, unconsumedKind).message
+      unconsumedStoredCredentialReason(deps.providers, provider, vendor, unconsumedKind)
     );
   }
   return assertCredentialStatus(requirement, status);

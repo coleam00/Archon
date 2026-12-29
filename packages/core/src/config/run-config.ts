@@ -195,7 +195,7 @@ export function parseWorkflowRunConfig(
   assertRunConfigDocs(docs);
   assertRunConfigAliasNames(value.aliases);
   const retired = retiredQuotaPolicyError(value.workflows);
-  if (retired) throw new Error(`Invalid run config at 'workflows': ${retired.message}`);
+  if (retired) throw new Error(`Invalid run config at 'workflows': ${retired}`);
   const candidate = runConfigCandidate(value, docs);
   const parsed = workflowRunConfigLayerSchema.safeParse(candidate);
   if (!parsed.success) throw validationError(parsed.error);

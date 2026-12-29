@@ -147,10 +147,7 @@ export function validateConfigMapping(
   const input = withoutEmptyBlocks(raw, shape);
   const retired = retiredQuotaPolicyError(input.workflows);
   if (retired)
-    throw new InvalidConfigError('Invalid workflows config', configPath, retired.message, {
-      scope,
-      fixes: [retired.fix],
-    });
+    throw new InvalidConfigError('Invalid workflows config', configPath, retired, { scope });
   const result = configFileSchemas[scope].safeParse(input);
   if (!result.success) {
     const first = result.error.issues[0]?.path[0];

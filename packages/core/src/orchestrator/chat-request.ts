@@ -19,6 +19,7 @@ import {
   resolveModelSpec,
   resolveTierWithFallback,
   resolvePresetEffort,
+  tierResolutionMessage,
   TierResolutionError,
   type ModelAliasPreset,
   type ResolvedAiProfile,
@@ -170,7 +171,9 @@ function resolveTierRequestFor(
     return resolveModelRequest(aiProfile, tier, provider);
   } catch (err) {
     if (!(err instanceof TierResolutionError)) throw err;
-    throw new TierResolutionError(tier, aiProfile.defaultProvider ?? provider, purpose);
+    throw new TierResolutionError(
+      tierResolutionMessage(tier, aiProfile.defaultProvider ?? provider, purpose)
+    );
   }
 }
 

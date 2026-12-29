@@ -2,8 +2,6 @@ import {
   noDefaultProviderMessage,
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
-  PROVIDER_INSTALL_COMMAND,
-  type ProviderProblem,
   type ProviderRegistry,
 } from '@archon/provider-contract';
 import { getRegistration, providerRegistry } from '@archon/providers';
@@ -13,7 +11,7 @@ import { isProviderReceipt } from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { getPluginsPath, BUNDLED_VERSION, BUNDLED_IS_BINARY } from '@archon/paths';
 import type { MergedConfig } from '@archon/core';
-import { loadMergedConfig, problemOf, type CheckResult } from './doctor-check';
+import { loadMergedConfig, type CheckResult } from './doctor-check';
 
 async function loadInstalledProviderInventory() {
   const { receipts, broken } = await scanReceipts(getPluginsPath());
@@ -23,7 +21,7 @@ async function loadInstalledProviderInventory() {
         .filter(isProviderReceipt)
         .map(receipt => [receipt.descriptor.id, receipt.descriptor.version])
     ),
-    notices: broken.map(({ message, fix }) => ({ message, fixes: fix === undefined ? [] : [fix] })),
+    notices: broken.map(entry => entry.message),
   };
 }
 
@@ -31,7 +29,7 @@ export async function checkInstalledProviders(
   registry: ProviderRegistry = providerRegistry,
   loadInventory: () => Promise<{
     versions: ReadonlyMap<string, string>;
-    notices: readonly ProviderProblem[];
+    notices: readonly string[];
   }> = loadInstalledProviderInventory,
   allowEmptyProviderInventory = false
 ): Promise<CheckResult> {
@@ -40,13 +38,15 @@ export async function checkInstalledProviders(
     const { versions, notices } = await loadInventory();
     const installed = registry.list();
     const unavailable = [
-      ...notices,
-      ...[...new Set([...MAINTAINED_PROVIDER_IDS, ...versions.keys()])].flatMap(
-        id => registry.unavailable?.(id) ?? []
-      ),
+      ...new Set([
+        ...notices,
+        ...[...MAINTAINED_PROVIDER_IDS, ...versions.keys()]
+          .map(id => registry.unavailable?.(id))
+          .filter((reason): reason is string => reason !== undefined),
+      ]),
     ];
     if (allowEmptyProviderInventory && registry.list().length === 0 && unavailable.length === 0)
-      return { label, status: 'skip', message: 'Discovered workflows need no provider', fixes: [] };
+      return { label, status: 'skip', message: 'Discovered workflows need no provider' };
     const lines = installed.map(provider => {
       const version =
         !BUNDLED_IS_BINARY && isMaintainedProvider(provider.id)
@@ -55,26 +55,25 @@ export async function checkInstalledProviders(
             (provider.builtIn ? BUNDLED_VERSION : 'version not reported'));
       return `${provider.id} (${version})`;
     });
-    if (installed.length > 0 && unavailable.length === 0)
-      return { label, status: 'pass', message: lines.join(', ') };
+    const status = installed.length === 0 || unavailable.length > 0 ? 'fail' : 'pass';
     return {
       label,
-      status: 'fail',
+      status,
       message: [
         installed.length > 0 ? lines.join(', ') : noDefaultProviderMessage(registry),
-        ...unavailable.map(({ message }) => message),
-        'Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.',
+        ...unavailable,
+        ...(installed.length > 0 && unavailable.length === 0
+          ? []
+          : [
+              'Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.',
+            ]),
       ].join('\n    '),
-      fixes: [
-        ...(installed.length === 0 ? [PROVIDER_INSTALL_COMMAND] : []),
-        ...unavailable.flatMap(({ fixes }) => fixes),
-      ],
     };
   } catch (error) {
     return {
       label,
       status: 'fail',
-      ...problemOf(error),
+      message: error instanceof Error ? error.message : String(error),
     };
   }
 }
@@ -103,12 +102,12 @@ export async function checkProviderDiagnostics(
 ): Promise<CheckResult[]> {
   const failed = (label: string, error: unknown): CheckResult[] =>
     error instanceof PluginRemoteError && error.code === -32601
-      ? [{ label, status: 'skip', message: 'no diagnostics hook', fixes: [] }]
+      ? [{ label, status: 'skip', message: 'no diagnostics hook' }]
       : [
           {
             label,
             status: 'fail',
-            ...problemOf(error),
+            message: error instanceof Error ? error.message : String(error),
           },
         ];
   let diagnose: NonNullable<IAgentProvider['diagnose']>;
@@ -117,9 +116,7 @@ export async function checkProviderDiagnostics(
     // The factory, not getAgentProvider: a diagnostic is not a run.
     provider ??= getRegistration(id).factory();
     if (!provider.diagnose)
-      return [
-        { label: `${id} diagnostics`, status: 'skip', message: 'no diagnostics hook', fixes: [] },
-      ];
+      return [{ label: `${id} diagnostics`, status: 'skip', message: 'no diagnostics hook' }];
     diagnose = provider.diagnose.bind(provider);
     assistantConfig = (await load()).assistants[id];
   } catch (error) {
@@ -141,15 +138,13 @@ export async function checkProviderDiagnostics(
           ...(model !== undefined ? { model } : {}),
           signal,
         });
-        return diagnostics.checks.map(({ label, status, message, remedy }): CheckResult => {
-          const row = {
-            label: `${subject}: ${label}`,
-            message: `${message}${remedy ? ` Remedy: ${remedy}` : ''}`,
-          };
-          return status === 'ok'
-            ? { ...row, status: 'pass' }
-            : { ...row, status, fixes: remedy ? [remedy] : [] };
-        });
+        return diagnostics.checks.map(
+          (check): CheckResult => ({
+            label: `${subject}: ${check.label}`,
+            status: check.status === 'ok' ? 'pass' : check.status,
+            message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
+          })
+        );
       } catch (error) {
         return failed(`${subject} diagnostics`, error);
       }
@@ -166,7 +161,6 @@ export function unusedProviderDiagnostics(id: string): CheckResult[] {
       status: 'skip',
       message:
         'present but unused: no default provider, tier, alias or discovered workflow selects it',
-      fixes: [],
     },
   ];
 }

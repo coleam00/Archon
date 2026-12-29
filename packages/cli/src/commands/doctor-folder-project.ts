@@ -1,5 +1,5 @@
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
-import { doctorLog, problemOf, type CheckResult } from './doctor-check';
+import { doctorLog, type CheckResult } from './doctor-check';
 
 export interface FolderProjectDeps {
   codebases: Parameters<typeof resolveCodebaseForPath>[1];
@@ -31,7 +31,7 @@ export async function checkFolderProject(
     deps = await loadDeps();
   } catch (err) {
     doctorLog().debug({ err }, 'doctor.folder_project_module_load_failed');
-    return { label, status: 'skip', message: 'unavailable (module load failed)', fixes: [] };
+    return { label, status: 'skip', message: 'unavailable (module load failed)' };
   }
   let resolved: Awaited<ReturnType<typeof resolveCodebaseForPath>>;
   try {
@@ -41,7 +41,7 @@ export async function checkFolderProject(
     return {
       label,
       status: 'fail',
-      ...problemOf(err, message => `a run here would be refused: ${message}`),
+      message: `a run here would be refused: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
   const { codebase, repoRoot } = resolved;
@@ -53,7 +53,7 @@ export async function checkFolderProject(
     };
   }
   if (codebase?.kind !== 'folder') {
-    return { label, status: 'skip', message: 'cwd is not a registered folder project', fixes: [] };
+    return { label, status: 'skip', message: 'cwd is not a registered folder project' };
   }
   const childRepos = await deps.listChildRepos(codebase.default_cwd);
   const shown = childRepos.slice(0, 10);

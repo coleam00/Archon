@@ -2,7 +2,7 @@ import { join } from 'path';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
 import { getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
-import { problemOf, type CheckResult } from './doctor-check';
+import type { CheckResult } from './doctor-check';
 import {
   configuredChatPlugins,
   configuredForgePlugins,
@@ -16,7 +16,7 @@ export interface ConfigFilesReport {
   /** Every ignored key of each file that loaded, as `<file>: <what>`. */
   ignored: string[];
   /** Why a file did not load, or why the files did not merge. */
-  errors: Error[];
+  errors: string[];
 }
 
 /**
@@ -35,7 +35,7 @@ async function inspectConfigFiles(cwd: string): Promise<ConfigFilesReport> {
     ignored: inspection.files.flatMap(({ configPath, scope, warnings }) =>
       warnings.map(warning => `${configPath}: ${describeConfigWarning(warning, scope)}`)
     ),
-    errors: inspection.errors,
+    errors: inspection.errors.map(error => error.message),
   };
 }
 
@@ -53,25 +53,14 @@ export async function checkConfigFiles(
   try {
     report = await inspect(cwd);
   } catch (err) {
-    return { label, status: 'fail', ...problemOf(err) };
+    return { label, status: 'fail', message: (err as Error).message };
   }
   const ignored = report.ignored.length > 0 ? `; ignores: ${report.ignored.join('; ')}` : '';
   if (report.errors.length > 0) {
-    const problems = report.errors.map(error => problemOf(error));
-    return {
-      label,
-      status: 'fail',
-      message: `${problems.map(({ message }) => message).join('; ')}${ignored}`,
-      fixes: problems.flatMap(({ fixes }) => fixes),
-    };
+    return { label, status: 'fail', message: `${report.errors.join('; ')}${ignored}` };
   }
   if (report.ignored.length > 0) {
-    return {
-      label,
-      status: 'warn',
-      message: `valid, but ignores: ${report.ignored.join('; ')}`,
-      fixes: [],
-    };
+    return { label, status: 'warn', message: `valid, but ignores: ${report.ignored.join('; ')}` };
   }
   return { label, status: 'pass', message: `valid (default assistant: ${report.assistant})` };
 }
@@ -84,7 +73,7 @@ async function checkConfiguredPlugins(
   try {
     entries = await read();
   } catch (err) {
-    return { label, status: 'fail', ...problemOf(err) };
+    return { label, status: 'fail', message: (err as Error).message };
   }
   const problems = entries.flatMap(entry =>
     'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []
@@ -94,7 +83,7 @@ async function checkConfiguredPlugins(
   );
   const listed = named.length > 0 ? `; plugins from config, not started: ${named.join(', ')}` : '';
   return problems.length > 0
-    ? { label, status: 'fail', message: `${problems.join('; ')}${listed}`, fixes: [] }
+    ? { label, status: 'fail', message: `${problems.join('; ')}${listed}` }
     : { label, status: 'pass', message: `valid${listed}` };
 }
 
@@ -127,7 +116,7 @@ export function checkCwdEnvIsolation({
 }: CwdEnvStrip): CheckResult {
   const label = 'Target repo .env';
   if (files.length === 0) {
-    return { label, status: 'skip', message: `no .env keys in ${cwd}`, fixes: [] };
+    return { label, status: 'skip', message: `no .env keys in ${cwd}` };
   }
   const paths = files.map(file => join(cwd, file)).join(', ');
   const sentences: string[] = [];

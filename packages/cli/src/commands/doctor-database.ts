@@ -1,6 +1,5 @@
 import type { SchemaVersionInfo } from '@archon/core';
-import type { MissingTables } from '@archon/core/db/schema-tables';
-import { doctorLog, problemOf, type CheckResult } from './doctor-check';
+import { doctorLog, type CheckResult } from './doctor-check';
 
 export interface DatabaseDeps {
   pool: { query: (sql: string) => Promise<unknown> };
@@ -8,7 +7,7 @@ export interface DatabaseDeps {
   getSchemaVersion: () => Promise<SchemaVersionInfo | null>;
   getMissingTables: () => Promise<string[]>;
   /** What those tables missing from the open store means, and what to do about it. */
-  describeMissingTables: (tables: readonly string[]) => MissingTables;
+  describeMissingTables: (tables: readonly string[]) => string;
 }
 
 /**
@@ -39,7 +38,7 @@ export async function checkDatabase(
     return {
       label,
       status: 'fail',
-      ...problemOf(err, message => `failed to load database module: ${message}`),
+      message: `failed to load database module: ${(err as Error).message}`,
     };
   }
   try {
@@ -67,15 +66,14 @@ export async function checkDatabase(
       return { label, status: 'pass', message: `${reachable}; table check could not run` };
     }
     if (missing.length === 0) return { label, status: 'pass', message: reachable };
-    const { message, fixes } = deps.describeMissingTables(missing);
-    return { label, status: 'fail', message: `${reachable}. ${message}`, fixes };
-  } catch (err) {
-    doctorLog().error({ err }, 'doctor.db_query_failed');
     return {
       label,
       status: 'fail',
-      ...problemOf(err, message => `not reachable: ${message}`),
+      message: `${reachable}. ${deps.describeMissingTables(missing)}`,
     };
+  } catch (err) {
+    doctorLog().error({ err }, 'doctor.db_query_failed');
+    return { label, status: 'fail', message: `not reachable: ${(err as Error).message}` };
   }
 }
 
@@ -86,14 +84,12 @@ async function loadDatabaseDeps(): Promise<DatabaseDeps> {
   // From subpaths, not the barrel: every `mock.module('@archon/core')` factory must
   // list each barrel export, and this reader has one caller.
   const { getDatabase } = await import('@archon/core/db/connection');
-  const { findMissingTables, describeMissingTables } = await import(
-    '@archon/core/db/schema-tables'
-  );
+  const { findMissingTables, missingTablesMessage } = await import('@archon/core/db/schema-tables');
   return {
     pool,
     getDatabaseType,
     getSchemaVersion,
     getMissingTables: () => findMissingTables(getDatabase()),
-    describeMissingTables: tables => describeMissingTables(getDatabase().dialect, tables),
+    describeMissingTables: tables => missingTablesMessage(getDatabase().dialect, tables),
   };
 }

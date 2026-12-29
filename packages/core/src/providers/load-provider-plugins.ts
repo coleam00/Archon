@@ -9,7 +9,7 @@ import {
 import { receiptPath } from '@archon/plugin-manifest/store';
 import {
   isMaintainedProvider,
-  providerVersionMismatch,
+  providerVersionMismatchMessage,
   type ProviderRegistration,
 } from '@archon/provider-contract';
 import { BUNDLED_VERSION, createLogger } from '@archon/paths';
@@ -56,7 +56,7 @@ function shouldLoadMaintainedReceipt(
   if (descriptor.version !== version) {
     markProviderUnavailable(
       descriptor.id,
-      providerVersionMismatch(descriptor.id, descriptor.version, version)
+      providerVersionMismatchMessage(descriptor.id, descriptor.version, version)
     );
     return false;
   }
