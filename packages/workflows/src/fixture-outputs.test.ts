@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowConfig } from './deps';
-import type { DryRunResult, DryRunTraceEntry } from './dry-run';
+import { simulateWorkflow, type DryRunResult, type DryRunTraceEntry } from './dry-run';
 import { fixtureOutputsFailure } from './fixture-expectations';
 import {
   fixtureDeclarationSchema,
@@ -15,8 +15,10 @@ import {
   type FixtureReport,
 } from './fixture-runner';
 import { expandWorkflowIncludes } from './include-expander';
+import { resolveWorkflow } from './graph-plan';
 import { parseWorkflow } from './loader';
 import type { JsonValue } from './output-ref';
+import { makeTestWorkflow } from './test-utils';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 
 const trackTempRoot = trackTempRoots();
@@ -143,9 +145,12 @@ function failure(
   trace: DryRunTraceEntry[],
   declaration: { outputs?: Record<string, JsonValue>; returns?: JsonValue },
   {
+    computed,
     returnsNode,
     outcome = 'completed',
   }: Partial<{
+    /** What the code of node `n` returned; absent when none ran. */
+    computed: JsonValue;
     returnsNode: string;
     outcome: DryRunResult['outcome'];
   }> = {}
@@ -162,7 +167,7 @@ function failure(
     unusedStubs: [],
   };
   return fixtureOutputsFailure(
-    result,
+    { result, computed: new Map(computed === undefined ? [] : [['n', computed]]) },
     fixtureDeclarationSchema.parse(declaration),
     returnsNode,
     []
@@ -185,11 +190,6 @@ describe('an output no code computed', () => {
       [entry({ nodeType: 'loop_group', output: 'same' })],
       'Check the node in its body',
     ],
-    [
-      'a node that failed after its code ran',
-      [entry({ computed: 'same' }), entry({ state: 'failed', reason: 'not published' })],
-      'it failed',
-    ],
   ])('refuses %s, also when the expected value is the same', (_name, trace, reason) => {
     const refused = failure(trace, { outputs: { n: 'same' } });
     expect(refused).toContain("node 'n'");
@@ -197,19 +197,25 @@ describe('an output no code computed', () => {
     expect(failure(trace, { returns: 'same' }, { returnsNode: 'n' })).toContain(reason);
   });
 
+  it('refuses a node that failed after its code ran', () => {
+    const trace = [entry({}), entry({ state: 'failed', reason: 'not published' })];
+    expect(failure(trace, { outputs: { n: 'same' } }, { computed: 'same' })).toContain('it failed');
+  });
+
   it("refuses the workflow's result when there is none", () => {
-    const trace = [entry({ computed: 'same' })];
-    expect(failure(trace, { returns: 'same' }, { returnsNode: 'n' })).toBeUndefined();
-    expect(failure(trace, { returns: 'same' })).toContain("declares no 'returns'");
-    expect(failure(trace, { returns: 'same' }, { returnsNode: 'n', outcome: 'paused' })).toContain(
-      'ended paused'
-    );
+    const trace = [entry({})];
+    const computed = 'same';
+    expect(failure(trace, { returns: 'same' }, { computed, returnsNode: 'n' })).toBeUndefined();
+    expect(failure(trace, { returns: 'same' }, { computed })).toContain("declares no 'returns'");
+    expect(
+      failure(trace, { returns: 'same' }, { computed, returnsNode: 'n', outcome: 'paused' })
+    ).toContain('ended paused');
   });
 });
 
 describe('comparing an output', () => {
   const compare = (expected: JsonValue, computed: JsonValue): string | undefined =>
-    failure([entry({ computed })], { outputs: { n: expected } });
+    failure([entry({})], { outputs: { n: expected } }, { computed });
 
   it.each<[string, JsonValue, JsonValue]>([
     ['only the named keys, at any depth', { a: { b: 1 } }, { a: { b: 1, c: 2 }, d: 3 }],
@@ -233,10 +239,31 @@ describe('comparing an output', () => {
     expect(compare(expected, computed)).toContain(difference);
   });
 
-  it('checks the last round of a loop', () => {
-    const trace = [entry({ computed: 1, iteration: 1 }), entry({ computed: 2, iteration: 2 })];
-    expect(failure(trace, { outputs: { n: 2 } })).toBeUndefined();
-    expect(failure(trace, { outputs: { n: 1 } })).toContain('got 2');
+  it('reads what the last round of a loop returned', async () => {
+    const { computed } = await simulateWorkflow({
+      workflow: resolveWorkflow(
+        makeTestWorkflow({
+          name: 'rounds',
+          nodes: [
+            {
+              id: 'rounds',
+              loop_group: {
+                max_iterations: 2,
+                on_exhausted: 'complete',
+                until_bash: 'false',
+                nodes: [
+                  { id: 'count', bash: 'echo x >> "$STATE_DIR/n"; grep -c x "$STATE_DIR/n"' },
+                ],
+              },
+            },
+          ],
+        })
+      ),
+      userMessage: '',
+      cwd: process.cwd(),
+      execCode: true,
+    });
+    expect([...computed]).toEqual([['count', '2']]);
   });
 
   it('says so when the two sides differ only in a masked part', () => {

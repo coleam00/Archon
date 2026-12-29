@@ -68,7 +68,7 @@ fixture:
   reached: [implement, test]
 ```
 
-`archon workflow test` runs every fixture it finds. It ignores a file whose name does not end in `.stubs.yaml`, without a word. Give it a workflow, a pack or a folder to run fewer. It exits 1 when one fails, so it fits in CI.
+`archon workflow test` runs every fixture it finds. It ignores a file whose name does not end in `.stubs.yaml`, and names it in the output. Give it a workflow, a pack or a folder to run fewer. It exits 1 when one fails, so it fits in CI.
 
 A node that is reached without a stub fails the fixture. That is how you prove that a node stays skipped: leave out its stub.
 

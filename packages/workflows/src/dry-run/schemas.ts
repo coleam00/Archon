@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { WORKFLOW_NODE_TYPES } from '@archon/paths/telemetry-events';
-import { jsonValueSchema } from '../output-ref';
 import { effortLevelSchema, skipCauseSchema, workflowRunOutcomeSchema } from '../schemas';
 import {
   attentionFormSchema,
@@ -74,11 +73,6 @@ export const dryRunTraceEntrySchema = z.discriminatedUnion('state', [
   dryRunTraceBaseSchema.extend({
     state: z.literal('completed'),
     reason: z.string().optional(),
-    /**
-     * The value code executed for this entry returned. Absent when nothing was executed for
-     * it, so a value that only repeats a stub never appears here.
-     */
-    computed: jsonValueSchema.optional(),
   }),
   dryRunTraceBaseSchema.extend({
     state: z.literal('stubbed'),

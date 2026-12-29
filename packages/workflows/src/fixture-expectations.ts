@@ -1,6 +1,6 @@
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { isRecord } from '@archon/paths/record';
-import type { DryRunResult } from './dry-run';
+import type { DryRunResult, DryRunSimulation } from './dry-run';
 import { firstOperationalFailure } from './dry-run/context';
 import type { FixtureDeclaration } from './fixture-runner';
 import type { JsonValue } from './output-ref';
@@ -68,8 +68,13 @@ export function fixtureResolvedTextFailure(
         entry.nodeId === nodeId &&
         (entry.state === 'completed' || entry.state === 'stubbed' || entry.state === 'paused')
     );
-    if (traceEntries.length === 0) {
+    const [first] = traceEntries;
+    if (first === undefined) {
       return `expected resolved text for node '${nodeId}', but it was not reached`;
+    }
+    // A `workflow:` step, for one, records no text, whatever its stub returns.
+    if (traceEntries.every(entry => entry.resolvedText === undefined)) {
+      return `node '${nodeId}' is a '${first.nodeType}' step with no text to check`;
     }
     // Line endings belong to the checkout, not to the workflow. A command file is read as
     // raw text, so `* text=auto` gives a Windows clone CRLF inside it, while a fixture
@@ -130,33 +135,39 @@ export function fixtureSessionContinuesFailure(
  * returned in this walk. In a loop the last recorded round counts.
  */
 export function fixtureOutputsFailure(
-  result: DryRunResult,
+  simulation: DryRunSimulation,
   declaration: FixtureDeclaration,
   returnsNode: string | undefined,
   credentialValues: readonly string[]
 ): string | undefined {
   for (const [nodeId, expected] of Object.entries(declaration.outputs ?? {})) {
-    const failure = computedValueFailure(result, nodeId, expected, credentialValues);
+    const failure = computedValueFailure(simulation, nodeId, expected, credentialValues);
     if (failure !== undefined) return failure;
   }
   if (declaration.returns === undefined) return undefined;
   if (returnsNode === undefined) {
     return "cannot check the workflow's result: the workflow declares no 'returns'";
   }
-  if (result.outcome !== 'completed') {
-    return `cannot check the workflow's result: the walk ended ${result.outcome}, and only a completed run has a result`;
+  const { outcome } = simulation.result;
+  if (outcome !== 'completed') {
+    return `cannot check the workflow's result: the walk ended ${outcome}, and only a completed run has a result`;
   }
-  const failure = computedValueFailure(result, returnsNode, declaration.returns, credentialValues);
+  const failure = computedValueFailure(
+    simulation,
+    returnsNode,
+    declaration.returns,
+    credentialValues
+  );
   return failure === undefined ? undefined : `the workflow's result: ${failure}`;
 }
 
 function computedValueFailure(
-  result: DryRunResult,
+  simulation: DryRunSimulation,
   nodeId: string,
   expected: JsonValue,
   credentialValues: readonly string[]
 ): string | undefined {
-  const computed = computedValue(result, nodeId);
+  const computed = computedValue(simulation, nodeId);
   if ('refusal' in computed)
     return `cannot check the output of node '${nodeId}': ${computed.refusal}`;
   const difference = firstDifference(expected, computed.value, 'output');
@@ -166,7 +177,7 @@ function computedValueFailure(
 }
 
 function computedValue(
-  result: DryRunResult,
+  { result, computed }: DryRunSimulation,
   nodeId: string
 ): { value: JsonValue } | { refusal: string } {
   const entry = result.trace.filter(candidate => candidate.nodeId === nodeId).at(-1);
@@ -183,13 +194,15 @@ function computedValue(
         refusal:
           "its output is a stub, so checking it proves nothing. Only a 'bash' or 'script' node without a stub, under 'exec-code: true', can be checked",
       };
-    case 'completed':
-      if (entry.computed !== undefined) return { value: entry.computed };
+    case 'completed': {
+      const value = computed.get(nodeId);
+      if (value !== undefined) return { value };
       return {
         refusal:
           `a '${entry.nodeType}' node runs no code of its own` +
           (entry.nodeType === 'loop_group' ? '. Check the node in its body' : ''),
       };
+    }
   }
 }
 

@@ -172,6 +172,11 @@ async function executeLocally(
     return;
   }
   outputs.set(node.id, { state: 'completed', ...executed });
+  // The value a real run records for the node. Not `??`: a structured `null` is a value.
+  ctx.computed.set(
+    node.id,
+    executed.structuredOutput !== undefined ? executed.structuredOutput : executed.output
+  );
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeTypeName(node),
@@ -179,8 +184,6 @@ async function executeLocally(
     reason: 'executed locally',
     resolvedText,
     output: executed.output,
-    // The value a real run records for the node. `in`, because a structured `null` is a value.
-    computed: 'structuredOutput' in executed ? executed.structuredOutput : executed.output,
     ...(iteration ? { iteration } : {}),
   });
 }
