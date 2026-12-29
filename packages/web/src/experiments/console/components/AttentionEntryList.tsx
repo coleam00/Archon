@@ -40,7 +40,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   preparation_lost: 'Preparer gone',
   unreadable_start: 'Unreadable start',
   undrained_start: 'Undrained start',
-  unmet_hold: 'Wait cannot end',
+  unmet_hold: 'Wait needs someone',
   drain_failed: 'Drain failed',
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',

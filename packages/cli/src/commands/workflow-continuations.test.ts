@@ -1403,6 +1403,7 @@ function observation(receipts: string[]) {
     faults: [],
   };
   const stop = mock(async () => undefined);
+  const readPullRequests = mock(async () => ({ merged: false, errors: [] }));
   return {
     dispatch,
     pass,
@@ -1418,6 +1419,7 @@ function observation(receipts: string[]) {
       notices: [],
       stop,
       dispatch,
+      readPullRequests,
     },
   };
 }

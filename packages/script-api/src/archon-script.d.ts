@@ -2995,6 +2995,14 @@ declare module 'archon:script' {
           readonly at: string;
         };
       } | {
+        readonly kind: 'pull_request_merged';
+        readonly pullRequest: string;
+        readonly read: {
+          readonly answer: 'not_yet' | 'met' | 'cannot';
+          readonly why: string;
+          readonly at: string;
+        };
+      } | {
         readonly kind: 'unreadable';
         readonly read: {
           readonly answer: 'not_yet' | 'met' | 'cannot';
@@ -3746,6 +3754,9 @@ declare module 'archon:script' {
           readonly key: string;
           readonly title?: string | null;
         };
+      } | {
+        readonly kind: 'pull_request_merged';
+        readonly pullRequest: string;
       };
       readonly why: string;
     } | {
@@ -4536,6 +4547,14 @@ declare module 'archon:script' {
             readonly at: string;
           };
         } | {
+          readonly kind: 'pull_request_merged';
+          readonly pullRequest: string;
+          readonly read: {
+            readonly answer: 'not_yet' | 'met' | 'cannot';
+            readonly why: string;
+            readonly at: string;
+          };
+        } | {
           readonly kind: 'unreadable';
           readonly read: {
             readonly answer: 'not_yet' | 'met' | 'cannot';
@@ -5287,6 +5306,9 @@ declare module 'archon:script' {
             readonly key: string;
             readonly title?: string | null;
           };
+        } | {
+          readonly kind: 'pull_request_merged';
+          readonly pullRequest: string;
         };
         readonly why: string;
       } | {

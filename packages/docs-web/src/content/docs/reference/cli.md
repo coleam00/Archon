@@ -2954,7 +2954,10 @@ ends (including a launch failure after its credentials are prepared) and the ite
 on record, the engine reads the change's merge from the forge and records a merge the forge
 reports, with its landing branch, under the rules [`item merge-record`](#item-merge-record)
 and [`landing record`](#landing) describe for `archon forge pr.merge`, however the change was
-merged. When the item has no recorded change yet and the run carries a `checkout_handoff`,
+merged. While a hold waits for this item or its pull request (`archon hold set --until-item` or
+`--until-pull-request`), the server and `workflow wake` read it too, about once a minute, with
+no run ending.
+When the item has no recorded change yet and the run carries a `checkout_handoff`,
 the engine falls back to looking up a pull request on `checkout_handoff.branch` in the
 project's repository at each run end and launch failure, accepting it only when the hand-off's
 source run belongs to the item and the pull request merged after that run started. A
@@ -2964,11 +2967,12 @@ configuration is prepared) reads it after its terminal write. A paused run is no
 and neither is a run an operator ends with no executor left to finish it:
 [`workflow abandon`](#workflow-abandon),
 or [`workflow cancel`](#workflow-cancel) of a pending run or of one whose owner it stops. Its
-item's merge is read when the next run on the item ends. The read uses the env the run's own
-nodes run with, so a forge credential the project's configuration supplies reaches it. A run
-that ends before its credentials are prepared, such as one whose GitHub App token cannot be
-read, is not read either, rather than read with the host's own credential. An item whose merge of
-this change is on record without its landing branch is read again, and gets the landing.
+item's merge is read when the next run on the item ends, or while a hold waits for the item. The
+read at a run's end uses the env the run's own nodes run with, so a forge credential the
+project's configuration supplies reaches it. A run that ends before its credentials are prepared,
+such as one whose GitHub App token cannot be read, is not read either, rather than read with the
+host's own credential. An item whose merge of this change is on record without its landing branch
+is read again, and gets the landing.
 
 ```bash
 archon item change-record --project acme/web --item issue-42 --change https://github.com/acme/web/pull/12
@@ -3002,8 +3006,8 @@ plugin that lacks `resolve:subject`, records nothing and leaves an `item_merge_o
 event on the run with `outcome: "unobserved"` and the reason, and the next run end on the item
 reads again. A change the forge reports open, or closed without merging, records nothing and
 writes no event. A merge made after the item's last run ended is not read until another run
-on the item ends. Called from inside a workflow node, it records the node's run and node as
-`fromRun`. It needs the database store.
+on the item ends, unless a hold waits for it. Called from inside a workflow node, it records the
+node's run and node as `fromRun`. It needs the database store.
 
 ### `workflow answer`
 
@@ -5514,7 +5518,7 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--run <run-id>` | `withdraw` only: the [run hold](#run-holds) on an ended run, by its full id |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
-| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, untilItem?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
+| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, untilItem?, untilPullRequest?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, refusedStarts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, setByOther, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `refusedStarts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 
