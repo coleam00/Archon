@@ -5463,9 +5463,9 @@ and cannot confirm what it left. A process that leaves the group and also closes
 output is not seen. A run whose trees are confirmed gone gets no hold.
 
 On Windows a process a node left behind cannot be stopped once the node's own process has
-exited, so the run is held while the process table still shows one, or when a stop failed or
-the table cannot be read. A process whose own parent exited before the node ended is not
-seen there. A detached run on Windows is not held for what its nodes left: it runs in a Job
+exited. The executor waits up to five seconds for it to leave the process table, and holds the
+run when the table still shows one or cannot be read. A process whose own parent exited before
+the node ended is not seen there. A detached run on Windows is not held for what its nodes left: it runs in a Job
 Object that ends those processes when the run's process exits.
 
 A held run keeps the resource slots it was admitted to and its checkout occupied, in the

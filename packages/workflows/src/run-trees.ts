@@ -125,15 +125,16 @@ export async function outputHolders(trees: readonly NodeTree[]): Promise<string[
     );
 }
 
-/** How long a stopped tree's process group has to leave the listing. */
+/** How long what is left of the trees has to leave the process listing. */
 const TREE_CONFIRM_MS = 5000;
+const TREE_CONFIRM_POLL_MS = 25;
 
 /**
  * End `trees` and confirm them gone: SIGKILL each through its keeper, then wait for its process
  * group to leave the process listing (`awaitProcessGroupsGone`), or on Windows for the process
- * table to show nothing of it. The listing decides, so a tree that is already gone needs no
- * stop to succeed. Returns what could not be confirmed gone, one
- * line each, naming the process group and the node; empty when everything is gone.
+ * table to show nothing of a tree whose stop failed (`stillListed`). The listing decides, so a
+ * tree that is already gone needs no stop to succeed. Returns what could not be confirmed gone,
+ * one line each, naming the process group and the node; empty when everything is gone.
  */
 export async function endTrees(trees: readonly NodeTree[]): Promise<string[]> {
   const failures = await killTrees(trees);
@@ -175,23 +176,38 @@ async function stillRunning(
 }
 
 /**
- * Windows lists no process groups. A stop there confirms its own tree, so only a tree a stop
- * failed for is looked up: it is unconfirmed while the process table shows a member of it, or
- * cannot be read.
+ * Windows lists no process groups. A stop there confirms its own tree, so only the trees a stop
+ * failed for are looked up, all until one deadline (`leftUntil`).
  */
 async function stillListed(
   failures: ReadonlyMap<NodeTree, string>
 ): Promise<ReadonlyMap<NodeTree, string>> {
+  const deadline = Date.now() + TREE_CONFIRM_MS;
   const running = new Map<NodeTree, string>();
-  for (const [entry, reason] of failures) {
-    try {
-      const pids = (await entry.tree?.members()) ?? [];
-      if (pids.length > 0) running.set(entry, `${reason}: ${pids.join(', ')}`);
-    } catch (error) {
-      running.set(entry, error instanceof Error ? error.message : String(error));
-    }
-  }
+  await Promise.all(
+    [...failures].map(async ([entry, reason]) => {
+      try {
+        const pids = await leftUntil(deadline, entry.tree);
+        if (pids.length > 0) running.set(entry, `${reason}: ${pids.join(', ')}`);
+      } catch (error) {
+        running.set(entry, error instanceof Error ? error.message : String(error));
+      }
+    })
+  );
   return running;
+}
+
+/**
+ * The pids of `tree` the process table still shows at `deadline`; none as soon as it shows none.
+ * A process on its way out stays in the table for a moment, so one read does not tell it from a
+ * process that stays. Rejects at the first read that fails: such a table confirms nothing.
+ */
+async function leftUntil(deadline: number, tree: OwnedTree | undefined): Promise<number[]> {
+  while (true) {
+    const pids = (await tree?.members()) ?? [];
+    if (pids.length === 0 || Date.now() >= deadline) return pids;
+    await new Promise<void>(resolve => setTimeout(resolve, TREE_CONFIRM_POLL_MS));
+  }
 }
 
 /** End what run `runId`'s ended nodes left in this process (`endTrees`). */
