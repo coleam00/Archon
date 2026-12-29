@@ -14,9 +14,11 @@ Thank you for your interest in contributing to Archon!
 
 ### Running a checkout
 
-Archon applies its schema migrations when it opens a database. Running a checkout's CLI, server or tests against your own `~/.archon` writes that branch's unmerged schema into your live database, and the additive-only rule means it stays there.
+Archon applies its schema migrations when it opens a database. Running a checkout's CLI or server against your own `~/.archon` writes that branch's unmerged schema into your live database, and the additive-only rule means it stays there.
 
-Before you run a checkout, give it its own home and remove it afterwards:
+`bun run validate`, `bun run check:changed` and the test runners (`bun run test`) need nothing from you: they run on a scratch home of their own with `DATABASE_URL` blank, and remove the home afterwards.
+
+Before you start a checkout's CLI or server by hand, give it its own home and remove it afterwards:
 
 ```bash
 export ARCHON_HOME="$(mktemp -d)"
