@@ -514,6 +514,7 @@ function readOwnerRecord(raw: unknown): ExecutionOwnerRecord | undefined {
  * Once the executor claims the run, `execution_owner` takes over and this key is inert.
  */
 export const START_EXECUTOR_METADATA_KEY = 'start_executor';
+export const UNOWNED_REDISPATCH_METADATA_KEY = 'unowned_redispatched';
 
 export type StartExecutorRecord =
   | ({ kind: 'handed_off' } & ExecutionOwnerRecord)

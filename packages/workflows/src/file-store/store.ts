@@ -304,6 +304,8 @@ export async function createFileWorkflowStore(
       write([id], view => view.updateWorkflowRunMetadataIfRunning(id, metadata)),
     updateWorkflowRunMetadataIfPending: (id, metadata) =>
       write([id], view => view.updateWorkflowRunMetadataIfPending(id, metadata)),
+    claimUnownedStartForRedispatch: (id, expectedStartExecutor) =>
+      write([id], view => view.claimUnownedStartForRedispatch(id, expectedStartExecutor)),
     recordPendingRunConversation: (id, conversations) =>
       write([id], view => view.recordPendingRunConversation(id, conversations)),
     updateWorkflowActivity: id => write([id], view => view.updateWorkflowActivity(id)),

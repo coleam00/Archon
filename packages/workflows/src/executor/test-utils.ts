@@ -206,6 +206,9 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       updateWorkflowRunMetadataIfPending: mock<
         IWorkflowStore['updateWorkflowRunMetadataIfPending']
       >(async () => true),
+      claimUnownedStartForRedispatch: mock<IWorkflowStore['claimUnownedStartForRedispatch']>(
+        async () => true
+      ),
       recordPendingRunConversation: mock<IWorkflowStore['recordPendingRunConversation']>(
         async () => true
       ),

@@ -227,6 +227,22 @@ export class InMemoryStore {
     return true;
   };
 
+  claimUnownedStartForRedispatch: IWorkflowStore['claimUnownedStartForRedispatch'] = async (
+    id,
+    expectedStartExecutor
+  ) => {
+    const run = this.runs.get(id);
+    if (run?.status !== 'pending') return false;
+    if (expectedStartExecutor === undefined || expectedStartExecutor === null) return false;
+    if (run.metadata.unowned_redispatched === true) return false;
+    if (JSON.stringify(run.metadata.start_executor) !== JSON.stringify(expectedStartExecutor)) {
+      return false;
+    }
+    delete run.metadata.start_executor;
+    run.metadata.unowned_redispatched = true;
+    return true;
+  };
+
   updateWorkflowActivity = (): Promise<void> => Promise.resolve();
 
   getWorkflowRunStatus = (id: string): Promise<WorkflowRun['status'] | null> =>

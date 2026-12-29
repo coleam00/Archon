@@ -656,6 +656,13 @@ export interface IWorkflowStore
     id: string,
     metadata: WorkflowRun['metadata']
   ): Promise<boolean>;
+  /**
+   * Atomically claim a still-pending admitted start for its single automatic unowned
+   * re-dispatch: succeeds only while `status === 'pending'`, `unowned_redispatched` is not
+   * set, and `metadata.start_executor` still equals `expectedStartExecutor`. On success,
+   * clears `start_executor` and sets `unowned_redispatched: true` in one transaction.
+   */
+  claimUnownedStartForRedispatch(id: string, expectedStartExecutor: unknown): Promise<boolean>;
   /** Record a pending run's worker conversation and its parent; false when no longer pending. */
   recordPendingRunConversation(
     id: string,

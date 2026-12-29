@@ -5,7 +5,12 @@
  * deletion. Re-exported from the `./workflows` entry.
  */
 
-import { mutableRunMetadata } from '@archon/workflows/schemas/run-metadata';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  mutableRunMetadata,
+  START_EXECUTOR_METADATA_KEY,
+  UNOWNED_REDISPATCH_METADATA_KEY,
+} from '@archon/workflows/schemas/run-metadata';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import type { CheckoutObservation } from '@archon/workflows/schemas/checkout-observation';
 import {
@@ -192,6 +197,54 @@ export function updateWorkflowRunMetadataIfPending(
   metadata: WorkflowRun['metadata']
 ): Promise<boolean> {
   return mergeRunMetadataIfStatus(id, 'pending', metadata);
+}
+
+/**
+ * Atomically claim a pending admitted start for its single automatic unowned re-dispatch.
+ * Inside one transaction (row-locked on Postgres, IMMEDIATE on SQLite), verifies the run is
+ * still `pending`, `unowned_redispatched` is not set, and `start_executor` still matches the
+ * observed proof before clearing `start_executor` and setting `unowned_redispatched: true`.
+ */
+export async function claimUnownedStartForRedispatch(
+  id: string,
+  expectedStartExecutor: unknown
+): Promise<boolean> {
+  if (expectedStartExecutor === undefined || expectedStartExecutor === null) return false;
+  return getDatabase().withTransaction(async query => {
+    const result = await query<{ status: string; metadata: string | null }>(
+      `SELECT status, CAST(metadata AS TEXT) AS metadata
+         FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+      [id]
+    );
+    const row = result.rows[0];
+    if (row?.status !== 'pending') return false;
+    let parsed: Record<string, unknown> = {};
+    if (row.metadata) {
+      try {
+        const value: unknown = JSON.parse(row.metadata);
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          parsed = value as Record<string, unknown>;
+        }
+      } catch {
+        return false;
+      }
+    }
+    if (parsed[UNOWNED_REDISPATCH_METADATA_KEY] === true) return false;
+    if (!isDeepStrictEqual(parsed[START_EXECUTOR_METADATA_KEY], expectedStartExecutor)) {
+      return false;
+    }
+    const patch = mutableRunMetadata({
+      [START_EXECUTOR_METADATA_KEY]: null,
+      [UNOWNED_REDISPATCH_METADATA_KEY]: true,
+    });
+    const updated = await query(
+      `UPDATE remote_agent_workflow_runs
+          SET metadata = ${getDialect().jsonMerge('metadata', 2)}
+        WHERE id = $1 AND status = 'pending'`,
+      [id, JSON.stringify(patch)]
+    );
+    return (updated.rowCount ?? 0) > 0;
+  });
 }
 
 /**

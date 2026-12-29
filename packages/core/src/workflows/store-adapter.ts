@@ -64,6 +64,7 @@ import { acceptStartReceipt, countItemStartReceipts } from '../db/start-receipt-
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import {
+  claimUnownedStartForRedispatch,
   recordPendingRunConversation,
   updateWorkflowRunMetadataIfPending,
 } from '../db/workflow-run-writes';
@@ -588,6 +589,7 @@ export function createWorkflowStore(): IWorkflowStore {
     updateWorkflowRun: workflowDb.updateWorkflowRun,
     updateWorkflowRunMetadataIfRunning: workflowDb.updateWorkflowRunMetadataIfRunning,
     updateWorkflowRunMetadataIfPending,
+    claimUnownedStartForRedispatch,
     recordPendingRunConversation,
     updateWorkflowActivity: workflowDb.updateWorkflowActivity,
     getWorkflowRunStatus: workflowDb.getWorkflowRunStatus,

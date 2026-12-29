@@ -2321,13 +2321,95 @@ test('a drain retries a repeatedly failing or dying unowned start once, then lea
   expect(secondPass).toEqual([]);
 
   // Both remain listed as owner_lost (unowned) for operator trigger execute.
+  const { isAttentionDegraded } = await import('@archon/workflows/schemas/attention-degraded');
   const observer = hostOwnerObserver(host.deps.store);
-  const lost = await observeLostOwners(observer, await observer.runs());
-  expect(lost.map(item => item.start?.requestId).sort()).toEqual([failTwiceId, deadTwiceId].sort());
+  const runs = (await observer.runs()).filter(r => !isAttentionDegraded(r));
+  const lost = await observeLostOwners(observer, runs);
+  expect(lost.map(item => item?.start?.requestId).sort()).toEqual(
+    [failTwiceId, deadTwiceId].sort()
+  );
 
   // Operator trigger execute (claiming the pending run directly) still works regardless of the retry mark.
   const claimed = await host.deps.store.claimPendingWorkflowRun(failTwiceId, '/tmp/operator');
   expect(claimed?.status).toBe('running');
+});
+
+test('concurrent drains racing on the same unowned start dispatch exactly once and stale proof never overwrites newer proof', async () => {
+  const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+  const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+  const { UNOWNED_REDISPATCH_METADATA_KEY } = await import('../workflows/resource-start-unowned');
+  const host = createSqlWorkflowHost();
+
+  const prepared = launch(crypto.randomUUID());
+  const staleProof = { kind: 'hand_off_failed' };
+  await host.deps.store.admitResourceStart({
+    resource: 'res-race',
+    capacity: 1,
+    hostId: 'host',
+    overlap: 'queue',
+    launch: prepared,
+  });
+  await host.deps.store.updateWorkflowRunMetadataIfPending(prepared.run.id, {
+    start_executor: staleProof,
+  });
+
+  // Barrier: hold both concurrent drains right after observing the unowned start so both race to claim.
+  let arrived = 0;
+  let releaseBarrier!: () => void;
+  const barrier = new Promise<void>(resolve => {
+    releaseBarrier = resolve;
+  });
+  const baseStore = host.deps.store;
+  const barrierStore = {
+    ...baseStore,
+    claimUnownedStartForRedispatch: async (id: string, expected: unknown) => {
+      arrived += 1;
+      if (arrived === 2) releaseBarrier();
+      await barrier;
+      return baseStore.claimUnownedStartForRedispatch(id, expected);
+    },
+  };
+
+  const dispatched: string[] = [];
+  const runDrain = () =>
+    drainResourceStartHost({
+      ...host,
+      deps: { ...host.deps, store: barrierStore },
+      hostId: 'host',
+      startAdmitted: async requestId => {
+        dispatched.push(requestId);
+        return { pid: process.pid };
+      },
+    });
+
+  await Promise.all([runDrain(), runDrain()]);
+  expect(dispatched).toEqual([prepared.run.id]);
+  const afterRace = await getWorkflowRun(prepared.run.id);
+  expect(afterRace?.metadata[UNOWNED_REDISPATCH_METADATA_KEY]).toBe(true);
+  expect(afterRace?.metadata.start_executor).toMatchObject({
+    kind: 'handed_off',
+    host: hostname(),
+    pid: process.pid,
+  });
+
+  // Stale-proof replacement: if a newer start_executor proof was recorded before claim, claim returns false
+  // and preserves the newer proof without setting unowned_redispatched.
+  const replaced = launch(crypto.randomUUID());
+  await host.deps.store.admitResourceStart({
+    resource: 'res-stale',
+    capacity: 1,
+    hostId: 'host',
+    overlap: 'queue',
+    launch: replaced,
+  });
+  const newerProof = { kind: 'handed_off', host: hostname(), pid: process.pid };
+  await host.deps.store.updateWorkflowRunMetadataIfPending(replaced.run.id, {
+    start_executor: newerProof,
+  });
+  expect(await baseStore.claimUnownedStartForRedispatch(replaced.run.id, staleProof)).toBe(false);
+  const afterStale = await getWorkflowRun(replaced.run.id);
+  expect(afterStale?.metadata.start_executor).toEqual(newerProof);
+  expect(afterStale?.metadata[UNOWNED_REDISPATCH_METADATA_KEY]).toBeUndefined();
 });
 
 test('a run end prepares every start it caused, past one page of receipts and one page of bindings', async () => {
