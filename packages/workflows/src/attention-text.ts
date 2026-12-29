@@ -514,10 +514,8 @@ function stoppedItemLines(item: StoppedItem): string[] {
  * item leaves it resting on the failed run. An unknown outcome is resumed or abandoned after
  * checking what the node did; a restart would not close it.
  */
-function failedLines(
-  item: StoppedItem,
-  { error, outcomeUnknown, resumeRefusal }: NonNullable<StoppedItem['failed']>
-): string[] {
+function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed']>): string[] {
+  const { error, outcomeUnknown } = failure;
   const { runId, workflow } = item.stoppedIn;
   // Its refused starts follow its error; a refused restart's answer is the restart line.
   const failed = [
@@ -537,7 +535,7 @@ function failedLines(
     ];
   return [
     ...failed,
-    ...resumeOrRestartLines(runId, resumeRefusal, 'record'),
+    ...resumeOrRestartLines(runId, failure, 'record'),
     `or start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
     ...(item.item
       ? [`or end the item, which closes this: ${endItemCommand(item.item, item.project)}`]

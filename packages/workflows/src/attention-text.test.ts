@@ -416,6 +416,11 @@ describe('how a failed run goes on', () => {
       'a loop_group in it used all its max_iterations, and a resume starts no other round',
       'raise max_iterations in the workflow, then ',
     ],
+    [
+      'child_limit',
+      'that workflow is in an installed pack, and a resume keeps the pack as it was when the run started',
+      '',
+    ],
   ] as const)('one refused as %s says why in place of the resume', (resumeRefusal, why, first) => {
     const failed = { error: 'boom', resumeRefusal };
     for (const [lines, others] of [
@@ -430,6 +435,35 @@ describe('how a failed run goes on', () => {
       ]);
       expect(lines.join('\n')).not.toContain('workflow resume');
     }
+  });
+
+  test('limits its children used up are raised first, whichever command follows', () => {
+    const childLimits = [
+      { workflow: 'review', limit: 'max_iterations', checkout: '/work/run-9' },
+      { workflow: 'deploy', limit: 'budget_refused' },
+    ] as const;
+    const lines = (resumeRefusal: 'checkout_released' | null) =>
+      attentionItemWithoutRunLines(
+        runFailed({ error: 'boom', resumeRefusal, childLimits: [...childLimits] }, 'record')
+      );
+    const limits = [
+      'the limit is in review, which it started: a loop_group in it used all its max_iterations',
+      'the limit is in deploy, which it started: its run budget refuses more work',
+    ];
+    const restart = `raise max_iterations in review in the project and raise or change the budget in deploy, then ${fromRecord}`;
+    const open = lines(null);
+    const at = open.indexOf(limits[0]);
+    expect(open.slice(at, at + 2)).toEqual(limits);
+    expect(open[at + 2]).toStartWith(
+      "to clear this, raise max_iterations in review in this run's checkout (/work/run-9) and raise or change the budget in deploy, then resume it;"
+    );
+    expect(open[at + 3]).toBe(`or ${restart}`);
+    const refused = lines('checkout_released');
+    expect(refused.slice(at, at + 4)).toEqual([
+      ...limits,
+      'it cannot be resumed: its worktree was removed or is being removed',
+      `to clear this, ${restart}`,
+    ]);
   });
 
   test('while a restart is open, abandon says it leaves that restart to run', () => {

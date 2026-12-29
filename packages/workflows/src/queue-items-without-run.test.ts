@@ -151,6 +151,8 @@ describe('trigger files that do not read', () => {
         getItemPriority: async () => null,
         getProjectIdentity: async () => null,
         readCheckoutRefusal: async () => undefined,
+        getWorkflowRunsByIds: async () => [],
+        listEventsForRuns: async () => new Map(),
       },
       run
     );
@@ -293,6 +295,8 @@ describe("a refused restart on its run's stop", () => {
     getItemPriority: async () => null,
     getProjectIdentity: async () => null,
     readCheckoutRefusal: async () => undefined,
+    getWorkflowRunsByIds: async () => [],
+    listEventsForRuns: async () => new Map(),
   };
   const stoppedRun = (status: 'cancelled' | 'failed'): WorkflowRun => ({
     origin: null,
@@ -418,6 +422,7 @@ describe('whether a failed run can be resumed', () => {
       listItemStarts: async () => [],
       openRestarts: async () => new Map(),
       readCheckoutRefusal,
+      getWorkflowRunsByIds: async () => [],
     });
     if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
     return item.failed.resumeRefusal;
@@ -588,6 +593,7 @@ describe('a launch failure on a merged item', () => {
       listItemStarts: async () => [],
       openRestarts: async () => new Map(),
       readCheckoutRefusal: async () => undefined,
+      getWorkflowRunsByIds: async () => [],
     });
 
   test('hides a restart started after the merge when its hand-off source run ended before the merge, while keeping post-merge hand-offs and unreadable sources listed', async () => {

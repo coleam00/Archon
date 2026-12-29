@@ -190,7 +190,7 @@ export type RecordedResumeRefusal = z.infer<typeof recordedResumeRefusalSchema>;
  * or one that could not be captured; the link is never recreated, and a resume without a
  * record would run live source); or it has no checkout to continue in, as a run that failed
  * before its checkout was prepared. Undefined when the record allows one. The resume route,
- * attention (`readFailedResumeRefusal`), chat's continuation candidates and the run API's `resume_refusal`
+ * attention (`readFailedResume`), chat's continuation candidates and the run API's `resume_refusal`
  * all read it, so none offers a resume the route refuses from the record. The route still
  * checks status, owner, waits and the source on disk.
  */
@@ -204,10 +204,11 @@ export function recordedResumeRefusal(
 }
 
 /**
- * Why a failed run cannot be resumed from this host (`readFailedResumeRefusal`): what its
+ * Why a failed run cannot be resumed from this host (`readFailedResume`): what its
  * record refuses, its worktree was released (`checkout_released`) or is not on this host
  * (`checkout_missing`), or a resume would only fail again, at its run budget
- * (`budget_refused`) or at a `loop_group`'s used-up `max_iterations`.
+ * (`budget_refused`) or at a `loop_group`'s used-up `max_iterations`, or at such a limit in
+ * a `workflow:` child from an installed pack, which a resume keeps as it was (`child_limit`).
  */
 export const failedResumeRefusalSchema = z.enum([
   ...recordedResumeRefusalSchema.options,
@@ -215,8 +216,22 @@ export const failedResumeRefusalSchema = z.enum([
   'checkout_missing',
   'budget_refused',
   'max_iterations',
+  'child_limit',
 ]);
 export type FailedResumeRefusal = z.infer<typeof failedResumeRefusalSchema>;
+
+/**
+ * A limit that a `workflow:` child of a failed run, or a child of that child, used up. A resume
+ * of the failed run reads the child's workflow again, so it gets past the limit once it is raised.
+ */
+export const childLimitSchema = z.object({
+  /** The child's workflow, where the limit is. */
+  workflow: z.string(),
+  limit: failedResumeRefusalSchema.extract(['budget_refused', 'max_iterations']),
+  /** The failed run's checkout, when a resume reads the child's workflow there, not in the project. */
+  checkout: z.string().optional(),
+});
+export type ChildLimit = z.infer<typeof childLimitSchema>;
 
 /** A refusal of a run whose files retention retired; the message is `runFilesRetiredMessage`. */
 export class RunFilesRetiredError extends Error {}

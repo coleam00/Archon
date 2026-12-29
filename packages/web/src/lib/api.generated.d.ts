@@ -13195,7 +13195,14 @@ export interface components {
           | 'checkout_missing'
           | 'budget_refused'
           | 'max_iterations'
+          | 'child_limit'
           | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       /** @enum {boolean} */
       cancelled?: true;
@@ -13309,7 +13316,14 @@ export interface components {
           | 'checkout_missing'
           | 'budget_refused'
           | 'max_iterations'
+          | 'child_limit'
           | null;
+        childLimits?: {
+          workflow: string;
+          /** @enum {string} */
+          limit: 'budget_refused' | 'max_iterations';
+          checkout?: string;
+        }[];
       };
       /** @enum {string} */
       restart: 'record' | 'binding';

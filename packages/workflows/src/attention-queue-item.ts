@@ -15,6 +15,7 @@ import {
   attentionRecommendationSchema,
 } from './schemas/wait-node';
 import {
+  childLimitSchema,
   failedResumeRefusalSchema,
   runAttentionUnreadableReasonSchema,
   toolCallAttentionSchema,
@@ -93,9 +94,11 @@ const failedRunSchema = z.object({
   outcomeUnknown: z.array(z.string()).optional(),
   /**
    * Null when the run can be resumed (`runResume`), which is then the first advice; otherwise
-   * why it cannot (`readFailedResumeRefusal`).
+   * why it cannot (`readFailedResume`).
    */
   resumeRefusal: failedResumeRefusalSchema.nullable(),
+  /** The limits its `workflow:` children used up, to raise before a resume or a restart. */
+  childLimits: z.array(childLimitSchema).optional(),
 });
 
 const askItemSchema = z

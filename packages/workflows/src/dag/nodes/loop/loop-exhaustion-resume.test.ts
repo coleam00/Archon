@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '../../../file-store/store';
 import { executeDagWorkflow } from '../../../dag-executor';
-import { FAILED_RUN_EVENT_TYPES, readFailedResumeRefusal } from '../../../failed-run-resume';
+import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '../../../failed-run-resume';
 import { hydrateResumableRun } from '../../../run-resume';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import { createMockDeps, dagOptions, mockSendQueryDag } from '../../test-utils';
@@ -179,7 +179,7 @@ test('a plain loop that ran out of iterations starts over on resume, so attentio
     expect(events.find(event => event.event_type === 'node_failed')?.data).toMatchObject({
       failure_kind: 'max_iterations',
     });
-    expect(await readFailedResumeRefusal(store, failed, events)).toBeNull();
+    expect(await readFailedResume(store, failed, events)).toEqual({ resumeRefusal: null });
 
     await writeFile(join(root, 'done'), 'yes');
     await resume(store, options);

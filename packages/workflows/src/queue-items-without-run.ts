@@ -63,7 +63,11 @@ import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { FAILED_RUN_EVENT_TYPES, readFailedResumeRefusal } from './failed-run-resume';
+import {
+  FAILED_RUN_EVENT_TYPES,
+  type FailedResumeStore,
+  readFailedResume,
+} from './failed-run-resume';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -240,8 +244,8 @@ export type StoppedItemStore = Pick<
   | 'getItemMerge'
   | 'listItemLinks'
   | 'getWorkflowRunItemIds'
-  | 'readCheckoutRefusal'
 > &
+  FailedResumeStore &
   ItemEndStore;
 
 /**
@@ -259,10 +263,8 @@ export type StoppedItemStore = Pick<
  * or end it, either of which closes the item.
  */
 export async function stoppedQueueItem(
-  store: Pick<
-    StoppedItemStore,
-    'getItem' | 'getItemPriority' | 'getProjectIdentity' | 'readCheckoutRefusal'
-  >,
+  store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getProjectIdentity'> &
+    FailedResumeStore,
   run: WorkflowRun,
   codebases: CodebaseCache = new Map(),
   /** A failed run's `FAILED_RUN_EVENT_TYPES`, which say what failed and at which limit. */
@@ -305,10 +307,10 @@ export async function stoppedQueueItem(
  * outcomes (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's
  * stored record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
- * Any says whether it can be resumed (`resumeRefusal`).
+ * Any says whether it can be resumed, and which child limits to raise first (`readFailedResume`).
  */
 async function failedStop(
-  store: Pick<IWorkflowStore, 'readCheckoutRefusal'>,
+  store: FailedResumeStore,
   run: WorkflowRun,
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
@@ -317,10 +319,10 @@ async function failedStop(
   const error = unknownOutcomes.some(outcome => outcome.recordUnreadable)
     ? `${cause}.${rerun}`
     : (runFailureReason(run, events)[0] ?? null);
-  const resumeRefusal = await readFailedResumeRefusal(store, run, events);
+  const resume = await readFailedResume(store, run, events);
   return isOutcomeUnknownRun(run)
-    ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path), resumeRefusal }
-    : { error, resumeRefusal };
+    ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path), ...resume }
+    : { error, ...resume };
 }
 
 /**
@@ -415,6 +417,7 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
 
 /** The store reads the queue item of a failed run that stopped no item needs. */
 export type RunFailedItemStore = ItemDoneStore &
+  FailedResumeStore &
   Pick<
     IWorkflowStore,
     | 'listRunFailures'
@@ -424,7 +427,6 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getProjectIdentity'
     | 'getWorkflowRunForAttention'
     | 'openRestarts'
-    | 'readCheckoutRefusal'
   >;
 
 /**

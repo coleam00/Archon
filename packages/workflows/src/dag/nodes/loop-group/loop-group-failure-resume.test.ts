@@ -8,7 +8,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '../../../file-store/store';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { hydrateResumableRun } from '../../../run-resume';
-import { FAILED_RUN_EVENT_TYPES, readFailedResumeRefusal } from '../../../failed-run-resume';
+import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '../../../failed-run-resume';
 import { readNodeRecordEvent } from '../../../node-record-reader';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import {
@@ -270,12 +270,13 @@ test('a group stopped after it ran out of rounds keeps its last structured outpu
 
 /** What attention says of a resume of the run as its first pass left it. */
 function refusalAfterFirstRun() {
-  const read: { refusal?: Awaited<ReturnType<typeof readFailedResumeRefusal>> } = {};
+  const read: { refusal?: Awaited<ReturnType<typeof readFailedResume>>['resumeRefusal'] } = {};
   const afterFirstRun: Scenario['afterFirstRun'] = async (store, _root, runId) => {
     const run = await store.getWorkflowRun(runId);
     if (!run) throw new Error('Missing run');
     const events = await store.listEventsForRuns([runId], FAILED_RUN_EVENT_TYPES);
-    read.refusal = await readFailedResumeRefusal(store, run, events.get(runId) ?? []);
+    const resume = await readFailedResume(store, run, events.get(runId) ?? []);
+    read.refusal = resume.resumeRefusal;
   };
   return { read, afterFirstRun };
 }

@@ -278,6 +278,7 @@ describe('resumeWorkflow', () => {
       listItemStarts: async () => [],
       openRestarts: async () => new Map(),
       readCheckoutRefusal: async () => undefined,
+      getWorkflowRunsByIds: async () => [],
       listItemLinks: async () => [],
     } satisfies RunFailedItemStore);
     expect(entry).toMatchObject({

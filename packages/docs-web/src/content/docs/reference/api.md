@@ -746,9 +746,13 @@ carries too, has the `error` and `resumeRefusal`: null when the run can be resum
 `files_retired` (retention removed its files), `source_unavailable` (its workflow source is gone or
 could not be used), `no_checkout` (it failed before its checkout was prepared), `checkout_released`
 (its worktree was removed or is being removed), `checkout_missing` (its working directory is not on
-the host that answers), `budget_refused` (its run budget refuses more work) or `max_iterations` (a
-`loop_group` used up its rounds). A resume keeps the last two limits, so raise the limit in the
-workflow and restart the run. A refusal that clears by itself, such as a hold, is not among them. Outside answerers can submit an
+the host that answers), `budget_refused` (its run budget refuses more work), `max_iterations` (a
+`loop_group` used up its rounds) or `child_limit` (a `workflow:` child from an installed pack used up
+one of those two). A resume keeps these last three limits, so raise the limit in the
+workflow and restart the run. `childLimits` lists each limit a `workflow:` child used up, or a child
+of that child: `{ workflow, limit, checkout? }`, `limit` being `budget_refused` or `max_iterations`.
+Raise it in that workflow before you resume or restart. A resume reads the workflow in `checkout`
+when that is given, and a restart reads the project's. A refusal that clears by itself, such as a hold, is not among them. Outside answerers can submit an
 answer through `/api/attention/answer` by the item's `ref`. An answer whose ref names a pause that is over, and a label write that names a stale occurrence, return `409`.
 
 ---
