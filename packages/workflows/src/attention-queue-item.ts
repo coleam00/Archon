@@ -353,7 +353,7 @@ const stoppedItemSchema = z
     cause: z.string().optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
-    /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
+    /** Set when the run was cancelled before it ended, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
     /**
      * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with

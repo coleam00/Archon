@@ -98,6 +98,10 @@ export function unendedItemFailure(alias: string): string {
 export const stopReason = (alias: string): string =>
   recordedText(`${alias}.metadata`, `${RUN_STOP_REASON_METADATA_KEY}.reason`);
 
+/** SQL true when run `alias` failed at launch, before its first node. */
+export const failedAtLaunch = (alias: string): string =>
+  `COALESCE(${stopReason(alias)}, '') = 'launch_failed'`;
+
 /** SQL true unless run `alias` failed with an unknown outcome, which only its resume or abandon ends. */
 export const outcomeKnown = (alias: string): string =>
   `COALESCE(${stopReason(alias)}, '') <> 'outcome_unknown'`;
@@ -205,6 +209,21 @@ export async function endAbandonedFailures(query: Query, ids: readonly string[])
   if (ids.length === 0) return;
   const params: unknown[] = [];
   await endFailures(query, `remote_agent_workflow_runs.id IN (${sqlInList(params, ids)})`, params);
+}
+
+/**
+ * Inside the write that records an operator's end on item `itemId`, end its failures: a person
+ * closed them, so a step that starts on the item later lists none again. The two an end does not
+ * close are left: one with an unknown outcome, and a run that failed at launch, which stays
+ * listed past its item's end (`isRunFailureHidden`).
+ */
+export async function endFailuresOnEndedItem(query: Query, itemId: string): Promise<void> {
+  const runs = 'remote_agent_workflow_runs';
+  await endFailures(
+    query,
+    `${runs}.item_id = $1 AND ${outcomeKnown(runs)} AND NOT (${failedAtLaunch(runs)})`,
+    [itemId]
+  );
 }
 
 /**

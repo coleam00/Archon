@@ -1809,7 +1809,8 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
 -- The index's absence is also what says this database has not run the UPDATE before it, which
 -- ends (`run_failed: false`) the failures the earlier rule had closed for good without storing
 -- it, or every old one would be listed: a step any later step followed, one deleted since
--- included, and a run no stop shows that a later run of its workflow followed on the item. One
+-- included, a step an end on its item saw fail, since the step that opens the item again would
+-- have followed it, and a run no stop shows that a later run of its workflow followed on the item. One
 -- hidden only by an open question or wait was going to be listed again and is left. A later
 -- apply finds the index and marks nothing. Renaming or dropping the index would run the marking
 -- again, against failures the current rule still lists.
@@ -1832,6 +1833,10 @@ UPDATE remote_agent_workflow_runs r
        OR EXISTS (SELECT 1 FROM remote_agent_items i
                    WHERE i.id = r.item_id
                      AND (i.moved_on_at, i.moved_on_tie) > (r.started_at, r.id))
+       OR EXISTS (SELECT 1 FROM remote_agent_item_ends e
+                   JOIN remote_agent_item_end_runs k ON k.end_id = e.id
+                   WHERE e.item_id = r.item_id AND k.run_id = r.id::text
+                     AND k.execution_claim IS NOT DISTINCT FROM (r.metadata->>'execution_claim'))
    END;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures
   ON remote_agent_workflow_runs(item_id)

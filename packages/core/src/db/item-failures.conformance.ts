@@ -606,6 +606,38 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
     }
   );
 
+  withHarness(
+    'ending the item closes its failures for good, but not an unknown outcome or a launch failure',
+    async harness => {
+      const { store } = harness;
+      const key = 'ended-item';
+      const step = await fail(harness, 'step', key);
+      await fail(harness, 'observer', key);
+      await refuseRestart(harness, step, key);
+      const launch = await fail(harness, 'launch', key);
+      const unknown = await createOnItem(harness, 'review', key);
+      await store.claimPendingWorkflowRun(unknown);
+      await store.failWorkflowRun(unknown, 'timed out', { exitReason: 'outcome_unknown' });
+      const left = [refOf('launch', launch), `stopped:${unknown}`].sort();
+      await store.recordItemEnd({
+        itemId: await itemIdOf(harness, step),
+        key,
+        reason: 'Not needed.',
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        byProof: 'declared',
+        fromRun: null,
+      });
+      expect((await listed(harness, key)).sort()).toEqual(left);
+      // A step opens the item again, and what the person closed stays closed.
+      const next = await createOnItem(harness, 'deploy', key);
+      expect((await listed(harness, key)).sort()).toEqual(left);
+      expect((await listed(harness, key, { shown: [], changed: [next] })).sort()).toEqual(left);
+      await claimAndFail(harness, next);
+      expect((await listed(harness, key)).sort()).toEqual([...left, `stopped:${next}`].sort());
+    }
+  );
+
   withHarness('/reset closes the failures it abandons as an abandon does', async harness => {
     const { store } = harness;
     const failed = await fail(harness, 'step', 'reset');

@@ -26,10 +26,17 @@ const observerFailed: SeededRun = { metadata: { ...observes, run_failed: true } 
 const launchFailed: SeededRun = { metadata: { stop_reason: { reason: 'launch_failed' } } };
 const started: SeededRun = { workflow: 'other', status: 'running', at: 5 };
 
-/** Each case: the failed run, what came after it on its item, and whether the upgrade ends it. */
+/** Each case: the failed run, what came after it on its item or ended that, and whether the upgrade ends it. */
 const CASES: Record<
   string,
-  { failed: SeededRun; after?: SeededRun; deletedAt?: number; ends: boolean }
+  {
+    failed: SeededRun;
+    after?: SeededRun;
+    deletedAt?: number;
+    /** The execution claim an end on the item saw the failed run with; null for none. */
+    endSaw?: string | null;
+    ends: boolean;
+  }
 > = {
   'a step a later step followed': { failed: {}, after: started, ends: true },
   'a step a step in the same second followed': {
@@ -39,6 +46,12 @@ const CASES: Record<
   },
   'a step whose later step was deleted': { failed: {}, deletedAt: 5, ends: true },
   'a step nothing followed': { failed: {}, ends: false },
+  'a step an end on its item saw fail': { failed: {}, endSaw: null, ends: true },
+  'a step resumed after the end that saw it': {
+    failed: { metadata: { execution_claim: 'second' } },
+    endSaw: 'first',
+    ends: false,
+  },
   'a step only an observing run followed': {
     failed: {},
     after: { ...started, metadata: observes },
@@ -93,13 +106,24 @@ export async function expectOpenFailuresUpgrade(db: UpgradeDatabase): Promise<vo
     return id;
   };
   const seeded = new Map<string, { runId: string; itemId: string }>();
-  for (const [name, { failed, after, deletedAt }] of Object.entries(CASES)) {
+  for (const [name, { failed, after, deletedAt, endSaw }] of Object.entries(CASES)) {
     const itemId = crypto.randomUUID();
     await db.query(
       `INSERT INTO remote_agent_items (id, project_key, key, moved_on_at)
        VALUES ('${itemId}', 'acme/web', '${name}', ${deletedAt === undefined ? 'NULL' : `'${second(deletedAt)}'`})`
     );
-    seeded.set(name, { runId: await insertRun(itemId, failed), itemId });
+    const runId = await insertRun(itemId, failed);
+    seeded.set(name, { runId, itemId });
+    if (endSaw !== undefined) {
+      await db.query(
+        `INSERT INTO remote_agent_item_ends (id, item_id, reason, via)
+         VALUES ('end-${runId}', '${itemId}', 'Not needed.', 'cli')`
+      );
+      await db.query(
+        `INSERT INTO remote_agent_item_end_runs (end_id, run_id, execution_claim)
+         VALUES ('end-${runId}', '${runId}', ${endSaw === null ? 'NULL' : `'${endSaw}'`})`
+      );
+    }
     if (after !== undefined) await insertRun(itemId, after);
   }
   const ended = async (): Promise<string[]> => {

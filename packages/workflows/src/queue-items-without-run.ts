@@ -246,7 +246,7 @@ export type StoppedItemStore = Pick<
 /**
  * The queue item of an item `run` stopped, or null when the run has no item. Whether the run
  * is a stop is `listStoppedItemRuns`'s to decide; this only says what it holds. A failed run
- * stopped its item by failing, and a cancelled one by being cancelled or abandoned: nothing
+ * stopped its item by failing, and a cancelled one by being cancelled while it was live: nothing
  * moves it on by itself. Any stop carries what its run recorded (a completed run's limit,
  * refused starts and unread files, a cancelled or failed run's refused restart), or is a bare
  * stop when it recorded none (its asks or waits closed and nothing followed). It offers a

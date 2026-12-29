@@ -55,7 +55,7 @@ export function observesItemRecorded(metadata: unknown): boolean {
  * `false`: the failure has ended, and nothing lists it again. It is stored in the write that ends
  * it: a later step on the item completed, another run of the same failure (a restart of the run, a
  * run that supersedes it, or one of theirs) completed or failed (a failed one carries the failure
- * on), or a person abandoned the run. On no
+ * on), or a person abandoned the run or ended its item. On no
  * item, the deletion of the later run that closed it stores it.
  *
  * Absent: a step's failure that has not ended, or a run that is not failed: a resume removes the

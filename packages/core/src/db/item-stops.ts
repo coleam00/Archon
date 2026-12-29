@@ -35,6 +35,7 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import { getDatabaseType, getDialect, pool } from './connection';
 import { liveStepOn, recordedText, stepRun } from './item-step';
 import {
+  failedAtLaunch,
   failureEnded,
   laterRunOfSameWork,
   noScheduledResume,
@@ -245,7 +246,7 @@ export function runFailuresSql(params: unknown[], scope?: StoppedItemRunsScope):
   const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
   // A superset of what runFailureListed reads, status included; it decides each row.
   const recorded = `(${recordedText('r.metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
-             OR ${stopReason('r')} = 'launch_failed')`;
+             OR ${failedAtLaunch('r')})`;
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
        FROM ${from}
       WHERE ${where}((${openItemFailure('r')} AND ${recorded})
