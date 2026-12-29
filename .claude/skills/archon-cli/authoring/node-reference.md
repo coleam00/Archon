@@ -491,7 +491,7 @@ stands in for the answer and must match the form's output, e.g.
 `review: { decision: approve, text: "" }`. A time or event wait's stub is the result it ends
 with, e.g. `{ status: satisfied, waited_ms: 3600000 }` or
 `{ status: expired, waited_ms: 86400000, event: checks.complete }`; one the real wait cannot
-give fails the node and says what it would give. 
+give fails the node and says what to change. 
 
 For a multi-round route, put sequences in fixture metadata, never reinterpret an ordinary array output:
 
