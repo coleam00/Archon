@@ -4,7 +4,7 @@
  * check mode reports. The converter's own cases live in output-types/schema-to-ts.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -311,8 +311,22 @@ export const OUTPUT_ENUMS = {
     const path = join(homeRoot(), 'shared', '.shared', 'outputs.generated.ts');
 
     expect(await generate({ target: 'shared' })).toMatchObject({ path, status: 'written' });
-    expect(await readFile(path, 'utf-8')).toContain('`archon workflow types shared`');
     expect(await generate({ target: 'shared', check: true })).toMatchObject({ status: 'current' });
+  });
+
+  test('a pack of the Archon home written by name or by path is current on a check by the other', async () => {
+    await writeHomeWorkflow('shared/block', BLOCK);
+    const byPath = join(homeRoot(), 'shared');
+
+    await generate({ target: 'shared' });
+    expect(await generate({ target: byPath, check: true })).toMatchObject({ status: 'current' });
+    await rm(join(byPath, '.shared'), { recursive: true });
+    await generate({ target: byPath });
+    expect(await generate({ target: 'shared', check: true })).toMatchObject({ status: 'current' });
+    // The path form's header, which files written before a home pack had a name form carry.
+    expect(await readFile(join(byPath, '.shared', 'outputs.generated.ts'), 'utf-8')).toContain(
+      '`archon workflow types home/workflows/shared`'
+    );
   });
 
   test('a workflow of the Archon home is found by name and by folder, also beside a broken project file', async () => {

@@ -447,24 +447,25 @@ async function resolveTargetPath(
   return targetPath;
 }
 
-/**
- * The pack folder `target` names in the scope. It reruns by its name when it sits in the
- * scope's folder, and by its path when it is a link to somewhere else.
- */
+/** The pack folder `target` names in the scope. */
 async function selectNamedPack(
   context: WorkflowParseContext,
+  projectRoot: string,
   { root, source }: TargetScope,
   target: string,
   cwd: string
 ): Promise<Selection | undefined> {
   const packPath = await existingRealPath(join(root, target));
   if (packPath === undefined || !(await stat(packPath)).isDirectory()) return undefined;
-  return await selectPack(context, source, packPath, await packTarget(root, packPath, cwd));
+  return await selectPack(context, source, packPath, await packTarget(projectRoot, packPath, cwd));
 }
 
-/** How the header names a pack directory: by name directly in `root`, else by its path. */
-async function packTarget(root: string, packPath: string, cwd: string): Promise<string> {
-  return dirname(packPath) === (await existingRealPath(root))
+/**
+ * How the header names a pack, whichever way the caller did: a pack of the project by its
+ * name, any other, one of the Archon home included, by its path.
+ */
+async function packTarget(projectRoot: string, packPath: string, cwd: string): Promise<string> {
+  return dirname(packPath) === (await existingRealPath(projectRoot))
     ? basename(packPath)
     : pathTarget(cwd, packPath);
 }
@@ -484,7 +485,6 @@ async function selectPath(
     const writtenPath = (await authoredPath(options, cwd)) ?? targetPath;
     return await selectFile(context, projectRoot, writtenPath, pathTarget(cwd, targetPath));
   }
-  // A pack of the project reruns by its name; any other pack directory by its path.
   const rerunTarget = await packTarget(projectRoot, targetPath, cwd);
   return await selectPack(context, 'project', targetPath, rerunTarget);
 }
@@ -514,7 +514,9 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   for (const scope of scopes) {
     // A bare word is a pack of the scope before it is a workflow name.
     const pack =
-      targetPath === undefined ? await selectNamedPack(context, scope, target, cwd) : undefined;
+      targetPath === undefined
+        ? await selectNamedPack(context, projectRoot, scope, target, cwd)
+        : undefined;
     if (pack !== undefined) return pack;
     const found = await selectWorkflow(context, scope, target, targetPath);
     if ('workflow' in found) return { target: rerunTarget, workflows: [found.workflow] };

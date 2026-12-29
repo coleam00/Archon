@@ -2798,9 +2798,9 @@ nodes:
   admission refuses that start at its
   [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item), or
   when that start is refused before launch, once the run's own asks and waits are closed; the
-  listing then names the limit or the refusal. `archon validate workflows` warns for each
-  outcome of a step workflow that does not end the item and that no binding its pack
-  declares starts a step on (a binding that starts only an observing stage counts for none), saying when an ask or wait the workflow can leave would keep
+  listing then names the limit or the refusal. `archon validate workflows` warns, for a
+  step workflow that a binding of its pack starts, for each outcome that does not end the item
+  and that no binding its pack declares starts a step on (a binding that starts only an observing stage counts for none), saying when an ask or wait the workflow can leave would keep
   the item moving instead.
 
   `returns.final`, which marked an outcome as never stopping its item, was removed. A
