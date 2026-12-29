@@ -70,7 +70,7 @@ export async function handleGithubMutation(
       case 'pr.create':
         return await createPullRequest(request, fetchImpl, token, submit);
       case 'pr.edit':
-        return await editPullRequest(request, fetchImpl, token, submit);
+        return await editPullRequest(request, fetchImpl, token, submit, sleep);
       case 'pr.ready':
       case 'pr.draft':
         return await setDraftState(request, fetchImpl, token, submit, sleep);

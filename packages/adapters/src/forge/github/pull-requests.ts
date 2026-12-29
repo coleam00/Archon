@@ -207,10 +207,17 @@ export async function editPullRequest(
   request: Extract<ForgeMutationRequest, { op: 'pr.edit' }>,
   fetchImpl: Fetch,
   token: string,
-  submit: Submit
+  submit: Submit,
+  sleep: Sleep
 ): Promise<ForgeResponse> {
   const { ref, headRevision, title, body } = request;
-  const before = await readPull(fetchImpl, token, ref);
+  // GitHub can report the previous head for a while after a push, and an edit often follows
+  // one. A pull request that really is at another head looks the same until the wait ends.
+  const before = await readUntil(
+    () => readPull(fetchImpl, token, ref),
+    pull => pull.head.sha === headRevision,
+    sleep
+  );
   // Checked before the texts are compared: a text for another head is stale even when it
   // equals the stored one. GitHub has no conditional edit, so the read-back checks again.
   if (before.head.sha !== headRevision) {

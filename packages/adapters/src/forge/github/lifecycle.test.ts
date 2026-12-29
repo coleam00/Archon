@@ -558,6 +558,28 @@ describe('GitHub pull request edit', () => {
     }
   });
 
+  test('waits for GitHub to report a head that was just pushed', async () => {
+    const github = fakeGitHub({ pull: pull({ head: { ...pull().head, sha: 'oldsha' } }) });
+    const waits: number[] = [];
+    const response = await handleGithubOperation(
+      { ...edit, title: 'What landed' },
+      {
+        token: 'token',
+        fetch: github.fetch,
+        sleep: async ms => {
+          waits.push(ms);
+          if (waits.length === 2) github.state.head.sha = 'headsha';
+        },
+      }
+    );
+    expect(response).toMatchObject({
+      ok: true,
+      result: { value: { changed: true, pr: { head_revision: 'headsha' } } },
+    });
+    expect(waits).toHaveLength(2);
+    expect(github.calls.filter(call => call.method === 'PATCH')).toHaveLength(1);
+  });
+
   test('a head that moved during the edit is a verification failure', async () => {
     const github = fakeGitHub();
     const { response } = await send({ ...edit, title: 'What landed' }, github, () => {

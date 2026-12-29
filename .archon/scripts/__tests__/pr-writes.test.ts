@@ -293,8 +293,13 @@ describe('publish-pr writes the description section a delivery round prepared', 
     const result = publishSection();
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ number: 42, head_revision: result.head });
-    expect(forgeCalls(result).find(call => call.op === 'pr.edit')?.request.headRevision).toBe(result.head);
     expect(result.bodies).toEqual([`Written by hand.\n\n${START}\n| case | ms |\n| --- | --- |\n| a | 12 |\n\n${END}\n`]);
+  });
+
+  it('writes the section for the pushed commit while the forge still reports the previous head', () => {
+    const result = publishSection({ tracker: { pr: { headRefOid: 'previous' } } });
+    expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
+    expect(forgeCalls(result).find(call => call.op === 'pr.edit')?.request.headRevision).toBe(result.head);
   });
 
   it('preserves fenced and inline marker examples', () => {
