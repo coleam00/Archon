@@ -64,6 +64,7 @@ export async function readOpenWaits(
       event: wait.event,
       about: wait.about,
       subject: wait.subject,
+      sinceCommit: wait.sinceCommit,
       itemKey: item.key,
       runId: wait.runId,
       remote: codebase?.remote ?? null,

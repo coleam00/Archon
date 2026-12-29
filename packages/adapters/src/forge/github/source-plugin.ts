@@ -194,13 +194,12 @@ type ObservedWaitRef = SourceObservation['unserved'][number]['wait'];
 type Served = { wait: ObservedWaitRef; binding: GitHubSourceBinding; runId: string };
 
 /**
- * What one forge read is for: the checks at a commit or at a branch's head, or a pull
- * request's reviews or checks. A branch target names no revision, so every wait on one branch
- * shares one read of whatever its head is.
+ * What one forge read is for: the checks at a commit or of a branch, or a pull request's
+ * reviews or checks. Waits on one branch that count from the same commit, or none, share a read.
  */
 type ObserveTarget =
   | { kind: 'commit'; remote: string; revision: string }
-  | { kind: 'branch-checks'; remote: string; branch: string }
+  | { kind: 'branch-checks'; remote: string; branch: string; sinceCommit?: string }
   | { kind: 'pr-reviews'; remote: string; number: number }
   | { kind: 'pr-checks'; remote: string; number: number; revision: string };
 
@@ -229,7 +228,7 @@ function targetOf(
   if (target === 'branch-checks')
     return typeof about === 'string'
       ? unservedFor('the wait is about a commit, not a branch')
-      : { kind: target, remote, branch: about.branch };
+      : { kind: target, remote, ...about, sinceCommit: wait.sinceCommit ?? undefined };
   if (typeof about !== 'string')
     return unservedFor(
       `${binding.selector.kind} wakes about ${String(binding.wake?.about.field)} are not about a branch`
@@ -294,7 +293,7 @@ async function targetEvents(
   cannotSettle: string | null;
   /**
    * Whether each waiting run gets its own delivery of a state. A branch wait waits for a
-   * state, not for an event a webhook would send once: a run that waits again while the head
+   * state, not for an event a webhook would send once: a run that waits again while the branch
    * is still green, on the same item, must be woken by it too. Every other read delivers a
    * state once per item, as its webhook would.
    */
@@ -310,7 +309,8 @@ async function targetEvents(
     };
   }
   if (target.kind === 'branch-checks') {
-    const observed = await forge.branchChecks({ remote: target.remote, branch: target.branch });
+    const { remote, branch, sinceCommit } = target;
+    const observed = await forge.branchChecks({ remote, branch, sinceCommit });
     return {
       host: observed.repo.host,
       events: branchCheckEvents(observed),

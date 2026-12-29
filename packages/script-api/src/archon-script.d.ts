@@ -132,6 +132,8 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'branch';
           readonly name: string;
+          readonly sinceCommit?: string;
+          readonly checks?: ReadonlyArray<string>;
         };
       };
       readonly result: {
@@ -202,6 +204,7 @@ declare module 'archon:script' {
         readonly requiredUnknownReason?: string | null;
         readonly approvalPending?: boolean | null;
         readonly runsPending?: boolean | null;
+        readonly runsCancelled?: boolean | null;
       };
     };
     'checks.logs': {
@@ -3041,6 +3044,7 @@ declare module 'archon:script' {
         readonly kind: 'pr' | 'issue';
         readonly number: number;
       } | null;
+      readonly sinceCommit: string | null;
       readonly workflow: string;
       readonly runId: string;
       readonly waitingSince: string;
@@ -4563,6 +4567,7 @@ declare module 'archon:script' {
           readonly kind: 'pr' | 'issue';
           readonly number: number;
         } | null;
+        readonly sinceCommit: string | null;
         readonly workflow: string;
         readonly runId: string;
         readonly waitingSince: string;

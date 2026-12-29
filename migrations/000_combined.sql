@@ -1509,12 +1509,16 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_kind TEXT;
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTEGER;
 -- The form of `about`: 'commit', the exact value an event carries (a commit id, which the
 -- name keeps though a wake may compare another field), or 'branch', when `about` is a
--- branch name met the first time its head settles green. Rows written before the column
+-- branch name met the first time the branch settles green. Rows written before the column
 -- read as 'commit', as they always meant. A branch wait, which names no subject, is stored
 -- with subject_kind 'branch': an older binary ignores about_kind and compares `about` as
 -- text, but every match it makes requires subject_kind NULL, 'pr' or 'issue', so it never
 -- meets a branch wait, and it reads the unknown kind as no subject.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
+-- The commit a branch wait counts from: green there or at a newer commit meets it. NULL when
+-- only a green head does, as for a wait that names none and rows written before the column. An
+-- older binary ignores the column and waits for a green head, which is later, never wrong.
+ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS since_commit TEXT;
 
 -- Bells: what a verified delivery says may have changed, for the source's observer, in
 -- whichever process it runs, to read now. One row per thing; ringing it again gives it a new

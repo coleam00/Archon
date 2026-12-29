@@ -8,8 +8,6 @@ import {
   isMutationRequest,
   mutationTarget,
   mutationAttempt,
-  PR_VIEW_ANY_STATE,
-  RESOLVE_SUBJECT,
   type ForgeAccessRefusalKind,
   type ForgeError,
   type ForgeRequest,
@@ -17,6 +15,7 @@ import {
   type PluginMetadata,
 } from './operations';
 import { type RepoRef } from './identity';
+import { neededCapabilities } from './needed-capabilities';
 import {
   discoverPlugins,
   PluginDiscoveryError,
@@ -33,6 +32,7 @@ import {
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
+export { neededCapabilities } from './needed-capabilities';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
 import { selectCredential } from './credentials';
@@ -314,33 +314,14 @@ function unclaimedHost(
 
 /** What the plugin's own metadata refuses, decided before any process runs. */
 function refuseBeforeRun(request: ForgeRequest, metadata: PluginMetadata): ForgeError | undefined {
-  if (!metadata.capabilities.includes(request.op)) {
+  const missing = neededCapabilities(request).find(
+    ({ capability }) => !metadata.capabilities.includes(capability)
+  );
+  if (missing)
     return {
       kind: 'unsupported_op',
-      message: `plugin ${metadata.name} does not support ${request.op}`,
+      message: `plugin ${metadata.name} does not ${missing.lacking}`,
     };
-  }
-  if (
-    request.op === 'resolve' &&
-    request.web === true &&
-    !metadata.capabilities.includes(RESOLVE_SUBJECT)
-  ) {
-    return {
-      kind: 'unsupported_op',
-      message: `plugin ${metadata.name} does not resolve an issue or pull request URL`,
-    };
-  }
-  if (
-    request.op === 'pr.view' &&
-    request.selector.kind === 'head' &&
-    request.selector.state === 'any' &&
-    !metadata.capabilities.includes(PR_VIEW_ANY_STATE)
-  ) {
-    return {
-      kind: 'unsupported_op',
-      message: `plugin ${metadata.name} does not support pr.view of a head in any state`,
-    };
-  }
   if (request.op !== 'pr.merge') return undefined;
   const enforced = metadata.mutationConditions?.['pr.merge'];
   if (

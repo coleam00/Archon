@@ -904,6 +904,7 @@ nodes:
       event: 'dev-green',
       about: { branch: 'dev' },
       subject: null,
+      since_commit: 'a'.repeat(40),
       within_minutes: 90,
     };
     expect(parseItemWaits([branch])).toEqual({ waits: [branch] });
@@ -919,6 +920,11 @@ nodes:
     expect(parseItemWaits([{ ...branch, about: { branch: 'dev', commit: 'x' } }])).toHaveProperty(
       'problem'
     );
+    // Only a branch has commits to count from, and only a full id says which one.
+    expect(parseItemWaits([{ ...branch, about: 'b'.repeat(40) }])).toEqual({
+      problem: '[0].since_commit must be null for a wait that is not about a branch',
+    });
+    expect(parseItemWaits([{ ...branch, since_commit: 'a4128b47' }])).toHaveProperty('problem');
   });
 
   it('refuses an authored waits property and waits naming the asks property', () => {
