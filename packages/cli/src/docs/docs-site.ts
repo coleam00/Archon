@@ -5,6 +5,7 @@
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import GithubSlugger from 'github-slugger';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { type FenceState, nextFence, plainMarkdown } from './plain-markdown';
@@ -87,14 +88,15 @@ async function readPage(
   };
 }
 
-/** The site's anchor for a heading's Markdown, before it numbers repeats. */
-function anchorOf(heading: string): string {
-  return heading
+/**
+ * A heading's Markdown as the site's anchors see it: links are their labels, and `--` outside
+ * inline code has become a dash, which an anchor drops.
+ */
+function headingText(markdown: string): string {
+  return markdown
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '')
-    .replaceAll(' ', '-');
+    .replace(/(`+).*?\1|--/g, match => (match === '--' ? '\u2014' : match))
+    .trim();
 }
 
 interface Heading {
@@ -106,21 +108,14 @@ interface Heading {
 /** The headings the site gives an anchor: all but the first line, which is the page's title. */
 function headingsOf(lines: readonly string[]): Heading[] {
   const headings: Heading[] = [];
-  const seen = new Map<string, number>();
+  const slugger = new GithubSlugger();
   let fence: FenceState;
   for (const [line, text] of lines.entries()) {
     const heading = fence === undefined ? /^(#{1,6}) +(.*)$/.exec(text) : null;
     fence = nextFence(fence, text);
     if (heading === null || line === 0) continue;
     const [, marks = '', title = ''] = heading;
-    const base = anchorOf(title);
-    const repeats = seen.get(base) ?? 0;
-    seen.set(base, repeats + 1);
-    headings.push({
-      line,
-      level: marks.length,
-      anchor: repeats === 0 ? base : `${base}-${repeats}`,
-    });
+    headings.push({ line, level: marks.length, anchor: slugger.slug(headingText(title)) });
   }
   return headings;
 }

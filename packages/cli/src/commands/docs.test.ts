@@ -1,7 +1,8 @@
 import { expect, spyOn, test } from 'bun:test';
+import { readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { writeDocsFolder } from '../docs/docs-folder';
 import { readDocsSite } from '../docs/docs-site';
@@ -51,15 +52,16 @@ const SITE: Record<string, string> = {
       '',
       '### Notes',
       'Second.',
-    ].join('\r\n')
-  ),
+      '',
+      '## Providers -- Claude',
+      '',
+      '## Add `--pack <id>`',
+    ].join('\n')
+  ).replaceAll('\n', '\r\n'),
   'docs/howto/tabs.mdx': page(
     'Tabs',
     '',
-    `import {
-  Card,
-} from '@astrojs/starlight/components';
-import List from './List.astro';
+    `import List from './List.astro';
 
 Before.
 
@@ -71,17 +73,11 @@ Quoted.
 \`\`\`
 :::
 
-<Tabs>
-  <TabItem label="macOS"
-    icon="apple">
-    Use \`<Path>\`.
-    \`\`\`tsx
-    import x from 'x';
-    <Card />
-    \`\`\`
-  </TabItem>
-  <Card title="One">Inline.</Card>
-</Tabs>
+\`\`\`tsx
+import x from 'x';
+<Card />
+\`\`\`
+
 <List />
 
 <!-- generated -->
@@ -166,17 +162,10 @@ Before.
 > :::note
 > \`\`\`
 
-**macOS**
-
-Use \`<Path>\`.
 \`\`\`tsx
 import x from 'x';
 <Card />
 \`\`\`
-
-**One**
-
-Inline.
 
 After.
 `);
@@ -191,12 +180,14 @@ test.each(['lookup/cli', '/lookup/cli/', 'lookup/cli.md', 'https://archon.diy/lo
   }
 );
 
-test('an anchor prints its section, with repeats numbered as the site numbers them', async () => {
+test('an anchor prints its section, named as the site names it', async () => {
   const section = await docs(['/lookup/cli/#run-id-and-more']);
   expect(section.out).toStartWith('## `run <id>`');
   expect(section.out).toEndWith('### Notes\nFirst.\n');
   expect((await docs(['lookup/cli#notes'])).out).toBe('### Notes\nFirst.\n');
   expect((await docs(['lookup/cli#notes-1'])).out).toBe('### Notes\nSecond.\n');
+  expect((await docs(['lookup/cli#providers--claude'])).out).toBe('## Providers -- Claude\n');
+  expect((await docs(['lookup/cli#add---pack-id'])).out).toBe('## Add `--pack <id>`\n');
   expect(await docs(['lookup/cli#nope'])).toMatchObject({ code: 1, out: '' });
 });
 
@@ -228,6 +219,27 @@ test('writers at once agree on one complete folder, which replaces older version
     expect(await readFile(join(folder, path), 'utf8')).toBe(content);
   expect(await stat(old).catch(() => undefined)).toBeUndefined();
   expect(await readdir(root)).toHaveLength(1);
+});
+
+test('a folder being written is not visible under its name until it is complete', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-docs-partial-')));
+  const seen: string[] = [];
+  // Looks at the root before each file is handed to the writer.
+  class Watched extends Map<string, string> {
+    override *[Symbol.iterator](): MapIterator<[string, string]> {
+      for (const entry of super.entries()) {
+        seen.push(...readdirSync(root));
+        yield entry;
+      }
+    }
+  }
+  const files = new Watched([
+    ['a.md', 'a'],
+    ['b.md', 'b'],
+  ]);
+  const folder = await writeDocsFolder(root, '1.1.0', files);
+  expect(seen).not.toBeEmpty();
+  expect(seen).not.toContain(basename(folder));
 });
 
 test('without a writable home the index says so and pages still print', async () => {

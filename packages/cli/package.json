@@ -25,6 +25,7 @@
     "dotenv": "^17.2.3",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
+    "github-slugger": "^2.0.0",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
