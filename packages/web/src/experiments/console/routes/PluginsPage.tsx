@@ -269,6 +269,8 @@ function UpdateLine({
 
 /** How long typing must pause before the server is asked. */
 const SEARCH_PAUSE_MS = 250;
+/** The longest search the server takes. */
+const SEARCH_MAX = 200;
 
 /** The marketplace and its search, which the server answers with the rule the CLI uses. */
 function Marketplace({ installed }: { installed: InstalledPlugins | undefined }): ReactElement {
@@ -304,12 +306,14 @@ function Marketplace({ installed }: { installed: InstalledPlugins | undefined })
         aria-label="Search the marketplace"
         placeholder="Search the marketplace"
         value={query}
+        maxLength={SEARCH_MAX}
         onChange={event => {
           setQuery(event.target.value);
         }}
         className="w-full max-w-md rounded-lg border border-border bg-surface px-3 py-2 text-console-13 text-text-primary placeholder:text-text-tertiary"
       />
       {market.error && <ReadFailure retry={market.refetch}>{market.error.message}</ReadFailure>}
+      {!market.data && !market.error && shown && <Note>Searching…</Note>}
       {shown ? (
         <MarketplaceList plugins={shown.plugins} installed={installed} />
       ) : (
@@ -353,6 +357,7 @@ function MarketplaceList({
             plugin={plugin}
             installed={usable.has(plugin.id.toLowerCase())}
             broken={broken.has(plugin.id.toLowerCase())}
+            known={installed !== undefined}
           />
         </li>
       ))}
@@ -364,11 +369,15 @@ function InstallLine({
   plugin,
   installed,
   broken,
+  known,
 }: {
   plugin: Listed;
   installed: boolean;
   broken: boolean;
-}): ReactElement {
+  /** Whether the installed plugins were read. Until then an install could be refused. */
+  known: boolean;
+}): ReactElement | null {
+  if (!known) return null;
   if (installed) return <Note>Installed</Note>;
   if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
   if (!plugin.compatible)

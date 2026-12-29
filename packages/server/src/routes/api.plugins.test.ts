@@ -43,6 +43,7 @@ test('the installed plugins are served without the commands that run them', asyn
     configured: [{ plugin: 'mine' }, { problem: 'bad block' }],
   });
   expect(body).not.toContain('/secret/path');
+  expect(body).not.toContain('archon-forge-x');
 });
 
 test('GitHub is asked for updates only when the caller asks', async () => {

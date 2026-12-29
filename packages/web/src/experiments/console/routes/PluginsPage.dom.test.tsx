@@ -43,7 +43,7 @@ const json = (body: unknown, status = 200): Response =>
     headers: { 'Content-Type': 'application/json' },
   });
 let installed: InstalledPlugins;
-let answers: Record<string, () => Response>;
+let answers: Record<string, () => Response | Promise<Response>>;
 globalThis.fetch = Object.assign(
   async (input: RequestInfo | URL): Promise<Response> => {
     const answer = answers[String(input)];
@@ -63,7 +63,7 @@ afterEach(async () => {
 async function page(
   { plugins, broken = [] }: { plugins: Installed[]; broken?: InstalledPlugins['broken'] },
   market: PluginMarketplace['plugins'],
-  overrides: Record<string, () => Response> = {}
+  overrides: Record<string, () => Response | Promise<Response>> = {}
 ): Promise<HTMLElement> {
   installed = { plugins, broken, configured: [] };
   const plain = { ...installed, plugins: plugins.map(({ update: _update, ...rest }) => rest) };
@@ -124,10 +124,13 @@ test('the marketplace offers an install only where it fits', async () => {
   expect(root.textContent).toContain('Repair acme/bad');
 });
 
-test("a search is the server's answer, and the last one stays until it arrives", async () => {
+test('a search keeps the last results, marked as searching, until the server answers', async () => {
+  let answer = (_response: Response): void => undefined;
+  const pending = new Promise<Response>(resolve => {
+    answer = resolve;
+  });
   const root = await page({ plugins: [] }, [listed('acme/one'), listed('acme/two')], {
-    '/api/plugins/marketplace?search=two+acme': () =>
-      json({ generatedAt: '', notice: '', plugins: [listed('acme/two')] }),
+    '/api/plugins/marketplace?search=two+acme': () => pending,
   });
   const input = root.querySelector('input');
   if (input === null) throw new Error('no search field');
@@ -138,10 +141,22 @@ test("a search is the server's answer, and the last one stays until it arrives",
     );
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
   });
-  expect(commands(root)).toHaveLength(2);
   await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+  expect(root.textContent).toContain('Searching…');
+  expect(commands(root)).toHaveLength(2);
+
+  answer(json({ generatedAt: '', notice: '', plugins: [listed('acme/two')] }));
   await settle();
+  expect(root.textContent).not.toContain('Searching…');
   expect(commands(root)).toEqual(['archon plugin add acme/two']);
+});
+
+test('no install is offered while the installed plugins are unknown', async () => {
+  const root = await page({ plugins: [] }, [listed('acme/one')], {
+    '/api/plugins': () => json({ error: 'unreadable' }, 500),
+  });
+  expect(root.textContent).toContain('acme/one');
+  expect(commands(root)).toEqual([]);
 });
 
 test('a failed update check does not leave the earlier answer on the page', async () => {
