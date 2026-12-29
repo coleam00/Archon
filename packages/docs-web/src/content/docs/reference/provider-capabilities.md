@@ -111,8 +111,6 @@ for the background-start admission and observation cutoff rules.
 
 - **✅ / ❌** — the capability is supported or unsupported for this provider.
 - **Unknown** — the provider has not declared whether this reporting channel is supported.
-- **✅¹ (superscript)** — supported, but with semantics that differ from the headline
-  meaning of the axis — see [Caveats](#caveats).
 - **Structured output** — `enforced` (the SDK/backend grammar-constrains decoding),
   `best-effort` (the model is asked for the schema, then validated), or ❌ (unsupported).
 - **Structured-output correction** — whether Archon asks again, up to 3×, when an answer

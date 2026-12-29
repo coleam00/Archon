@@ -51,7 +51,7 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
   {
     id: 'ratchet',
     label:
-      'Touched functions and files are no more complex or longer than on the base, and the mock.module() baseline does not grow',
+      'Touched functions, files and docs pages are no more complex or longer than on the base, the mock.module() baseline does not grow, and internal docs links resolve',
     commands: [['bun', 'run', 'check:ratchet']],
   },
   {

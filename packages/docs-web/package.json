@@ -25,6 +25,9 @@
     ],
     [
       "src/api.test.ts"
+    ],
+    [
+      "src/links.test.ts"
     ]
   ]
 }

@@ -9,7 +9,7 @@ sidebar:
   order: 6
 ---
 
-Archon supports a layered configuration system with sensible defaults, optional YAML config files, and environment variable overrides. For a quick introduction, see [Getting Started: Configuration](/getting-started/).
+Archon supports a layered configuration system with sensible defaults, optional YAML config files, and environment variable overrides. For a quick introduction, see [Getting Started: Configuration](/getting-started/configuration/).
 
 ## Directory Structure
 

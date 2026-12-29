@@ -12,7 +12,7 @@ Anything that runs Archon itself (the CLI, a server, a test that opens a databas
   - `bun x biome check --write <the files you changed>`, then commit what it rewrote: the pre-commit hook and CI refuse a file Biome would format.
   - `bun run validate --only cli-import-boundary,package-edges,generated-files,lint`: the CLI import-boundary list, declared package dependencies, every generated file `validate.ts` lists (the API types among them), and `bun run lint` with the repository checks Biome cannot express.
   - `bun run test scripts/database-reference.test.ts` from the root, and `bun run test src/help.test.ts` from `packages/cli`: a new table missing from the database reference, and a help text out of step with the CLI's flags.
-  - `git fetch origin dev && bun run check:ratchet --base origin/dev`: it fails when a function or file you touched grew past its ceiling. Bring it back by making the code simpler; do not split a function only to pass.
+  - `git fetch origin dev && bun run check:ratchet --base origin/dev`: it fails when a function or file you touched grew past its ceiling. Bring it back by making the code simpler; do not split a function only to pass. It also fails when the docs grew and on a broken internal docs link: cut or move text as the failure says, and do not split a page only to pass.
 
   Each of these is part of `check:changed` or CI, which you do not run here, so nothing else tells you before the host does. Ruled 2026-12-17, after 14 host returns in one week came from these checks never run in the build.
 

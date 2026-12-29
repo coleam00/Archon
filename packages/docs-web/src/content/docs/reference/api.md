@@ -1132,7 +1132,7 @@ conversations, messages and credentials, answers 401 to a token: sign in for tho
 
 ### OAuth grants
 
-A grant is what a hosted client's [OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress)
+A grant is what a hosted client's [OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients)
 leaves: a person, a client, and the consent and tokens between them. Only the operator or an
 admin may list or revoke grants.
 
