@@ -313,6 +313,20 @@ export async function isOwnedWorktreeReleased(
 }
 
 /**
+ * The branch `isolationComplete` finds the worktree this run created by, or undefined when no
+ * active isolation record matches its creation proof. A failed read throws.
+ */
+export async function readOwnedWorktreeBranch(
+  run: WorkflowRun,
+  store: IIsolationStore
+): Promise<string | undefined> {
+  const proof = readOwnedWorktree(run.metadata);
+  if (!proof) return undefined;
+  const env = await store.getById(proof.envId);
+  return proofMatches(env, run, proof) && env.status === 'active' ? env.branch_name : undefined;
+}
+
+/**
  * The checkout is already gone from disk: record that, unless Git still tracks it.
  * isOwnedWorktreeReleased reads the state this leaves.
  */

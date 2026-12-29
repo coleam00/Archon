@@ -1607,8 +1607,8 @@ failed check also prints a warning naming the path:
 
 | Reason | Meaning |
 |---|---|
-| `resumable` | The run failed and can resume; `workflow abandon` attempts release, retaining owner warnings for inspection, or the stale sweep can release eligible checkouts |
-| `cancelled` | The run was cancelled; `workflow abandon` attempts release, retaining checkouts with owner warnings for inspection and retry |
+| `resumable` | The run failed and can resume; `workflow abandon` attempts release, and names the step that removes a checkout it keeps, or the stale sweep can release eligible checkouts |
+| `cancelled` | The run was cancelled; `workflow abandon` attempts release, and names the step that removes a checkout it keeps |
 | `workspace_retained` | The originating platform keeps its workspaces |
 | `in_use` | Another claimable run uses the checkout; `detail` names it |
 | `uncommitted_changes` | The checkout has uncommitted changes; `detail` names which kind, including an edit to a file flagged skip-worktree or assume-unchanged that `git status` does not show |
@@ -3686,9 +3686,9 @@ message. The codes are cancel's for the same states:
 A [usage error](#operator-operation-input), such as a flag left out, exits `1`.
 
 Abandon also attempts to remove the worktree Archon created for this run, and for each
-cancelled `workflow:` sub-run. Owner warnings retain affected checkouts for inspection;
-use `lsof` on the checkout when output is still held, then retry abandonment after
-resolving the warning. When removal proceeds, it is forced, so
+cancelled `workflow:` sub-run. It keeps a checkout when it cannot account for the owner of a
+run that may use it, and says so in one warning per checkout: its path, every reason, and
+[the step that removes it](#removing-a-checkout-abandon-kept). When removal proceeds, it is forced, so
 uncommitted, untracked, and ignored files (including copied `.env` files) and
 initialized submodules are deleted with it. A branch with commits of its own is kept,
 so committed work, pushed or not, stays recoverable. A branch Archon generated for the
@@ -3699,16 +3699,14 @@ and whether the branch was deleted (`releasedWorktrees[].branchDeleted` in `--js
 When the selected run is a sub-run and no owner answers at its own endpoint or, as
 above, at another run of its tree, Archon retains its subtree's owned checkouts. A sub-run can execute inside an enclosing
 run without publishing its own endpoint; silence does not establish that execution
-stopped. Cancellation still succeeds, with cleanup warnings. A separately resumed
+stopped. Cancellation still succeeds, with a cleanup warning. A separately resumed
 sub-run whose exact owner is stopped without warnings can release its owned checkout.
 Each descendant needs its own owner check. A silent descendant retains its checkout
 and the selected root's checkout even if the root's owner stopped.
 Conversation reset also retains a silent sub-run's checkout, even if another run with
 matching host, PID, and user metadata stops: those fields cannot identify a process
 incarnation. Retention follows the checkout ID; a separate checkout can still release
-after its owner stops. Inspect the owning execution
-and stop or abandon it only if you intend to stop its whole scope. Repeated child-only
-abandonment may continue retaining the checkout even after its enclosing execution stops.
+after its owner stops.
 
 Only a checkout this run created is removed. Adopted, reused, inherited, and legacy
 checkouts without that creation proof stay in place, with a reason. The project's own
@@ -3717,14 +3715,30 @@ resumable or live run uses, one locked with `git worktree lock`, one whose owner
 another host or as another user, or one under a descendant that could not be accounted
 for is also kept.
 
-The run is cancelled even when removal fails; the failure is reported as a cleanup
-warning. Retry `workflow abandon --run <run-id>` on that cancelled run to retry removal. The
-retry also ends any sub-run still unfinished; unresolved sub-run ownership still retains the checkout.
+The run is cancelled even when removal fails, such as for a locked worktree; the failure is
+reported as a cleanup warning. Fix the cause, then retry `workflow abandon --run <run-id>` on
+that cancelled run to retry removal. The retry also ends any sub-run still unfinished.
 
 Managed container reclamation behaves as it does for [`workflow cancel`](#workflow-cancel). Its
 warnings are in the run's `cleanupWarnings` array.
 
 **Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs cancels every sub-run below it, at any depth, except completed and cancelled runs. Those are left alone, but the walk still looks beneath them. The command reports a cascade failure for each stopped sub-run it could not record `cancelled`. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
+
+#### Removing a checkout abandon kept
+
+The step depends on the reasons, and the warning names it: the first row that applies.
+
+| Reason | Step |
+| --- | --- |
+| A sub-run could not be recorded cancelled, or an owner could not be checked | Abandon the run again. Its answer says what is left. |
+| A sub-run was silent, or was held, or its owner was on another host or user; or a run has no recorded owner | Abandoning again keeps the checkout again. Inspect the enclosing execution and make sure it has ended; stop it only if you intend to stop its whole scope. Withdraw a hold first. Then run [`isolation complete --branch <branch>`](#isolation-complete), which the warning prints with the branch. It removes the checkout and its local branch, and refuses while the checkout holds work not saved elsewhere or a run can still claim it. |
+| The top-level run is held | Stop what still runs (`lsof` on the checkout finds what holds output), withdraw the hold, then abandon the run again. |
+| The top-level run's owner is on another host or user | Stop that owner, then abandon the run again from its host and user. |
+
+When no active isolation record matches the checkout, the warning names no branch: inspect the
+directory and `archon isolation list` before you remove it by hand. Only the operator or an
+admin may use `isolation complete`. Each run of the checkout keeps the warning in its history
+as a `workflow_cleanup_warning` event.
 
 ### `workflow end-turn`
 
@@ -4213,8 +4227,8 @@ These ownership checks also apply to `archon isolation complete`;
 To explicitly discard a resumable run and attempt removal of the worktree it created, use
 `archon workflow abandon --run <run-id>`. Ordinary cleanup follows the run-lock rule at the end
 of this section. Abandon removes a checkout only when the run holds its matching creation
-proof, even if the checkout has since been adopted. Owner warnings retain the checkout:
-inspect it (`lsof` when output is still held), resolve the warning, then retry abandonment.
+proof, even if the checkout has since been adopted. When it cannot account for the owner of a
+run that may use the checkout, it keeps it and names the step that removes it.
 When removal proceeds, it deletes uncommitted work there and keeps a branch that holds commits; see [`workflow abandon`](#workflow-abandon) for what it keeps and how to retry.
 
 ```bash
