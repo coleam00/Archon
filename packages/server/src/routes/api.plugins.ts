@@ -95,7 +95,7 @@ const installedQuerySchema = z.object({
 });
 
 const marketplaceQuerySchema = z.object({
-  search: z.string().max(200).optional().openapi({
+  search: z.string().optional().openapi({
     description: 'Only plugins with every one of these words, as `archon plugin search` finds them',
   }),
 });

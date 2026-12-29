@@ -269,8 +269,6 @@ function UpdateLine({
 
 /** How long typing must pause before the server is asked. */
 const SEARCH_PAUSE_MS = 250;
-/** The longest search the server takes. */
-const SEARCH_MAX = 200;
 
 /** The marketplace and its search, which the server answers with the rule the CLI uses. */
 function Marketplace({ installed }: { installed: InstalledPlugins | undefined }): ReactElement {
@@ -306,7 +304,6 @@ function Marketplace({ installed }: { installed: InstalledPlugins | undefined })
         aria-label="Search the marketplace"
         placeholder="Search the marketplace"
         value={query}
-        maxLength={SEARCH_MAX}
         onChange={event => {
           setQuery(event.target.value);
         }}
