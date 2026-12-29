@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, join } from 'path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import {
   assertRunForgeAccess,
@@ -225,6 +225,22 @@ console.log(JSON.stringify({ operationId: 'op', ok: false, error: { kind: 'not_f
       assertRunForgeAccess(noGithub, declaring, { config: { envVars } }, site(dir))
     );
     expect(failures?.[0]?.message).toBe(`${process.env.ARCHON_HOME}|false|/workspace`);
+  });
+
+  test("the check runs the published argv as it is, not a same-named executable on the project's PATH", async () => {
+    const dir = checkout({ origin: 'git@github.com:o/r.git' });
+    const cli = join(dir, 'cli.ts');
+    writeFileSync(
+      cli,
+      `const message = 'fixed argument: ' + process.argv[2];
+console.log(JSON.stringify({ operationId: 'op', ok: false, error: { kind: 'not_found', message } }));`
+    );
+    writeFileSync(join(dir, basename(process.execPath)), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, cli, 'a\\b c']);
+    const failures = await refusal(
+      assertRunForgeAccess(noGithub, declaring, { config: { envVars: { PATH: dir } } }, site(dir))
+    );
+    expect(failures?.[0]?.message).toBe('fixed argument: a\\b c');
   });
 
   describe('a pack that names its repository by inputs', () => {
