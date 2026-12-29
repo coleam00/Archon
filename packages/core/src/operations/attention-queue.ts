@@ -323,7 +323,8 @@ type NoWakerStore = Pick<
  * one only when admission says its next drain admits it (`listDrainableStarts`), so a start
  * that waits for a hold, a usage limit, the run limit or an unfinished run, a paused one
  * included, is left out: no waker could start it. A binding start not yet prepared is moved by
- * any drain unless a hold keeps it. A host whose last drain failed has its own item.
+ * any drain unless a hold keeps it. What `drain_failed` lists is left out, so a start is listed
+ * once: each on a host whose last drain failed, and one that says why it was not prepared.
  */
 async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart[]> {
   const failed = new Set((await store.listFailedHostDrains()).map(({ hostId }) => hostId));
@@ -345,7 +346,7 @@ async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart
       case 'queued':
         return drainable.has(start.requestId);
       case 'trigger':
-        return !held.has(bindingKey(start));
+        return start.reason === null && !held.has(bindingKey(start));
       case 'damaged_receipt':
         return !documents.has(start.document) && documents.add(start.document);
     }

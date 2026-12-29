@@ -29,6 +29,21 @@ export class ResourceStartDrainError extends AggregateError {
 }
 
 /**
+ * A fault of a start's preparation whose outcome could not be written on the start either, so
+ * the start does not say why it did not begin: `writeError` is why not.
+ */
+export class UnrecordedFaultError extends AggregateError {
+  constructor(
+    message: string,
+    fault: unknown,
+    readonly writeError: unknown
+  ) {
+    super([fault, writeError], message);
+    this.name = 'UnrecordedFaultError';
+  }
+}
+
+/**
  * What a later drain can still clear of the error a drain threw: the error without its refused
  * starts, or undefined when it held nothing else.
  */
@@ -37,4 +52,18 @@ export function drainFault(error: unknown): unknown {
   const rest = error.failures.filter(failure => failure.refused !== true);
   if (rest.length === error.failures.length) return error;
   return rest.length === 0 ? undefined : new ResourceStartDrainError(rest);
+}
+
+/**
+ * Of what preparing starts failed with, the errors no start tells of: why the store did not take
+ * a fault, and any error that ended the pass outside a start, such as a listing that failed.
+ */
+export function unrecordedFaults(errors: readonly unknown[]): unknown[] {
+  return errors.flatMap(error =>
+    error instanceof ResourceStartDrainError
+      ? error.failures.flatMap(failure =>
+          failure.error instanceof UnrecordedFaultError ? [failure.error.writeError] : []
+        )
+      : [error]
+  );
 }

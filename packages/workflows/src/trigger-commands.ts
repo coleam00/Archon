@@ -77,6 +77,11 @@ export function withdrawCommand(id: string, bindingId?: string): string {
   return `archon trigger withdraw --request ${id}${bindingId === undefined ? '' : ` --binding ${bindingId}`}`;
 }
 
+/** `archon trigger drain`: prepare and admit what waits on a host now. */
+export function drainCommand(hostId: string): string {
+  return `archon trigger drain --host ${hostId}`;
+}
+
 /**
  * `archon trigger recover-preparation`: a binding whose preparation owner stopped is pending
  * again, while that owner is still the one recorded.

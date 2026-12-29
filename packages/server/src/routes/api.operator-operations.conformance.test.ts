@@ -51,6 +51,7 @@ const REFUSAL_STATUS = {
   not_retryable: 409,
   refused_again: 409,
   start_unreadable: 409,
+  start_not_prepared: 409,
   not_grantable: 409,
   unknown_run: 404,
   unknown_scope: 404,

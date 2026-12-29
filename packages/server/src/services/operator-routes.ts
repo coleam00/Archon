@@ -56,6 +56,7 @@ export function webOnlyOperatorRoutes(
       drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       // Nothing here drains, so a start recorded through these routes waits for its host.
       triggerHostId: 'web-only',
+      drainedHostIds: [],
       wakes: false,
       appVersion,
       githubAppAuth: registration.githubAppAuth,
