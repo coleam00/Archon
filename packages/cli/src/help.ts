@@ -265,14 +265,11 @@ function optionGroups(entries: HelpEntry[], { command, selected }: HelpSlice): F
   return flagGroupsFor(pathOf(entry), entries, selected);
 }
 
-/** The exit codes `path` declares, or those its command declares for that subcommand. */
-function commandExits(path: string, { command, subcommand }: HelpEntry): ExitCode[] {
+/** The exit codes `path` declares, or those its command declares. */
+function commandExits(path: string, command: string): ExitCode[] {
   const declared: Readonly<Record<string, Readonly<Record<string, ExitCode>>>> = COMMAND_EXITS;
-  if (Object.hasOwn(declared, path)) return Object.values(declared[path]);
-  if (subcommand === undefined || !Object.hasOwn(declared, command)) return [];
-  return Object.values(declared[command]).filter(
-    ({ only, except }) => (only?.includes(subcommand) ?? true) && !except?.includes(subcommand)
-  );
+  const key = [path, command].find(name => Object.hasOwn(declared, name));
+  return key === undefined ? [] : Object.values(declared[key]);
 }
 
 /**
@@ -288,7 +285,7 @@ function exitCodesFor(entries: HelpEntry[], { command, selected }: HelpSlice): E
   const path = one ? pathOf(entry).join(' ') : command;
   const calls = Object.hasOwn(COMMAND_OPERATIONS, path) ? [COMMAND_OPERATIONS[path]] : [];
   const runs = one ? operationsOf(entry) : [];
-  const own = selected?.kind === 'operation' ? [] : commandExits(path, entry);
+  const own = selected?.kind === 'operation' ? [] : commandExits(path, command);
   const operations =
     selected === undefined
       ? [...calls, ...runs]

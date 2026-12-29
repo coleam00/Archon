@@ -1,7 +1,9 @@
 /**
  * Every exit code `archon` ends with, and what it means: the one declaration a command returns
  * its code from and `--help` prints. Dispatch accepts only a `CliExit`, so a command that ends
- * with a code its declaration lacks fails the type check. Plain data: help and startup load it.
+ * with a code its declaration lacks fails the type check. Where one belongs to a subcommand or a
+ * flag, its meaning says so: help prints every code of the command. Plain data: help and startup
+ * load it.
  */
 import type { OperatorOperationName } from '@archon/core/operations/operator-declarations';
 
@@ -12,10 +14,6 @@ export interface ExitCode {
   code: number;
   /** What the code tells a script, as help prints it. */
   means: string;
-  /** The subcommands that end with it, when a command's other subcommands do not. */
-  only?: readonly string[];
-  /** The subcommands that never end with it. */
-  except?: readonly string[];
 }
 
 type Exits = Readonly<Record<string, ExitCode>>;
@@ -80,8 +78,9 @@ export const COMMAND_EXITS = {
   forge: {
     unrecorded: {
       code: 2,
-      means: 'The operation returned an answer, but it could not be recorded on the run',
-      except: ['metadata', 'check'],
+      means:
+        'In a run: the operation returned an answer, but it could not be recorded on the\n' +
+        'run (metadata and check record nothing)',
     },
   },
   'home backup-schedule': { refused: REFUSAL_EXIT },
@@ -94,19 +93,22 @@ export const COMMAND_EXITS = {
     refused: { code: 4, means: 'The report was printed, but some records were refused' },
   },
   state: {
-    noneClaimed: { code: 2, means: 'No document could be claimed', only: ['claim'] },
+    failed: {
+      code: 1,
+      means: 'Failed, or used wrongly; put: also a document that is not valid JSON',
+    },
+    noneClaimed: { code: 2, means: 'claim: no document could be claimed' },
     conflict: {
       code: 3,
       means:
-        'Nothing written: the revision moved, another run holds the lease, or --held was\n' +
-        'given without holding it',
-      only: ['put', 'patch', 'delete'],
+        'put, patch, delete: nothing written, because the revision moved, another run holds\n' +
+        'the lease, or --held was given without holding it',
     },
     invalid: {
       code: 4,
       means:
-        'The document or patch is invalid or too large, or get --raw read a value\nthat is not text',
-      only: ['get', 'put', 'patch'],
+        'put: the document is null or too large; patch: the patch is invalid or its result too\n' +
+        'large; get --raw: the value is not text',
     },
     storeMismatch: {
       code: 5,

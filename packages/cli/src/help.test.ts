@@ -400,12 +400,12 @@ describe('exit codes in help', () => {
     const [, body] = renderHelpFor(argv, values).split('\nExit codes:\n');
     if (body === undefined) return undefined;
     const rows = (body.split('\n\n')[0] ?? '').trimEnd().replace(/\n {29}/g, ' ');
-    return Object.fromEntries(
-      rows.split('\n').map(row => {
-        const [, code = '', means = ''] = /^ {2}(\d+) +(.+)$/.exec(row) ?? [];
-        return [code, means];
-      })
-    );
+    const entries = rows.split('\n').map(row => {
+      const [, code = '', means = ''] = /^ {2}(\d+) +(.+)$/.exec(row) ?? [];
+      return [code, means] as const;
+    });
+    expect(new Set(entries.map(([code]) => code)).size, rows).toBe(entries.length);
+    return Object.fromEntries(entries);
   };
 
   const refusal = expect.stringContaining('{ ok: false, refusal: { code, message } }');
@@ -461,20 +461,11 @@ describe('exit codes in help', () => {
       ['state'],
       {},
       {
-        ...plain,
+        0: 'Done',
+        1: expect.stringContaining('put: also a document that is not valid JSON'),
         2: expect.stringContaining('claimed'),
         3: expect.stringContaining('revision moved'),
         4: expect.stringContaining('invalid'),
-        5: expect.stringContaining('different store'),
-      },
-    ],
-    [
-      'only the codes of one subcommand',
-      ['state', 'claim'],
-      {},
-      {
-        ...plain,
-        2: expect.stringContaining('claimed'),
         5: expect.stringContaining('different store'),
       },
     ],
@@ -517,7 +508,6 @@ describe('exit codes in help', () => {
       ['doctor'],
       ['validate', 'workflows'],
       ['workflow', 'test'],
-      ['forge', 'check'],
     ])
       expect(exitCodes(argv), argv.join(' ')).toBeUndefined();
   });
