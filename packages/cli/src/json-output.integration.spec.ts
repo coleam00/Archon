@@ -81,7 +81,16 @@ const EVENT_BINDING = {
 const CASES: Readonly<Record<string, () => Case[]>> = {
   metrics: () => [{ argv: ['metrics'] }],
   'home status': () => [{ argv: ['home', 'status'] }],
-  'home backup-schedule': () => [{ argv: ['home', 'backup-schedule', 'status'] }],
+  'home backup-schedule': () => [
+    { argv: ['home', 'backup-schedule', 'status'] },
+    // The installed job's command, which has no help entry of its own.
+    {
+      argv: [
+        ...['home', 'backup-schedule', 'run', '--to', join(root, 'backups')],
+        ...['--keep', '1', '--schedule-id', 'nightly'],
+      ],
+    },
+  ],
   'tracker sync': () => [{ argv: ['tracker', 'sync'] }],
   // Every forge operation is answered by one command, `forgeCommand`.
   forge: () => [{ argv: ['forge', 'metadata', '--data', '{"host":"github.com"}'] }],

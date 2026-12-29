@@ -76,7 +76,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   // remove and status take no flag of their own; run is the installed job's own argv.
   'home backup-schedule': ['json'],
   'home backup-schedule install': ['to', 'keep', 'interval', 'inside-home', 'json'],
-  'home backup-schedule run': ['to', 'keep', 'inside-home', 'schedule-id'],
+  'home backup-schedule run': ['to', 'keep', 'inside-home', 'schedule-id', 'json'],
   isolation: ['json'],
   // Bare, it prints the usage of the two cleanups, which their mode flags select.
   'isolation cleanup': ['json'],
