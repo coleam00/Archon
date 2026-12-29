@@ -155,6 +155,7 @@ function source(world: World = {}): ItemWindowSource {
       listEventsForRuns: async () => new Map(),
       listUsageHistories: async () => new Map(),
       getWorkflowRunsByIds: async () => [],
+      findChildRuns: async () => [],
       listAttentionQueueRows: async () => [],
       getWorkflowRun: async () => null,
       getWorkflowRunForAttention: async () => null,

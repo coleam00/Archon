@@ -100,7 +100,7 @@ import {
 } from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
 import { recordedSpendSchema } from './schemas/run-usage-report';
-import { readItemUsage } from './run-usage-read';
+import { readItemUsage, type RunUsageReadStore } from './run-usage-read';
 
 // Parts of the item read's shape, owned where they are built.
 export type { ItemAnswer } from './item-answers';
@@ -130,7 +130,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * under the limit are counted in `used` and still run.
    */
   startLimit: z.string().nullable(),
-  /** The totals recorded on the run row; null where the run recorded no figure. */
+  /** The run row's stored totals: until the run ends, null or left from when it last stopped. */
   spend: z.object({
     usd: z.number().nullable(),
     inputTokens: z.number().nullable(),
@@ -326,13 +326,12 @@ export type ItemRead = z.infer<typeof itemReadSchema>;
 
 export interface ItemReadSource extends AttentionQueueSource {
   store: AttentionQueueSource['store'] &
+    RunUsageReadStore &
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
       | 'getProjectByKey'
-      | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
-      | 'listUsageHistories'
       | 'listItemRulings'
       | 'getItemMerge'
       | 'getItemLanding'
