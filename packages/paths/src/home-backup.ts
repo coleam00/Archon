@@ -19,58 +19,183 @@ export type HomeEntry =
 
 const DATABASE_SIDECAR = 'the database copy is taken by VACUUM INTO';
 
-/** Every known top-level entry of the home, by name. */
+/**
+ * Every known top-level entry of the home, by name. `holds` is its line on the docs page
+ * `reference/home`, which `scripts/generate-docs-tables.ts` writes.
+ */
 export const HOME_ENTRIES = {
-  'config.yaml': { backup: 'copy', kind: 'file', secret: false },
-  '.env': { backup: 'copy', kind: 'file', secret: true },
-  'credential-key': { backup: 'copy', kind: 'file', secret: true },
-  bindings: { backup: 'copy', kind: 'dir', secret: false },
+  'config.yaml': { holds: "the install's settings", backup: 'copy', kind: 'file', secret: false },
+  '.env': {
+    holds: "the install's environment variables, secrets included",
+    backup: 'copy',
+    kind: 'file',
+    secret: true,
+  },
+  'credential-key': {
+    holds: 'the key that decrypts stored credentials',
+    backup: 'copy',
+    kind: 'file',
+    secret: true,
+  },
+  bindings: {
+    holds: 'the rule files of a pack, as `archon pack bindings` wrote them',
+    backup: 'copy',
+    kind: 'dir',
+    secret: false,
+  },
   // `pack bindings --apply` rewrites its own trigger files, but hand-written ones live beside
   // them and the two cannot be told apart, so the whole directory is copied.
-  triggers: { backup: 'copy', kind: 'dir', secret: false },
+  triggers: {
+    holds: 'the rules in force, one file each',
+    backup: 'copy',
+    kind: 'dir',
+    secret: false,
+  },
   // Event sources and bindings. A source names its webhook secret's variable, never the secret.
-  events: { backup: 'copy', kind: 'dir', secret: false },
-  workflows: { backup: 'copy', kind: 'dir', secret: false },
-  commands: { backup: 'copy', kind: 'dir', secret: false },
-  scripts: { backup: 'copy', kind: 'dir', secret: false },
+  events: {
+    holds: 'event sources and the rules they start',
+    backup: 'copy',
+    kind: 'dir',
+    secret: false,
+  },
+  workflows: {
+    holds: 'your workflows for every project',
+    backup: 'copy',
+    kind: 'dir',
+    secret: false,
+  },
+  commands: {
+    holds: 'your command files for every project',
+    backup: 'copy',
+    kind: 'dir',
+    secret: false,
+  },
+  scripts: { holds: 'your scripts for every project', backup: 'copy', kind: 'dir', secret: false },
   // The web push keys: subscriptions are bound to them, so a restore needs the same pair.
-  'web-push-vapid.json': { backup: 'copy', kind: 'file', secret: true },
+  'web-push-vapid.json': {
+    holds: 'the keys for browser alerts',
+    backup: 'copy',
+    kind: 'file',
+    secret: true,
+  },
   // Kept for the home's life, so a restored home answers with the same id.
-  'store-id': { backup: 'copy', kind: 'file', secret: false },
+  'store-id': { holds: "this home's own id", backup: 'copy', kind: 'file', secret: false },
   // Kept for the home's life, so a restored home records on and drains the same hosts.
-  'trigger-host.json': { backup: 'copy', kind: 'file', secret: false },
-  'archon.db': { backup: 'database' },
-  'archon.db-wal': { backup: 'skip', reason: DATABASE_SIDECAR },
-  'archon.db-shm': { backup: 'skip', reason: DATABASE_SIDECAR },
-  store: { backup: 'skip', reason: 'the file store cannot be copied consistently' },
-  workspaces: { backup: 'skip', reason: 'clones and run artifacts, rebuilt by runs' },
-  worktrees: { backup: 'skip', reason: 'worktrees, rebuilt by runs' },
-  logs: { backup: 'skip', reason: 'logs' },
-  temp: { backup: 'skip', reason: 'per-process scratch' },
-  'staged-source': { backup: 'skip', reason: 'staged update sources, rebuilt by update' },
-  cache: { backup: 'skip', reason: 'cache' },
-  server: { backup: 'skip', reason: 'downloaded server builds' },
-  'web-dist': { backup: 'skip', reason: 'downloaded web builds' },
-  bin: { backup: 'skip', reason: 'installed binaries' },
-  vendor: { backup: 'skip', reason: 'placed binaries' },
+  'trigger-host.json': {
+    holds: 'the host whose starts this install runs',
+    backup: 'copy',
+    kind: 'file',
+    secret: false,
+  },
+  'archon.db': {
+    holds: 'the SQLite database: runs, items, projects, credentials',
+    backup: 'database',
+  },
+  'archon.db-wal': {
+    holds: 'recent SQLite writes; the copy of `archon.db` includes them',
+    backup: 'skip',
+    reason: DATABASE_SIDECAR,
+  },
+  'archon.db-shm': {
+    holds: 'SQLite shared memory, part of the database',
+    backup: 'skip',
+    reason: DATABASE_SIDECAR,
+  },
+  store: {
+    holds: 'runs and state when `store: files` is set',
+    backup: 'skip',
+    reason: 'the file store cannot be copied consistently',
+  },
+  workspaces: {
+    holds: "each project's clone, worktrees, and the artifacts, log and source of its runs",
+    backup: 'skip',
+    reason: 'clones and run artifacts, rebuilt by runs',
+  },
+  worktrees: {
+    holds: 'worktrees that belong to no project folder',
+    backup: 'skip',
+    reason: 'worktrees, rebuilt by runs',
+  },
+  logs: { holds: 'process logs', backup: 'skip', reason: 'logs' },
+  temp: { holds: 'scratch files', backup: 'skip', reason: 'per-process scratch' },
+  'staged-source': {
+    holds: 'workflow files of runs being prepared',
+    backup: 'skip',
+    reason: 'staged update sources, rebuilt by update',
+  },
+  cache: {
+    holds: 'answers kept from the forge, and the pages that `archon docs` wrote; safe to delete',
+    backup: 'skip',
+    reason: 'cache',
+  },
+  server: { holds: 'downloaded server builds', backup: 'skip', reason: 'downloaded server builds' },
+  'web-dist': {
+    holds: 'downloaded console builds',
+    backup: 'skip',
+    reason: 'downloaded web builds',
+  },
+  bin: {
+    holds: 'helpers Archon puts on the `PATH` of runs, and `archon.exe` on Windows',
+    backup: 'skip',
+    reason: 'installed binaries',
+  },
+  vendor: {
+    holds: 'agent binaries you placed there, such as `vendor/codex/codex`',
+    backup: 'skip',
+    reason: 'placed binaries',
+  },
   plugins: {
+    holds: 'installed providers, plugins and packs',
     backup: 'skip',
     reason: 'installed plugins and packs, added again with archon plugin add',
   },
-  artifacts: { backup: 'skip', reason: 'web UI uploads, ephemeral' },
-  'server.json': { backup: 'skip', reason: 'the live server record, rewritten by the server' },
-  'server-records': { backup: 'skip', reason: 'live server records, rewritten by each server' },
-  'event-watchers': { backup: 'skip', reason: 'live watcher records, rewritten by each watcher' },
-  schedules: { backup: 'skip', reason: 'native schedule definitions, rewritten by archon' },
-  'install.json': { backup: 'skip', reason: 'written by the install' },
-  'telemetry-id': { backup: 'skip', reason: 'telemetry state' },
-  'tier-notice.json': { backup: 'skip', reason: 'notice state' },
-  'update-check.json': { backup: 'skip', reason: 'update check cache' },
+  artifacts: {
+    holds: 'files uploaded in the console',
+    backup: 'skip',
+    reason: 'web UI uploads, ephemeral',
+  },
+  'server.json': {
+    holds: 'where the running server listens',
+    backup: 'skip',
+    reason: 'the live server record, rewritten by the server',
+  },
+  'server-records': {
+    holds: 'one record per running server',
+    backup: 'skip',
+    reason: 'live server records, rewritten by each server',
+  },
+  'event-watchers': {
+    holds: 'which process watches for events, and its last pass',
+    backup: 'skip',
+    reason: 'live watcher records, rewritten by each watcher',
+  },
+  schedules: {
+    holds: 'timer definitions on Windows',
+    backup: 'skip',
+    reason: 'native schedule definitions, rewritten by archon',
+  },
+  'install.json': {
+    holds: 'the path and version of the installed `archon`',
+    backup: 'skip',
+    reason: 'written by the install',
+  },
+  'telemetry-id': {
+    holds: 'the random id of anonymous telemetry',
+    backup: 'skip',
+    reason: 'telemetry state',
+  },
+  'tier-notice.json': { holds: 'which notices were shown', backup: 'skip', reason: 'notice state' },
+  'update-check.json': {
+    holds: 'the last look for a newer release',
+    backup: 'skip',
+    reason: 'update check cache',
+  },
   restores: {
+    holds: 'what `archon home restore` replaced; delete it when you no longer need it',
     backup: 'skip',
     reason: 'what a restore replaced, kept for the operator to inspect or delete',
   },
-} as const satisfies Readonly<Record<string, HomeEntry>>;
+} as const satisfies Readonly<Record<string, HomeEntry & { holds: string }>>;
 
 /** Families of entries named with a suffix; each is skipped like a listed entry. */
 const SKIPPED_PREFIXES: readonly { prefix: string; reason: string }[] = [

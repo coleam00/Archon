@@ -199,5 +199,5 @@ Do not expand this file with copied reference material. Use the owning source:
 - Engineering craft and review values: [`.archon/engineering.md`](.archon/engineering.md)
 - CLI: [`packages/docs-web/src/content/docs/reference/cli.md`](packages/docs-web/src/content/docs/reference/cli.md) and `archon --help`
 - Workflow authoring: [`packages/docs-web/src/content/docs/reference/workflow-language.md`](packages/docs-web/src/content/docs/reference/workflow-language.md) and workflow schemas
-- Database behavior: [`packages/docs-web/src/content/docs/reference/database.md`](packages/docs-web/src/content/docs/reference/database.md), migrations, and adapter tests
+- Database behavior: [`packages/docs-web/src/content/docs/contributing/database.md`](packages/docs-web/src/content/docs/contributing/database.md), migrations, and adapter tests
 - Available commands and generated-file checks: root and package `package.json` scripts
