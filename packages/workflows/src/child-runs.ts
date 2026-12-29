@@ -54,7 +54,7 @@ import {
   type InstalledPacksRoot,
 } from './workflow-source';
 import { withChildDefinitions } from './workflow-source/child-definitions';
-import type { BaseRunDefinitions } from './schemas/run-metadata';
+import type { BaseRunDefinitions } from './schemas/run-definitions';
 
 /** Depth cap on the `workflow:` sub-run tree (D9). A node nested deeper fails fast. */
 const CHILD_WORKFLOW_DEPTH_CAP = 5;

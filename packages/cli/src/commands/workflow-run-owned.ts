@@ -26,7 +26,9 @@ import {
 } from './workflow-run-launch';
 import { executeOwnedRun } from './workflow-run-execution';
 import { dryRunDefinitions, pinnedInPlace } from './workflow-run-definitions';
+import { frozenPackSettingsSource } from '@archon/workflows/workflow-source';
 import {
+  committedFile,
   DefinitionSourceError,
   withLayeredDefinitions,
   type ComposedDefinitions,
@@ -71,7 +73,11 @@ async function previewRun(request: OwnedRunRequest): Promise<PlainExit> {
   ): Promise<PlainExit | 'in-place'> => {
     const { workflow } = await selectRunWorkflow({ ...request, previewRoot: composed.root });
     if (workflow.worktree?.enabled === false) return 'in-place';
-    return await runDryRun(host, workflow, cwd, userMessage, options, composed);
+    return await runDryRun(host, workflow, cwd, userMessage, options, {
+      root: composed.root,
+      packSettings: frozenPackSettingsSource(composed.packSettings),
+      settingFiles: { root: cwd, alsoHas: committedFile(cwd, composed.definitions.commit) },
+    });
   };
   const layered = await dryRunDefinitions(host, cwd);
   if (layered === undefined) return await previewInPlace();

@@ -28,8 +28,7 @@ import { baseBranchFix, resolveWorktreeBase, type BaseBranchSource } from '@arch
 import { getArchonTempPath } from '@archon/paths';
 import { redactKnownSecrets } from '@archon/paths/credential-redaction';
 import type { WorkflowDeps } from '@archon/workflows/deps';
-import type { PackSettingsSource, SettingFiles } from '@archon/workflows/pack-settings';
-import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-metadata';
+import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-definitions';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
@@ -38,7 +37,6 @@ import {
   changedPaths,
   commitView,
   DefinitionViewError,
-  frozenPackSettingsSource,
   PACK_SETTINGS_DIR,
   PROJECT_CONFIG_FILE,
   projectDefinitionPaths,
@@ -596,55 +594,6 @@ export function bindingDefinitionsPlan(
   return { kind: 'base', input };
 }
 
-/** What a run in a worktree would start with: its workflows, and where its settings are read. */
-export interface RunPackSettingsView {
-  discovered: WorkflowLoadResult;
-  settings: PackSettingsSource;
-  files: SettingFiles;
-}
-
-/**
- * The pack settings a worktree run started from `cwd` would use, for the reads that report
- * them (`pack graph`, `validate`), with the workflows it would find: from the same base,
- * since a pack declares its settings there, or from the explicit `source` as it is. A folder
- * project, or a directory in no repository, is read as it is. A base that cannot be composed
- * comes back as `refused`, with no fallback to the checkout.
- */
-export async function withRunPackSettings<T>(
-  cwd: string,
-  source: string | undefined,
-  deps: Pick<BindingDefinitionsDeps, 'loadConfig' | 'projectOf'>,
-  use: (view: RunPackSettingsView) => Promise<T>
-): Promise<{ value: T } | { refused: string }> {
-  const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-  const discover = (root: string): Promise<WorkflowLoadResult> =>
-    discoverWorkflowsWithConfig(root, deps.loadConfig);
-  const project = await deps.projectOf(cwd);
-  const plan =
-    project !== null || (await insideGit(cwd))
-      ? bindingDefinitionsPlan({ isolation: { kind: 'default' } }, cwd, project, undefined)
-      : undefined;
-  if (plan?.kind !== 'base') {
-    const discovered = await discover(source ?? cwd);
-    return { value: await use({ discovered, settings: { root: cwd }, files: { root: cwd } }) };
-  }
-  const view = async (root: string, frozen: FrozenPackSettings): Promise<{ value: T }> => ({
-    value: await use({
-      discovered: await discover(root),
-      settings: frozenPackSettingsSource(frozen),
-      files: { root: cwd, alsoHas: committedFile(cwd, frozen.record.commit) },
-    }),
-  });
-  try {
-    return await (source === undefined
-      ? withLayeredDefinitions(plan.input, ({ root, packSettings }) => view(root, packSettings))
-      : withBasePackSettings(plan.input, packSettings => view(source, packSettings)));
-  } catch (error) {
-    if (error instanceof DefinitionSourceError) return { refused: error.message };
-    throw error;
-  }
-}
-
 export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'> {
   /** The registered project at a launch path, or null when none is registered there. */
   projectOf: (cwd: string) => Promise<DefinitionsProject | null>;
@@ -836,7 +785,7 @@ export function startsPinnedInPlace(
   return 'workflow' in started && started.workflow.worktree?.enabled === false;
 }
 
-async function insideGit(cwd: string): Promise<boolean> {
+export async function insideGit(cwd: string): Promise<boolean> {
   try {
     return (await git(cwd, ['rev-parse', '--is-inside-work-tree'])).trim() === 'true';
   } catch {

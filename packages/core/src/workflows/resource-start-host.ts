@@ -22,7 +22,6 @@ import {
   type LaunchMergeObserveContext,
 } from './admitted-launch-failure';
 import { resolvePrHead } from '@archon/workflows/pr-head-start';
-import { assertReadFileSettings } from '@archon/workflows/pack-settings';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 /**
  * The host side of resource starts: prepare accepted receipt bindings, drain queued
@@ -114,12 +113,11 @@ import {
   handoffIsolation,
 } from './resource-start-lanes';
 import {
-  assertItemNotNeeded,
+  assertStartSettings,
   BindingStartsNothingError,
   resolveBindingInputs,
   selectStartedWorkflow,
 } from './binding-workflow';
-import { committedFile } from './definition-source';
 import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
@@ -238,15 +236,8 @@ async function prepareBinding(
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
-    const staged = preparedPackSettings(source, cwd);
-    if (itemKey === undefined) await assertItemNotNeeded(staged, workflow, bindingInputs);
-    // Before it takes a slot, so the refusal lands on the item's stop. A start on another
-    // run's checkout opens its files there, not here, so its run's own start checks them.
-    // The run's worktree is cut from the base, so a file only the base holds counts too.
-    if (!intent.checkoutFrom) {
-      const alsoHas = source.packSettings && committedFile(cwd, source.packSettings.commit);
-      await assertReadFileSettings(staged, { root: cwd, alsoHas }, workflow, bindingInputs);
-    }
+    const on = { item: itemKey !== undefined, ownCheckout: !intent.checkoutFrom };
+    await assertStartSettings(source, cwd, workflow, bindingInputs, on);
 
     // A pull request's head is read below, once the run's forge credential is known; its
     // lane is refused here, before the read, when it would have no worktree to cut.

@@ -46,12 +46,8 @@ import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { asksSettledBindingCheck } from './asks-settled';
-import {
-  type BindingDefinitionsDeps,
-  type RunPackSettingsView,
-  withOneDefinitionsRead,
-  withRunPackSettings,
-} from './definition-source';
+import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definition-source';
+import { type RunPackSettingsView, withRunPackSettings } from './run-pack-settings';
 import {
   bindingProjectKey,
   readOnBindings,

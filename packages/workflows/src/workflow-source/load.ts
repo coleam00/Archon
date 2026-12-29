@@ -7,7 +7,11 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
   type WorkflowSourceConfig,
 } from '../schemas/workflow-run';
-import type { BaseRunDefinitions, RunDefinitions, RunPackSettings } from '../schemas/run-metadata';
+import type {
+  BaseRunDefinitions,
+  RunDefinitions,
+  RunPackSettings,
+} from '../schemas/run-definitions';
 import type { PackSettingsSource } from '../pack-settings';
 import { assertRunFilesNotRetired, type WorkflowRun } from '../schemas/workflow-run';
 import {

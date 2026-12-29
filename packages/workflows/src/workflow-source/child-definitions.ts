@@ -13,7 +13,7 @@ import { cp, mkdir, mkdtemp, rm } from 'fs/promises';
 import { join, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { restoreWrite } from '@archon/paths/writable-tree';
-import type { BaseRunDefinitions } from '../schemas/run-metadata';
+import type { BaseRunDefinitions } from '../schemas/run-definitions';
 import {
   changedPaths,
   commitView,
