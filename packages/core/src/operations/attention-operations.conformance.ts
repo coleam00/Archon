@@ -4,7 +4,7 @@
  * return the same result, or the same refusal, for the same input.
  */
 import { describe, expect, test } from 'bun:test';
-import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
+import { askIdOfRef, askItemRef, undrainedStartRef } from '@archon/workflows/attention-item-refs';
 import { readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
@@ -529,6 +529,18 @@ export function attentionConformance(host: ConformanceHost): void {
       const wait = 'no-such-run:pause-1';
       expect(await call('attentionLabel', { ref: wait, set: { class: 'ci' } })).toEqual(
         refused('unknown_ref')
+      );
+    });
+
+    test('a closed undrained_start ref is refused as item_closed, not unknown_ref', async () => {
+      const ref = undrainedStartRef('0a63be1c-4c53-44d3-9126-e6db59d126fd');
+      expect(await call('attentionGet', { ref })).toEqual(refused('item_closed'));
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual(
+        refused('item_closed')
+      );
+      expect(await call('attentionWithdraw', { ref })).toEqual(refused('item_closed'));
+      expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(
+        refused('item_closed')
       );
     });
 
