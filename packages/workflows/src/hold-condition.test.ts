@@ -178,6 +178,9 @@ describe('readLanded', () => {
 });
 
 describe('readItemCondition', () => {
+  /** The one order each part here has; the walk to any depth is the store's. */
+  const orderOf = (facts: Facts, id: string) =>
+    (facts.parts ?? []).flatMap(([part, order]) => (`id-${part}` === id ? [`id-${order}`] : []))[0];
   /** Judge `held` waiting for `awaited`, beside `others`, each `[held, awaited]`. */
   const judge = (
     facts: Facts,
@@ -186,10 +189,10 @@ describe('readItemCondition', () => {
   ) =>
     readItemCondition(
       storeOf(facts),
-      [[held, awaited] as const, ...others].map(([on, until]) => ({
-        heldId: `id-${on}`,
-        awaited: item(until),
-      })),
+      async id =>
+        [[held, awaited] as const, ...others]
+          .filter(([on]) => id === `id-${on}` || orderOf(facts, id) === `id-${on}`)
+          .map(([on, until]) => ({ held: item(on), awaited: item(until) })),
       item(awaited)
     );
 

@@ -33,24 +33,14 @@ interface Walk {
   degraded: Map<string, WorkOrderMemberUnreadable>;
 }
 
-/** The active `part_of` links in `links` that read. */
-const partOfLinks = (links: readonly ItemLinkRead[]): ItemLink[] =>
-  links.filter(
-    (link): link is ItemLink => !('type' in link) && link.kind === 'part_of' && link.ended === null
-  );
-
-/** The items `itemId` is the `to` of through an active `part_of`. */
+/** The items `itemId` is the `to` of through an active `part_of`. Mirrors `parentsOf`. */
 export function membersOf(links: readonly ItemLinkRead[], itemId: string): WorkflowItem[] {
-  return partOfLinks(links)
-    .filter(link => link.to.id === itemId)
+  return links
+    .filter(
+      (link): link is ItemLink =>
+        !('type' in link) && link.kind === 'part_of' && link.ended === null && link.to.id === itemId
+    )
     .map(link => link.from);
-}
-
-/** The items `itemId` is part of: the inverse of `membersOf`. */
-export function ordersOf(links: readonly ItemLinkRead[], itemId: string): WorkflowItem[] {
-  return partOfLinks(links)
-    .filter(link => link.from.id === itemId)
-    .map(link => link.to);
 }
 
 /** The facts an item's own state rests on, each as it reads. */

@@ -13,7 +13,11 @@
  * (`readHoldCover`), so an admission and a hold write are ordered: none commits after a hold
  * that keeps it, and a start a hold turned back is pending again before the withdrawal commits.
  */
-import { readItemCondition, type ItemConditionRead } from '@archon/workflows/hold-condition';
+import {
+  readItemCondition,
+  type ConditionsOn,
+  type ItemConditionRead,
+} from '@archon/workflows/hold-condition';
 import {
   describeConditionWithdrawals,
   describeHoldScope,
@@ -128,7 +132,8 @@ const scopedColumns = (alias: string) =>
 /** Every hold, its conditions judged now, and every allow. */
 export async function readHolds(query: TransactionQuery): Promise<Holds> {
   const stored = await readStoredHolds(query);
-  return { holds: await conditionJudge(query, stored)(stored.holds), allows: stored.allows };
+  const judged = conditionJudge(query, stored, holdItemChains(query));
+  return { holds: await judged(stored.holds), allows: stored.allows };
 }
 
 /**
@@ -137,7 +142,8 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
  */
 function conditionJudge(
   query: TransactionQuery,
-  stored: StoredHolds
+  stored: StoredHolds,
+  chains: HoldItemChains
 ): (holds: readonly StoredHold[]) => Promise<Hold[]> {
   const store = workOrderStoreOnce(query);
   const reads = new Map<string, Promise<ItemConditionRead>>();
@@ -146,7 +152,8 @@ function conditionJudge(
     if (until.kind === 'unreadable')
       return { kind: until.kind, read: { answer: 'not_yet', why: until.why, at } };
     const { id } = until.item;
-    const reading = reads.get(id) ?? readItemCondition(store, itemConditions(stored), until.item);
+    const reading =
+      reads.get(id) ?? readItemCondition(store, conditionsOn(stored, chains), until.item);
     reads.set(id, reading);
     const { answer, why } = await reading;
     return { ...until, read: { answer, why, at } };
@@ -161,13 +168,17 @@ function conditionJudge(
   };
 }
 
-/** The conditions that wait for an item to land, as the loop walk reads them. */
-const itemConditions = ({ holds }: StoredHolds) =>
-  holds.flatMap(({ target, until }) =>
-    target.scope === 'item' && until?.kind === 'item_landed'
-      ? [{ heldId: target.item.id, awaited: until.item }]
-      : []
-  );
+/** The conditions that wait for an item to land, on the chain an admission of the item reads. */
+const conditionsOn =
+  ({ holds }: StoredHolds, chains: HoldItemChains): ConditionsOn =>
+  async itemId => {
+    const chain = (await chains()).get(itemId);
+    return holds.flatMap(({ target, until }) =>
+      target.scope === 'item' && until?.kind === 'item_landed' && chain?.has(target.item.id)
+        ? [{ held: target.item, awaited: until.item }]
+        : []
+    );
+  };
 
 /**
  * Every hold and every allow, as stored. An allow of the install hold counts only while the
@@ -285,13 +296,16 @@ export async function readHoldCover(query: TransactionQuery): Promise<HoldCover>
   return coverOf(query, await readStoredHolds(query));
 }
 
-function coverOf(query: TransactionQuery, holds: StoredHolds): HoldCover {
-  const judged = conditionJudge(query, holds);
+function coverOf(
+  query: TransactionQuery,
+  holds: StoredHolds,
+  chains = holdItemChains(query)
+): HoldCover {
+  const judged = conditionJudge(query, holds, chains);
   const targets = [...holds.holds.map(hold => hold.target), ...holds.allows.map(a => a.target)];
   const namesProject = targets.some(target => target.scope === 'project');
   const namesItem = targets.some(target => target.scope === 'item');
   const projects = new Map<string, Promise<string | null>>();
-  let closure: Promise<Map<string, Set<string>>> | undefined;
   const chain = async (start: HoldStart): Promise<HoldChain> => {
     const byKey = namesItem && start.itemId == null && start.itemKey != null;
     let projectKey = start.projectKey ?? null;
@@ -310,8 +324,7 @@ function coverOf(query: TransactionQuery, holds: StoredHolds): HoldCover {
         ? await findItemId(query, projectKey, String(start.itemKey))
         : null);
     if (!namesItem || itemId === null) return { projectKey, itemIds: new Set() };
-    closure ??= readHoldItemChains(query);
-    return { projectKey, itemIds: (await closure).get(itemId) ?? new Set() };
+    return { projectKey, itemIds: (await chains()).get(itemId) ?? new Set() };
   };
   return {
     chain,
@@ -346,6 +359,13 @@ async function readHoldItemChains(query: TransactionQuery): Promise<Map<string, 
     chains.set(item, sources);
   }
   return chains;
+}
+
+/** `readHoldItemChains`, read on first use and once. */
+type HoldItemChains = () => ReturnType<typeof readHoldItemChains>;
+function holdItemChains(query: TransactionQuery): HoldItemChains {
+  let read: ReturnType<HoldItemChains> | undefined;
+  return () => (read ??= readHoldItemChains(query));
 }
 
 async function findItemId(
@@ -469,7 +489,7 @@ export async function setItemCondition(input: {
     const { item } = condition.until;
     const { loop, ...read } = await readItemCondition(
       workOrderStoreOnce(query),
-      itemConditions(stored),
+      conditionsOn(stored, holdItemChains(query)),
       item
     );
     const alreadySet = inserted.rowCount !== 1;
@@ -541,14 +561,15 @@ export async function allowHold(input: {
       );
     // What keeps the scope from above: its chain without itself, and without its own allows.
     const own = allows.filter(allow => sameScope(allow.target, scope));
-    const chain = await coverOf(query, stored).chain({
+    const chains = holdItemChains(query);
+    const chain = await coverOf(query, stored, chains).chain({
       projectKey: scope.projectKey,
       itemId: scope.itemId,
     });
     const above = new Set([...chain.itemIds].filter(id => id !== scope.itemId));
     const keeping = keepingHolds(
       {
-        holds: await conditionJudge(query, stored)(stored.holds),
+        holds: await conditionJudge(query, stored, chains)(stored.holds),
         allows: allows.filter(allow => !own.includes(allow)),
       },
       { projectKey: scope.projectKey, itemIds: above }
@@ -623,7 +644,7 @@ async function withdrawCondition(
   const conditions = stored.holds.filter(
     entry => !isOwnHold(entry) && entry.setId === setId && sameScope(entry.target, scope)
   );
-  const [hold] = await conditionJudge(query, stored)(conditions);
+  const [hold] = await conditionJudge(query, stored, holdItemChains(query))(conditions);
   if (hold === undefined) return undefined;
   await query('DELETE FROM remote_agent_until_holds WHERE id = $1', [hold.id]);
   return { withdrawn: 'hold', hold, allows: [] };

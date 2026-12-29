@@ -19659,7 +19659,7 @@ export interface components {
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item: string;
-          /** @description Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed */
+          /** @description Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed. Archon must already know the item: something is recorded on it, such as a title */
           untilItem: string;
           reason?: string;
         };

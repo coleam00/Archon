@@ -64,15 +64,16 @@ export function unmetHoldLines(
   const { hold, until, why } = item;
   const held = item.item;
   const reason = hold.reason === null ? '' : `: ${hold.reason}`;
-  const restart = spellWorkflowCommand(
-    CLI_WORKFLOW_SURFACE,
-    `run --workflow <workflow> --project ${shellWord(item.project?.codebaseId ?? until.item.projectKey)} --item ${shellWord(until.item.key)}`
-  );
+  // The first line says which item ended, or how the items wait on each other. Which of the two
+  // it is comes in words only, so each way on names the case it is for and leaves the key open.
+  const inProject = `--project ${shellWord(item.project?.codebaseId ?? held.projectKey)}`;
+  const spell = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
   return [
     `item ${held.key} waits for ${describeAwaited(until)}, which cannot happen as things stand: ${why}`,
     `set by ${hold.setBy} at ${hold.setAt}${reason}`,
     `start its work now, without waiting: ${withdrawHoldCommand(hold)}`,
-    `or change what the first line names, such as by starting work again on an item that ended (for ${until.item.key}: ${restart}): this closes, and the wait goes on, once it can land`,
+    `or, when the first line names an item that ended, keep waiting and start work on that one again: ${spell(`run --workflow <workflow> ${inProject} --item <the item that ended>`)}`,
+    `or, when it names items that wait on each other, keep waiting and end one of the other waits: a link with archon link withdraw --link <id> (${spell('runs --item <key>')}, run in the project's directory, lists an item's links), or another condition with archon hold withdraw ${inProject} --item <key> --set-id <id> (archon hold list shows each set id)`,
     `or, when nothing more will happen on ${held.key}, end it, or each open part when it is a work order: ${endItemCommand(held, item.project)}`,
   ];
 }

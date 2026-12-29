@@ -24,6 +24,7 @@ import {
   type HoldTarget,
   type SetTarget,
 } from '@archon/workflows/schemas/hold';
+import { shellWord } from '@archon/paths/shell-word';
 import type { RegisteredProject } from '@archon/workflows/schemas/registered-project';
 import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
@@ -52,7 +53,6 @@ import {
   projectTargetRefusals,
   itemTargetRefusals,
   resolveTargetProject,
-  unknownItemRefusal,
   unknownItemRefusalSchema,
   unknownProjectRefusalSchema,
 } from './run-target';
@@ -265,7 +265,7 @@ export const setHoldInputSchema = z.union(
       project: projectScope.project,
       item: heldItem,
       untilItem: itemKeySchema.describe(
-        'Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed'
+        'Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed. Archon must already know the item: something is recorded on it, such as a title'
       ),
       ...reasonField,
     }),
@@ -299,7 +299,14 @@ async function setCondition(
     return { ok: true as const, result };
   } catch (error) {
     if (error instanceof HoldRefusedError && error.code === 'unknown_item')
-      return refuse(unknownItemRefusal(project, input.untilItem));
+      return refuse({
+        code: error.code,
+        // Not `unknownItemRefusal`: the key can be right, for an item nothing has recorded yet.
+        message:
+          `Archon does not know an item '${input.untilItem}' in project ${project.name} yet: it knows an item once something is recorded on it. ` +
+          'If the key is right, record its title with itemTitleSet ' +
+          `(on the CLI: \`archon ${operatorDeclarations.itemTitleSet.cli.command.join(' ')} --project ${shellWord(project.codebaseId)} --item ${shellWord(input.untilItem)} --title <title>\`), then set the hold again. Nothing was set.`,
+      });
     if (error instanceof HoldRefusedError && error.code === 'waits_on_itself')
       return refuse({ code: error.code, message: error.message });
     throw error;

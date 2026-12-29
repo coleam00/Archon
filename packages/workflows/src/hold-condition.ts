@@ -8,27 +8,34 @@
  */
 import type { HoldRead } from './schemas/hold';
 import type { WorkflowItem } from './schemas/workflow-run';
-import { membersOf, ordersOf, readLanded, type WorkOrderStore } from './work-order';
+import { membersOf, readLanded, type WorkOrderStore } from './work-order';
 
 /** A condition as stored: `held`, and the items part of it, wait for `awaited` to land. */
 export interface ItemCondition {
-  heldId: string;
+  held: WorkflowItem;
   awaited: WorkflowItem;
 }
+
+/**
+ * The conditions that hold an item: those on it and on every item it is part of, at any depth.
+ * The caller answers from the reader its admissions use, so the loop search and an admission
+ * cannot disagree about what covers an item.
+ */
+export type ConditionsOn = (itemId: string) => Promise<readonly ItemCondition[]>;
 
 /** What a read found, without its time; `loop` when it can never be met because it waits on itself. */
 export type ItemConditionRead = Omit<HoldRead, 'at'> & { loop: boolean };
 
-/** Judge a condition that waits for `awaited`, among all `conditions` set. */
+/** Judge a condition that waits for `awaited`; `conditionsOn` includes the condition itself. */
 export async function readItemCondition(
   store: WorkOrderStore,
-  conditions: readonly ItemCondition[],
+  conditionsOn: ConditionsOn,
   awaited: WorkflowItem
 ): Promise<ItemConditionRead> {
   const { state, why } = await readLanded(store, awaited);
   if (state === 'landed') return { answer: 'met', why, loop: false };
   if (state === 'cannot') return { answer: 'cannot', why, loop: false };
-  const chain = await findLoop({ store, conditions, path: [], cleared: new Set() }, awaited);
+  const chain = await findLoop({ store, conditionsOn, path: [], cleared: new Set() }, awaited);
   return chain === null
     ? { answer: 'not_yet', why, loop: false }
     : { answer: 'cannot', why: chain, loop: true };
@@ -43,7 +50,7 @@ interface Step {
 
 interface LoopWalk {
   store: WorkOrderStore;
-  conditions: readonly ItemCondition[];
+  conditionsOn: ConditionsOn;
   /** The steps from the awaited item to the one being walked. */
   path: Step[];
   /** Items walked whole with no loop through them. */
@@ -72,22 +79,11 @@ async function findLoop(walk: LoopWalk, item: WorkflowItem): Promise<string | nu
 async function stepsFrom(walk: LoopWalk, item: WorkflowItem): Promise<Step[]> {
   const parts = membersOf(await walk.store.listItemLinks(item.id, { active: true }), item.id);
   const steps = parts.map(to => ({ from: item, to, how: `waits for its part ${to.key}` }));
-  for (const holder of await withOrders(walk.store, item)) {
-    const through = holder === item ? '' : `, as part of ${holder.key},`;
-    for (const { awaited } of walk.conditions.filter(({ heldId }) => heldId === holder.id))
-      steps.push({ from: item, to: awaited, how: `waits${through} for ${awaited.key}` });
+  for (const { held, awaited } of await walk.conditionsOn(item.id)) {
+    const through = held.id === item.id ? '' : `, as part of ${held.key},`;
+    steps.push({ from: item, to: awaited, how: `waits${through} for ${awaited.key}` });
   }
   return steps;
-}
-
-/** `item` and every item it is part of, at any depth: a hold on any of them holds it. */
-async function withOrders(store: WorkOrderStore, item: WorkflowItem): Promise<WorkflowItem[]> {
-  // A map keeps its insertion order and is walked as it grows; a cycle of links adds nothing.
-  const found = new Map([[item.id, item]]);
-  for (const member of found.values())
-    for (const order of ordersOf(await store.listItemLinks(member.id, { active: true }), member.id))
-      if (!found.has(order.id)) found.set(order.id, order);
-  return [...found.values()];
 }
 
 /** `a waits for b, which waits, as part of o, for a`. */

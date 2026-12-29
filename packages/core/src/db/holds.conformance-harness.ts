@@ -40,6 +40,12 @@ async function project(db: IDatabase, name: string, cwd = `/holds/${name}`) {
     launch: resourceStartFixtures(id, CONFORMANCE_CONVERSATION_ID).launch,
   };
 }
+/**
+ * Opens the pool's connections. Without it the second of two calls made together connects only
+ * after the first has committed, so they never meet and a missing lock goes unnoticed.
+ */
+const openConnections = (db: IDatabase) => Promise.all([1, 2, 3].map(() => db.query('SELECT 1')));
+
 type Project = Awaited<ReturnType<typeof project>>;
 
 /**
@@ -546,6 +552,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
 
       // The landing is recorded again and two passes look at once: the condition goes once.
       await merge('c');
+      await openConnections(db);
       const lifted = await Promise.all([store.liftMetHolds(), store.liftMetHolds()]);
       expect(lifted.flat()).toHaveLength(1);
       expect(await rows()).toBe(0);
@@ -623,6 +630,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       expect(await rows()).toBe(2);
 
       // Set at the same time, one of two opposite conditions wins; the other sees it.
+      await openConnections(db);
       const set = await Promise.all([refusal(until('x1', 'x2')), refusal(until('x2', 'x1'))]);
       expect(set.map(found => found?.code).sort()).toEqual(['waits_on_itself', undefined]);
       expect(await rows()).toBe(3);

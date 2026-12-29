@@ -36,7 +36,7 @@ const HOLD_UNTIL = {
     kind: 'string',
     value: '<key>',
     description:
-      'With --project and --item: hold the item only until this item of the same project has landed, then start what it kept',
+      'With --project and --item: hold the item only until this item of the same project has landed, then start what it kept. Archon must already know the item: something is recorded on it, such as a title',
   },
 } as const;
 const HOLD_REASON = {
