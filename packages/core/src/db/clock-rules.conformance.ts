@@ -3,12 +3,14 @@
  * tests: one start per time whoever records it, only the last missed time, and the attention item
  * of a time that did not start.
  */
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { installOverdueClockItems } from '../operations/attention-queue';
+import { type AttentionQueueItem, listAttentionQueue } from '@archon/workflows/attention-queue';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
+import { attentionQueueSource } from '../operations/attention-queue';
 import { observeHostAttention } from '../services/attention-observer';
 import { startOwedClockTimes } from '../workflows/clock-rules';
 import {
@@ -76,27 +78,51 @@ export function describeSqlClockRuleConformance(makeHarness: () => Promise<Harne
       expect(await store.listStartReceipts(10)).toHaveLength(1);
     }));
 
-  test('a clock time without a start is overdue after five minutes, until its start is recorded, held or not', () =>
+  test('attention lists a clock time without a start after five minutes until its start is recorded, and a clock file that does not read', () =>
     withHome(async ({ harness: { store }, home, runAsUserId, pass }) => {
+      const queue = attentionQueueSource(store, {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
+      });
+      /** The items of `kind` the attention list has at `now`; the list reads the real clock. */
+      const listedAt = async (now: Date, kind: AttentionQueueItem['kind']) => {
+        setSystemTime(now);
+        try {
+          return (await listAttentionQueue(queue)).filter(
+            item => !isAttentionDegraded(item) && item.kind === kind
+          );
+        } finally {
+          setSystemTime();
+        }
+      };
       const file = await placeClockFile(home, { runAsUserId });
       const digest = await observeHostAttention(store);
-      expect(await installOverdueClockItems(store, new Date())).toEqual([]);
-      expect(await installOverdueClockItems(store, minutesPastEight(2, 4))).toEqual([]);
+      expect(await listedAt(new Date(), 'overdue_clock')).toEqual([]);
+      expect(await listedAt(minutesPastEight(2, 4), 'overdue_clock')).toEqual([]);
       const now = minutesPastEight(2, 6);
-      const [item] = await installOverdueClockItems(store, now);
-      expect(item).toMatchObject({
-        kind: 'overdue_clock',
-        pausedAt: minutesPastEight(2, 0).toISOString(),
-        rules: [{ bindingId: 'report', file, workflow: 'weekly', timeZone: 'Europe/Stockholm' }],
-        watched: false,
-        startWith: ['archon workflow wake schedule install', 'archon serve'],
-      });
+      expect(await listedAt(now, 'overdue_clock')).toMatchObject([
+        {
+          pausedAt: minutesPastEight(2, 0).toISOString(),
+          rules: [{ bindingId: 'report', file, workflow: 'weekly', timeZone: 'Europe/Stockholm' }],
+          watched: false,
+          startWith: ['archon workflow wake schedule install', 'archon serve'],
+        },
+      ]);
       // The host's observer sees it with no write, so a blocked reader returns for it.
       expect(await observeHostAttention(store, now)).not.toBe(digest);
 
+      const broken = await placeClockFile(home, {
+        runAsUserId,
+        name: 'broken',
+        clock: { at: '8:00' },
+      });
+      expect(await listedAt(now, 'unread_trigger_files')).toMatchObject([
+        { files: [{ file: broken, fix: 'archon trigger remove broken' }] },
+      ]);
+
       await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
       expect((await pass(now)).started).toHaveLength(1);
-      expect(await installOverdueClockItems(store, now)).toEqual([]);
+      expect(await listedAt(now, 'overdue_clock')).toEqual([]);
       const held = (await store.listHeldStarts()).filter(({ holds }) => holds.length > 0);
       expect(held).toMatchObject([{ kind: 'trigger', bindingId: 'report' }]);
     }));
