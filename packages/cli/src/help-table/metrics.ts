@@ -3,9 +3,12 @@ import type { HelpGroup } from './types';
 export const metricsHelp: HelpGroup = {
   entries: [
     {
+      kind: 'command',
       command: 'metrics',
-      spec: 'metrics [name]',
+      spec: 'metrics [name] [--json]',
       description: 'Aggregate metric records by name, window and instrument',
+      prints:
+        "a table per metric, and with --project its packs' item metrics;\nwith --json, the same report as one JSON document",
       scopedFlags: [
         {
           spec: '--since <40m|7d|24h|2w|ISO>',

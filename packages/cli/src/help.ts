@@ -92,7 +92,8 @@ function operationsOf(entry: HelpEntry): CliAddress[] {
 }
 
 /**
- * The rows of `selected`'s Options blocks, the rows of the mode a block shows first (`own`).
+ * The rows of the Options blocks of one command, whose entries are `selected`: the rows of the
+ * mode a block shows first (`own`).
  * Scoped flags come first so they appear at the top of the scoped Options block: for an
  * operation's block, its input flags from its declaration, then the entry's own; for the
  * command's own block, the other way round. The flags every operation takes come last, so a
@@ -104,7 +105,7 @@ function selectFlagsFor(selected: HelpEntry[], own: CommandMode['kind'] = 'opera
   const keys = new Set(selected.map(e => ownerKey(e)));
   const operationRows = selected.flatMap(e => operationsOf(e).flatMap(inputFlagRows));
   const commandRows = [
-    ...selected.flatMap(e => e.scopedFlags ?? []),
+    ...selected.flatMap(e => (e.kind === 'command' ? (e.scopedFlags ?? []) : [])),
     ...orderedFlags.filter(f => f.owners?.some(o => keys.has(ownerKey(o)))),
   ];
   const rows = [
@@ -127,6 +128,77 @@ function selectFlagsFor(selected: HelpEntry[], own: CommandMode['kind'] = 'opera
     for (const flag of flags) shown.add(flag);
     return true;
   });
+}
+
+/** The descriptions of the flags every operation takes the same way, whichever command it is. */
+const OPERATION_FLAG_TEXTS: ReadonlySet<string> = new Set(
+  Object.values(OPERATION_FLAG_ROWS).map(row => row.description)
+);
+
+/** `status|runs`, or with each command's own word, `workflow status|runs, trigger fire`. */
+function ownersLabel(owners: readonly FlagOwner[], withCommand: boolean): string {
+  const subcommands = new Map<string, string[]>();
+  for (const { command, subcommand } of owners)
+    subcommands.set(command, [
+      ...(subcommands.get(command) ?? []),
+      ...(subcommand ? [subcommand] : []),
+    ]);
+  return [...subcommands]
+    .map(([command, words]) =>
+      [...(withCommand ? [command] : []), ...(words.length > 0 ? [words.join('|')] : [])].join(' ')
+    )
+    .join(', ');
+}
+
+/**
+ * The rows of several commands as one list, a flag's spec once: each description the commands
+ * give it, after the commands it is about, so no command's meaning stands for another's. A
+ * description needs no label when `shared` says it holds for all of them, when no command owns
+ * the row, or when every operation takes the flag the same way.
+ */
+function mergeFlags(
+  rows: readonly FlagHelp[],
+  shared: (owners: readonly FlagOwner[]) => boolean,
+  withCommand: boolean
+): FlagHelp[] {
+  const bySpec = new Map<string, Map<string, FlagOwner[]>>();
+  for (const { spec, description, owners = [] } of rows) {
+    const meanings = bySpec.get(spec) ?? new Map<string, FlagOwner[]>();
+    meanings.set(description, [...(meanings.get(description) ?? []), ...owners]);
+    bySpec.set(spec, meanings);
+  }
+  return [...bySpec].map(([spec, meanings]) => ({
+    spec,
+    description: [...meanings]
+      .map(([description, owners]) =>
+        owners.length === 0 || OPERATION_FLAG_TEXTS.has(description) || shared(owners)
+          ? description
+          : `${ownersLabel(owners, withCommand)}: ${description}`
+      )
+      .join('\n'),
+  }));
+}
+
+/** The rows of a group's help: those of each command in `entries`, as its own help has them. */
+function groupFlags(entries: readonly HelpEntry[]): FlagHelp[] {
+  const commands = new Map<string, HelpEntry[]>();
+  for (const entry of entries) {
+    if (entry.kind === 'group') continue;
+    commands.set(ownerKey(entry), [...(commands.get(ownerKey(entry)) ?? []), entry]);
+  }
+  const rows = [...commands.values()].flatMap(own =>
+    selectFlagsFor(own).map(({ spec, description }) => ({
+      spec,
+      description,
+      owners: own.slice(0, 1),
+    }))
+  );
+  const ofOperations = (row: FlagHelp): boolean => OPERATION_FLAG_TEXTS.has(row.description);
+  return mergeFlags(
+    [...rows.filter(row => !ofOperations(row)), ...rows.filter(ofOperations)],
+    owners => owners.length === commands.size,
+    false
+  );
 }
 
 function selectExamplesFor(selected: HelpEntry[]): ExampleHelp[] {
@@ -237,12 +309,30 @@ function sliceOf(
   return { command, subcommand, selected: selects ? modeOf(positionals, values) : undefined };
 }
 
+/** Whether `entries` are those of one command, which may have several (`ai tier set|list|unset`). */
+function isOneCommand(entries: readonly HelpEntry[]): boolean {
+  return new Set(entries.map(ownerKey)).size === 1;
+}
+
+/** An entry's description in its command's own help: also what it prints and deletes. */
+function fullDescription(entry: HelpEntry): string {
+  if (entry.kind !== 'command') return entry.description;
+  const { description, prints, deletes } = entry;
+  return [
+    description,
+    `Prints: ${prints}`,
+    ...(deletes === undefined ? [] : [`Deletes: ${deletes}`]),
+  ].join('\n');
+}
+
 function optionGroups(entries: HelpEntry[], { command, selected }: HelpSlice): FlagGroup[] {
-  // The global index lists every flag; a group of commands, every flag its commands read.
+  // The global index lists the `orderedFlags` rows; a group of commands, every flag its
+  // commands read.
   const [entry] = entries;
-  if (command === undefined) return [{ title: 'Options:', flags: orderedFlags }];
-  if (entry === undefined || new Set(entries.map(ownerKey)).size !== 1)
-    return [{ title: 'Options:', flags: selectFlagsFor(entries) }];
+  if (command === undefined)
+    return [{ title: 'Options:', flags: mergeFlags(orderedFlags, () => false, true) }];
+  if (entry === undefined || !isOneCommand(entries))
+    return [{ title: 'Options:', flags: groupFlags(entries) }];
   const path = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
   return flagGroupsFor(path, entries, selected);
 }
@@ -279,7 +369,11 @@ export function renderHelp(command?: string, subcommand?: string, selected?: Com
   sections.push('  archon <command> [subcommand] [options] [arguments]');
   sections.push('');
   sections.push('Commands:');
-  sections.push(entries.map(e => formatSpecLine(e.spec, e.description)).join('\n'));
+  // One command's help also says what it prints and deletes; an index or a group's help does not.
+  const describe = isOneCommand(entries)
+    ? fullDescription
+    : (entry: HelpEntry): string => entry.description;
+  sections.push(entries.map(e => formatSpecLine(e.spec, describe(e))).join('\n'));
   const groups = optionGroups(entries, { command, subcommand, selected });
   for (const { title, flags } of groups) {
     if (flags.length === 0) continue;
@@ -288,7 +382,8 @@ export function renderHelp(command?: string, subcommand?: string, selected?: Com
     sections.push(flags.map(f => formatSpecLine(f.spec, f.description)).join('\n'));
   }
   // One entry's own help also states the request it reads; a group's help lists many.
-  const request = entries.length === 1 ? entries[0]?.request : undefined;
+  const [only] = entries;
+  const request = entries.length === 1 && only?.kind === 'command' ? only.request : undefined;
   if (request) {
     sections.push('');
     sections.push('Request (--data):');

@@ -65,7 +65,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Active runs whose recorded owner on this host does not answer | `archon workflow status --lost --json` |
 | Failed runs nothing has adopted or superseded | `archon workflow runs --open --json` |
 | One item's runs, open questions and answers | `archon workflow runs --item <key> --json` |
-| Block until the run ends or needs attention | `archon workflow wait <run-id> --json` (or `--item <key>` for any live run on the item) |
+| Block until the run ends or needs attention | `archon workflow wait <run-id> --json` (or `--item <key>` for any run on the item, live or waiting to start) |
 | Every run that needs someone (this project / all) | `archon workflow attention --json [--all] [--label k=v]` |
 | The queue item one run stands for | `archon workflow attention <run-id> --json` |
 | Everything that needs someone, as it happens | `archon workflow attention --watch --json [--all] [--label k=v]` (each line has `needs`: `answer`, `look` or `nothing`; `--notices` adds runs that completed, were cancelled or resumed, and the notices runs emitted) |
