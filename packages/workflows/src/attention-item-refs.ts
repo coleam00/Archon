@@ -108,7 +108,7 @@ export function containerLeakedRef(envId: string): string {
   return `${CONTAINER_LEAKED_REF_PREFIX}${envId}`;
 }
 
-/** The ref of the install's one item of due continuations no waker resumes. */
+/** The ref of the install's one item of work that waits for a waker while none passes. */
 export const NO_WAKER_REF = 'no-waker';
 
 /** The ref of the install's one item of trigger files that do not read. */

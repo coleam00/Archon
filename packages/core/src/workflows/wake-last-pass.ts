@@ -22,7 +22,7 @@ import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { currentProcessOwner, isPidProvablyGone } from '@archon/paths/process-owner';
 import { replaceFile, replaceFileAsync } from '@archon/paths/replace-file';
-import type { WakerAbsence } from '@archon/workflows/queue-items-without-run';
+import type { WakerAbsence } from '@archon/workflows/no-waker-item';
 
 const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z.string()) });
 

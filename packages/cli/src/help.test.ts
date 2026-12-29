@@ -538,7 +538,7 @@ describe('exit codes in help', () => {
       'the watch of a command',
       ['workflow', 'wake'],
       {},
-      { ...plain, 75: expect.stringContaining('Archon was updated') },
+      { ...plain, 75: expect.stringContaining('Archon changed') },
     ],
     [
       'every code of a command with subcommands',

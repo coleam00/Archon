@@ -24,7 +24,6 @@ import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import {
   askItemRef,
-  NO_WAKER_REF,
   EVENT_SOURCES_REF,
   UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
@@ -80,9 +79,8 @@ import {
 import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
-import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
-import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
+import type { DagUsageEventRow, IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
 
 /** What placing an ask or a wait a run left on its item reads. */
@@ -662,35 +660,6 @@ export async function refusedStartItems(
   return items;
 }
 
-// Owned by `./wake-schedule-commands`; named here beside the waker list it heads.
-export { WAKE_SCHEDULE_INSTALL_COMMAND };
-
-/**
- * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
- * scheduler, which runs on the database store only (the server refuses `store: files`). The
- * one list every surface names a waker from: the `no_waker` item's `wakeWith`, and an
- * answer's or signal's `not_scheduled` continuation. Asked by a server running with
- * `--no-wake` (`noWakeServer`), it leaves `archon serve` out: that server is the install's
- * server, and it is the one that wakes no runs.
- */
-export function wakerCommands(
-  kind: WorkflowStoreKind,
-  { noWakeServer = false }: { noWakeServer?: boolean } = {}
-): string[] {
-  return kind === 'files' || noWakeServer
-    ? [WAKE_SCHEDULE_INSTALL_COMMAND]
-    : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
-}
-
-/**
- * That this install provably has no waker that can pass, as a host judges it from the
- * records wakers write: `lastPass` is when the gone watch or server last recorded a pass, or
- * null when no watch or server record exists.
- */
-export interface WakerAbsence {
-  lastPass: string | null;
-}
-
 /**
  * The install's trigger files with `on` that do not read, as its one queue item, for
  * `AttentionQueueSource.itemsWithoutRun`; none when every file reads. The host reads the
@@ -734,60 +703,6 @@ export function eventSourcesItems(
       labels: {},
       pausedAt: null,
       files: [...files],
-    },
-  ];
-}
-
-/** What a host supplies for the `no_waker` item. */
-export interface NoWakerSource {
-  /** Undefined while a waker may still pass, which lists nothing. */
-  absence(now: Date): Promise<WakerAbsence | undefined>;
-  /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
-  due(now: Date): Promise<WorkflowRun[]>;
-  /**
-   * The commands that start a waker, as this host names them (`wakerCommands` for its store
-   * and host). Read only once no waker passes.
-   */
-  wakeWith(): Promise<string[]>;
-}
-
-/** The install's due continuations no waker passes, as one queue item. */
-export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
-
-/**
- * The due continuations no waker resumes, as the install's one queue item, for
- * `AttentionQueueSource.itemsWithoutRun`. Due is every continuation a wake pass would take,
- * by the pass's own rule (`NoWakerSource.due`), so the two cannot disagree; it is read only
- * once no waker passes. Once a waker passes, or resumes the runs, the next read lists nothing.
- */
-export async function noWakerItems(
-  store: Pick<IWorkflowStore, 'getProjectIdentity'>,
-  source: NoWakerSource,
-  now = new Date()
-): Promise<NoWakerQueueItem[]> {
-  const absent = await source.absence(now);
-  if (absent === undefined) return [];
-  const codebases: CodebaseCache = new Map();
-  const continuations: NoWakerQueueItem['continuations'] = [];
-  for (const run of await source.due(now))
-    continuations.push({
-      runId: run.id,
-      workflow: run.workflow_name,
-      project: await runProject({ store }, run, codebases),
-    });
-  if (continuations.length === 0) return [];
-  return [
-    {
-      kind: 'no_waker',
-      ref: NO_WAKER_REF,
-      project: null,
-      priority: false,
-      revision: 1,
-      labels: {},
-      pausedAt: null,
-      continuations,
-      lastPass: absent.lastPass,
-      wakeWith: await source.wakeWith(),
     },
   ];
 }

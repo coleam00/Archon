@@ -3762,6 +3762,24 @@ declare module 'archon:script' {
           readonly name: string;
         } | null;
       }>;
+      readonly rules: ReadonlyArray<{
+        readonly sourceInstanceId: string;
+        readonly bindingId: string;
+        readonly file: string;
+      }>;
+      readonly starts: ReadonlyArray<{
+        readonly kind: 'trigger';
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly workflow: string | null;
+      } | {
+        readonly kind: 'queued';
+        readonly requestId: string;
+        readonly resource: string;
+      } | {
+        readonly kind: 'damaged_receipt';
+        readonly document: string;
+      }>;
       readonly lastPass: string | null;
       readonly wakeWith: ReadonlyArray<string>;
     } | {
@@ -5202,6 +5220,24 @@ declare module 'archon:script' {
             readonly codebaseId: string | null;
             readonly name: string;
           } | null;
+        }>;
+        readonly rules: ReadonlyArray<{
+          readonly sourceInstanceId: string;
+          readonly bindingId: string;
+          readonly file: string;
+        }>;
+        readonly starts: ReadonlyArray<{
+          readonly kind: 'trigger';
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly workflow: string | null;
+        } | {
+          readonly kind: 'queued';
+          readonly requestId: string;
+          readonly resource: string;
+        } | {
+          readonly kind: 'damaged_receipt';
+          readonly document: string;
         }>;
         readonly lastPass: string | null;
         readonly wakeWith: ReadonlyArray<string>;

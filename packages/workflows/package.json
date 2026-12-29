@@ -54,6 +54,7 @@
     "./wake-schedule-commands": "./src/wake-schedule-commands.ts",
     "./undrained-start-items": "./src/undrained-start-items.ts",
     "./drain-failed-items": "./src/drain-failed-items.ts",
+    "./no-waker-item": "./src/no-waker-item.ts",
     "./container-leaked-item": "./src/container-leaked-item.ts",
     "./attention-counts": "./src/attention-counts.ts",
     "./attention-watch": "./src/attention-watch.ts",
