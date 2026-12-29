@@ -6,10 +6,10 @@
 import { observesItemRecorded, RUN_FAILED_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { RUN_STOP_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { getDatabaseType, getDialect } from './connection';
-import { recordedText } from './item-step';
+import { recordedText, stepRun } from './item-step';
 import { mergeMetadata } from './metadata-merge';
 import type { TransactionQuery as Query } from './resource-slots';
-import { repairedRuns } from './run-repairs';
+import { runsOfOneFailure } from './run-repairs';
 import { sqlInList } from './sql-in-list';
 import { normalizeMetadata } from './workflow-run-normalization';
 
@@ -23,6 +23,16 @@ const endedValue = (): string => (getDatabaseType() === 'sqlite' ? '0' : "'false
 export function failureEnded(alias: string): string {
   const same = getDatabaseType() === 'sqlite' ? 'IS' : 'IS NOT DISTINCT FROM';
   return `${recordedText(`${alias}.metadata`, RUN_FAILED_METADATA_KEY)} ${same} ${endedValue()}`;
+}
+
+/**
+ * SQL true when run `alias` moved its item on by starting, so it ends the stops of the steps
+ * before it: any step (`stepRun`) but a failed one whose failure ended. What ended that failure
+ * moved the item on instead, and it can be a step that started earlier and completed later, whose
+ * own stop must show.
+ */
+export function movedItemOn(alias: string): string {
+  return `${stepRun(alias)} AND NOT (${alias}.status = 'failed' AND ${failureEnded(alias)})`;
 }
 
 /**
@@ -106,8 +116,8 @@ async function endFailures(query: Query, which: string, params: readonly unknown
  * completed step ends every one, whichever workflow failed: the item moved on. "Later" is this
  * write's to say, as it ends the runs that are failed when it commits: no clocks are compared. A
  * completed run that observes the item is no step, and a run that failed moved nothing on: each
- * ends only the failure it repairs (`repairedRuns`), so a restart that fails carries the failure
- * on as the one entry for it. A failure with an unknown outcome is left to its resume or abandon.
+ * ends only the failures it is one with (`runsOfOneFailure`), so of a run and its restarts the
+ * last to fail is the one entry. A failure with an unknown outcome is left to its resume or abandon.
  */
 export async function endFailuresAfter(
   query: Query,
@@ -116,7 +126,7 @@ export async function endFailuresAfter(
 ): Promise<void> {
   const row = (
     await query<EndedRunRow>(
-      'SELECT item_id, parent_run_id, adopted_from_run_id, metadata FROM remote_agent_workflow_runs WHERE id = $1',
+      'SELECT item_id, parent_run_id, metadata FROM remote_agent_workflow_runs WHERE id = $1',
       [runId]
     )
   ).rows[0];
@@ -127,15 +137,15 @@ export async function endFailuresAfter(
   const onItem = `${runs}.item_id = $1 AND ${outcomeKnown(runs)}`;
   if (ended === 'completed' && !observesItemRecorded(metadata))
     return endFailures(query, onItem, params);
-  const repaired = await repairedRuns(query, row.adopted_from_run_id, metadata);
-  if (repaired.length === 0) return;
-  await endFailures(query, `${onItem} AND ${runs}.id IN (${sqlInList(params, repaired)})`, params);
+  const same = (await runsOfOneFailure(query, [runId])).get(runId) ?? [];
+  const others = [...same].filter(id => id !== runId);
+  if (others.length === 0) return;
+  await endFailures(query, `${onItem} AND ${runs}.id IN (${sqlInList(params, others)})`, params);
 }
 
 interface EndedRunRow {
   item_id: string | null;
   parent_run_id: string | null;
-  adopted_from_run_id: string | null;
   metadata: unknown;
 }
 

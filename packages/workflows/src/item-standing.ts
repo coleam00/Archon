@@ -19,6 +19,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * item instead names the run whose failure the attention queue lists (`stoppedIn`), the latest
  * started when it lists several: a failure stays listed until a later step completes, so that
  * run may not be the last, and one that failed with an unknown outcome may observe the item.
+ * A `stopped` item names the run whose stop the queue lists, when that is one of its own: a
+ * failure started after it may have ended when it completed.
  * Null when the item has no readable step. The run's `workflow` and `pack` are in `runs`.
  *
  * `pack` is the key of the pack the item counts for: the pack `runId`'s run recorded at
@@ -160,14 +162,14 @@ export function itemStanding(facts: {
       !needsDecision(question)
   );
   const at = live.at(-1) ?? steps.at(-1);
-  // Several failures can be listed: the item stands at the one whose run started last.
+  // Several stops can be listed: the item stands at the one whose run started last, a failure first.
   const startOrder = new Map(runs.map((run, index) => [run.id, index]));
   const orderOf = (stop: StandingQuestion): number =>
     startOrder.get(stop.stoppedIn?.runId ?? '') ?? -1;
-  const failedStop = stops
-    .filter(stop => stop.kind === 'stopped' && stop.failed !== undefined)
-    .sort((a, b) => orderOf(a) - orderOf(b))
-    .at(-1);
+  const stopped = stops
+    .filter(stop => stop.kind === 'stopped')
+    .sort((a, b) => orderOf(a) - orderOf(b));
+  const failedStop = stopped.filter(stop => stop.failed !== undefined).at(-1);
   // A loss that names a run anchors the item over one that names none (a lost preparation):
   // that run is what the operator recovers. The board's reason follows the same run.
   const losses = facts.questions.filter(nothingMovesIt);
@@ -192,8 +194,13 @@ export function itemStanding(facts: {
   // which may be an observing run when its outcome is unknown.
   // An item whose owner is gone stands at the run attention names, when that is one of the
   // item's own; a sub-run is not, and its item stays where its steps have it.
-  const lostRun = runs.find(run => run.id === lost?.run?.id);
-  const namedId = state === 'failed' ? failedStop?.stoppedIn?.runId : lostRun?.id;
+  const ownRun = (id: string | undefined): string | undefined =>
+    runs.find(run => run.id === id)?.id;
+  const stoppedRun = state === 'stopped' ? stopped.at(-1)?.stoppedIn?.runId : undefined;
+  const namedId =
+    state === 'failed'
+      ? failedStop?.stoppedIn?.runId
+      : ownRun(lost === undefined ? stoppedRun : lost.run?.id);
   const standingAt = namedId === undefined ? at : runs.find(run => run.id === namedId);
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;

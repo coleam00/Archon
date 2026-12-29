@@ -15,10 +15,12 @@ import { readItemOfRun } from '@archon/workflows/item-read';
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
+  itemStoppedMetadata,
 } from '@archon/workflows/schemas/run-metadata';
 import {
   RESOURCE_START_METADATA_KEY,
   RESTART_BINDING_ID,
+  RUN_ENDED_SOURCE_ACTOR,
   RUN_FAILED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
@@ -308,6 +310,80 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
       }
     );
 
+  withHarness(
+    'a run restarted again after its restart failed, or resumed then, is still one failure',
+    async harness => {
+      const { store } = harness;
+      for (const kind of KINDS) {
+        const key = `again-${kind}`;
+        const failed = await fail(harness, kind, key);
+        const observes = kind === 'observer';
+        const restart = async (of: string): Promise<string> => {
+          const receiptId = await acceptRestart(harness, of, key);
+          expect(await listed(harness, key), 'accepted').toEqual([]);
+          const { runId } = await prepareRestart(harness, receiptId, key, { of, observes });
+          expect(await listed(harness, key), 'prepared').toEqual([]);
+          return runId;
+        };
+        const again = (runId: string) => [refOf(observes ? 'observer' : 'step', runId)];
+        // The third restarts a restart, and the fourth the first run again.
+        const first = await restart(failed);
+        await claimAndFail(harness, first);
+        expect(await listed(harness, key)).toEqual(again(first));
+        for (const of of [failed, first, failed]) {
+          const next = await restart(of);
+          await claimAndFail(harness, next);
+          expect(await listed(harness, key)).toEqual(again(next));
+        }
+        if (kind !== 'launch') {
+          await store.resumeWorkflowRun(failed);
+          expect(await listed(harness, key), 'resumed').toEqual([]);
+          await store.failWorkflowRun(failed, 'boom again');
+          expect(await listed(harness, key)).toEqual(again(failed));
+        }
+        await claimAndComplete(harness, await restart(failed));
+        expect(await listed(harness, key)).toEqual([]);
+      }
+    }
+  );
+
+  withHarness(
+    'a step that completes past a failure started after it shows the stop it recorded',
+    async harness => {
+      const { store } = harness;
+      const { claimed } = starts(harness);
+      const key = 'overtaken';
+      const older = await fail(harness, 'step', key);
+      const newer = await failOnItem(harness, 'review', key);
+      await store.resumeWorkflowRun(older);
+      await store.completeWorkflowRun(older, { duration_ms: 1 }, itemStoppedMetadata('Replan.'), {
+        outcome: { kind: 'enum', value: 'replan' },
+      });
+      const expectStop = async (): Promise<void> => {
+        expect(await listed(harness, key)).toEqual([`stopped:${older}`]);
+        expect(await standing(harness, older)).toMatchObject({ state: 'stopped', runId: older });
+      };
+      await expectStop();
+      // A watch read that names only the other run finds the stop through their item.
+      expect(await listed(harness, key, { shown: [], changed: [newer] })).toEqual([
+        `stopped:${older}`,
+      ]);
+      // The stop shows a start its run caused that was refused, so that start is not listed too.
+      const identity = await claimed(key, {}, { source: RUN_ENDED_SOURCE_ACTOR, id: older });
+      await store.failStartBindingPreparation({
+        ...identity,
+        error: 'workflow_unknown',
+        refusal: 'workflow_unknown',
+        problem: "workflow 'w' is not in this project",
+      });
+      await expectStop();
+      expect(await store.listRefusedStarts()).toEqual([]);
+      // Deleting the run whose failure ended moves the item on no more than the run did.
+      await deleteByAge(harness, newer);
+      await expectStop();
+    }
+  );
+
   withHarness('a superseding run repairs a failure as a restart does', async harness => {
     const { store } = harness;
     const failed = await fail(harness, 'step', 'superseded');
@@ -436,6 +512,7 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
       const onStop = await refuse(behind, 'behind');
       expect(await listed(harness, 'behind')).toHaveLength(2);
       expect(await shown(onStop, 'behind')).toBe(1);
+      expect(await store.listRefusedStarts()).toEqual([]);
 
       // Refused after a later step completed: the failure has ended, so the refusal stands alone.
       const ended = await fail(harness, 'step', 'ended');

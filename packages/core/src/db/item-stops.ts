@@ -37,6 +37,7 @@ import { liveStepOn, recordedText, stepRun } from './item-step';
 import {
   failureEnded,
   laterRunOfSameWork,
+  movedItemOn,
   noScheduledResume,
   openItemFailure,
   outcomeKnown,
@@ -70,8 +71,8 @@ import { sqlInList } from './sql-in-list';
  * observes its item (`stepRun`) is no step: it is never listed and ends no stop. Runs on an
  * item are ordered as `getItemRuns` orders them: by start time, and on SQLite, which records
  * it to the second, by insertion order within a second. Any step after this one, in any
- * status, ends the stop, and so does one deleted since (`moved_on_at` on the item, recorded
- * by the delete). A stage the run's end, settled asks or nodes started on its item is such a
+ * status, ends the stop, except a failed one whose failure ended (`movedItemOn`), and so
+ * does one deleted since (`moved_on_at` on the item, recorded by the delete). A stage the run's end, settled asks or nodes started on its item is such a
  * step once its run exists; until then `listed-stops.ts` holds the stop back while any start
  * on the item is a queued step or unprepared, whatever caused it (`listItemStarts`), so
  * whether anything followed is never decided at completion, and a run that observes the
@@ -148,7 +149,7 @@ function scopedRuns(
     ...(items.length > 0 && lastSteps
       ? [
           `SELECT (SELECT l.id FROM remote_agent_workflow_runs l
-                    WHERE l.item_id = t.id AND ${stepRun('l')}
+                    WHERE l.item_id = t.id AND ${movedItemOn('l')}
                     ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1) AS scoped_id
              FROM remote_agent_items t WHERE t.id IN (${sqlInList(params, items)})`,
         ]
@@ -193,7 +194,7 @@ export function stoppedItemRunsSql(params: unknown[], scope?: StoppedItemRunsSco
          OR (${cancelledStop('r')}))
        AND NOT EXISTS (
          SELECT 1 FROM remote_agent_workflow_runs n
-         WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
+         WHERE n.item_id = r.item_id AND n.id <> r.id AND ${movedItemOn('n')}
            -- Implied by the OR below; stated so the steps index seeks from this run's start.
            AND n.started_at >= r.started_at
            AND (n.started_at > r.started_at
@@ -274,7 +275,7 @@ export function runFailuresSql(params: unknown[], scope?: StoppedItemRunsScope):
 }
 
 /**
- * Whether a step started on run `runId`'s item after it, or one since deleted moved the item
+ * Whether a step moved run `runId`'s item on after it (`movedItemOn`), or one since deleted moved the item
  * on: its stop is then no longer the item's, so it shows nothing it recorded. Never so for a
  * failed run: its stop is listed, with the refusals it records, until its failure ends, whatever
  * started since.
@@ -285,7 +286,7 @@ export async function steppedPast(query: Query, runId: string): Promise<boolean>
     `SELECT 1 FROM remote_agent_workflow_runs r
       WHERE r.id = $1 AND r.status <> 'failed'
         AND (EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
-                      WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
+                      WHERE n.item_id = r.item_id AND n.id <> r.id AND ${movedItemOn('n')}
                         AND ${startedAfter('n', 'r', tie)})
           OR EXISTS (SELECT 1 FROM remote_agent_items i
                       WHERE i.id = r.item_id

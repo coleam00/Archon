@@ -1,13 +1,10 @@
 /**
- * Which run repairs which failed run: a restart of it, or a run that supersedes it. The write
- * that ends a repair asks for the runs it repairs (`repairedRuns`), and the reads of open
- * failures for those a repair holds back (`failuresUnderRepair`). A resume is the failed run
- * itself, so it needs neither.
+ * Which runs are one failure: a run, the restarts of it and the runs that supersede it
+ * (`runsOfOneFailure`). The write that ends one of them ends the failure of the others, and the
+ * reads of open failures hold one back while another waits or runs (`failuresUnderRepair`).
  */
-import { isRecord } from '@archon/paths/record';
 import {
   OWED_START_BINDING_STATUSES,
-  readResourceStartReceiptId,
   RESTART_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import {
@@ -72,64 +69,92 @@ export async function openRestarts(
 }
 
 /**
- * The runs a run repairs: the one its start receipt restarts, and the one it supersedes. Both
- * are asked because a restart handed a checkout to continue records the run that handed it on as
- * the one it continues, not the run it restarts. A run that adopts another repairs none.
- * `failuresUnderRepair` reads the same relation from the failed run's side.
+ * For each run of `runIds`, every run that is one piece of work with it, itself included: the
+ * runs linked, in either direction and through any number of runs, by a restart or by superseding
+ * one another on the same item. So a run, its restarts, their restarts and its resumes are one
+ * failure, and the run of them that ends last says how it stands. A restart is read from its
+ * receipt, since one handed a checkout to continue records the run that handed it on, not the run
+ * it restarts. A run that adopts another is work of its own.
  */
-export async function repairedRuns(
+export async function runsOfOneFailure(
   query: TransactionQuery,
-  adoptedFrom: string | null,
-  metadata: Record<string, unknown>
-): Promise<string[]> {
-  const continuation = metadata[CONTINUATION_METADATA_KEY];
-  const supersedes =
-    adoptedFrom !== null &&
-    isRecord(continuation) &&
-    continuation.mode === CONTINUATION_MODES.supersede;
-  const receiptId = readResourceStartReceiptId(metadata);
-  const receipt =
-    receiptId === undefined
-      ? undefined
-      : (
-          await query<{ source_instance_id: string; source_actor: unknown }>(
-            'SELECT source_instance_id, source_actor FROM remote_agent_start_receipts WHERE id = $1',
-            [receiptId]
-          )
-        ).rows[0];
-  const cause =
-    receiptId === undefined || receipt === undefined
-      ? null
-      : storedStartCause({
-          id: receiptId,
-          sourceInstanceId: receipt.source_instance_id,
-          sourceActor: receipt.source_actor,
-        });
-  return [
-    ...(supersedes ? [adoptedFrom] : []),
-    ...(cause?.kind === 'restart' ? [cause.runId] : []),
-  ];
+  runIds: readonly string[]
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  if (runIds.length === 0) return new Map();
+  const links = new Map<string, Set<string>>();
+  const link = (a: string, b: string): void => {
+    links.set(a, (links.get(a) ?? new Set()).add(b));
+    links.set(b, (links.get(b) ?? new Set()).add(a));
+  };
+  // People restart runs, so these are few; the actor is JSON text that only its reader reads.
+  const restarts = await query<{ id: string; source_actor: unknown; run_id: string }>(
+    `SELECT CAST(r.id AS TEXT) AS id, r.source_actor, CAST(q.id AS TEXT) AS run_id
+       FROM remote_agent_start_receipts r
+       JOIN remote_agent_resource_start_requests q ON q.receipt_id = r.id
+      WHERE r.source_instance_id = $1 AND q.status = 'admitted'`,
+    [RESTART_SOURCE_ACTOR]
+  );
+  for (const row of restarts.rows) {
+    const cause = storedStartCause({
+      id: row.id,
+      sourceInstanceId: RESTART_SOURCE_ACTOR,
+      sourceActor: row.source_actor,
+    });
+    if (cause?.kind === 'restart') link(row.run_id, cause.runId);
+  }
+  // Superseding runs are read step by step from the runs asked for, never from the history.
+  const visited = new Set<string>();
+  for (let next = [...new Set(runIds)]; next.length > 0; ) {
+    for (const id of next) visited.add(id);
+    const params: unknown[] = [];
+    const ids = sqlInList(params, next);
+    const superseding = (column: string): string =>
+      `SELECT CAST(n.id AS TEXT) AS id, CAST(f.id AS TEXT) AS superseded
+         FROM remote_agent_workflow_runs n
+         JOIN remote_agent_workflow_runs f ON f.id = n.adopted_from_run_id AND f.item_id = n.item_id
+        WHERE n.${column} IN (${ids})
+          AND ${recordedText('n.metadata', `${CONTINUATION_METADATA_KEY}.mode`)} = '${CONTINUATION_MODES.supersede}'`;
+    const { rows } = await query<{ id: string; superseded: string }>(
+      `${superseding('id')} UNION ${superseding('adopted_from_run_id')}`,
+      params
+    );
+    for (const row of rows) link(row.id, row.superseded);
+    next = [...new Set(next.flatMap(id => [...(links.get(id) ?? [])]))].filter(
+      id => !visited.has(id)
+    );
+  }
+  return new Map(runIds.map(id => [id, linkedTo(id, links)]));
+}
+
+/** The runs `links` leads to from `runId`, itself included; a Set also visits what joins it. */
+function linkedTo(
+  runId: string,
+  links: ReadonlyMap<string, ReadonlySet<string>>
+): ReadonlySet<string> {
+  const found = new Set([runId]);
+  for (const id of found) for (const other of links.get(id) ?? []) found.add(other);
+  return found;
 }
 
 /**
- * Which of the failed runs `runIds` a repair of them waits for or runs now: an open restart
- * (`openRestarts`), or a live run on the same item that supersedes it, as a restart in a fresh
- * lane is recorded too. Such a failure is held back, not ended: a repair that is cancelled or
- * withdrawn leaves it listed again. The write side of the relation is `repairedRuns`.
+ * Which of the failed runs `runIds` a repair waits for or runs now: a run of the same failure
+ * (`runsOfOneFailure`) is live, or has an open restart (`openRestarts`). Such a failure is held
+ * back, not ended: a repair that is cancelled or withdrawn leaves it listed again.
  */
 export async function failuresUnderRepair(runIds: readonly string[]): Promise<ReadonlySet<string>> {
   if (runIds.length === 0) return new Set();
+  const query: TransactionQuery = (sql, params) => getDatabase().query(sql, params);
+  const failures = await runsOfOneFailure(query, runIds);
+  const runs = [...new Set([...failures.values()].flatMap(ids => [...ids]))];
+  const restarted = await openRestarts(runs);
   const params: unknown[] = [];
-  const superseded = await getDatabase().query<{ id: string }>(
-    `SELECT DISTINCT CAST(f.id AS TEXT) AS id
-       FROM remote_agent_workflow_runs n
-       JOIN remote_agent_workflow_runs f ON f.id = n.adopted_from_run_id AND f.item_id = n.item_id
-      WHERE n.adopted_from_run_id IN (${sqlInList(params, runIds)}) AND ${liveRunCondition('n')}
-        AND ${recordedText('n.metadata', `${CONTINUATION_METADATA_KEY}.mode`)} = '${CONTINUATION_MODES.supersede}'`,
+  const live = await query<{ id: string }>(
+    `SELECT CAST(r.id AS TEXT) AS id FROM remote_agent_workflow_runs r
+      WHERE r.id IN (${sqlInList(params, runs)}) AND ${liveRunCondition('r')}`,
     params
   );
-  return new Set([
-    ...(await openRestarts(runIds)).keys(),
-    ...superseded.rows.map(row => String(row.id)),
-  ]);
+  const repairing = new Set([...restarted.keys(), ...live.rows.map(row => row.id)]);
+  return new Set(
+    [...failures].flatMap(([id, ids]) => ([...ids].some(run => repairing.has(run)) ? [id] : []))
+  );
 }
