@@ -51,13 +51,17 @@ import { describeSqlFoldedRefusedStartConformance } from './folded-refused-start
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlItemFailureConformance } from './item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
-import { stoppedItemRunsSql } from './item-stops';
+import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
 import { refusedStartBindingsSql } from './refused-starts';
 import { receiptBindingsSql } from './start-receipt-reads';
 import { listItemLinksSql } from './item-links';
-import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
+import {
+  OBSERVES_ITEM_METADATA_KEY,
+  RUN_FAILED_METADATA_KEY,
+} from '@archon/workflows/schemas/item-role';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import {
@@ -197,6 +201,14 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           expect(last).toContain('using idx_workflow_runs_item_steps');
           expect(last).not.toContain(OBSERVES_ITEM_METADATA_KEY);
         }
+      }
+      // Both reads of failures take each named item's open ones from the index of those alone.
+      for (const read of [stoppedItemRunsSql, runFailuresSql]) {
+        const params: unknown[] = [];
+        const plan = await explain(read(params, { runs: ids(), items: ids() }), params);
+        const open = node(plan, 'f');
+        expect(open).toContain('using idx_workflow_runs_open_failures');
+        expect(open).not.toContain(RUN_FAILED_METADATA_KEY);
       }
       // An item's active links are read from each side's partial index, so its ended link
       // history costs nothing.
@@ -551,6 +563,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
+  describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);

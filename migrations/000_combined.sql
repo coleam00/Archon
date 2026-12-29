@@ -1792,6 +1792,39 @@ DROP INDEX IF EXISTS idx_workflow_runs_item;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
   ON remote_agent_workflow_runs(item_id, started_at)
   WHERE item_id IS NOT NULL AND (metadata->>'observes_item') IS NULL;
+-- An item's failures that have not ended (`unendedItemFailure` in item-failures.ts), so a read of one
+-- item's open failures never visits its run history; the predicate is that read's own.
+-- The index's absence is also what says this database has not run the UPDATE before it, which
+-- ends (`run_failed: false`) the failures the earlier rule had closed for good without storing
+-- it, or every old one would be listed: a step any later step followed, one deleted since
+-- included, and a run no stop shows that a later run of its workflow followed on the item. One
+-- hidden only by an open question or wait was going to be listed again and is left. A later
+-- apply finds the index and marks nothing. Renaming or dropping the index would run the marking
+-- again, against failures the current rule still lists.
+UPDATE remote_agent_workflow_runs r
+   SET metadata = r.metadata || '{"run_failed": false}'::jsonb
+ WHERE to_regclass('idx_workflow_runs_open_failures') IS NULL
+   AND r.status = 'failed' AND r.parent_run_id IS NULL AND r.item_id IS NOT NULL
+   AND jsonb_typeof(r.metadata) = 'object'
+   AND (r.metadata->>'run_failed') IS DISTINCT FROM 'false'
+   AND (r.metadata->'stop_reason'->>'reason') IS DISTINCT FROM 'outcome_unknown'
+   AND CASE
+     WHEN (r.metadata->>'run_failed') IS NOT NULL
+       OR (r.metadata->'stop_reason'->>'reason') IS NOT DISTINCT FROM 'launch_failed'
+     THEN EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                   WHERE n.item_id = r.item_id AND n.workflow_name = r.workflow_name
+                     AND (n.started_at, n.id) > (r.started_at, r.id))
+     ELSE EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                   WHERE n.item_id = r.item_id AND (n.metadata->>'observes_item') IS NULL
+                     AND (n.started_at, n.id) > (r.started_at, r.id))
+       OR EXISTS (SELECT 1 FROM remote_agent_items i
+                   WHERE i.id = r.item_id
+                     AND (i.moved_on_at, i.moved_on_tie) > (r.started_at, r.id))
+   END;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures
+  ON remote_agent_workflow_runs(item_id)
+  WHERE item_id IS NOT NULL AND status = 'failed' AND parent_run_id IS NULL
+    AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
 -- The ended-run list: the runs that failed, and those that completed with a named outcome, by
 -- when each ended. Expression and predicates are spelled as the read spells them.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed

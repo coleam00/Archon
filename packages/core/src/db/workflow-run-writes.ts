@@ -31,7 +31,7 @@ import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
 import { stepRun } from './item-step';
-import { closeRunFailuresBefore } from './item-stops';
+import { closeRunFailuresBefore } from './item-failures';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow, runEndedAt } from './workflow-run-shared';
 import { mergeMetadata } from './metadata-merge';

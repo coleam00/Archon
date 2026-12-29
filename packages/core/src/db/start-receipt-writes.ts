@@ -21,7 +21,7 @@ import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } fr
 import { ensureItemInProject } from './items';
 import { dropAnsweredRefusal, dropRestartRefusals, recordRefusedHandoffStops } from './item-stops';
 import { recordRefusalRunsSeen } from './refused-starts';
-import { openRestarts } from './start-receipt-reads';
+import { openRestarts } from './run-repairs';
 import type { TransactionQuery as Query } from './resource-slots';
 import { getLog } from './workflow-run-shared';
 
