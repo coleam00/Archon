@@ -44,14 +44,14 @@ describe.skipIf(process.platform === 'win32')('linkWorktreeFiles', () => {
   test('links an ignored path to the canonical repo, creating a missing source, and is idempotent', async () => {
     await writeFile(join(worktree, '.gitignore'), '..cache\n');
 
-    expect(await linkWorktreeFiles(canonical, worktree, ['..cache/'])).toEqual(['..cache']);
+    expect(await linkWorktreeFiles(canonical, worktree, ['..cache/'])).toEqual([]);
     const link = join(worktree, '..cache');
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
     expect(await realpath(link)).toBe(join(canonical, '..cache'));
     await writeFile(join(link, 'index.db'), 'shared');
     expect(await readFile(join(canonical, '..cache', 'index.db'), 'utf8')).toBe('shared');
 
-    expect(await linkWorktreeFiles(canonical, worktree, ['..cache'])).toEqual(['..cache']);
+    expect(await linkWorktreeFiles(canonical, worktree, ['..cache'])).toEqual([]);
     expect(await realpath(link)).toBe(join(canonical, '..cache'));
     expect(await git(worktree, 'status', '--porcelain')).toBe('?? .gitignore\n');
   });
@@ -62,7 +62,9 @@ describe.skipIf(process.platform === 'win32')('linkWorktreeFiles', () => {
     await mkdir(join(worktree, 'logs'));
     await writeFile(join(worktree, 'logs', 'own.log'), 'mine');
 
-    expect(await linkWorktreeFiles(canonical, worktree, ['logs'])).toEqual([]);
+    expect(await linkWorktreeFiles(canonical, worktree, ['logs'])).toEqual([
+      { entry: 'logs', kind: 'path_taken' },
+    ]);
     expect((await lstat(join(worktree, 'logs'))).isSymbolicLink()).toBe(false);
     expect(await readFile(join(worktree, 'logs', 'own.log'), 'utf8')).toBe('mine');
   });
@@ -70,14 +72,34 @@ describe.skipIf(process.platform === 'win32')('linkWorktreeFiles', () => {
   test('removes a link git would not ignore', async () => {
     // A directory-only pattern does not match a symlink, which git sees as a file.
     await writeFile(join(worktree, '.gitignore'), 'cache/\n');
+    await mkdir(join(canonical, 'cache'));
 
-    expect(await linkWorktreeFiles(canonical, worktree, ['cache'])).toEqual([]);
-    expect(await readdir(worktree)).not.toContain('cache');
+    // `absent` has no source in the canonical repo, which earns it no exception.
+    expect(await linkWorktreeFiles(canonical, worktree, ['cache/', 'absent'])).toEqual([
+      { entry: 'cache/', kind: 'not_ignored', linkRemains: false },
+      { entry: 'absent', kind: 'not_ignored', linkRemains: false },
+    ]);
     expect(await git(worktree, 'status', '--porcelain')).toBe('?? .gitignore\n');
   });
 
-  test('refuses a path outside either root', async () => {
-    expect(await linkWorktreeFiles(canonical, worktree, ['../escape'])).toEqual([]);
+  test('removes a link when git cannot say whether it is ignored', async () => {
+    const notARepo = join(root, 'not-a-repo');
+    // An invalid `.git` file also stops git from finding a repository above the temp root.
+    await mkdir(notARepo);
+    await writeFile(join(notARepo, '.git'), 'broken');
+
+    expect(await linkWorktreeFiles(canonical, notARepo, ['cache'])).toEqual([
+      { entry: 'cache', kind: 'ignore_check_failed', linkRemains: false },
+    ]);
+    expect(await readdir(notARepo)).toEqual(['.git']);
+  });
+
+  test('refuses an absolute path and one outside either root, creating nothing', async () => {
+    expect(await linkWorktreeFiles(canonical, worktree, ['../escape', '/abs/cache'])).toEqual([
+      { entry: '../escape', kind: 'outside_root' },
+      { entry: '/abs/cache', kind: 'outside_root' },
+    ]);
     expect((await readdir(root)).sort()).toEqual(['canonical', 'worktree']);
+    expect(await readdir(canonical)).toEqual([]);
   });
 });
