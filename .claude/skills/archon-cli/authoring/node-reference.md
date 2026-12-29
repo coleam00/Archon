@@ -491,7 +491,12 @@ stands in for the answer and must match the form's output, e.g.
 `review: { decision: approve, text: "" }`. A time or event wait's stub is the result it ends
 with, e.g. `{ status: satisfied, waited_ms: 3600000 }` or
 `{ status: expired, waited_ms: 86400000, event: checks.complete }`; one the real wait cannot
-give fails the node and says what to change. 
+give fails the node and says what to change.
+
+Executed code (`exec-code: true`, or `workflow dry-run --exec-code`) keeps `state` documents for that one
+dry run, under the same revision and lease rules as a run. They start empty, never with the install's;
+`fixture.state` sets the project's documents a fixture starts with, each at revision 1, e.g.
+`state: { review/ledger: { seen: [] } }`.
 
 For a multi-round route, put sequences in fixture metadata, never reinterpret an ordinary array output:
 

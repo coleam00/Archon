@@ -110,7 +110,7 @@ Every Bun script, inline or named, can import `archon:script`. There is nothing 
 | `outcomes()` | Read how each node of this run has ended so far |
 | `forge(operation, request)` | Call GitHub, or another forge, through its plugin |
 | `repository()` | Get the repository this run acts on, as `{ host, path }`, or `null` |
-| `state.get`, `put`, `patch`, `delete`, `list`, `listValues`, `claim` | Keep data between runs. See [State](/reference/state/) |
+| `state.get`, `put`, `patch`, `delete`, `list`, `listValues`, `claim` | Keep data between runs. See [State](/reference/state/). In a dry run it is [state of the test](/guides/testing-workflows/#test-steps-that-keep-state) |
 | `item()` | Read this run's item: its runs, questions, answers and links. `null` without one |
 | `items(query)` | Read the project's items over a period, a page at a time |
 | `runResult(id)` | Read the result of another run of this project |

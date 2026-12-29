@@ -17,20 +17,16 @@ const nodeIdentitySchema = nodeExecutionMetadataSchema
   .pick({ runId: true, path: true })
   .extend({ simulation: nodeSimulationSchema.optional() });
 
-/** The node identity the engine hands a node process, checked against `WORKFLOW_ID`. */
-function readNodeIdentity(runId: string, env: NodeJS.ProcessEnv) {
-  let supplied: unknown = null;
+/** The node identity the engine hands a node process; undefined when absent or malformed. */
+function parseNodeIdentity(env: NodeJS.ProcessEnv) {
+  let supplied: unknown;
   try {
     supplied = JSON.parse(env.ARCHON_NODE_EXECUTION || 'null');
   } catch {
-    // Reported below with the same message as a missing identity.
+    // Malformed reads as missing: `readCallingNode` reports both with one message.
+    return undefined;
   }
-  const parsedIdentity = nodeIdentitySchema.safeParse(supplied);
-  if (!parsedIdentity.success)
-    throw new Error('WORKFLOW_ID requires ARCHON_NODE_EXECUTION as JSON with runId and path');
-  const identity = parsedIdentity.data;
-  if (identity.runId !== runId) throw new Error('ARCHON_NODE_EXECUTION does not match WORKFLOW_ID');
-  return identity;
+  return nodeIdentitySchema.safeParse(supplied).data;
 }
 
 /**
@@ -38,15 +34,19 @@ function readNodeIdentity(runId: string, env: NodeJS.ProcessEnv) {
  * run; this only reads the environment.
  */
 export function readCallingNode(runId: string, env: NodeJS.ProcessEnv): CallingNode {
-  return { runId, nodePath: readNodeIdentity(runId, env).path };
+  const identity = parseNodeIdentity(env);
+  if (identity === undefined)
+    throw new Error('WORKFLOW_ID requires ARCHON_NODE_EXECUTION as JSON with runId and path');
+  if (identity.runId !== runId) throw new Error('ARCHON_NODE_EXECUTION does not match WORKFLOW_ID');
+  return { runId, nodePath: identity.path };
 }
 
-/** Set when a dry run executes the calling node: no store knows its run. */
-export function readCallingSimulation(
-  runId: string,
-  env: NodeJS.ProcessEnv
-): NodeSimulation | undefined {
-  return readNodeIdentity(runId, env).simulation;
+/**
+ * Set when a dry run executes the calling node: its run is in the simulation's own store. It
+ * only says which store the call is for; the command checks the identity (`readCallingNode`).
+ */
+export function readCallingSimulation(env: NodeJS.ProcessEnv): NodeSimulation | undefined {
+  return parseNodeIdentity(env)?.simulation;
 }
 
 /**

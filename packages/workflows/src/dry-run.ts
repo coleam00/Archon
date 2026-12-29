@@ -44,7 +44,7 @@ import {
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
-import { readDryRunNotices } from './dry-run/notices';
+import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
 
 export {
@@ -169,6 +169,8 @@ interface DryRunOptions {
   /** Where a `file` setting's path is looked for. Undefined means `cwd`. */
   settingFiles?: SettingFiles;
   execCode?: boolean;
+  /** The project's state documents executed code starts with, by name; none when omitted. */
+  state?: DryRunState;
   /** Fill reached nodes without explicit stubs using schema-valid deterministic placeholders. */
   defaultStubs?: boolean;
   /**
@@ -208,7 +210,11 @@ function createDryRunContext(
     artifactsDir: join(tempRoot, 'artifacts'),
     stateDir: join(tempRoot, 'state'),
     logDir: join(tempRoot, 'logs'),
-    noticesFile: join(tempRoot, 'notices.jsonl'),
+    store: dryRunStore(join(tempRoot, 'store'), {
+      workflowName: options.workflow.name,
+      cwd: options.cwd,
+      state: options.state,
+    }),
     execCode: options.execCode ?? false,
     defaultStubs: options.defaultStubs ?? false,
     trace: [],
@@ -276,7 +282,7 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
     await runWithRunRepository(repository, () =>
       simulateNodes(options.workflow.plan, outputs, ctx)
     );
-    notices = await readDryRunNotices(ctx.noticesFile);
+    notices = await ctx.store.notices();
   } finally {
     await releaseSimulationScratch(ctx, tempRoot);
   }

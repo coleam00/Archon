@@ -277,13 +277,14 @@ export async function runWorkflowAttention(
   });
 }
 
-export async function runWorkflowNotice(route: WorkflowRoute): Promise<PlainExit> {
-  const { positionals, values, json, commands } = route;
+export async function runWorkflowNotice(ctx: CliRouteContext): Promise<PlainExit> {
+  const { positionals, values, json, commands } = await loadWorkflowCommands(ctx);
   const text = positionals[2];
   if (text === undefined || positionals[3] !== undefined)
     return await fail(json, commands.WORKFLOW_NOTICE_USAGE);
+  const { createNodeCommandHost } = await import('../utils/command-host');
   return await commands.workflowNoticeCommand(
-    route.host,
+    await createNodeCommandHost(process.env),
     text,
     (values.label as string[] | undefined) ?? [],
     json

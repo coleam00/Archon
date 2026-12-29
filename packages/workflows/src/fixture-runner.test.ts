@@ -250,6 +250,21 @@ describe('parseFixtureFile', () => {
       expect(parseFixtureFile(body, 'x').declaration.expect).toBe(outcome);
     }
   });
+
+  it('takes starting state only as documents a put accepts, and only for executed code', () => {
+    const parse = (state: string, execCode = true) =>
+      parseFixtureFile(`fixture: { state: ${state} }\nexec-code: ${String(execCode)}`, 'x');
+    expect(parse('{ review/ledger: { seen: [1] } }').declaration.state).toEqual({
+      'review/ledger': { seen: [1] },
+    });
+    expect(() => parse('{ ledger: 1 }', false)).toThrow("'state' needs 'exec-code: true'");
+    for (const refused of [
+      '{ ledger: null }',
+      '{ Not a name: 1 }',
+      `{ ledger: ${'x'.repeat(65536)} }`,
+    ])
+      expect(() => parse(refused)).toThrow("'fixture' block");
+  });
 });
 
 describe('runFixtures', () => {

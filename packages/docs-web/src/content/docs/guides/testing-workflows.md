@@ -52,7 +52,7 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 - A node from an included workflow is `<include>__<node>`. A node in a loop body keeps its own id.
 - An `include:` with `fan_out` cannot be dry-run, also not with a stub. Test the included workflow by itself.
 
-`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust.
+`--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Two things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices, which it lists instead of sending.
 
 ## Keep tests as fixtures
 
@@ -85,6 +85,7 @@ The `fixture:` block takes these keys:
 | `iteration-stubs` | One output per loop round; see below |
 | `wait-labels` | The exact labels of a wait, under its node's name: `{ base: { topic: base-branch } }` |
 | `session-continues` | Which node's session a `context: { resume }` node continues |
+| `state` | The state documents that code finds, by name. Needs `exec-code: true` |
 
 Beside the block, `exec-code: true` runs code as `--exec-code` does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network.
 
@@ -106,6 +107,42 @@ after: done
 
 The last entry repeats when there are more rounds.
 
+### Test steps that keep state
+
+Code that a dry run or a fixture executes gets [state documents](/reference/state/) of its own. They start empty, never with what your project has stored. Later steps see what earlier ones wrote, with the same revisions, conflicts and leases as in a run, and all of it is gone when the test ends.
+
+```yaml
+name: count-visits
+description: Count one visit and report the total
+nodes:
+  - id: count
+    runtime: bun
+    script: |
+      import { emit, refuse, state } from 'archon:script';
+      const before = state.get('visits');
+      const total = Number(before.value ?? 0) + 1;
+      const write = state.put('visits', total, { ifRevision: before.revision });
+      if (write.ok) emit({ total });
+      else refuse(`not saved: ${write.conflict}`);
+  - id: report
+    depends_on: [count]
+    bash: archon state get visits
+  - id: tell
+    depends_on: [report]
+    prompt: "Say how many visits there were: $report.output"
+```
+
+`archon workflow dry-run count-visits --exec-code --default-stubs` runs both steps and starts without the document. A fixture can say what is there at the start. Each document then begins at revision 1:
+
+```yaml
+fixture:
+  state:
+    visits: 41
+  resolved-text-contains: { tell: '"value": 42' }
+exec-code: true
+tell: done
+```
+
 ## Prove that a test can fail
 
 A fixture that never failed proves little. Break the workflow once, for example by turning a condition around, and see the fixture fail. Then put it back.
@@ -114,4 +151,4 @@ A fixture that never failed proves little. Break the workflow once, for example 
 
 `archon workflow try --workflow <name> --project <project> --source .` starts a real run with the workflow files of this directory, committed or not. This one calls models and costs money.
 
-`state` does not work in a dry run. To test it for free, as well as fan-outs, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.
+To test a fan-out for free, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.

@@ -19,6 +19,8 @@
  *       review: { area: delivery }
  *     session-continues:         # the session a named resume's first reached turn
  *       report: fix              # continues: its source, or a newer upstream resumer
+ *     state:                     # state documents executed code finds, by name (exec-code only)
+ *       review/ledger: { seen: [] }
  *   exec-code: false             # opt into unstubbed executable bodies and loop probes
  *
  * Every remaining key is a node-id → stub-output entry, exactly what
@@ -80,6 +82,7 @@ import {
 } from './fixture-expectations';
 import { assertDisjointStubs } from './dry-run/stubs';
 import { firstOperationalFailure } from './dry-run/context';
+import { dryRunStateSchema } from './dry-run/store';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -104,6 +107,7 @@ export const fixtureDeclarationSchema = z
     'wait-labels': z.record(z.string(), attentionLabelsSchema).optional(),
     'session-continues': z.record(z.string(), z.string()).optional(),
     'iteration-stubs': dryRunIterationStubsSchema.optional(),
+    state: dryRunStateSchema.optional(),
   })
   .strict()
   .refine(decl => decl.expect !== 'failed' || decl['fail-node'] !== undefined, {
@@ -130,33 +134,25 @@ export function parseFixtureFile(text: string, path: string): ParsedFixtureFile 
     throw new Error(`Invalid fixture '${path}': expected one YAML mapping`);
   }
 
-  const entries = Object.entries(parsed as Record<string, unknown>);
-  const rest: [string, unknown][] = [];
-  let declaration: FixtureDeclaration = { expect: 'completed' };
-  let execCode = false;
-  for (const [key, value] of entries) {
-    if (!RESERVED_FIXTURE_KEYS.has(key)) {
-      rest.push([key, value]);
-      continue;
-    }
-    if (key === 'exec-code') {
-      if (typeof value !== 'boolean') {
-        throw new Error(`Invalid fixture '${path}': 'exec-code' must be true or false`);
-      }
-      execCode = value;
-      continue;
-    }
-    const result = fixtureDeclarationSchema.safeParse(value ?? {});
-    if (!result.success) {
-      const issues = result.error.issues
-        .map(issue => `${issue.path.join('.')}: ${issue.message}`)
-        .join('; ');
-      throw new Error(`Invalid fixture '${path}': 'fixture' block — ${issues}`);
-    }
-    declaration = result.data;
+  const { fixture, 'exec-code': execCode = false } = parsed as Record<string, unknown>;
+  if (typeof execCode !== 'boolean') {
+    throw new Error(`Invalid fixture '${path}': 'exec-code' must be true or false`);
   }
+  const block = fixtureDeclarationSchema.safeParse(fixture ?? {});
+  if (!block.success) {
+    const issues = block.error.issues
+      .map(issue => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid fixture '${path}': 'fixture' block — ${issues}`);
+  }
+  const declaration = block.data;
+  if (declaration.state !== undefined && !execCode)
+    throw new Error(
+      `Invalid fixture '${path}': 'state' needs 'exec-code: true'; without it no code runs that could read it`
+    );
 
-  const stubsResult = dryRunStubsSchema.safeParse(Object.fromEntries(rest));
+  const nodeStubs = Object.entries(parsed).filter(([key]) => !RESERVED_FIXTURE_KEYS.has(key));
+  const stubsResult = dryRunStubsSchema.safeParse(Object.fromEntries(nodeStubs));
   if (!stubsResult.success) {
     const issues = stubsResult.error.issues
       .map(issue => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
@@ -715,6 +711,7 @@ async function checkFixture(
         iterationStubs: parsed.iterationStubs,
         ...(inputs ? { inputs } : {}),
         execCode,
+        ...(parsed.declaration.state ? { state: parsed.declaration.state } : {}),
         execWorkspace: workspace,
         sourceRoots: captured,
         ...(config ? { config } : {}),

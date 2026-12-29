@@ -334,10 +334,10 @@ export const nodeExecutionMetadataSchema = z.object({
 export type NodeExecutionMetadata = z.infer<typeof nodeExecutionMetadataSchema>;
 
 /**
- * What a process executed by a dry run is told beside its identity: the file that takes its
- * notices. Only the process environment carries it; it is no part of a stored record.
+ * What a process executed by a dry run is told beside its identity: the root of the file store
+ * that holds its run, which a command it calls opens instead of the install's store. Only the process environment carries it; it is no part of a stored record.
  */
-export const nodeSimulationSchema = z.object({ noticesFile: z.string().min(1) });
+export const nodeSimulationSchema = z.object({ storeRoot: z.string().min(1) });
 export type NodeSimulation = z.infer<typeof nodeSimulationSchema>;
 
 /** Run identity comes from the event envelope; lifecycle is reconstructed from its type. */

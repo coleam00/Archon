@@ -120,7 +120,6 @@
     "./validation-config": "./src/validation-config.ts",
     "./skip-cause": "./src/skip-cause.ts",
     "./dry-run": "./src/dry-run.ts",
-    "./dry-run/notices": "./src/dry-run/notices.ts",
     "./output-types": "./src/output-types.ts",
     "./graph-plan": "./src/graph-plan.ts",
     "./utils/map-with-limit": "./src/utils/map-with-limit.ts",
