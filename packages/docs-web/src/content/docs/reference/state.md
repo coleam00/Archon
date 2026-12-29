@@ -36,7 +36,9 @@ state.update('review/runs', (runs: string[] | null) => [...(runs ?? []), runId()
 - **So the function must not act outside**: no forge call, no message, no file. It may run more than once.
 - The value is `null` when the document does not exist or was deleted.
 - The function must be synchronous. When it throws, nothing is written.
+- The function cannot return `null`: that means no document, so the call refuses it and writes nothing. `state.delete` removes a project's document.
 - When other writes keep landing first, the call gives up after a bounded number of tries. It throws and has written nothing.
+- When the host refuses the write, for example because the value is too large or the name is not allowed, the call throws a `HostCommandError` and nothing was written. When the store failed or the host gave no answer, the same error means that the change may have been written.
 - `{ install: true }` as the third argument changes a document of the whole install. `state.get` and `state.put` take it too; the other calls reach the project only.
 
 ## Use a state document in a workflow

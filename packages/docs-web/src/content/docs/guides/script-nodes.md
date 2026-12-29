@@ -123,7 +123,7 @@ Every Bun script, inline or named, can import `archon:script`. There is nothing 
 Rules that prevent wrong results:
 
 - **Never call `process.exit()`.** It can cut off a large result, which then reads as a complete one. Let the script end.
-- **Never repeat a write whose outcome is unknown**; see [below](#act-outside-archon-once). `forge()` throws a `ForgeError`; when `error.mutation?.outcome` is `outcome_unknown`, the write may have happened. A `HostCommandError` after a write means the same.
+- **Never repeat a write whose outcome is unknown**; see [below](#act-outside-archon-once). `forge()` throws a `ForgeError`; when `error.mutation?.outcome` is `outcome_unknown`, the write may have happened. A `HostCommandError` after a write means the same when the host gave no answer or its store failed. When the host refused the write, such as a state value that is too large, nothing was written.
 - `forge()` can block for up to 65 minutes, because it waits for a rate limit to end and tries once more. A shorter `timeout` on the node ends that wait.
 - To change a [state document](/reference/state/#change-a-state-document), call `state.update`: it starts over when another run wrote first. The other `state` writes do not throw on a conflict. They return `{ ok: false, conflict }`, so check `ok`.
 - In a [container run](/guides/container-isolation/), everything that talks to Archon throws: `forge`, `repository`, `state`, `item`, `items`, `runResult`, `notice`, `trigger.fire` and the record functions.

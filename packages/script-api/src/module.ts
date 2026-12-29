@@ -104,8 +104,9 @@ export function refuse(reason: string): void {
 }
 
 /**
- * The host CLI gave no usable answer: it could not be started, or it exited without the
- * JSON its command prints. After a write, the write may or may not have happened.
+ * The host CLI did not do what was asked: it refused, it failed, or it gave no usable answer.
+ * When it refused a write, such as a state value that is too large or a name that is not
+ * allowed, nothing was written. When it failed or gave no answer, the write may have happened.
  */
 export class HostCommandError extends Error {
   constructor(
@@ -356,14 +357,16 @@ function prefixFlag(prefix: string | undefined): string[] {
 export const state = {
   /**
    * Change a document: `change` gets its current value, null when the document does not exist
-   * or was deleted, and returns the next one. Returns the revision written. Runs that change
-   * one document at once all take effect: when another write lands first, `change` runs again
-   * on the new value. So it must not act outside, such as a forge call, a message or a file.
+   * or was deleted, and returns the next one, never null. Returns the revision written. Runs
+   * that change one document at once all take effect: when another write lands first, `change`
+   * runs again on the new value. So it must not act outside, such as a forge call, a message
+   * or a file.
    *
    * `change` is synchronous; when it throws, nothing is written and the error passes through.
    * `T` is the caller's claim about the stored value, which is not checked. Throws after a
    * bounded number of tries, with nothing written, and {@link HostCommandError} when the host
-   * gives no answer, in which case the change may or may not have been written.
+   * refuses the write, with nothing written, or when it fails or gives no answer, in which
+   * case the change may have been written.
    */
   update<T>(
     name: string,
@@ -376,6 +379,10 @@ export const state = {
       if (next instanceof Promise)
         throw new Error(
           `state document '${name}' was not changed: the change function returned a promise; it must be synchronous`
+        );
+      if (next === null)
+        throw new Error(
+          `state document '${name}' was not changed: the change function returned null, which means no document; state.delete removes a project's document`
         );
       if (JSON.stringify(next) === undefined)
         throw new Error(

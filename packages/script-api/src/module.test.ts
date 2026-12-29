@@ -321,7 +321,7 @@ test('state.update starts over on the new value when another write lands first',
   expect(seen).toEqual([null, ['theirs']]);
 });
 
-test('state.update writes nothing when its function throws, is async or returns nothing', () => {
+test('state.update writes nothing when its function throws, is async, or returns null or nothing', () => {
   const refused = new Error('no');
   const failures: unknown[] = [];
   const calls = stateCallsOf(() => {
@@ -330,12 +330,14 @@ test('state.update writes nothing when its function throws, is async or returns 
         throw refused;
       },
       async (): Promise<string[]> => [],
+      (): null => null,
       (): undefined => undefined,
     ])
       failures.push(thrownBy(() => state.update<unknown>('update/a', change)));
   });
-  expect(failures).toEqual([refused, expect.any(Error), expect.any(Error)]);
+  expect(failures).toEqual([refused, expect.any(Error), expect.any(Error), expect.any(Error)]);
   expect(calls).toEqual([
+    ['get', 'update/a'],
     ['get', 'update/a'],
     ['get', 'update/a'],
     ['get', 'update/a'],
