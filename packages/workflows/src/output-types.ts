@@ -326,7 +326,7 @@ async function selectFile(
     );
   }
   const content = await readFile(filePath, 'utf-8');
-  const parsed = parseWorkflow(content, basename(filePath), context.configuredEnvNames);
+  const parsed = parseWorkflow(content, basename(filePath), context);
   if (!parsed.workflow)
     throw new Error(`Workflow file '${filePath}' does not load: ${parsed.error.error}`);
   return { target, workflows: [parsed.workflow] };

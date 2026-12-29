@@ -126,7 +126,7 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow logs <run-id>',
       description: "Print or follow a run's JSONL transcript",
       prints:
-        'the transcript, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr. It refuses --json',
+        'the transcript, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr',
     },
     {
       kind: 'command',

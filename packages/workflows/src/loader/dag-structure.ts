@@ -14,54 +14,49 @@ import {
   isNodeContextResume,
 } from '../schemas';
 import { COMPOSE_FAN_OUT_STEP_MARKER } from '../fan-out-identity';
-import { isBindingDirective, isBindingDirectiveShape } from '../schemas/node-bindings';
-import { INPUTS_SCOPE } from '../reference-scopes';
-import {
-  EXECUTION_CHECKOUT_REF_SOURCE,
-  OUTPUT_REF_SOURCE,
-  parseWholeExecutionCheckoutRef,
-  parseWholeOutputRef,
-} from '../output-ref';
-import { readComposedBindings, readComposedMeta } from '../compiled-command';
+import { EXECUTION_CHECKOUT_REF_SOURCE, parseWholeExecutionCheckoutRef } from '../output-ref';
+import { readComposedBindings } from '../compiled-command';
 import { transitiveDepsLookup } from '../depends-on';
 import { indexDependencies } from '../graph-plan';
 import type { IncludeCommandContent } from '../compiled-command';
-import { checkNodeReferences, priorRefIds, type DagScope } from './dag-references';
+import {
+  authoredProducerId,
+  checkNodeReferences,
+  describeNode,
+  priorRefIds,
+  referenceOrderError,
+  type DagScope,
+  type LoopBodyPosition,
+} from './dag-references';
 
 import { parseWholeInputsRef } from '../output-ref';
 import { resumeSubject } from './session-inputs';
 
 /** What a nested `validateDagStructure` call inherits from the scopes around it. */
 export interface DagContext {
-  readonly enclosingNodes?: ReadonlyMap<string, AuthoredNode>;
+  readonly within?: LoopBodyPosition;
   readonly includeAliases?: ReadonlyMap<string, string>;
   readonly sessionInputs?: ReadonlySet<string>;
-  readonly eligibleResumeSources?: ReadonlyMap<string, AuthoredNode>;
   readonly loopBodyIds?: ReadonlySet<string>;
   readonly commandContents?: ReadonlyMap<string, IncludeCommandContent>;
+  /** See `ParseContext.admittedRun`. */
+  readonly admittedRun?: boolean;
 }
 
 type NodeCheck = (node: AuthoredNode, scope: DagScope) => string | null;
 
-interface BindingRead {
-  readonly producerIds: readonly string[];
-  readonly readsExecution: boolean;
-}
-
 /**
  * Validate DAG structure: unique IDs, depends_on references exist, no cycles,
- * every runtime-substituted node-output reference points to a known node in its
- * current or enclosing loop scope, and no `when:` compares a free-form AI output to
- * a literal.
+ * every runtime-substituted node-output reference points to a known node upstream of its
+ * reader (`outputOrderProblem`), and no `when:` compares a free-form AI output to a literal.
  * Returns error message or null if valid.
  *
  * Exported so the include-expander can re-run the same structural checks on the
  * fully-flattened, namespaced node list after inlining (duplicate-id collisions,
  * cycles introduced by rewired edges, unknown deps).
  *
- * `enclosingNodes` carries the enclosing loop scope's nodes BY ID rather than just
- * their ids, because a `loop_group` body's `when:` may reference an outer producer and
- * the free-form-AI check needs that producer's type and `output_format`.
+ * `within` places a loop_group body in the scope that holds the group: a body reads outer
+ * nodes too, when they are upstream of the group.
  *
  * `includeAliases` maps a flattened producer id back to the include alias the author
  * referenced, so an output-contract error names `$alias.output.x` as written.
@@ -80,8 +75,9 @@ export function validateDagStructure(
   nodes: readonly AuthoredNode[],
   context: DagContext = {}
 ): string | null {
-  const { enclosingNodes, includeAliases, eligibleResumeSources, loopBodyIds, commandContents } =
-    context;
+  const { within, includeAliases, loopBodyIds, commandContents } = context;
+  const enclosingNodes =
+    within && new Map([...(within.scope.enclosingNodes ?? []), ...within.scope.nodesById]);
   const nodesById = indexNodeIds(nodes, enclosingNodes);
   if (typeof nodesById === 'string') return nodesById;
   const dependsOnError = checkDependsOn(nodes, nodesById);
@@ -93,18 +89,18 @@ export function validateDagStructure(
     nodesById,
     enclosingNodes,
     includeAliases,
-    eligibleResumeSources,
     sessionInputs: context.sessionInputs,
     loopBodyIds,
     commandContents,
-    transitiveDepsOf: transitiveDepsLookup(nodes),
+    within,
+    admittedRun: context.admittedRun === true,
+    upstreamOf: transitiveDepsLookup(nodes, within?.scope.upstreamOf(within.groupId)),
   };
   return (
     checkSharedContextLayers(layers, nodesById, enclosingNodes !== undefined) ??
-    checkSuspensionOrdering(nodes, scope.transitiveDepsOf) ??
+    checkSuspensionOrdering(nodes, scope.upstreamOf) ??
     firstError(scope, checkNodeReferences) ??
     firstError(scope, checkResumeAncestry) ??
-    firstError(scope, checkFanOutItems) ??
     firstError(scope, checkBindings) ??
     firstError(scope, checkLoopGroupBody)
   );
@@ -144,15 +140,6 @@ function indexNodeIds(
     nodesById.set(node.id, node);
   }
   return nodesById;
-}
-
-/** A node as its author wrote it: an inlined node by its own id and workflow. */
-function describeNode(node: AuthoredNode): string {
-  if (isIncludeDirective(node)) return `include '${node.id}' of workflow '${node.include}'`;
-  const composed = readComposedMeta(node);
-  return composed === undefined
-    ? `node '${node.id}'`
-    : `node '${composed.nodeId}' inside included workflow '${composed.origin}'`;
 }
 
 /**
@@ -258,15 +245,14 @@ function hasDurableWait(node: AuthoredNode): boolean {
 
 function checkSuspensionOrdering(
   nodes: readonly AuthoredNode[],
-  transitiveDepsOf: (nodeId: string) => Set<string>
+  upstreamOf: DagScope['upstreamOf']
 ): string | null {
   const suspensionNodes = nodes.filter(canSuspend);
   for (let index = 0; index < suspensionNodes.length; index++) {
     const left = suspensionNodes[index];
     if (left === undefined) continue;
     for (const right of suspensionNodes.slice(index + 1)) {
-      const ordered =
-        transitiveDepsOf(left.id).has(right.id) || transitiveDepsOf(right.id).has(left.id);
+      const ordered = upstreamOf(left.id).has(right.id) || upstreamOf(right.id).has(left.id);
       if (!ordered && (hasDurableWait(left) || hasDurableWait(right))) {
         return `Suspending nodes '${left.id}' and '${right.id}' can run concurrently; add a dependency so only one suspension owns the run cursor at a time`;
       }
@@ -292,11 +278,12 @@ function sessionResumeInputError(
 function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null {
   if (isIncludeDirective(node)) return null;
   if (!isNodeContextResume(node.context)) return null;
-  const { nodesById, enclosingNodes, eligibleResumeSources } = scope;
+  const { nodesById, enclosingNodes } = scope;
   const sourceId = node.context.resume;
   const input = parseWholeInputsRef(sourceId);
   if (input !== undefined) return sessionResumeInputError(node.id, input, scope.sessionInputs);
-  const source = nodesById.get(sourceId) ?? eligibleResumeSources?.get(sourceId);
+  const upstream = scope.upstreamOf(node.id).has(sourceId);
+  const source = nodesById.get(sourceId) ?? (upstream ? enclosingNodes?.get(sourceId) : undefined);
   if (source === undefined && enclosingNodes?.has(sourceId)) {
     return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency of the loop_group`;
   }
@@ -312,106 +299,37 @@ function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null
       alias === undefined ? `'${sourceId}'` : `'${alias}' (include returns '${sourceId}')`;
     return `${resumeSubject(node)} source ${found} is not a session-producing command, prompt, or loop node`;
   }
-  if (nodesById.has(sourceId) && !scope.transitiveDepsOf(node.id).has(sourceId)) {
+  if (!upstream) {
     return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency`;
   }
   return null;
 }
 
 /**
- * fan_out.items (slice 2, PR-C) must reference the output of a node that is a
- * TRANSITIVE dependency of the fan-out node — so the item array is guaranteed
- * produced before the node expands. A same-layer or downstream producer would race
- * (the ref resolves to nothing → the node fails closed at run time); catch it at
- * load time with an actionable message instead. A literal `items` with no `$…output`
- * ref is left to the runtime fail-closed check (it must still parse to an array).
- */
-function checkFanOutItems(node: AuthoredNode, scope: DagScope): string | null {
-  if (
-    isIncludeDirective(node) ||
-    !(isWorkflowNode(node) || isComposeFanOutNode(node)) ||
-    !node.fan_out
-  )
-    return null;
-  const refMatch = new RegExp(OUTPUT_REF_SOURCE).exec(node.fan_out.items);
-  const producerId = refMatch?.[1];
-  if (producerId === undefined) return null; // no ref surface — runtime fail-closed owns it
-  if (!scope.transitiveDepsOf(node.id).has(producerId)) {
-    return `Node '${node.id}' fan_out.items references '$${producerId}.output', which is not an upstream dependency — add '${producerId}' to '${node.id}'.depends_on so its item array is produced first`;
-  }
-  return null;
-}
-
-/**
- * Node-local bindings (#2637) must read UPSTREAM producers, mirroring fan_out.items:
- * depends_on is what guarantees a bound producer is terminal before the consumer
- * runs, so binding resolution needs no new scheduling. Only same-scope producers are
- * enforced — a loop_group body node may read the enclosing scope, whose outputs are
- * settled before the group starts (existing body-ref semantics).
- *
- * A composed command node is scanned through the payload its bindings moved to when
- * expansion compiled its body (#2964). This run over the FLATTENED graph is the only
- * one that can see a caller ref forwarded into a binding through `with:` — the child
- * was proven before that value was inserted, so a ref naming a parent node outside the
- * block's dependencies would otherwise reach the executor and fail the node mid-run.
- *
- * An include's binding directive (#5760) lands in the same places, plus a `workflow:`
- * node's `with:` and the composed inputs a bash or script node reads from its env; those
- * two carry only the directive here, since their plain values keep the lenient template
- * path.
+ * `$<node>.execution.checkoutStart` is valid only as the whole value of a command or script
+ * node's binding, and like an output its producer must be upstream. Output references in
+ * the same bindings are template slots, which `checkNodeReferences` reads.
  */
 function checkBindings(node: AuthoredNode, scope: DagScope): string | null {
-  // Capture before narrowing: the include guard below would otherwise filter a
-  // compose_fan_out node out of the binding check entirely.
-  const composeFanOut = isComposeFanOutNode(node) ? node : undefined;
   if (isIncludeDirective(node)) return null;
-  const directiveError = composedDirectiveOrderError(node, scope);
-  if (directiveError !== null) return directiveError;
   if (isWorkflowNode(node)) return workflowNodeBindingError(node);
-  const nodeWith = isExecNode(node)
-    ? node.with
-    : isAgentNode(node)
-      ? agentNodeBindings(node)
-      : composeFanOut?.with;
-  if (nodeWith === undefined) return null;
-  for (const [name, value] of Object.entries(nodeWith)) {
-    const error = bindingOrderError(node, name, value, scope);
+  const bindings =
+    isExecNode(node) || isComposeFanOutNode(node)
+      ? node.with
+      : isAgentNode(node)
+        ? agentNodeBindings(node)
+        : undefined;
+  for (const [name, value] of Object.entries(bindings ?? {})) {
+    if (typeof value !== 'string' || !new RegExp(EXECUTION_CHECKOUT_REF_SOURCE).test(value))
+      continue;
+    const error = checkoutStartError(node, name, value, scope);
     if (error !== null) return error;
-  }
-  return null;
-}
-
-function composedDirectiveOrderError(node: AuthoredDagNode, scope: DagScope): string | null {
-  const sources = [readComposedMeta(node)?.inputs, isWorkflowNode(node) ? node.with : undefined];
-  for (const source of sources) {
-    for (const [name, value] of Object.entries(source ?? {})) {
-      if (!isBindingDirectiveShape(value)) continue;
-      const error = bindingOrderError(node, name, value, scope);
-      if (error !== null) return error;
-    }
   }
   return null;
 }
 
 function agentNodeBindings(node: AgentNode) {
   return node.source.kind === 'command' ? node.source.with : readComposedBindings(node);
-}
-
-function bindingOrderError(
-  node: AuthoredNode,
-  name: string,
-  value: unknown,
-  scope: DagScope
-): string | null {
-  const read = bindingProducerIds(node, name, value, scope);
-  if (typeof read === 'string') return read;
-  for (const producerId of read.producerIds) {
-    if (!scope.nodesById.has(producerId)) continue; // enclosing scope, or already rejected above
-    if (!scope.transitiveDepsOf(node.id).has(producerId)) {
-      return `Node '${node.id}' binding 'with.${name}' references '$${producerId}.${read.readsExecution ? 'execution.checkoutStart' : 'output'}', which is not an upstream dependency — add '${producerId}' to '${node.id}'.depends_on so its value is produced first`;
-    }
-  }
-  return null;
 }
 
 /**
@@ -429,37 +347,13 @@ function workflowNodeBindingError(node: WorkflowNode): string | null {
   return null;
 }
 
-/** The producers a binding value reads, or the error for a misused checkout-start read. */
-function bindingProducerIds(
-  node: AuthoredNode,
-  name: string,
-  value: unknown,
-  scope: DagScope
-): BindingRead | string {
-  if (typeof value === 'string' && new RegExp(EXECUTION_CHECKOUT_REF_SOURCE).test(value)) {
-    return checkoutStartRead(node, name, value, scope);
-  }
-  const producerIds: string[] = [];
-  if (typeof value === 'string') {
-    const refPattern = new RegExp(OUTPUT_REF_SOURCE, 'g');
-    let refMatch: RegExpExecArray | null;
-    while ((refMatch = refPattern.exec(value)) !== null) {
-      if (refMatch[1] !== INPUTS_SCOPE) producerIds.push(refMatch[1]);
-    }
-  } else if (isBindingDirective(value)) {
-    const ref = parseWholeOutputRef(value.from);
-    if (ref !== undefined) producerIds.push(ref.nodeId);
-  }
-  return { producerIds, readsExecution: false };
-}
-
-/** The producer a whole-value `$<node>.execution.checkoutStart` binding reads, or its misuse error. */
-function checkoutStartRead(
+/** Why one binding may not read `$<node>.execution.checkoutStart`, or null when it may. */
+function checkoutStartError(
   node: AuthoredNode,
   name: string,
   value: string,
   scope: DagScope
-): BindingRead | string {
+): string | null {
   const producerId = parseWholeExecutionCheckoutRef(value);
   if (isComposeFanOutNode(node)) {
     return `Node '${node.id}' binding 'with.${name}' reads '$<node>.execution.checkoutStart', which a composed fan-out cannot pass to its instances; only a command or script node's binding can read it`;
@@ -479,16 +373,17 @@ function checkoutStartRead(
   ) {
     return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but '${producerId}' is a ${producer.kind} node, which does not execute against the checkout and records no checkout start`;
   }
-  return { producerIds: [producerId], readsExecution: true };
+  const reference = `$${authoredProducerId(producerId, scope)}.execution.checkoutStart`;
+  return referenceOrderError(node, `with.${name}`, reference, producerId, scope);
 }
 
 /**
  * Recursively validate loop_group bodies as scoped sub-DAGs. A loop_group body is
  * sealed for GRAPH edges: its depends_on edges resolve within the body (not the
  * outer DAG), and the body is itself a DAG (unique ids, no cycles). $nodeId.output
- * refs are wider — the accumulated enclosing-scope ids are passed down so body
- * prompts may reference outer nodes (mirrors the executor seeding the scoped output
- * map with outer outputs). Nested loop_groups recurse naturally, accumulating scope.
+ * refs are wider: a body may read the outer nodes that are upstream of the group (the
+ * executor seeds the scoped output map with outer outputs). Nested loop_groups recurse
+ * naturally, accumulating scope.
  * Outer-DAG cycle/depends_on checks above operate on the flattened top-level node
  * list and treat each loop_group as one outer node.
  */
@@ -520,20 +415,13 @@ function checkLoopGroupBody(node: AuthoredNode, scope: DagScope): string | null 
   if (nestedWaitGroup) {
     return `loop_group '${node.id}' body: wait nodes nested below another loop_group are not supported`;
   }
-  const { nodesById, enclosingNodes } = scope;
-  const scopeNodes = new Map<string, AuthoredNode>([...(enclosingNodes ?? []), ...nodesById]);
-  const eligible = new Map(scope.eligibleResumeSources);
-  for (const id of scope.transitiveDepsOf(node.id)) {
-    const ancestor = nodesById.get(id);
-    if (ancestor !== undefined) eligible.set(id, ancestor);
-  }
   const bodyError = validateDagStructure(node.loop_group.nodes, {
-    enclosingNodes: scopeNodes,
+    within: { scope, groupId: node.id },
     includeAliases: scope.includeAliases,
-    eligibleResumeSources: eligible,
     sessionInputs: scope.sessionInputs,
     loopBodyIds: priorRefIds(node.loop_group.nodes, scope),
     commandContents: scope.commandContents,
+    admittedRun: scope.admittedRun,
   });
   if (bodyError) {
     return `loop_group '${node.id}' body: ${bodyError}`;

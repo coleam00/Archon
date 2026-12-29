@@ -1485,7 +1485,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await readFile(sweep, 'utf8')).toBe(edited);
 
     await writePack(UPDATED);
-    await writeFile(sweep, edited.replace('1200', '"often"'));
+    // The key is part of the match: a random id or digest above it can hold 1200 too.
+    await writeFile(sweep, edited.replace('"intervalSeconds": 1200', '"intervalSeconds": "often"'));
     await expect(apply(schedules)).rejects.toThrow('does not read as a timer');
   });
 

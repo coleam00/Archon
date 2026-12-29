@@ -160,18 +160,12 @@ export async function runWorkflowArtifacts(route: WorkflowRoute): Promise<PlainE
 }
 
 export async function runWorkflowLogs(route: WorkflowRoute): Promise<PlainExit> {
-  const { positionals, values, json, effectiveCwd } = route;
+  const { positionals, values, effectiveCwd } = route;
   const logsRunId = positionals[2];
   if (!logsRunId || positionals[3] !== undefined) {
     return await fail(
       false,
       'Usage: archon workflow logs <run-id> [--follow] [--format jsonl|text]'
-    );
-  }
-  if (json) {
-    return await fail(
-      false,
-      'Error: workflow logs already emits JSONL; --json is not supported. Use --format text to read it as text.'
     );
   }
   const logsFormat = (values.format as string | undefined) ?? 'jsonl';
@@ -329,27 +323,27 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<PlainExit
 const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';
 
 export async function runWorkflowEvent(route: WorkflowRoute): Promise<PlainExit> {
-  const { positionals, values, json, effectiveCwd, commands } = route;
+  const { positionals, values, effectiveCwd, commands } = route;
   const action = positionals[2];
   if (action !== 'emit') {
     const problem =
       action === undefined
         ? 'Missing workflow event subcommand'
         : `Unknown workflow event subcommand: ${action}`;
-    return await fail(json, `${problem}\nAvailable: emit`);
+    return await fail(false, `${problem}\nAvailable: emit`);
   }
   const runId = values['run-id'] as string | undefined;
   const eventType = values.type as string | undefined;
   if (!runId) {
-    return await fail(json, `${EVENT_EMIT_USAGE}\nError: --run-id is required`);
+    return await fail(false, `${EVENT_EMIT_USAGE}\nError: --run-id is required`);
   }
   if (!eventType) {
-    return await fail(json, `${EVENT_EMIT_USAGE}\nError: --type is required`);
+    return await fail(false, `${EVENT_EMIT_USAGE}\nError: --type is required`);
   }
   if (!commands.isWorkflowEventType(eventType)) {
     const { WORKFLOW_EVENT_TYPES } = await import('@archon/workflows/store');
     return await fail(
-      json,
+      false,
       `Error: unknown event type: ${eventType}\nValid types: ${WORKFLOW_EVENT_TYPES.join(', ')}`
     );
   }

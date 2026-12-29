@@ -140,7 +140,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--json',
-    description: 'Print JSON, on a command whose usage shows [--json]',
+    description:
+      'Print JSON, on a command whose usage shows [--json]; any other command refuses it',
     owners: [],
   },
   {

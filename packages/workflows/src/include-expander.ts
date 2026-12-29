@@ -94,6 +94,7 @@ interface IncludeExpansion {
   commandContents: ReadonlyMap<string, IncludeCommandContent>;
   namedScripts: ReadonlyMap<string, ExecInputSource>;
   loadErrors: readonly WorkflowLoadError[];
+  admittedRun: boolean;
   memo: Map<string, ResolvedWorkflow>;
 }
 
@@ -134,12 +135,15 @@ interface NodeListExpansion {
  *
  * `namedScripts` maps a named `script:` reference to the text discovery read for it, so
  * an included block's named scripts are checked for raw reads of its pack settings.
+ *
+ * `admittedRun`: see `ParseContext.admittedRun`.
  */
 export function expandWorkflowIncludes(
   rawByName: Map<string, WorkflowDefinition>,
   commandContents?: ReadonlyMap<string, IncludeCommandContent>,
   loadErrors: readonly WorkflowLoadError[] = [],
-  namedScripts: ReadonlyMap<string, ExecInputSource> = new Map()
+  namedScripts: ReadonlyMap<string, ExecInputSource> = new Map(),
+  admittedRun = false
 ): {
   workflows: Map<string, ResolvedWorkflow>;
   errors: WorkflowLoadError[];
@@ -149,6 +153,7 @@ export function expandWorkflowIncludes(
     commandContents: commandContents ?? new Map(),
     namedScripts,
     loadErrors,
+    admittedRun,
     memo: new Map(),
   };
   const failed = new Set<string>();
@@ -231,6 +236,7 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
       includeAliases: expanded.includeAliases,
       commandContents: expansion.commandContents,
       sessionInputs: sessionInputNames(collapsed.inputs),
+      admittedRun: expansion.admittedRun,
     }) ||
     // Only here: a producer inside an included block is invisible before flattening.
     validateTypedOutputOrder(expanded.nodes);
@@ -439,6 +445,7 @@ function expandComposeFanOut(
       commandContents: expansion.commandContents,
       namedScripts: expansion.namedScripts,
       includerPack,
+      admittedRun: expansion.admittedRun,
     }
   );
   list.includedRequirements.push(...(child.requires ?? []));
@@ -482,6 +489,7 @@ function expandIncludeDirective(
     namedScripts: expansion.namedScripts,
     includeId: `${declarationScope}${boundaryIdComponent(node.id)}`,
     includerPack,
+    admittedRun: expansion.admittedRun,
   });
   list.includesById.set(node.id, inlined);
   list.includeAliases.set(inlined.primarySink, node.id);

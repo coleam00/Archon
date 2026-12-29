@@ -34,7 +34,7 @@ const parseContext = {
   }),
 };
 function parse(nodes: unknown[]) {
-  return parseWorkflow(yaml('test', nodes), 'test.yaml', undefined, parseContext);
+  return parseWorkflow(yaml('test', nodes), 'test.yaml', {}, parseContext);
 }
 
 async function fixture(files: Record<string, string>) {

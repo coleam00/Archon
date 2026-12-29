@@ -5761,14 +5761,14 @@ See [Forge operations](/reference/forge/) for request shapes, plugin configurati
 
 ## Global options
 
-These flags apply to every command, except `--chat-project-id`, which the `workflow` commands that look up a run or a project take. Command-specific flags are described under their command and in `archon <command> --help`. A command refuses any flag it does not read, before it starts anything: it exits 1 naming the flag, and the flag you probably meant when there is one (`--input` for `--inputs` on `workflow run`).
+These flags apply to every command, except `--json`, which only a command whose usage shows `[--json]` takes, and `--chat-project-id`, which the `workflow` commands that look up a run or a project take. Command-specific flags are described under their command and in `archon <command> --help`. A command refuses any flag it does not read, before it starts anything: it exits 1 naming the flag, and the flag you probably meant when there is one (`--input` for `--inputs` on `workflow run`).
 
 | Option | Effect |
 |--------|--------|
 | `--cwd <path>` | Run as if started in this directory (default: the current directory) |
 | `--quiet`, `-q` | Log warnings and errors only. This is already the default for every command except `archon serve`; on `workflow run` it also hides progress lines |
 | `--verbose`, `-v` | Show debug-level logs on stderr (on stdout for `archon serve`) |
-| `--json` | Print one machine-readable JSON document and no logs, on commands that support it |
+| `--json` | Print one machine-readable JSON document and no logs, on a command whose usage shows `[--json]` |
 | `--chat-project-id <id>` | Confine run management to one registered project; see below |
 | `--help`, `-h` | Show help, scoped to the command and subcommand you name |
 | `--version`, `-V` | Show version information (`-v` also works when it is the only argument) |

@@ -133,6 +133,7 @@ Route by intent:
   takes `answer --ref`.
 - `workflow status` and `workflow runs` set `scopeFallback: true` in JSON when an
   unregistered project produced an install-wide result.
-- Prefer `--json` whenever you will parse output.
+- Prefer `--json` whenever you will parse output. Only a command whose usage shows
+  `[--json]` takes it; any other refuses it and does nothing.
 - `archon --help` is authoritative. If a flag this skill names is rejected, trust the
   CLI's help and tell the user about the drift.
