@@ -115,7 +115,6 @@ export const repoConfigFileSchema = z
       .object({
         /** Extra command folder, relative to the repository root. */
         folder: z.string(),
-        autoLoad: z.boolean(),
       })
       .partial(),
     /** Owned by `@archon/isolation`; `validateWorktreeConfig` adds its cross-field checks. */

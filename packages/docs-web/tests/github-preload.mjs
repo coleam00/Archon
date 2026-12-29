@@ -5,7 +5,7 @@ const installs = [['Test-Author/test-pack', 1203], ['test-author/test-pack', 1],
 const nativeFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = String(input);
-  if (url.startsWith('https://api.github.com/')) return fixtureFetchResponse(url);
+  if (/^https:\/\/(?:(?:api\.)?github|raw\.githubusercontent)\.com\//.test(url)) return fixtureFetchResponse(url);
   if (url.startsWith('https://us.posthog.com/')) return Response.json({ results: installs });
   return nativeFetch(input, init);
 };

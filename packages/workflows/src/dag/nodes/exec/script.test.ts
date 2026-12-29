@@ -4,7 +4,9 @@ import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:te
 import { chmod, mkdir, writeFile, readFile } from 'fs/promises';
 import { existsSync } from 'fs';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
+import * as subprocess from '../../../subprocess';
 import { recordNodeProcessTrees } from '../../../subprocess';
+import { parseWorkflow } from '../../../loader';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import * as git from '@archon/git';
@@ -1499,5 +1501,51 @@ describe('executeDagWorkflow -- script nodes', () => {
     expect((completedEvent![0] as { data: { node_output: string } }).data.node_output).toBe(
       'CLEAN'
     );
+  });
+
+  it('validates a script that reads every name the engine gives a host node', async () => {
+    const savedCliCommand = process.env.ARCHON_CLI_COMMAND;
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify(['/opt/archon/bin/archon']);
+    const runSpy = spyOn(subprocess, 'runSubprocess').mockResolvedValue({
+      stdout: '',
+      stderr: '',
+      credentialValues: [],
+    });
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(),
+          cwd: testDir,
+          workflow: {
+            name: 'engine-names',
+            nodes: [{ id: 'run', kind: 'exec', runtime: 'bun', script: 'console.log(1)' }],
+          },
+          workflowRun: makeWorkflowRun('engine-names'),
+          // Decides how the search path is spelled, which is `Path` on Windows without it.
+          config: { ...minimalConfig, envVars: { PATH: '/x' } },
+        })
+      );
+      // The engine's own bag: the host's process env is merged in below this stub.
+      const names = Object.keys(runSpy.mock.calls[0]?.[3].env ?? {});
+      expect(names).toEqual(expect.arrayContaining(['ARCHON_CLI_COMMAND', 'PATH']));
+
+      const result = parseWorkflow(
+        `name: engine-names
+description: Read every name the engine gives a host node
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+${names.map(name => `      console.log(process.env.${name});`).join('\n')}
+`,
+        'engine-names.yaml'
+      );
+      expect(result.workflow).not.toBeNull();
+      expect(result.warnings).toEqual([]);
+    } finally {
+      runSpy.mockRestore();
+      if (savedCliCommand === undefined) delete process.env.ARCHON_CLI_COMMAND;
+      else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
+    }
   });
 });

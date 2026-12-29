@@ -44,10 +44,10 @@ function executableSchema(kind: 'forge' | 'provider' | 'chat') {
     .regex(new RegExp(`^archon-${kind}-${PLUGIN_NAME_PATTERN}$`), `must be archon-${kind}-<name>`);
 }
 
-// `>=0.11.0`, `^1.2.0 <2.0.0`, `>=1.0.0 || ^2.0.0`: comparators on full
-// versions only. Bun.semver.satisfies treats an unparseable range as matching
-// every version, so a range outside this grammar is refused here rather than
-// silently disabling the install-time check.
+// `>=0.11.0`, `^1.2.0 <2.0.0`, `>=1.0.0 || ^2.0.0`: comparators on full versions only. A
+// range outside this grammar is refused here with a reason. `semver` matches an unparseable
+// range with no version, so every install would be refused for its Archon version. Releases up
+// to 0.21 match one with every version, which turns their install-time check off.
 const comparator = String.raw`(?:>=|<=|>|<|=|\^|~)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`;
 const versionRange = z
   .string()

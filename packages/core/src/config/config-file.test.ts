@@ -182,7 +182,6 @@ describe('config file schema', () => {
 
   test.each([
     ['repo', 'commands:\n  folder: 3\n', 'commands.folder', 'repo'],
-    ['repo', 'commands:\n  autoLoad: "yes"\n', 'commands.autoLoad', 'repo'],
     ['repo', 'defaults:\n  loadDefaultCommands: "no"\n', 'defaults.loadDefaultCommands', 'repo'],
     ['repo', 'container:\n  enabled: "yes"\n', 'container.enabled', 'repo'],
     ['repo', 'container:\n  image: 3\n', 'container.image', 'repo'],
