@@ -1169,7 +1169,7 @@ When a `nodes:` (DAG) workflow fails, the prior run stays in the database as a c
 **What happens on resume:**
 
 1. The CLI / orchestrator takes the run it was named, loads its `node_completed` events and private addressable-session handles, then transitions the row back to `running`.
-2. Completed nodes are skipped; only failed and not-yet-run nodes are executed. Failed nodes are retried when the failures are what stopped the run: resuming a **failed** run, or continuing after a provider-limit pause or a released source. A run that paused at a node that waits on purpose (an attention, time or event wait, or a child it is blocked on) instead replays the failures from before that pause when it continues, so a node the run had already moved past does not run again.
+2. Completed nodes are skipped; only failed and not-yet-run nodes are executed. Failed nodes are retried when the failures are what stopped the run: resuming a **failed** run, or continuing after a provider-limit pause or a released source. A run that paused at a node that waits on purpose (an attention, time or event wait, or a child it is blocked on) instead replays the failures from before that pause when it continues, so a node the run had already moved past does not run again. The same holds inside a fan-out: finished items are kept, items that had not started run, and an item that was interrupted runs again. See [children](#resume-and-what-child_index-keys) and [composed instances](#fanning-out-a-composed-block-inside-the-run-include--fan_out) for what each reuses.
 3. You receive a platform message like: `Resuming workflow — skipping 3 already-completed node(s).`
 
 **Crashed servers / orphaned runs**: Archon does **not** auto-fail `running` rows on server startup, because that would kill workflows actively executing in another process (CLI, adapter). If a server crash leaves a row stuck as `running`, it remains visible in the console run list. To continue it, run `archon workflow resume --run <run-id>`: it resumes the run when no owner answers for it on this host, and refuses, naming the owner, when one does. Do not cancel or abandon it before resuming: both mark it `cancelled`, which cannot be resumed.
@@ -4377,9 +4377,11 @@ what makes a parent resume cheap and predictable:
   cancelled and is never resurrected.
 - When the parent continues after its paused children finish, nothing that already
   settled is re-driven: a failed child stays failed in the aggregate.
-- A child left `running` or `pending` by an interrupted process is **not** auto-cancelled:
-  Archon can't tell a crash orphan from a live run elsewhere. The node fails with the child's
-  run id and tells you to wait or abandon it.
+- When you resume a parent whose process died, a child left `running` whose process is gone
+  too, or left `pending` because it never started, is run again in the same row: its finished
+  nodes are kept, as when you resume any run. A child whose process may still run, or whose
+  process Archon cannot check from this host, is not started a second time: the parent pauses
+  on it and names the `resume` command for it, which refuses while a process answers.
 
 Because the key is the index, the `items` list changing between attempts matters:
 
@@ -4460,9 +4462,10 @@ What you get, compared with the `workflow:` fan-out above:
   ordinal for byte-identical duplicates). The first ordered snapshot is persisted before
   anything schedules and remains authoritative: a resume ignores and logs a producer list
   that is now shorter, longer, or reordered. Completed instances and their completed inner
-  nodes are threaded from persisted events instead of re-running or being billed twice. If
-  an instance has a durable start but no terminal event, Archon cannot prove whether its
-  side effects finished and blocks automatic replay for operator recovery.
+  nodes are threaded from persisted events instead of re-running or being billed twice. An
+  instance that was interrupted runs again on resume, from its first unfinished inner node.
+  A step that must not repeat needs the same care here as in an ordinary node; see
+  [a failure whose outcome is unknown](#a-failure-whose-outcome-is-unknown).
 
 Two hard limits, both enforced at load time before any upstream node can spend:
 
@@ -4480,8 +4483,9 @@ Cancellation stops the pool from claiming new items. An in-flight item may still
 own terminal event; under `all_done`, a cancelled slot is represented by the same reserved
 `{ archon_failed: true, error, status: "cancelled" }` marker used by child-run fan-out.
 Failed slots use `status: "failed"`; both statuses follow the
-[reserved failure-marker contract](#join-semantics). An instance with ambiguous
-non-terminal work blocks the join rather than becoming a failure-marker slot.
+[reserved failure-marker contract](#join-semantics). An instance that stopped without a
+recorded end fails the node rather than becoming a failure-marker slot; resuming the run runs
+that instance again.
 Instance and wrapper events are aggregate accounting rows, so their rolled-up usage is not
 counted again during resume. Engine-managed artifact names also carry the enclosing
 `loop_group` iteration path, preventing later iterations from overwriting earlier sidecars.

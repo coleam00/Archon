@@ -596,7 +596,6 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
       ]),
       fanOutSnapshots: new Map(),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set(),
       budget: { workUnits: 0, spendUsd: 0 },
       costUsd: 0,
     });

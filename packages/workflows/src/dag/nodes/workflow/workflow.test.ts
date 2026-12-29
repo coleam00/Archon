@@ -18,6 +18,7 @@ import {
   runUsageWrites,
   persistedEvents,
 } from '../../test-utils';
+import { goneOwner } from '../../../child-runs/test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { fanOutOutcome } from '../../../schemas/fan-out-outcome';
@@ -266,7 +267,7 @@ describe('executeDagWorkflow -- workflow: node', () => {
     }
   );
 
-  it.each(['pending', 'running', 'paused'] as const)(
+  it.each(['running', 'paused'] as const)(
     'waits on supported live child status %s on re-entry',
     async status => {
       await writeBlock(
@@ -307,6 +308,50 @@ describe('executeDagWorkflow -- workflow: node', () => {
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(eventsOf(store).some(event => event.event_type === 'node_failed')).toBe(false);
+    }
+  );
+
+  it.each([
+    ['running', { execution_owner: goneOwner() }],
+    ['pending', {}],
+  ] as const)(
+    'runs an interrupted %s child again as a failed one on re-entry',
+    async (status, metadata) => {
+      const store = createMockStore();
+      const child = makeWorkflowRun('interrupted-child', {
+        status,
+        metadata: { parent_node_id: 'sub', ...metadata },
+      });
+      store.findChildRuns.mockResolvedValue([child]);
+      store.getWorkflowRun.mockImplementation(async id =>
+        id === child.id ? { ...child, status: 'failed' } : null
+      );
+      const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
+        childRunId: child.id,
+        status: 'completed',
+        output: 'done',
+      }));
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflowRun: makeWorkflowRun('interrupted-child-reentry'),
+          workflow: {
+            name: 'parent',
+            nodes: [{ id: 'sub', kind: 'workflow', workflow: 'child-workflow' }],
+          },
+          runChildWorkflow,
+        })
+      );
+
+      expect(store.failWorkflowRun.mock.calls.map(([id]) => id)).toEqual([child.id]);
+      expect(runChildWorkflow).toHaveBeenCalledTimes(1);
+      expect(runChildWorkflow.mock.calls[0]?.[0].resumeChild).toMatchObject({
+        kind: 'failed',
+        run: { id: child.id },
+      });
+      expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
     }
   );
 
