@@ -178,7 +178,7 @@ const smokes: { name: string; run: () => void | Promise<void> }[] = [
       if (exitCode !== 0) throw new Error('workflow list failed to execute');
       expectText(
         output,
-        'archon-build',
+        'sdlc-build',
         'Bundled workflows did not load; the embedded JSON may be missing from the binary'
       );
     },

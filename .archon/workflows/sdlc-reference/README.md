@@ -26,14 +26,14 @@ An **operator** is whoever runs the pack: a person, or more often that person's 
 
 | Workflow | What it does | Ends with |
 |---|---|---|
-| [`archon-triage`](triage/archon-triage.yaml) | Checks the issue against the code and decides what it needs next. | `plan`, `build`; `questions`, `blocked`, `close` (done for now); `ask`; `not_triaged` |
-| [`archon-plan`](plan/archon-plan.yaml) | Chooses the approach and writes the steps. Finds the cause of a bug first. | `planned`; `ask` |
-| [`archon-build`](builder/archon-build.yaml) | Builds the change and opens a draft pull request. Fixes it when it comes back. | `built`; `replan`; `ask` |
-| [`archon-review`](review/archon-review.yaml) | Two reviewers in parallel, then a verdict posted on the pull request. | `approve`; `return`; `replan`; `ask` |
-| [`archon-land`](land/archon-land.yaml) | A script reads the facts, an agent judges the rest, a script merges. | `merged`; `waiting`; `return`; `ask` |
+| [`sdlc-triage`](triage/sdlc-triage.yaml) | Checks the issue against the code and decides what it needs next. | `plan`, `build`; `questions`, `blocked`, `close` (done for now); `ask`; `not_triaged` |
+| [`sdlc-plan`](plan/sdlc-plan.yaml) | Chooses the approach and writes the steps. Finds the cause of a bug first. | `planned`; `ask` |
+| [`sdlc-build`](builder/sdlc-build.yaml) | Builds the change and opens a draft pull request. Fixes it when it comes back. | `built`; `replan`; `ask` |
+| [`sdlc-review`](review/sdlc-review.yaml) | Two reviewers in parallel, then a verdict posted on the pull request. | `approve`; `return`; `replan`; `ask` |
+| [`sdlc-land`](land/sdlc-land.yaml) | A script reads the facts, an agent judges the rest, a script merges. | `merged`; `waiting`; `return`; `ask` |
 
 ```text
-label archon-triage -> triage -plan-> plan -planned-> build -built-> review -approve-> land -merged-> done
+label sdlc-triage -> triage -plan-> plan -planned-> build -built-> review -approve-> land -merged-> done
                        triage -build-> build                       small, specified work skips the plan
 review -return-> build    land -return-> build                     the same builder fixes it
 build -replan-> plan      review -replan-> plan                    the plan itself was wrong
@@ -44,7 +44,7 @@ land -waiting-> (its checks finish) -> land
 
 [`.pack/pack.yaml`](.pack/pack.yaml) holds all of it:
 
-- **A label starts the work.** `triage-on-label` starts triage when someone adds the label `archon-triage` to an issue. An issue nobody labelled reaches no agent.
+- **A label starts the work.** `triage-on-label` starts triage when someone adds the label `sdlc-triage` to an issue. An issue nobody labelled reaches no agent.
 - **An outcome starts the next stage.** `build-after-plan` starts the build when a plan ends `planned` (`run_ended`).
 - **An answer starts a stage.** `plan-after-answers` starts the plan again with the answer as a decision made (`asks_settled`). Review and land declare fixed options, and the chosen option picks the stage: `send-back` the builder, `take-as-is` or `land` the land stage, `stop` nothing.
 - **An event starts a stage that waited for it.** Land ends `waiting` while checks run and holds nothing. `land-after-checks` starts it again when the checks at that commit finish (`wake`).
@@ -56,7 +56,7 @@ land -waiting-> (its checks finish) -> land
 
 ## Read one stage: land
 
-Open [`land/archon-land.yaml`](land/archon-land.yaml). It is the only stage with code, because a wrong merge cannot be taken back. Its four nodes:
+Open [`land/sdlc-land.yaml`](land/sdlc-land.yaml). It is the only stage with code, because a wrong merge cannot be taken back. Its four nodes:
 
 1. **`validate`** (`bash:`) runs the project's own command, only when the project sets one: `when: "$INPUTS.validate_command != ''"`. The exit code is the answer.
 2. **`gate`** (`script:`) reads the pull request, its checks and its reviews, and says `ready`, `blocked`, `waiting` or `merged`. [`land/scripts/gate.ts`](land/scripts/gate.ts) does the reading. The rule is the pure function in [`.shared/gate.ts`](.shared/gate.ts), so [`gate.test.ts`](land/gate.test.ts) checks it without a forge or a model.
@@ -67,11 +67,11 @@ When a change is not proved, say because a check failed in code it does not touc
 
 Around the nodes:
 
-- **`inputs`**: `history_of: archon-review` gives every review of the item, with its asks and their answers. No binding passes it along.
+- **`inputs`**: `history_of: sdlc-review` gives every review of the item, with its asks and their answers. No binding passes it along.
 - **`returns`**: which node's output is the result, which field is the outcome, where the asks and waits are, and which outcome finishes the item (`ends: [merged]`).
 - **`output_format`** on each node: the engine checks the shape, so `$gate.output.state` is a value to route on, not prose.
 
-Then read [`builder/archon-build.yaml`](builder/archon-build.yaml) for a stage that is one agent, which most stages should be.
+Then read [`builder/sdlc-build.yaml`](builder/sdlc-build.yaml) for a stage that is one agent, which most stages should be.
 
 ## Features and where to find them
 
@@ -140,7 +140,7 @@ archon plugin add coleam00/Archon/plugins/forge-github
 
 ```bash
 archon project add --path .
-archon workflow run --workflow archon-triage --project <project> --item issue-<n> --input issue=<n>
+archon workflow run --workflow sdlc-triage --project <project> --item issue-<n> --input issue=<n>
 archon workflow runs --item issue-<n>
 ```
 
@@ -164,8 +164,8 @@ The first command registers the bindings and a GitHub source that is polled. `--
 Then create the label once and put it on an issue:
 
 ```bash
-gh label create archon-triage
-gh issue edit <n> --add-label archon-triage
+gh label create sdlc-triage
+gh issue edit <n> --add-label sdlc-triage
 ```
 
 Triage starts within about a minute. A label that was on an issue before the first poll starts nothing: take it off and add it again.
@@ -276,6 +276,6 @@ git clone --depth 1 https://github.com/coleam00/Archon.git archon-source
 cp -R archon-source/.archon/workflows/sdlc-reference .archon/workflows/<your-pack>
 ```
 
-Rename the workflows and the resources first, in the YAML files and in `.pack/pack.yaml`: a binding matches a run by its workflow's name, so two packs with a stage called `archon-plan` in one project would start each other's stages. Then change the prompts, where most of what you need is a sentence. `bun test ./.archon/workflows/<your-pack>` runs the gate's test and `archon workflow test .archon/workflows/<your-pack>` the dry runs.
+Rename the workflows and the resources first, in the YAML files and in `.pack/pack.yaml`: a binding matches a run by its workflow's name, so two packs with a stage called `sdlc-plan` in one project would start each other's stages. Then change the prompts, where most of what you need is a sentence. `bun test ./.archon/workflows/<your-pack>` runs the gate's test and `archon workflow test .archon/workflows/<your-pack>` the dry runs.
 
 How this pack is written, and why, is in [`CONSTITUTION.md`](CONSTITUTION.md).

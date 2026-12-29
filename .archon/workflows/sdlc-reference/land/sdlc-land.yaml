@@ -1,4 +1,4 @@
-name: archon-land
+name: sdlc-land
 description: |
   Land one reviewed pull request. A script reads whether it may merge, an agent judges what
   a script cannot (review threads, the project's land policy, why a check failed), and a
@@ -6,7 +6,7 @@ description: |
 
   Starts when a review approves, when an operator takes a change as it is or answers
   `land`, when the checks it waited for finish, or by hand:
-  `archon workflow run --workflow archon-land --project <project> --item issue-<n> --input issue=<n>`.
+  `archon workflow run --workflow sdlc-land --project <project> --item issue-<n> --input issue=<n>`.
 
 model: ['@merge', large]
 mutates_checkout: false
@@ -27,16 +27,16 @@ inputs:
     default: "None."
     description: Every answer an operator gave on this item, oldest first.
   build:
-    result_of: archon-build
+    result_of: sdlc-build
     description: What the last build ended with, including its pull request.
   # `history_of` gives every completed run of a stage on this item, with the asks each left
   # and how they were answered. An approval counts only for the commit it was given on, and
   # this is where the gate finds both.
   reviews:
-    history_of: archon-review
+    history_of: sdlc-review
     description: Every review of this item, oldest first.
   landings:
-    history_of: archon-land
+    history_of: sdlc-land
     description: Every earlier land run on this item, oldest first.
 
 returns:

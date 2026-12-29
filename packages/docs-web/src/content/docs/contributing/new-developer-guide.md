@@ -87,11 +87,11 @@ Run workflows directly from your terminal without needing the server:
 │ $ bun run cli workflow list                                     │
 │                                                                 │
 │ Available workflows in .archon/workflows/:                     │
-│   - archon-triage                Route an issue to its stage    │
-│   - archon-plan                  Plan the change                │
-│   - archon-review                Parallel PR review             │
+│   - sdlc-triage                  Route an issue to its stage    │
+│   - sdlc-plan                    Plan the change                │
+│   - sdlc-review                  Parallel PR review             │
 │                                                                 │
-│ $ bun run cli workflow run --workflow archon-triage             │
+│ $ bun run cli workflow run --workflow sdlc-triage               │
 │   --project archon --item issue-42 --input issue=42             │
 │                                                                 │
 │ 🔧 READ                                                         │
@@ -247,8 +247,8 @@ When you send a message, an AI "router" decides what to do:
 │                                                                         │
 │   USER MESSAGE                           ROUTER DECISION                │
 │                                                                         │
-│   "triage this issue"       ───────▶     archon-triage                 │
-│   "review this PR"          ───────▶     archon-review                 │
+│   "triage this issue"       ───────▶     sdlc-triage                   │
+│   "review this PR"          ───────▶     sdlc-review                   │
 │   "what does X do?"         ───────▶     answered directly, no workflow│
 │                                                                         │
 ├─────────────────────────────────────────────────────────────────────────┤
@@ -262,7 +262,7 @@ When you send a message, an AI "router" decides what to do:
 │                                       │                                 │
 │                                       ▼                                 │
 │                    ┌─────────────────────────────────────┐             │
-│                    │ invoke_workflow: archon-triage      │             │
+│                    │ invoke_workflow: sdlc-triage        │             │
 │                    └─────────────────────────────────────┘             │
 │                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -272,7 +272,7 @@ When you send a message, an AI "router" decides what to do:
 
 ## Available Workflows
 
-The table below lists some of the workflows in the bundled `sdlc-reference` pack. All bundled workflows are prefixed with `archon-`. Run `bun run cli workflow list` to see the full current list.
+The table below lists some of the workflows in the bundled `sdlc-reference` pack. All bundled workflows are prefixed with `sdlc-`. Run `bun run cli workflow list` to see the full current list.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -280,17 +280,17 @@ The table below lists some of the workflows in the bundled `sdlc-reference` pack
 │   WORKFLOW                              TRIGGER PHRASES    WHAT IT DOES │
 │                                                                         │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ archon-triage             "triage this issue"     Judge and      │  │
+│   │ sdlc-triage               "triage this issue"     Judge and      │  │
 │   │                           "what does #42 need"    route an issue │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ archon-review             "review this PR"        Code and test  │  │
+│   │ sdlc-review               "review this PR"        Code and test  │  │
 │   │                           "is this ready"         review         │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ archon-build              "build this issue"      Implement +    │  │
+│   │ sdlc-build                "build this issue"      Implement +    │  │
 │   │                           "take this to a PR"     draft PR       │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │
@@ -301,7 +301,7 @@ The table below lists some of the workflows in the bundled `sdlc-reference` pack
 
 ## Parallel Agents: The PR Review Example
 
-`archon-review` runs two reviewers in parallel, one for the code and one for the tests, each in a fresh session. A third node reads both and posts one verdict.
+`sdlc-review` runs two reviewers in parallel, one for the code and one for the tests, each in a fresh session. A third node reads both and posts one verdict.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -322,7 +322,7 @@ The table below lists some of the workflows in the bundled `sdlc-reference` pack
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-Review never edits code. Fixing findings belongs to `archon-build`, which continues the change in its own session when a review returns it.
+Review never edits code. Fixing findings belongs to `sdlc-build`, which continues the change in its own session when a review returns it.
 
 ---
 

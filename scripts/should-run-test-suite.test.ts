@@ -599,7 +599,7 @@ describe('pack test selection', () => {
   });
 
   test.each([
-    '.archon/workflows/sdlc-reference/triage/archon-triage.yaml',
+    '.archon/workflows/sdlc-reference/triage/sdlc-triage.yaml',
     '.archon/workflows/sdlc-reference/land/scripts/gate.ts',
     '.archon/scripts/echo-args.js',
     '.archon/config.yaml',

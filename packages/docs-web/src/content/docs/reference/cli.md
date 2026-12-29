@@ -702,7 +702,7 @@ archon workflow list --cwd /path/to/repo
 archon workflow list --cwd /path/to/repo --json
 
 # Exact, untouched description for one candidate
-archon workflow list archon-review --full --json
+archon workflow list sdlc-review --full --json
 ```
 
 Discovers flat, one-level grouped, and `<pack>/[<group>/]<workflow>/` packaged layouts from `.archon/workflows/` and `~/.archon/workflows/`, plus bundled defaults. See [Global Workflows](/guides/global-workflows/).
@@ -846,7 +846,7 @@ archon workflow run --workflow investigate --project my-app \
   --message "Why does the export job time out?"
 
 # Work in a worktree on a named branch
-archon workflow run --workflow archon-plan --project my-app --branch feature-x --message "Add caching"
+archon workflow run --workflow sdlc-plan --project my-app --branch feature-x --message "Add caching"
 
 # Supply a workflow's declared inputs (one flag per input)
 archon workflow run --workflow review-block --project my-app \
@@ -1068,7 +1068,7 @@ Every node in the new run uses that selected checkout, including bash/script del
 #### Workflow name matching
 
 `workflow run`, the workflow query commands and the chat adapters require an exact,
-case-sensitive workflow name. Use `archon-review`, not `review` or `Archon-Review`.
+case-sensitive workflow name. Use `sdlc-review`, not `review` or `Sdlc-Review`.
 Qualified installed names such as `owner/plugin:entrypoint` must also match exactly.
 The same rule applies to YAML `workflow:` and `include:` targets, composed fan-outs,
 resource starts and run continuation.
@@ -1079,7 +1079,7 @@ On a miss, CLI and chat errors suggest nearby names without selecting one:
 Workflow 'review' not found.
 
 Did you mean:
-  - archon-review
+  - sdlc-review
   - custom-review
 ```
 
@@ -1149,11 +1149,11 @@ classify:
 investigate: "Root cause: stale cache"
 YAML
 
-archon workflow dry-run archon-triage --cwd /path/to/repo \
+archon workflow dry-run sdlc-triage --cwd /path/to/repo \
   --stubs stubs.yaml --message "Issue #2100"
 
 # One complete JSON document, safe to pipe in CI
-archon workflow dry-run archon-triage --cwd /path/to/repo \
+archon workflow dry-run sdlc-triage --cwd /path/to/repo \
   --stubs stubs.yaml --json | jq '.trace, .outcome, .authoredOutcome'
 ```
 

@@ -17,7 +17,7 @@ Workflows are YAML files discovered from `.archon/workflows/` (recursively) plus
 ### `name` (required)
 - **Type**: non-empty string
 - **Used by**: Router for exact-match lookup; displayed in workflow list
-- **Example**: `name: archon-build`
+- **Example**: `name: sdlc-build`
 
 ### `description` (required)
 - **Type**: non-empty string (multiline supported)
@@ -63,7 +63,7 @@ Workflows are YAML files discovered from `.archon/workflows/` (recursively) plus
 name: my-workflow
 description: Sequential execution example
 steps:
-  - command: archon-plan
+  - command: sdlc-plan
   - command: my-implement
     clearContext: true
   - parallel:
@@ -295,9 +295,9 @@ Four rules enforced at `loader.ts:370-439`:
 
 | File | Mode | Key Features |
 |------|------|-------------|
-| `sdlc-reference/review/archon-review.yaml` | `nodes:` | Two parallel `command:` nodes joined by a third (`depends_on`), which reads their structured output (`$code.output`); `returns` with fixed `options` |
-| `sdlc-reference/builder/archon-build.yaml` | `nodes:` | One node that keeps its session across runs on an item (`context: same`), `result_of` inputs |
-| `sdlc-reference/land/archon-land.yaml` | `nodes:` | A `bash:` node behind a `when:`, two `script:` nodes around one agent, `if_skipped` bindings, `retry:`, `returns.waits` and `returns.ends` |
+| `sdlc-reference/review/sdlc-review.yaml` | `nodes:` | Two parallel `command:` nodes joined by a third (`depends_on`), which reads their structured output (`$code.output`); `returns` with fixed `options` |
+| `sdlc-reference/builder/sdlc-build.yaml` | `nodes:` | One node that keeps its session across runs on an item (`context: same`), `result_of` inputs |
+| `sdlc-reference/land/sdlc-land.yaml` | `nodes:` | A `bash:` node behind a `when:`, two `script:` nodes around one agent, `if_skipped` bindings, `retry:`, `returns.waits` and `returns.ends` |
 | `sdlc-reference/.pack/pack.yaml` | pack | Settings, forge needs, and the bindings that chain stages (`run_ended`, `asks_settled`, label `event`, `limit`, `resource`/`capacity`) |
 
 ---

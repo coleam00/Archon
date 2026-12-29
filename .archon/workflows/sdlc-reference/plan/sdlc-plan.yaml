@@ -1,4 +1,4 @@
-name: archon-plan
+name: sdlc-plan
 description: |
   Turn one issue whose outcome is clear into a plan a builder can follow without asking:
   the approach, the alternatives it beat, the steps and how to prove them. When the issue
@@ -6,7 +6,7 @@ description: |
 
   Starts when triage routes an issue `plan`, when the build or the review finds the plan
   itself is wrong, or by hand:
-  `archon workflow run --workflow archon-plan --project <project> --item issue-<n> --input issue=<n>`.
+  `archon workflow run --workflow sdlc-plan --project <project> --item issue-<n> --input issue=<n>`.
   `planned` starts the build.
 
 model: ['@planner', large]
@@ -28,13 +28,13 @@ inputs:
   # has to pass it along: the engine finds the latest run of that workflow on the item,
   # and gives `null` when there is none.
   triage:
-    result_of: archon-triage
+    result_of: sdlc-triage
     description: What triage concluded about the issue.
   build:
-    result_of: archon-build
+    result_of: sdlc-build
     description: What the last build ended with, when the item was built before.
   review:
-    result_of: archon-review
+    result_of: sdlc-review
     description: What the last review ended with, when the change was reviewed before.
 
 returns: { node: plan, outcome: outcome, asks: asks, summary: summary }

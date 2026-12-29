@@ -1146,10 +1146,10 @@ Options:
 Examples:
   archon chat "What does the orchestrator do?"
   archon workflow list
-  archon workflow run --workflow archon-triage --project my-app --item issue-42 --input issue=42
-  archon workflow run --workflow archon-build --project my-app --item issue-42 --input issue=42 --branch fix/login
-  archon workflow run --workflow archon-triage --project my-app --item issue-42 --input issue=42 --no-follow --json
-  archon workflow dry-run archon-triage --input issue=42 --stubs ./stubs.yaml --json
+  archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42
+  archon workflow run --workflow sdlc-build --project my-app --item issue-42 --input issue=42 --branch fix/login
+  archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42 --no-follow --json
+  archon workflow dry-run sdlc-triage --input issue=42 --stubs ./stubs.yaml --json
   archon workflow try --workflow my-draft --project my-app --source ../my-app-draft
   archon workflow runs --json
   archon workflow get <run-id> --json
@@ -1168,7 +1168,7 @@ Examples:
   archon workflow cancel --run <run-id>
   archon workflow cancel --project my-app --item issue-42
   archon workflow runs --open
-  archon workflow run --workflow archon-review --project my-app --item issue-42 --input issue=42 --adopt <run-id>
+  archon workflow run --workflow sdlc-review --project my-app --item issue-42 --input issue=42 --adopt <run-id>
   archon forge <operation> --help    # that operation's request fields and an example
   archon skill add
   archon skill add /path/to/project

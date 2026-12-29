@@ -1,11 +1,11 @@
-name: archon-triage
+name: sdlc-triage
 description: |
   Decide what one issue needs next: a plan, a build, answers from its author, or nothing.
   Changes nothing in the checkout. Writes to the issue only to ask its author questions,
   say what it waits on, or close it.
 
-  Starts when a maintainer adds the label `archon-triage` to an issue, or by hand:
-  `archon workflow run --workflow archon-triage --project <project> --item issue-<n> --input issue=<n>`.
+  Starts when a maintainer adds the label `sdlc-triage` to an issue, or by hand:
+  `archon workflow run --workflow sdlc-triage --project <project> --item issue-<n> --input issue=<n>`.
 
 # A model alias, then a tier as the fallback: `@triage` when the operator defined that
 # alias, otherwise whatever the `medium` tier runs on. The pack never names a model.

@@ -49,7 +49,7 @@ The policy says what makes an issue ready to build or plan, and when triage may 
 
 Only these writes, with `archon forge`, before you declare:
 
-- **questions**: one comment to the author with `workitem.comment.upsert`, the marker `<!-- archon-sdlc:triage-questions -->`, and at most five questions they can answer. Say that a maintainer starts triage again by removing the label `archon-triage` and adding it back.
+- **questions**: one comment to the author with `workitem.comment.upsert`, the marker `<!-- archon-sdlc:triage-questions -->`, and at most five questions they can answer. Say that a maintainer starts triage again by removing the label `sdlc-triage` and adding it back.
 - **blocked**: one comment with the marker `<!-- archon-sdlc:triage-blocked -->` saying what the issue waits on, with links.
 - **close**: one comment with the marker `<!-- archon-sdlc:triage-closed -->` linking the duplicate or the merged change, then close the issue with `workitem.close`.
 

@@ -52,10 +52,10 @@ forge:
 # - `limit` caps how often a stage starts again on one item. Every way back has one. Past it
 #   the engine starts nothing and lists the item in `archon workflow attention`.
 bindings:
-  # Intake: a maintainer adds the label `archon-triage` to an issue. An issue nobody
+  # Intake: a maintainer adds the label `sdlc-triage` to an issue. An issue nobody
   # labelled reaches no agent.
   triage-on-label:
-    workflow: archon-triage
+    workflow: sdlc-triage
     resource: sdlc-triage
     capacity: 3
     overlap: queue
@@ -63,7 +63,7 @@ bindings:
       kind: label.changed
       actions: [added]
       predicates:
-        - { field: label.name, equals: archon-triage }
+        - { field: label.name, equals: sdlc-triage }
         - { field: subject.kind, equals: issue }
     item: { field: subject.number, prefix: issue- }
     inputs:
@@ -71,11 +71,11 @@ bindings:
       repo_host: { repo: host }
       repo_path: { repo: path }
   triage-after-answers:
-    workflow: archon-triage
+    workflow: sdlc-triage
     resource: sdlc-triage
     capacity: 3
     overlap: queue
-    asks_settled: { workflow: archon-triage, settled: answered }
+    asks_settled: { workflow: sdlc-triage, settled: answered }
     inputs: &next
       issue: { input: issue }
       repo_host: { repo: host }
@@ -85,69 +85,69 @@ bindings:
   # Plan: triage found the outcome clear but the approach open, or a later stage found that
   # the plan itself is wrong. Each of those may send an item back to planning once.
   plan-after-triage:
-    workflow: archon-plan
+    workflow: sdlc-plan
     resource: sdlc-plan
     capacity: 3
     overlap: queue
-    run_ended: { workflow: archon-triage, outcome: plan }
+    run_ended: { workflow: sdlc-triage, outcome: plan }
     inputs: *next
   plan-after-answers:
-    workflow: archon-plan
+    workflow: sdlc-plan
     resource: sdlc-plan
     capacity: 3
     overlap: queue
-    asks_settled: { workflow: archon-plan, settled: answered, checkout: asking-run }
+    asks_settled: { workflow: sdlc-plan, settled: answered, checkout: asking-run }
     inputs: *next
   plan-after-build:
-    workflow: archon-plan
+    workflow: sdlc-plan
     resource: sdlc-plan
     capacity: 3
     overlap: queue
     limit: { starts: 1 }
-    run_ended: { workflow: archon-build, outcome: replan, checkout: ended-run }
+    run_ended: { workflow: sdlc-build, outcome: replan, checkout: ended-run }
     inputs: *next
   plan-after-review:
-    workflow: archon-plan
+    workflow: sdlc-plan
     resource: sdlc-plan
     capacity: 3
     overlap: queue
     limit: { starts: 1 }
-    run_ended: { workflow: archon-review, outcome: replan, checkout: ended-run }
+    run_ended: { workflow: sdlc-review, outcome: replan, checkout: ended-run }
     inputs: *next
 
   # Build: from triage when the work is small and specified, or from the plan.
   build-after-triage:
-    workflow: archon-build
+    workflow: sdlc-build
     resource: sdlc-build
     capacity: 3
     overlap: queue
-    run_ended: { workflow: archon-triage, outcome: build }
+    run_ended: { workflow: sdlc-triage, outcome: build }
     inputs: *next
   build-after-plan:
-    workflow: archon-build
+    workflow: sdlc-build
     resource: sdlc-build
     capacity: 3
     overlap: queue
-    run_ended: { workflow: archon-plan, outcome: planned, checkout: ended-run }
+    run_ended: { workflow: sdlc-plan, outcome: planned, checkout: ended-run }
     inputs: *next
   build-after-answers:
-    workflow: archon-build
+    workflow: sdlc-build
     resource: sdlc-build
     capacity: 3
     overlap: queue
-    asks_settled: { workflow: archon-build, settled: answered, checkout: asking-run }
+    asks_settled: { workflow: sdlc-build, settled: answered, checkout: asking-run }
     inputs: *next
 
   # A change sent back goes to the same builder, in its own session and on its own
   # branch, with the result of the stage that sent it back as `returned`. Three rounds
   # back from each stage, counted again after a new plan.
   build-after-review:
-    workflow: archon-build
+    workflow: sdlc-build
     resource: sdlc-build
     capacity: 3
     overlap: queue
-    limit: { starts: 3, reset_on: archon-plan }
-    run_ended: { workflow: archon-review, outcome: return, checkout: ended-run }
+    limit: { starts: 3, reset_on: sdlc-plan }
+    run_ended: { workflow: sdlc-review, outcome: return, checkout: ended-run }
     inputs: &returned
       issue: { input: issue }
       repo_host: { repo: host }
@@ -155,68 +155,68 @@ bindings:
       answers: { item: answers }
       returned: { result: "" }
   build-after-review-answers:
-    workflow: archon-build
+    workflow: sdlc-build
     resource: sdlc-build
     capacity: 3
     overlap: queue
-    asks_settled: { workflow: archon-review, settled: answered, option: send-back, checkout: asking-run }
+    asks_settled: { workflow: sdlc-review, settled: answered, option: send-back, checkout: asking-run }
     inputs: *returned
   build-after-land:
-    workflow: archon-build
+    workflow: sdlc-build
     resource: sdlc-build
     capacity: 3
     overlap: queue
-    limit: { starts: 3, reset_on: archon-plan }
-    run_ended: { workflow: archon-land, outcome: return, checkout: ended-run }
+    limit: { starts: 3, reset_on: sdlc-plan }
+    run_ended: { workflow: sdlc-land, outcome: return, checkout: ended-run }
     inputs: *returned
   build-after-land-answers:
-    workflow: archon-build
+    workflow: sdlc-build
     resource: sdlc-build
     capacity: 3
     overlap: queue
-    asks_settled: { workflow: archon-land, settled: answered, option: send-back, checkout: asking-run }
+    asks_settled: { workflow: sdlc-land, settled: answered, option: send-back, checkout: asking-run }
     inputs: *returned
 
   # Review every build, on the commit it pushed.
   review-after-build:
-    workflow: archon-review
+    workflow: sdlc-review
     resource: sdlc-review
     capacity: 3
     overlap: queue
-    run_ended: { workflow: archon-build, outcome: built, checkout: ended-run }
+    run_ended: { workflow: sdlc-build, outcome: built, checkout: ended-run }
     inputs: *next
 
   # Land, one change at a time.
   land-after-review:
-    workflow: archon-land
+    workflow: sdlc-land
     resource: sdlc-land
     capacity: 1
     overlap: queue
-    run_ended: { workflow: archon-review, outcome: approve, checkout: ended-run }
+    run_ended: { workflow: sdlc-review, outcome: approve, checkout: ended-run }
     inputs: *next
   land-after-review-answers:
-    workflow: archon-land
+    workflow: sdlc-land
     resource: sdlc-land
     capacity: 1
     overlap: queue
-    asks_settled: { workflow: archon-review, settled: answered, option: take-as-is, checkout: asking-run }
+    asks_settled: { workflow: sdlc-review, settled: answered, option: take-as-is, checkout: asking-run }
     inputs: *next
   land-after-answers:
-    workflow: archon-land
+    workflow: sdlc-land
     resource: sdlc-land
     capacity: 1
     overlap: queue
-    asks_settled: { workflow: archon-land, settled: answered, option: land, checkout: asking-run }
+    asks_settled: { workflow: sdlc-land, settled: answered, option: land, checkout: asking-run }
     inputs: *next
   # The land stage ended `waiting` and left a wait on the checks at one commit. A push after
   # that is another commit, whose checks start nothing here.
   land-after-checks:
-    workflow: archon-land
+    workflow: sdlc-land
     resource: sdlc-land
     capacity: 1
     overlap: queue
     event:
       kind: checks.settled
       actions: [settled]
-    wake: { workflow: archon-land, wait: checks, about: checks.revision, checkout: waiting-run }
+    wake: { workflow: sdlc-land, wait: checks, about: checks.revision, checkout: waiting-run }
     inputs: *next

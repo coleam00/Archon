@@ -23,11 +23,11 @@ The pack's README owns setup and says what each stage does and which outcome sta
 
 ## Run a stage by hand
 
-The stages are `archon-triage`, `archon-plan`, `archon-build`, `archon-review` and
-`archon-land`. Each works on the issue's item and ends with an outcome:
+The stages are `sdlc-triage`, `sdlc-plan`, `sdlc-build`, `sdlc-review` and
+`sdlc-land`. Each works on the issue's item and ends with an outcome:
 
 ```bash
-archon workflow run --workflow archon-triage --project <project> --item issue-<n> --input issue=<n> --no-follow
+archon workflow run --workflow sdlc-triage --project <project> --item issue-<n> --input issue=<n> --no-follow
 archon workflow runs --item issue-<n>
 ```
 
@@ -46,7 +46,7 @@ archon trigger check
 archon workflow wake schedule install                    # or a running archon serve
 ```
 
-After that, the label `archon-triage` on an issue starts triage and each outcome starts
+After that, the label `sdlc-triage` on an issue starts triage and each outcome starts
 the next stage.
 
 ## Answer what a stage asks

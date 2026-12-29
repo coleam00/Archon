@@ -2356,9 +2356,9 @@ nodes:
   - id: pr
     include: open-pr
 
-  # Inlines every node from archon-review, attached after pr.
+  # Inlines every node from code-review, attached after pr.
   - id: review
-    include: archon-review
+    include: code-review
     depends_on: [pr]
 
   - id: summary
@@ -2366,7 +2366,7 @@ nodes:
     depends_on: [review]   # resolves to the included workflow's terminal node
 ```
 
-The include target (`archon-review` here) is an ordinary workflow file discovered by
+The include target (`code-review` here) is an ordinary workflow file discovered by
 name, honoring the usual precedence (`bundled` < `~/.archon/workflows/` < repo
 `.archon/workflows/`).
 
@@ -2405,7 +2405,7 @@ behave exactly as if you had written the nodes by hand. A top-level include prod
 nodes; an include in a `loop_group` body produces body-local nodes. There is no separate child run.
 
 - **Namespacing.** Each included node `n` receives id `<includeId>__<n.id>` (double
-  underscore) within that scope. Including `archon-review` under `id: review` yields
+  underscore) within that scope. Including `code-review` under `id: review` yields
   `review__scope`, `review__code`, `review__synthesize`, and so on. These
   namespaced ids are what appear in the event stream and in `archon workflow get <id>`;
   body-local events additionally carry their enclosing group prefix. To show such a node

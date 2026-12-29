@@ -156,7 +156,7 @@ YAML lists each input with its default and meaning. An input without a default i
 required, and an undeclared name is refused.
 
 ```bash
-archon workflow run --workflow archon-triage --project <project> --item issue-42 --input issue=42 --no-follow
+archon workflow run --workflow sdlc-triage --project <project> --item issue-42 --input issue=42 --no-follow
 ```
 
 Inputs and a message can be combined.

@@ -1,4 +1,4 @@
-name: archon-build
+name: sdlc-build
 description: |
   Build one issue's change, commit it, push it and open a draft pull request. When the
   review, the land stage or an operator sends the change back, continue it in the same
@@ -6,7 +6,7 @@ description: |
 
   Starts when triage or the plan hands the issue on, when a later stage sends the change
   back, or by hand:
-  `archon workflow run --workflow archon-build --project <project> --item issue-<n> --input issue=<n>`.
+  `archon workflow run --workflow sdlc-build --project <project> --item issue-<n> --input issue=<n>`.
   `built` starts the review on the commit it pushed.
 
 model: ['@implementer', large]
@@ -31,10 +31,10 @@ inputs:
     default: "null"
     description: What the stage that sent the change back returned, as JSON. `null` on a first build.
   plan:
-    result_of: archon-plan
+    result_of: sdlc-plan
     description: The latest plan of the item.
   triage:
-    result_of: archon-triage
+    result_of: sdlc-triage
     description: What triage concluded about the item.
 
 returns: { node: build, outcome: outcome, asks: asks, summary: summary }

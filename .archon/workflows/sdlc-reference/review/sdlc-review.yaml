@@ -1,4 +1,4 @@
-name: archon-review
+name: sdlc-review
 description: |
   Review one built change. Two reviewers read it at the same time, one for the code and
   one for the tests, and a verdict node weighs what they found: approve it, send it back
@@ -6,7 +6,7 @@ description: |
   the pull request.
 
   Starts when a build ends `built`, on the commit it pushed, or by hand:
-  `archon workflow run --workflow archon-review --project <project> --item issue-<n> --input issue=<n>`.
+  `archon workflow run --workflow sdlc-review --project <project> --item issue-<n> --input issue=<n>`.
   `approve` starts the land stage, `return` the builder and `replan` the planner.
 
 model: ['@review', large]
@@ -25,16 +25,16 @@ inputs:
     default: "None."
     description: Every answer an operator gave on this item, oldest first.
   build:
-    result_of: archon-build
+    result_of: sdlc-build
     description: What the build ended with, including the pull request and the commit it pushed.
   plan:
-    result_of: archon-plan
+    result_of: sdlc-plan
     description: The plan the build followed, when the item was planned.
   # Every earlier round, not only the last: a cause that keeps coming back shows only
   # across rounds. A new plan starts the list again.
   rounds:
-    history_of: archon-review
-    reset_on: archon-plan
+    history_of: sdlc-review
+    reset_on: sdlc-plan
     description: The earlier reviews of this change, oldest first. Empty on the first round.
 
 returns:

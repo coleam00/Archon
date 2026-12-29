@@ -482,8 +482,8 @@ defaults:
 # Recommended workflows for this project (declared order = pin order in the UI)
 # recommendedWorkflows:
 #   - build-change
-#   - archon-review
-#   - archon-plan
+#   - sdlc-review
+#   - sdlc-plan
 
 # Per-project environment variables for workflow execution.
 # Injected into workflow subprocess environments. For secrets, open Environment variables
@@ -727,8 +727,8 @@ Repo owners curate an **ordered list of recommended workflows** in the project's
 ```yaml
 recommendedWorkflows:
   - build-change
-  - archon-review
-  - archon-plan
+  - sdlc-review
+  - sdlc-plan
 ```
 
 **Semantics:**

@@ -238,7 +238,7 @@ git commit -q --allow-empty -m init
 **Pass criteria:**
 
 - Exit code 0
-- Output lists the bundled `sdlc-reference` pack workflows: archon-triage, archon-plan, archon-build, archon-review, archon-land
+- Output lists the bundled `sdlc-reference` pack workflows: sdlc-triage, sdlc-plan, sdlc-build, sdlc-review, sdlc-land
 - No errors about missing workflow files or JSON parse failures
 
 **Common failures:**
