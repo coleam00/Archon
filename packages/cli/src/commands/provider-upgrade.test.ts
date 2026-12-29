@@ -22,7 +22,7 @@ import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { maintainedDescriptors } from '@archon/providers';
 import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
 const { receiptPath, scanReceipts } = await import('@archon/plugin-manifest/store');
@@ -30,7 +30,7 @@ const { providerCommand } = await import('./provider');
 const { pluginCommand } = await import('./plugin');
 const { installBinaryPlugin } = await import('./plugin-binary');
 const { replacePlugin } = await import('./plugin-install');
-const { parsePluginRef } = await import('./plugin-source');
+const { parsePluginRef } = await import('@archon/core/plugins/source');
 type MaintainedProviderId = (typeof MAINTAINED_PROVIDER_IDS)[number];
 const windows = process.platform === 'win32';
 const enabled = !windows || (!!process.env.CI && !skipCompiledBinaryTests());

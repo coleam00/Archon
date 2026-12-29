@@ -30,7 +30,7 @@ import {
 } from '@archon/plugin-manifest';
 import { projectSkillSearchRoots } from '@archon/paths/skills';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
-import { brokenReceiptNote, stagingName } from './plugin-common';
+import { brokenReceiptNote, stagingName } from '@archon/core/plugins/common';
 import { withPluginMutationLock } from './plugin-mutation-lock';
 import type { PlainExit } from '../utils/exit-codes';
 

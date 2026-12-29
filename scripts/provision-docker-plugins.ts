@@ -12,7 +12,6 @@ export async function provisionDockerPlugins(
   if (!process.env[SLACK_PLUGIN.envVar]) return;
   await provisionImageSlack(bundleDir, {
     pluginsDir: getPluginsPath(),
-    projectDir: cwd,
     archonVersion: version,
   });
 }

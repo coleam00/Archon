@@ -9,8 +9,6 @@ export interface PluginEnvironment {
   /** `ARCHON_HOME/plugins`, the directory forge discovery scans. */
   pluginsDir: string;
   archonVersion: string;
-  /** Where `copy` starts looking for its project: the working directory, or `--cwd`. */
-  projectDir: string;
   platform?: NodeJS.Platform;
   arch?: string;
   /** Replaced only by tests, which serve a GitHub fixture from local HTTP and a file URL. */
@@ -22,10 +20,16 @@ export interface PluginEnvironment {
   installKind?: InstallKind;
 }
 
-/** What `archon plugin` needs beyond an install. */
-export interface PluginCommandEnvironment extends PluginEnvironment {
-  /** The install's own config file, where `list` finds the plugins run from a command. */
+/** What listing the install's plugins needs beyond reading GitHub. */
+export interface InstalledPluginsEnvironment extends PluginEnvironment {
+  /** The install's own config file, which names the plugins run from a command. */
   configPath: string;
+}
+
+/** What `archon plugin` needs, whatever its subcommand. */
+export interface PluginCommandEnvironment extends InstalledPluginsEnvironment {
+  /** Where `copy` and `check` resolve paths from: the working directory, or `--cwd`. */
+  projectDir: string;
 }
 
 /**

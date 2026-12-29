@@ -21,8 +21,8 @@ import {
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { readPackWorkflowFolders } from '@archon/workflows/pack-layout';
 import { liveFiles } from '@archon/workflows/workflow-files';
-import type { PluginRef, resolveSource } from './plugin-source';
-import { assertCompatible, stagingName, type PluginEnvironment } from './plugin-common';
+import type { PluginRef, resolveSource } from '@archon/core/plugins/source';
+import { assertCompatible, stagingName, type PluginEnvironment } from '@archon/core/plugins/common';
 
 /**
  * Git with no prompts: a missing or private repository fails instead of waiting for input.

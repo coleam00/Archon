@@ -1,6 +1,6 @@
 import { capturePluginInstalled } from '@archon/paths/telemetry';
 import type { PluginInstalledProperties } from '@archon/paths/telemetry-events';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginEnvironment } from '@archon/core/plugins/common';
 
 /**
  * Report a finished install to telemetry, unless its id is not known to be public. It is
