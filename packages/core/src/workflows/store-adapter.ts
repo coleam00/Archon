@@ -443,6 +443,8 @@ export function createWorkflowStore(): IWorkflowStore {
     setToolCallAttention: workflowDb.setToolCallAttention,
     ...sqlHoldStore,
     listHeldStarts: () => listHeldStarts(),
+    listStartsNotPrepared: () =>
+      installHold.listStartsNotPrepared(heldStartProjectKey(oncePerCheckout(launchProjectKeyOf))),
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,

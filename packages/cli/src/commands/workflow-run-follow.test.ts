@@ -87,7 +87,7 @@ const admittedAs = (runId: string) =>
   receiptWith({ disposition: { status: 'admitted', requestId: runId, runId } });
 const queuedAs = (requestId: string) =>
   receiptWith({ disposition: { status: 'queued', requestId } });
-const NOT_PREPARED = receiptWith({ status: 'pending' });
+const NOT_PREPARED = receiptWith({ status: 'pending', error: null });
 
 /** Follow `run` on `store`: the exit code and the lines it printed. */
 async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {

@@ -633,7 +633,9 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
 
   /** The operation that wrote the start answers its caller now. */
   const answered = (harness: Harness, receiptId: string) =>
-    answerStart(harness.store, receiptId, { outcome: 'matched' });
+    answerStart({ hostWaking: 'wakes_none', drainsHost: () => false }, harness.store, receiptId, {
+      outcome: 'matched',
+    });
 
   const listedReceipts = async (harness: Harness) =>
     (await harness.store.listRefusedStarts()).map(start => start.receiptId).sort();

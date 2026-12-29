@@ -255,6 +255,8 @@ export function drainingOperatorDeps(
     queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation, 'wakes'),
     operations: createSqlWorkflowOperations(),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    hostWaking: 'wakes',
+    drainsHost: hostId => hostId === HOST_ID,
     ...runStartDeps(host, {
       hostId: async () => HOST_ID,
       // As the server's: a start the drain refuses is read back from its receipt, not thrown.

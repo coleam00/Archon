@@ -14,7 +14,11 @@ import type { attentionClaimOperationEntries } from '@archon/core/operations/att
 import { NOTHING_STARTED } from '@archon/core/operations/attention-items';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { existsSync } from 'node:fs';
-import { readAsksCheckout } from '@archon/workflows/schemas/resource-start';
+import {
+  CLAIMABLE_START_BINDING_STATUSES,
+  OWED_START_BINDING_STATUSES,
+  readAsksCheckout,
+} from '@archon/workflows/schemas/resource-start';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import { retryLine } from '@archon/workflows/trigger-commands';
 import { attentionItemLines } from './workflow-attention-text';
@@ -148,11 +152,15 @@ async function describeStarts(
   );
   const withdrawn = bindings.filter(binding => binding.withdrawn);
   const prepared = bindings.filter(binding => binding.status === 'complete' && !binding.withdrawn);
+  // Claimable, with the fault that stopped its last preparation.
+  const stopped = bindings.filter(
+    ({ status, error }) => CLAIMABLE_START_BINDING_STATUSES.includes(status) && error !== null
+  );
   const waiting = bindings.filter(
-    binding => binding.status === 'pending' || binding.status === 'preparing'
+    binding => OWED_START_BINDING_STATUSES.includes(binding.status) && !stopped.includes(binding)
   );
   // Each refused binding, at the hand-off (an unmatched receipt) or in preparation, offered a
-  // retry when it recorded its start (`retryable`). A failed preparation is prepared again by
+  // retry when it recorded its start (`retryable`). A start a fault stopped is prepared again by
   // its host's next drain, so it is not here.
   const notStarted = starts.flatMap(
     (
@@ -186,7 +194,6 @@ async function describeStarts(
       }));
     }
   );
-  const failed = bindings.filter(binding => binding.status === 'failed');
   const unread = starts.filter(start => start.unread !== undefined);
   const served = waiting.length > 0 ? await readServed() : new Set<string>();
   const recovery = notStarted.length > 0 ? await checkoutRecovery(result.item, store, itemKey) : '';
@@ -209,9 +216,9 @@ async function describeStarts(
       ({ receiptId, bindingId, reason, retryable, refusal }) =>
         `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId})${retryable ? `; ${retryLine(receiptId, bindingId, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
-    ...failed.map(
+    ...stopped.map(
       ({ receiptId, error }) =>
-        `\n\u26a0\ufe0f A bound stage's preparation failed: ${error ?? 'no reason was recorded'}. Its host's next drain prepares it again; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
+        `\n\u26a0\ufe0f A bound stage did not begin: ${error ?? ''}. Its host's next drain prepares it again; receipt ${receiptId} records it (archon trigger inspect ${receiptId}).`
     ),
     ...unread.map(
       ({ receiptId, unread: error }) =>
