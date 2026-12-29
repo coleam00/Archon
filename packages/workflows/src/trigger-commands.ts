@@ -6,6 +6,7 @@
  * the attention text.
  */
 import { OPERATOR_START_BINDING_ID, RESTART_BINDING_ID } from './schemas/resource-start';
+import { MAX_LISTED_START_RECEIPTS } from './schemas/start-receipt-limit';
 
 /**
  * The command that makes the start of binding `bindingId` anew when an operator's command, not a
@@ -80,6 +81,11 @@ export function withdrawCommand(
   { sameFault = false }: { sameFault?: boolean } = {}
 ): string {
   return `archon trigger withdraw --request ${id}${bindingId === undefined ? '' : ` --binding ${bindingId}`}${sameFault ? ' --same-fault' : ''}`;
+}
+
+/** `archon trigger list` with as many receipts as it prints; without `--limit` it prints far fewer. */
+export function latestReceiptsCommand(): string {
+  return `archon trigger list --limit ${String(MAX_LISTED_START_RECEIPTS)}`;
 }
 
 /** `archon trigger drain`: prepare and admit what waits on a host now. */

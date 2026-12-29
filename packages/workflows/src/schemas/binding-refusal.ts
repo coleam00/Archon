@@ -3,7 +3,7 @@ import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { mappingFaultSchema } from './mapping-fault';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '@archon/paths/shell-word';
-import { withdrawCommand } from '../trigger-commands';
+import { latestReceiptsCommand, withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { OPERATOR_START_BINDING_ID } from './resource-start';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
@@ -209,7 +209,7 @@ export function refusedMessagesFixLines(refusal: Parameters<typeof refusalRoute>
   return [
     `fix the binding, where ${BINDING_CHANGE}; or, when what the source sends is wrong, correct it there for later messages`,
     messageStartsAgainText(refusal),
-    'archon trigger retry does not apply, since Archon keeps none of a message; `archon trigger list` has the id of each under `refusal.route`',
+    `archon trigger retry does not apply, since Archon keeps none of a message; ${latestReceiptsCommand()} prints the latest receipts of every source, each refused message among them with its id under \`refusal.route\`; an older message is not in it`,
   ];
 }
 

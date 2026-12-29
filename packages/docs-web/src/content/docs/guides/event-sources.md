@@ -200,7 +200,7 @@ Messages that one binding refused for the same fault are one entry. It names the
 To start the messages:
 
 1. Fix the binding. The running watcher uses it on its next pass.
-2. Have the sender send each message again, with the same `webhook-id` and body. For GitHub, redeliver it from the webhook's recent deliveries. `archon trigger list` has each id, under `refusal.route`.
+2. Have the sender send each message again, with the same `webhook-id` and body. For GitHub, redeliver it from the webhook's recent deliveries. For the ids, run `archon trigger list --limit 1000` and read `refusal.route`. It prints the latest receipts of all sources, 50 without `--limit` and 1000 at most, so an older message can be missing.
 
 Each message starts once and leaves the entry. One sent again before the fix is refused again, and still counts once. `archon trigger retry` cannot start them, because Archon keeps nothing of a message. A refused label add does not come back: remove the label, add it again, and then close the entry.
 
@@ -214,7 +214,7 @@ This withdraws every message in the entry up to the one it names. They start not
 
 - A later message that fits starts its own run. It does not clear the entry.
 - Removing the binding does not clear the entry either.
-- Messages refused before Archon recorded the fault are only in `archon trigger list`. So is an event whose [wait](/guides/items-and-stages/#wait-for-something-outside) Archon could not look up, when it names no item.
+- Messages refused before Archon recorded the fault are only in `archon trigger list`, which needs `--limit` to go back further than 50 receipts. So is an event whose [wait](/guides/items-and-stages/#wait-for-something-outside) Archon could not look up, when it names no item.
 
 ## Poll a system that cannot send webhooks
 
