@@ -518,6 +518,7 @@ async function* buildQueryOptions(
       options,
       requestOptions.nodeConfig,
       cwd,
+      requestOptions,
       skillSearch,
       () =>
         readClaudePluginInventory(

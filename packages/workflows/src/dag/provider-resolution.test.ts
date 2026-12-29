@@ -1106,7 +1106,7 @@ nodes:
       const path = options?.nodeConfig?.mcp;
       expect(path).toBe(join(yamlDir, 'servers.json'));
       if (!path) throw new Error('Missing provider MCP path');
-      loaded.push((await loadMcpConfig(path, cwd)).serverNames);
+      loaded.push((await loadMcpConfig(path, cwd, options ?? {})).serverNames);
       yield {
         type: 'mcp_server_status',
         server: 'home-server',
@@ -1159,7 +1159,7 @@ nodes:
       let evidence: string | undefined;
       mockSendQueryDag.mockImplementation(async function* (_prompt, cwd, _session, options) {
         try {
-          await loadMcpConfig(options!.nodeConfig!.mcp!, cwd);
+          await loadMcpConfig(options!.nodeConfig!.mcp!, cwd, options ?? {});
           throw new Error('Expected missing config');
         } catch (error) {
           if (!(error instanceof Error) || !('failureClass' in error)) throw error;
@@ -1225,7 +1225,7 @@ nodes:
             : join(roots.globalWorkflows, 'nested', 'servers.json')
         );
         if (!path) throw new Error('Missing provider MCP path');
-        loaded.push((await loadMcpConfig(path, cwd)).serverNames);
+        loaded.push((await loadMcpConfig(path, cwd, options ?? {})).serverNames);
         yield { type: 'agent_message_chunk', text: 'ok' };
         yield { type: 'result', sessionId: 'sess' };
       });

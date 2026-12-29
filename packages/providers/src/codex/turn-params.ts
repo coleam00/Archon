@@ -285,16 +285,13 @@ export function buildEffectivePrompt(prompt: string, requestOptions?: SendQueryO
   return `${systemText}\n\n---\n\n${prompt}`;
 }
 
-/** The node's MCP file as Codex `mcp_servers`, with env expanded from the process and the request. */
+/** The node's MCP file as Codex `mcp_servers`. */
 export async function loadNodeMcpServers(
   mcpPath: string,
   cwd: string,
-  requestEnv: Record<string, string> | undefined
+  requestOptions: SendQueryOptions
 ): Promise<{ mcpServers: CodexConfig | undefined; warnings: ProviderWarning[] }> {
-  const { servers, serverNames, missingVars } = await loadMcpConfig(mcpPath, cwd, {
-    ...process.env,
-    ...requestEnv,
-  });
+  const { servers, serverNames, missingVars } = await loadMcpConfig(mcpPath, cwd, requestOptions);
   const mcpServers = buildCodexMcpServers(servers);
   const missing = serverNames.find(name => !Object.hasOwn(mcpServers ?? {}, name));
   if (missing !== undefined) {

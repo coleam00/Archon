@@ -1,6 +1,11 @@
 import { readFile } from 'fs/promises';
 import { isAbsolute, resolve } from 'path';
-import { type CheckedMcpServer, parseMcpConfigText } from '@archon/provider-contract';
+import {
+  buildProviderSubprocessEnv,
+  type CheckedMcpServer,
+  parseMcpConfigText,
+  type SendQueryOptions,
+} from '@archon/provider-contract';
 import { ClassifiedProviderError } from '../shared/failure';
 
 type EnvSource = Record<string, string | undefined>;
@@ -56,12 +61,13 @@ function expandEnvVars(
 }
 
 /**
- * Load MCP server config from a JSON file and expand environment variables.
+ * Load MCP server config from a JSON file and expand its environment variables from the
+ * node's own environment, which `buildProviderSubprocessEnv` decides for every provider.
  */
 export async function loadMcpConfig(
   mcpPath: string,
   cwd: string,
-  envSource: EnvSource = process.env
+  requestOptions: Pick<SendQueryOptions, 'env' | 'execContext'>
 ): Promise<LoadedMcpConfig> {
   const fullPath = isAbsolute(mcpPath) ? mcpPath : resolve(cwd, mcpPath);
 
@@ -86,7 +92,10 @@ export async function loadMcpConfig(
 
   const config = parseMcpConfigText(raw, mcpPath);
   if (!config.ok) throw new ClassifiedProviderError('misconfigured', config.error);
-  const { expanded, missingVars } = expandEnvVars(config.servers, envSource);
+  const { expanded, missingVars } = expandEnvVars(
+    config.servers,
+    buildProviderSubprocessEnv(requestOptions)
+  );
   const serverNames = Object.keys(expanded);
   return { servers: expanded, serverNames, missingVars };
 }
