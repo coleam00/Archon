@@ -243,22 +243,13 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Whether the caller may store credentials, the connectable vendors, and the agent credential matrix for the install's chosen credentials. The credentials and defaults themselves are `GET /api/credential/list`. */
+        /** @description The connectable vendors, and the agent credential matrix for the install's chosen credentials. The credentials and defaults themselves are `GET /api/credential/list`. */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
             'application/json': components['schemas']['ProviderKeyListResponse'];
-          };
-        };
-        /** @description The caller could not be looked up */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
           };
         };
       };
@@ -332,6 +323,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
     post?: never;
@@ -368,6 +368,15 @@ export interface paths {
         };
         /** @description Only the operator or an admin may change stored credentials */
         403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -443,6 +452,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
     delete?: never;
@@ -496,6 +514,15 @@ export interface paths {
         };
         /** @description Only the operator or an admin may change stored credentials */
         403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -1594,8 +1621,35 @@ export interface paths {
             'application/json': components['schemas']['EnvVarMutationResponse'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change project variables */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Codebase not found */
         404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -1644,8 +1698,35 @@ export interface paths {
             'application/json': components['schemas']['EnvVarMutationResponse'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change project variables */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Codebase not found */
         404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -9920,8 +10001,35 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change the install's model settings */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -9948,7 +10056,7 @@ export interface paths {
     head?: never;
     /**
      * Update model-tier presets (small/medium/large)
-     * @description Writes the `tiers:` config to ~/.archon/config.yaml. Ungated (works on solo installs). Per-tier merge; a `null` tier value unsets it.
+     * @description Writes the `tiers:` config to ~/.archon/config.yaml. Per-tier merge; a `null` tier value unsets it.
      */
     patch: {
       parameters: {
@@ -9981,8 +10089,35 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change the install's model settings */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -10009,7 +10144,7 @@ export interface paths {
     head?: never;
     /**
      * Update @custom model aliases
-     * @description Writes the `aliases:` config to ~/.archon/config.yaml. Ungated (works on solo installs). Per-alias merge; a `null` alias value unsets it.
+     * @description Writes the `aliases:` config to ~/.archon/config.yaml. Per-alias merge; a `null` alias value unsets it.
      */
     patch: {
       parameters: {
@@ -10042,8 +10177,35 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change the install's model settings */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -11328,7 +11490,6 @@ export interface components {
       success: boolean;
     };
     ProviderKeyListResponse: {
-      manage: boolean;
       available: string[];
       subscriptionAvailable: string[];
       agents: components['schemas']['AgentCredentials'][];
@@ -21265,6 +21426,7 @@ export interface components {
       byProof: 'token' | 'declared' | null;
       /** @enum {string|null} */
       role: 'operator' | 'admin' | 'member' | null;
+      mayAdmin: boolean;
       person?: {
         name: string | null;
         email: string | null;

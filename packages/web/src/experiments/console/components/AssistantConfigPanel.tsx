@@ -6,11 +6,14 @@ import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
+import { useModelSettingsAccess } from '../lib/use-may-administer';
 import { useStoredForm } from '../lib/use-stored-form';
+import { AdminOnlyNote } from './AdminOnlyNote';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
 import {
   SELECT_CLASS_COMPACT,
+  SaveBar,
   SelectShell,
   UninstalledProviderOption,
 } from './SettingsFormPrimitives';
@@ -44,7 +47,8 @@ function seedForm(config: SafeConfig, providers: ProviderInfo[]): AssistantConfi
  * the provider's connection offers for the row's scope, and saves any typed ID:
  * Archon does not validate model strings. Saves via PATCH /api/config/assistants
  * → ~/.archon/config.yaml, then invalidates K.config so the form re-seeds from the
- * persisted values (which also clears the dirty state).
+ * persisted values (which also clears the dirty state). Read-only, except for the
+ * caller's own "Just me" row, unless the caller may administer.
  */
 export function AssistantConfigPanel(): ReactElement {
   const { data: config, error: configError } = useEntity(K.config, skill.getConfig);
@@ -95,6 +99,7 @@ export function AssistantConfigPanel(): ReactElement {
     }
   };
 
+  const { readOnly, note } = useModelSettingsAccess('install');
   const { form, setForm, dirty, reset } = useStoredForm(
     config && providers && seedForm(config.config, providers)
   );
@@ -234,56 +239,59 @@ export function AssistantConfigPanel(): ReactElement {
 
   return (
     <SettingsSection title="Defaults" saving={saving}>
+      <AdminOnlyNote note={note} />
       {/* Lead combo (#1998): "chat runs on [provider][model]" — the install
           row edits the default assistant + its default model
           (assistants.<p>.model, shared state with the grid row below); saved
           by the panel's Save button. */}
-      <label className="mb-5 flex flex-wrap items-center gap-4.5">
-        <span className="w-37.5 shrink-0 text-console-14 font-semibold text-text-secondary">
-          Chat runs on{' '}
-          <span className="font-mono text-console-10 font-bold uppercase tracking-wider text-text-tertiary">
-            this install
+      <fieldset disabled={readOnly} className="min-w-0">
+        <label className="mb-5 flex flex-wrap items-center gap-4.5">
+          <span className="w-37.5 shrink-0 text-console-14 font-semibold text-text-secondary">
+            Chat runs on{' '}
+            <span className="font-mono text-console-10 font-bold uppercase tracking-wider text-text-tertiary">
+              this install
+            </span>
           </span>
-        </span>
-        <SelectShell className="w-45 shrink-0">
-          <select
-            value={form.assistant}
-            onChange={e => {
-              patch({ assistant: e.target.value });
-            }}
-            className={`${SELECT_CLASS_COMPACT} py-2.75 pl-3.5 text-console-14`}
-          >
-            {form.assistant === '' && (
-              <option value="" disabled>
-                Select a default provider
-              </option>
-            )}
-            {providers.map(p => (
-              <option key={p.id} value={p.id}>
-                {p.displayName}
-              </option>
-            ))}
-          </select>
-        </SelectShell>
-        {form.assistant !== '' && (
-          <ModelPickerField
-            providerId={form.assistant}
-            scope="install"
-            value={form.models[form.assistant] ?? ''}
-            onChange={v => {
-              setModel(form.assistant, v);
-            }}
-            placeholder="model — blank = tier default"
-            ariaLabel="Install default chat model"
-            className="min-w-40 flex-1"
-            effort={installEffort(form.assistant)}
-          />
-        )}
-      </label>
+          <SelectShell className="w-45 shrink-0">
+            <select
+              value={form.assistant}
+              onChange={e => {
+                patch({ assistant: e.target.value });
+              }}
+              className={`${SELECT_CLASS_COMPACT} py-2.75 pl-3.5 text-console-14`}
+            >
+              {form.assistant === '' && (
+                <option value="" disabled>
+                  Select a default provider
+                </option>
+              )}
+              {providers.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.displayName}
+                </option>
+              ))}
+            </select>
+          </SelectShell>
+          {form.assistant !== '' && (
+            <ModelPickerField
+              providerId={form.assistant}
+              scope="install"
+              value={form.models[form.assistant] ?? ''}
+              onChange={v => {
+                setModel(form.assistant, v);
+              }}
+              placeholder="model — blank = tier default"
+              ariaLabel="Install default chat model"
+              className="min-w-40 flex-1"
+              effort={installEffort(form.assistant)}
+            />
+          )}
+        </label>
+      </fieldset>
 
       {renderUserDefault()}
 
-      <div className="flex flex-col gap-2.75">
+      <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-2.75">
         {providers.map(p => {
           const isDefault = p.id === form.assistant;
           return (
@@ -356,21 +364,11 @@ export function AssistantConfigPanel(): ReactElement {
             </div>
           );
         })}
-      </div>
+      </fieldset>
 
-      <div className="mt-4.5 flex items-center justify-end gap-3">
-        {saveError !== null ? (
-          <span className="font-mono text-console-11 text-error">{saveError}</span>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => void onSave()}
-          disabled={!dirty || saving}
-          className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
-        >
-          {saving ? 'Saving…' : 'Save changes'}
-        </button>
-      </div>
+      {readOnly ? null : (
+        <SaveBar dirty={dirty} saving={saving} error={saveError} onSave={() => void onSave()} />
+      )}
     </SettingsSection>
   );
 }

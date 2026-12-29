@@ -192,8 +192,8 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | POST | `/api/codebases/base-branch` | Inspect what registering would do without registering: `registered` for a local path that answers with an existing project, `folder` for a path in no git repository, else the remote default branch (read at the repository root) |
 | GET | `/api/codebases/{id}/config` | Get a codebase's merged config (defaults, global and its `.archon/config.yaml`) with secrets removed; `envKeys` lists its `env:` key names only |
 | GET | `/api/codebases/{id}/env` | List a codebase's environment variable keys (values are never returned) |
-| PUT | `/api/codebases/{id}/env` | Set or update a codebase environment variable |
-| DELETE | `/api/codebases/{id}/env/{key}` | Delete a codebase environment variable |
+| PUT | `/api/codebases/{id}/env` | Set or update a codebase environment variable; operator or admin only |
+| DELETE | `/api/codebases/{id}/env/{key}` | Delete a codebase environment variable; operator or admin only |
 
 ### List Codebases
 
@@ -916,16 +916,16 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/config` | Get read-only configuration (safe subset) |
-| PATCH | `/api/config/assistants` | Update the default assistant and per-provider model defaults (per-field merge within a provider; a `null` field removes it) |
-| PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`) |
-| PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
+| PATCH | `/api/config/assistants` | Update the default assistant and per-provider model defaults (per-field merge within a provider; a `null` field removes it); operator or admin only |
+| PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`); operator or admin only |
+| PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets); operator or admin only |
 | GET | `/api/providers` | List registered AI providers |
 | GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the stored credentials the install spends (its defaults). Answers `models` (each with `id`, `label`, when reported `reasoningLevels`, and for a provider with reasoning control `effortLevels`, the levels it may be saved with), `not_connected`, `unsupported` or `failed` with a `reason`. The answer is kept for five minutes and shared with run start's effort check; `?fresh=true` asks the provider again. Can start the provider process |
 | POST | `/api/providers/{id}/credential-check` | Run an agent's own login check (can start the provider process) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
 
-These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, whose writes are open only to the operator or an admin.
+The `PATCH` routes write the install's model config to `~/.archon/config.yaml`, for everyone's runs, so they follow the rule of the [AI Provider Credentials](#ai-provider-credentials) routes below: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. An install without distinct users needs no identity. A user changes their own models with the [per-user preferences](#per-user-ai-preferences). In `/api/openapi.json`, `x-archon-who-may-use` says who may use each writing route that is not an operator operation.
 
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
@@ -1001,7 +1001,7 @@ The install stores named AI credentials, several per vendor, and spends one per 
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/auth/providers` | The connectable vendors, whether the caller may store credentials, and each agent's credential state |
+| GET | `/api/auth/providers` | The connectable vendors and each agent's credential state |
 | PUT | `/api/auth/providers/{provider}/{name}` | Store an API key under a name |
 | DELETE | `/api/auth/providers/{provider}/{name}` | Remove a stored credential |
 | POST | `/api/auth/providers/{provider}/oauth/start` | Begin a subscription (OAuth) login, stored under the body's `name` |
@@ -1017,8 +1017,7 @@ Credentials are encrypted at rest; **no endpoint ever returns a secret value** -
 curl http://localhost:3090/api/auth/providers
 ```
 
-Returns `{ manage, available, subscriptionAvailable, agents }`:
-- `manage` -- whether this caller may store and remove credentials (the operator or an admin).
+Returns `{ available, subscriptionAvailable, agents }`:
 - `available` -- every **vendor** id you can store an API key for (`anthropic`, `openai`, `github-copilot`, plus the Pi backends). Legacy `claude`/`codex`/`copilot` ids are accepted on writes and normalized.
 - `subscriptionAvailable` -- the subset that supports subscription (OAuth) login: **`anthropic`**, **`openai`**, and **`github-copilot`**. (The ChatGPT/Codex subscription runs an Archon-owned PKCE flow -- see [#1924](https://github.com/coleam00/Archon/issues/1924).)
 - `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static', readiness: 'ready'|'not_checked', credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`, or `{ id, displayName, catalog: 'dynamic', credentials: [] }`. `connected` is the kind of the stored credential the install spends for the vendor (its default), or null. `connectionConsumed` says whether the agent uses that kind (a stored `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed credential, install env, or detected ambient chain. `readiness` is `ready` when any credential is `usable`, and `not_checked` otherwise: Archon sees no credential, and the agent's own login (`claude /login`, `codex login`) was not checked. This endpoint never runs that check; `POST /api/providers/{id}/credential-check` does, and returns the provider's answer (`usable`, `not_connected`, `unusable`, `check_failed` or `not_checked`, never a credential value). `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection. An agent with `catalog:'dynamic'` resolves its own credentials, lists none here and has no `readiness`.
@@ -1111,7 +1110,7 @@ beside it on another header.
 | POST | `/api/operator-token/create` | Create a token named `{ name }` (1 to 64 characters on one line; names may repeat, so a token can be rotated). 200 with `{ token: { id, name, createdAt, token } }`: the token itself is in this answer only, and Archon keeps only its SHA-256 hash |
 | GET | `/api/operator-token/list` | List the live tokens as `{ tokens: [{ id, name, createdAt }] }`, never the tokens themselves |
 | POST | `/api/operator-token/revoke` | Revoke the token `{ id }` names. 200 with `{ id }`; the token's next request is refused |
-| GET | `/api/operator/whoami` | Who the caller acts as: 200 with `{ by, byProof, role, person? }`. `by` is the name or user id every write it makes records (`{ declared: "<name>" }` for a token, `{ userId }` for a signed-in user); `byProof` is how that name was established as those writes record it (`token`, `declared`, or `null` for a user); `role` is `operator` for a token, a signed-in user's `admin` or `member`, which decides the operations it may use. Each is `null` when the request identifies nobody. `person` is only there for a signed-in user: `{ name, email }` from their own user row, either `null` when Archon does not know it. Anyone may call it |
+| GET | `/api/operator/whoami` | Who the caller acts as: 200 with `{ by, byProof, role, mayAdmin, person? }`. `by` is the name or user id every write it makes records (`{ declared: "<name>" }` for a token, `{ userId }` for a signed-in user); `byProof` is how that name was established as those writes record it (`token`, `declared`, or `null` for a user); `role` is `operator` for a token, a signed-in user's `admin` or `member`, which decides the operations it may use. Each is `null` when the request identifies nobody. `mayAdmin` is whether the caller may use what is for the operator or an admin only. `person` is only there for a signed-in user: `{ name, email }` from their own user row, either `null` when Archon does not know it. Anyone may call it |
 
 These are the operations `archon operator token create`, `list` and `revoke` call, and only the
 operator or an admin may call them. A refusal answers `{ error, refusal: { code, message } }`:
