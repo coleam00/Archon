@@ -32,7 +32,7 @@ Ask a coding agent to fix a bug and the result depends on the run. It may skip t
 Archon turns your process into a workflow you own. The workflow fixes the steps, the checks and the gates. The agent supplies the judgment inside each step. That gives you:
 
 - **The same process every time.** Plan, implement, review, validate, open the PR, in the order you wrote down.
-- **Human on the loop, not in it.** Queues take work forward on their own. When a run reaches a decision it can't make, it pauses as one attention item: what it is, why it matters, a recommendation and the choices. You answer and it carries on.
+- **Operator on the loop, not in it.** Queues take work forward on their own. When a run reaches a decision it can't make, it pauses as one attention item: what it is, why it matters, a recommendation and the choices. You answer and it carries on.
 - **Governance built in.** Approval waits, a full event log and transcript for every run, and the cost of every run, all stored in your own database.
 - **Your agents, your subscriptions.** Archon is not another coding agent. It runs Claude Code, Codex and Pi through their own CLIs and SDKs, with the accounts and project guidance you already have.
 - **Self-hosted.** One install on your machine or server. SQLite by default, PostgreSQL if you want it. Keep it private: we don't recommend a server that is open to the internet, because a run can do anything its user can. Reach it over a private network such as Tailscale.
@@ -104,7 +104,7 @@ Archon also bundles a small reference pack, [`sdlc-reference`](.archon/workflows
 
 ## Build any factory
 
-Workflows are not tied to code. A node can be an agent prompt, a bash command, a script, a loop, a wait for a person or a child workflow, so any process with steps, checks and decisions fits: content production, research, operations, support. Write it as YAML, keep its commands and scripts beside it, and share it as a pack.
+Workflows are not tied to code. A node can be an agent prompt, a bash command, a script, a loop, a wait for an answer or a child workflow, so any process with steps, checks and decisions fits: content production, research, operations, support. Write it as YAML, keep its commands and scripts beside it, and share it as a pack.
 
 ## A reliable core, extensible at the seams
 
@@ -117,7 +117,7 @@ The core stays small: the workflow engine, isolation, durable state, the attenti
 | Forge | A code host | GitHub |
 | Chat | A conversation surface | Slack |
 
-GitHub is the registry: publish in your own repository and install with `archon plugin add owner/repo`. See [Publish a plugin](https://archon.diy/guides/publishing-plugins/) and the [plugin index](https://archon.diy/plugins/).
+GitHub is the registry: publish in your own repository and install with `archon plugin add owner/repo`. See [Publish a workflow pack](https://archon.diy/guides/publishing-plugins/) and the [plugin index](https://archon.diy/plugins/).
 
 ## Quickstart
 
@@ -154,7 +154,7 @@ The CLI and web console work out of the box. Connect a chat platform or forge to
 | Slack | [Slack guide](https://archon.diy/adapters/slack/) |
 | GitHub webhooks | [GitHub guide](https://archon.diy/adapters/github/) |
 
-Other chat platforms and forges can be added as community plugins; see [Publishing plugins](https://archon.diy/guides/publishing-plugins/).
+Other chat platforms and forges can be added as community plugins; see how to write a [chat plugin](https://archon.diy/contributing/writing-a-chat-plugin/) or a [forge plugin](https://archon.diy/contributing/writing-a-forge-plugin/).
 
 ## Documentation
 
@@ -167,9 +167,9 @@ Full documentation is at **[archon.diy/docs](https://archon.diy/docs/)**.
 | [Operate runs](https://archon.diy/getting-started/operate/) | Watch runs, answer the ones that need you, read results |
 | [CLI reference](https://archon.diy/reference/cli/) | Every command and flag |
 | [Configuration](https://archon.diy/reference/configuration/) | Config options, model tiers and aliases, env vars |
-| [AI assistants](https://archon.diy/getting-started/ai-assistants/) | Claude Code, Codex and Pi setup |
-| [Deployment](https://archon.diy/deployment/) | Docker, VPS and production setup |
-| [Architecture](https://archon.diy/reference/architecture/) | Packages and boundaries |
+| [Claude and Codex](https://archon.diy/getting-started/agents/), [Pi](https://archon.diy/getting-started/pi/) | Install, log in and configure an agent |
+| [Docker](https://archon.diy/deployment/docker/) | Run Archon in a container or on a server |
+| [Architecture](.archon/architecture.md) | Packages and boundaries |
 | [Troubleshooting](https://archon.diy/reference/troubleshooting/) | Common issues and fixes |
 
 **For AI tools:** point your LLM at [`/llms.txt`](https://archon.diy/llms.txt) for an index of the docs, [`/llms-full.txt`](https://archon.diy/llms-full.txt) for all of them in one file, or [`/llms-small.txt`](https://archon.diy/llms-small.txt) for a condensed version.
@@ -199,7 +199,7 @@ Archon sends a few anonymous events so maintainers can see which workflows get r
 - A random install UUID stored at `$ARCHON_HOME/telemetry-id` (`~/.archon/telemetry-id` by default, `/.archon/telemetry-id` in Docker). Nothing else.
 - A `schema_version` number on every event, bumped whenever this list changes.
 
-Workflow runs and direct-chat turns both report optional `cache_read_tokens`, `cache_write_tokens`, and true-only `cache_partial`. An unreported axis is absent; a reported zero stays zero. When `cache_partial` is true, cache totals are floors because some contributing results did not report cache usage. When telemetry is enabled and stderr is a terminal, the updated first-run notice appears once again for existing installs to disclose that installing a plugin reports its public id. Headless installs show no notice; see [telemetry settings](https://archon.diy/reference/configuration/#telemetry) for capture details and opt-outs.
+Workflow runs and direct-chat turns both report optional `cache_read_tokens`, `cache_write_tokens`, and true-only `cache_partial`. An unreported axis is absent; a reported zero stays zero. When `cache_partial` is true, cache totals are floors because some contributing results did not report cache usage. When telemetry is enabled and stderr is a terminal, the updated first-run notice appears once again for existing installs to disclose that installing a plugin reports its public id. Headless installs show no notice; see [telemetry settings](https://archon.diy/reference/security/#telemetry) for capture details and opt-outs.
 
 **What's *not* collected:** your code, prompts, messages, custom workflow names, workflow descriptions, git remotes, file paths, your username (unless you install a plugin you published, as above), tokens, AI output, error message text, your IP address, your geographic location. None of it.
 
@@ -213,9 +213,9 @@ POSTHOG_API_KEY=off   # off | 0 | false | disabled | "" all disable
 
 CI environments (`CI=true`) are auto-disabled: forks running fixtures in GitHub Actions, CircleCI, etc. do not send events.
 
-A repository can turn telemetry off for work inside it. The telemetry variables in its env files or its `.archon/config.yaml` can never turn telemetry on for you or choose where events go; see [telemetry settings](https://archon.diy/reference/configuration/#telemetry).
+A repository can turn telemetry off for work inside it. The telemetry variables in its env files or its `.archon/config.yaml` can never turn telemetry on for you or choose where events go; see [telemetry settings](https://archon.diy/reference/security/#telemetry).
 
-Prefer `~/.archon/.env` for your opt-out. The `env` block in a repository's `.claude/settings.json` can override variables you exported, for the `archon` commands an agent runs in a Claude session. See [this limit and its exception](https://archon.diy/reference/security/#anonymous-telemetry).
+Prefer `~/.archon/.env` for your opt-out. The `env` block in a repository's `.claude/settings.json` can override variables you exported, for the `archon` commands an agent runs in a Claude session. See [this limit and its exception](https://archon.diy/reference/security/#telemetry).
 
 **Check the current state:** run `archon telemetry status` to see whether telemetry is enabled, why (if not), the install UUID, and the active host. Run `archon telemetry reset` to rotate the install UUID. `archon doctor` also surfaces the current state in its check list.
 
