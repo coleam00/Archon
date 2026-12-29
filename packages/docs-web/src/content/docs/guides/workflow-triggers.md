@@ -1653,20 +1653,38 @@ poll_dir=$(mktemp -d)
 trap 'rm -rf "$poll_dir"' EXIT HUP INT TERM
 curl --fail --silent --show-error "$ORDERS_URL" > "$poll_dir/response.json"
 jq -c '.[]' "$poll_dir/response.json" > "$poll_dir/items.jsonl"
+failed=0
 while IFS= read -r item; do
   delivery_id=$(printf '%s' "$item" | jq -er '[.id, .version] | @base64')
   printf '%s' "$item" | jq -cS '{order_id: .id}' > "$poll_dir/inputs.json"
   /opt/archon/bin/archon trigger fire --binding /srv/archon/polled-orders.json \
-    --delivery-id "$delivery_id" --inputs "$poll_dir/inputs.json"
+    --delivery-id "$delivery_id" --inputs "$poll_dir/inputs.json" || failed=1
 done < "$poll_dir/items.jsonl"
-/opt/archon/bin/archon trigger drain --host orders-host
+/opt/archon/bin/archon trigger drain --host orders-host || failed=1
+exit "$failed"
 ```
+
+One order that fails does not stop the ones after it, and the script then exits 1. An order whose start was refused, or whose run failed or was cancelled, fails on every tick until someone [acts on it](#fire-a-delivery-again) or the system stops listing it.
 
 The final drain also advances queued work on ticks with no items. Each run's own process admits the next queued start when it ends; the drain covers queued work that waits on something else, as [described above](#choose-a-resource-capacity-and-overlap-policy).
 
 `--inputs` reads a JSON object, including from `/dev/stdin` on Unix, and treats its values as event inputs. `--input <name>=<value>`, repeated per input, sets the same event inputs from the command line, as text; a name given by both flags is refused. Each name must be declared by the workflow under `inputs:` or by its pack as a [setting](/reference/workflow-language/#pack-settings). Event inputs override `launch.inputs` literals; literals still pass through to workflows without `inputs:`. The local operator's access to the Archon installation is the trust boundary, so `fire` needs no signature.
 
 An identical key and inputs reuse the original receipt and still drain the retained receipt's host, even if the binding's run-as user has since been removed. Editing the binding does not start that delivery again. The digest covers `JSON.stringify` of the parsed event inputs, or `{}` when omitted, excluding binding literals. Whitespace differences in the JSON file do not matter; object key order does, so produce stable JSON (the recipe uses `jq -S`), and give `--input` flags in a stable order. Reusing a key with different inputs exits non-zero with a delivery conflict. Without `--delivery-id`, every fire records a new receipt, including when `--inputs` is supplied.
+
+### Fire a delivery again
+
+A delivery ID starts at most one run. Firing it again with the same inputs never starts a second one: `trigger fire`, and `trigger.fire` in a script, answer for where the first start stands now.
+
+- **Waiting, running, paused or completed:** the fire succeeds. The receipt it prints has the run's `status` in `bindings[0].run`. A run that its own `cancel:` node ended, or one that failed on a usage limit and resumes by itself, counts as success too.
+- **Refused:** the fire fails, as the first one did, with the refusal and the command that starts the work, usually `archon trigger retry --receipt <receipt-id>`. The repeat does not try the start again by itself, so a node's `retry:` or a timer cannot repeat a refused start in a loop.
+- **The run failed or was cancelled:** the fire fails, names the run and how it ended, and gives the command that starts it again, such as `archon workflow restart --run <run-id>`.
+- **Retried or restarted:** the fire answers for the newest start. The receipt it prints is that start's, so its `id` differs from the first fire's.
+- **Withdrawn:** the fire fails, since nothing runs. If the work is wanted after all, fire it with a new delivery ID.
+- **Skipped (`overlap: skip`):** the fire succeeds with `disposition.status` `skipped`, and the start stays skipped.
+- **The run was deleted:** the fire succeeds with `run` null, since how the run ended is no longer known.
+
+A retry and a restart start the work as it was recorded. To start it from a trigger file you have since corrected, fire that file with a new delivery ID.
 
 ### Server host
 

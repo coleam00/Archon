@@ -1,17 +1,60 @@
 /**
  * What a `run_failed` attention entry says (`attentionItemWithoutRunLines` prints it): the
- * failure, and the ways to clear it that the engine accepts now.
+ * failure, and the ways to clear it that the engine accepts now. And what starts a failed or
+ * cancelled run again, for any surface that names one (`runStartsAgainLines`).
  */
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
 import type { OpenRestart, ReportedOpenRestart } from './schemas/start-acceptance';
+import { restartFrom } from './schemas/start-checkout';
+import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
+import { isOutcomeUnknownRun } from './unknown-outcome';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
 /** The resume that clears a run its error says to fix and resume (`failed.resumeAfterFix`). */
 export const resumeAfterFixLine = (runId: string): string =>
   `fix what its error names, then resume it, which continues in its worktree with its completed steps: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+
+/** The way on for a run whose outcome is unknown: a restart would run its work a second time. */
+export const checkThenResumeText = (runId: string): string =>
+  `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+
+/** The ways to start a run again, the first to lead with. */
+function startAgainLines({
+  runId,
+  resumeAfterFix,
+  restart,
+  resumable,
+}: {
+  runId: string;
+  resumeAfterFix: boolean;
+  restart: RunFailedQueueItem['restart'];
+  resumable: boolean;
+}): [string, ...string[]] {
+  const again =
+    restart === 'record'
+      ? `start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
+      : "start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read";
+  if (resumeAfterFix) return [resumeAfterFixLine(runId), again];
+  return resumable
+    ? [again, `resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`]
+    : [again];
+}
+
+/** What starts failed or cancelled run `run` again, one way a line. Only a failed run resumes. */
+export function runStartsAgainLines(run: WorkflowRun): string[] {
+  if (isOutcomeUnknownRun(run)) return [checkThenResumeText(run.id)];
+  const failed = run.status === 'failed';
+  const [first, ...others] = startAgainLines({
+    runId: run.id,
+    resumeAfterFix: failed && resumesAfterFix(run),
+    restart: restartFrom(run),
+    resumable: failed && recordedResumeRefusal(run) === undefined,
+  });
+  return [first, ...others.map(line => `or ${line}`)];
+}
 
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
@@ -45,19 +88,17 @@ function clearFailureLines({
   restart,
   resumable,
 }: RunFailedQueueItem): string[] {
-  const abandon = `abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
-  const again =
-    restart === 'record'
-      ? `start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-      : "start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read";
-  return resumeAfterFix
-    ? [`to clear this, ${resumeAfterFixLine(runId)}`, `or ${again}`, `or ${abandon}`]
-    : [
-        `to clear this, ${again}`,
-        resumable
-          ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`
-          : `or ${abandon}`,
-      ];
+  const [first, ...others] = startAgainLines({
+    runId,
+    resumeAfterFix: resumeAfterFix === true,
+    restart,
+    resumable,
+  });
+  const rest = [
+    ...others,
+    `abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+  ].map(line => `or ${line}`);
+  return [`to clear this, ${first}`, ...(resumeAfterFix ? rest : [rest.join(', ')])];
 }
 
 /** Where an open restart stands, to follow "is", and the command that inspects it there. */

@@ -56,12 +56,13 @@ import { checkTriggers } from './trigger-check';
 import { recordByHand } from './pack-apply-standing';
 import { scheduleTimer } from './trigger-schedule';
 import {
+  answerFire,
   awaitOthersPreparation,
   drainReceipt,
+  inspectedRun,
   PREPARATION_WAIT,
   type PreparationWait,
   receiptHolds,
-  writeFiredReceipt,
 } from './trigger-receipt';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
@@ -74,7 +75,7 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
   return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
 }
 
-/** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's failures. */
+/** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's faults. */
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
@@ -252,8 +253,8 @@ async function triggerFire(
     caller: await firingNode(host, env),
   });
   await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
-  await awaitOthersPreparation(host, receipt, wait);
-  await writeFiredReceipt(host, receipt.receiptId);
+  await awaitOthersPreparation(host, receipt.receiptId, wait);
+  await answerFire(host, receipt.receiptId);
 }
 
 /**
@@ -372,18 +373,6 @@ async function triggerExecute(
   if (!result.success) throw new Error(`Run ${args[0]} did not complete: ${result.error}`);
 }
 
-async function inspectedRun(host: WorkflowHost, runId: string) {
-  const run = await host.deps.store.getWorkflowRun(runId);
-  return run
-    ? {
-        id: run.id,
-        status: run.status,
-        error: typeof run.metadata.error === 'string' ? run.metadata.error : null,
-        inspectCommand: `archon workflow get ${run.id}`,
-      }
-    : null;
-}
-
 async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void> {
   if (!args[0]) throw new Error('Usage: archon trigger inspect <receipt-or-request-id>');
   const value =
@@ -401,7 +390,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
             : {}),
           run:
             binding.disposition?.status === 'admitted'
-              ? await inspectedRun(host, binding.disposition.runId)
+              ? inspectedRun(await host.deps.store.getWorkflowRun(binding.disposition.runId))
               : null,
         }))
       ),
@@ -410,7 +399,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   }
   const requestedStart = await startOfRequest(host.deps.store.getStartReceipt, value);
   const ownRunId = requestedStart.start.status === 'admitted' ? requestedStart.start.runId : null;
-  const ownRun = ownRunId ? await inspectedRun(host, ownRunId) : null;
+  const ownRun = ownRunId ? inspectedRun(await host.deps.store.getWorkflowRun(ownRunId)) : null;
   const blockingRunId = value.blocker?.kind === 'run' ? value.blocker.id : null;
   const abandonPrerequisite =
     'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.';

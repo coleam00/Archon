@@ -352,7 +352,10 @@ describe('trigger durable execution', () => {
           () => (existsSync(portPath) ? readFileSync(portPath, 'utf8') || undefined : undefined),
           'recipe fixture port'
         );
-        const runScript = async (path: string, syntaxOnly = false): Promise<string> => {
+        const runScript = async (
+          path: string,
+          { syntaxOnly = false, exits = 0 } = {}
+        ): Promise<string> => {
           const child = Bun.spawn(['sh', ...(syntaxOnly ? ['-n'] : []), path], {
             cwd: projectRoot,
             env: {
@@ -368,11 +371,11 @@ describe('trigger durable execution', () => {
             new Response(child.stdout).text(),
             new Response(child.stderr).text(),
           ]);
-          expect(code, stderr || stdout).toBe(0);
+          expect(code, stderr || stdout).toBe(exits);
           return stdout;
         };
-        await runScript(cliScript, true);
-        await runScript(serverScript, true);
+        await runScript(cliScript, { syntaxOnly: true });
+        await runScript(serverScript, { syntaxOnly: true });
         await runScript(cliScript);
         await runScript(cliScript);
         const runs = await waitFor(() => {
@@ -418,6 +421,17 @@ describe('trigger durable execution', () => {
           const keys = receipts.map(row => row.delivery_id);
           expect(new Set(keys).size).toBe(items.length);
         }
+        // A refused order does not stop the orders after it, and fails the script.
+        config.sourceInstanceId = 'refused-orders';
+        config.binding.launch.workflowName = 'missing';
+        writeFileSync(configPath, JSON.stringify(config));
+        await runScript(cliScript, { exits: 1 });
+        expect(
+          readRows(
+            archonHome,
+            "SELECT id FROM remote_agent_start_receipts WHERE source_instance_id='refused-orders'"
+          )
+        ).toHaveLength(items.length);
       } finally {
         for (const run of readRows<RunRow>(
           join(archonHome, 'archon.db'),
@@ -430,7 +444,7 @@ describe('trigger durable execution', () => {
         if (stderr) console.error(stderr);
       }
     },
-    30_000
+    60_000
   );
 
   test('a signed forge delivery replayed after a policy edit keeps its first binding and runs at drain', async () => {

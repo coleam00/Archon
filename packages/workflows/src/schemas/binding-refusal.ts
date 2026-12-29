@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '@archon/paths/shell-word';
-import { withdrawCommand } from '../trigger-commands';
+import { retryLine, withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { OPERATOR_START_BINDING_ID } from './resource-start';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
@@ -193,6 +193,22 @@ export function refusalRouteLine(
     case 'unkept':
       return 'it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
   }
+}
+
+/**
+ * What moves a refused start on, on a stop, in the refused-start listing and in a fire's answer:
+ * the retry when `archon trigger retry` accepts it, else the route that works. Whether its
+ * trigger file changed since is the retry's to check, so the offer names that condition
+ * (`retryLine`).
+ */
+export function retryOrRouteLine(
+  { receiptId, bindingId }: { receiptId: string; bindingId: string },
+  refusal: Parameters<typeof refusalRouteLine>[0] & Parameters<typeof retryLine>[2],
+  retryable: boolean
+): string {
+  return retryable
+    ? retryLine(receiptId, bindingId, refusal)
+    : `archon trigger retry does not apply: ${refusalRouteLine(refusal)}`;
 }
 
 /**
