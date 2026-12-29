@@ -6,7 +6,6 @@ const folders: KnownFolder[] = [
   ['/home/ann', '[home]'],
   ['/home/ann/.archon', '[archon-home]'],
   ['/home/ann/app', '[project]'],
-  ['/.archon', '[archon-home]'],
   ['/', '[root]'],
   ['', '[empty]'],
   ['code/relative', '[relative]'],
@@ -23,10 +22,12 @@ test.each([
     "'[home]' ([home]/a) file://[home]",
   ],
   [
-    'a relative path and a URL',
-    'repo/.archon/config.yaml ./.archon https://x.dev/home/ann',
-    undefined,
+    'an escaped newline and a colour code',
+    String.raw`{"out":"one\n/home/ann/a\t/home/ann/b"} ` +
+      '\u001b[4m/home/ann/c \u001b[1;31m/home/ann/d',
+    String.raw`{"out":"one\n[home]/a\t[home]/b"} ` + '\u001b[4m[home]/c \u001b[1;31m[home]/d',
   ],
+  ['a relative path and a URL', 'backup/home/ann ./home/ann https://x.dev/home/ann', undefined],
   ['unusable folders', '/etc/hosts code/relative/x', undefined],
 ])('%s', (_case, text, shown = text) => {
   expect(hideFolders(text, folders, posix)).toBe(shown);

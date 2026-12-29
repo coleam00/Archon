@@ -113,7 +113,7 @@ Interact by @mentioning your bot in issue or PR **comments**:
 - For an existing registration, readiness skips syncing the checkout to preserve local changes.
 - Injects full issue/PR context for the AI assistant
 
-In every comment this adapter posts, agent replies and command output included, Archon masks credentials it knows and shortens the paths of its own folders: the Archon home becomes `[archon-home]`, a registered project's folder `[project]` and the server user's home folder `[home]`. Any other path, and any other detail of an error, is posted as written; the server log has the full text.
+In every comment this adapter posts, agent replies and command output included, Archon masks credentials it knows and shortens the paths of its own folders: the Archon home becomes `[archon-home]` (in Docker the fixed `/.archon` stays as written), a registered project's folder `[project]` and the server user's home folder `[home]`. Any other path, and any other detail of an error, is posted as written; the server log has the full text.
 
 **Subsequent mentions:**
 - Resumes existing conversation

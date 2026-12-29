@@ -1,9 +1,9 @@
 import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { startOperatorDeps } from '@archon/core/test/start-operator-deps';
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rename, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, realpath, rename, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
 import type { WebhookEvent } from './types';
 import type { IPlatformAdapter } from '@archon/core/types';
 import { setLogSink } from '@archon/paths';
@@ -475,7 +475,7 @@ test('commands that read workflows through a live worktree say the project direc
 });
 
 test('a posted comment hides the folders of this server, whoever wrote it', async () => {
-  const text = `Fixed ${repository}/src/a.ts; notes in ${root}/home/plan.md, sibling ${repository}-old/x, token ghp_posted_token`;
+  const text = `Fixed ${repository}/src/a.ts; notes in ${root}/home/plan.md and ${join(homedir(), 'notes.md')}, sibling ${repository}-old/x, token ghp_posted_token`;
   process.env.GH_TOKEN = 'ghp_posted_token';
   try {
     await turnAdapter.sendMessage('example/repo#30', text);
@@ -483,7 +483,51 @@ test('a posted comment hides the folders of this server, whoever wrote it', asyn
     process.env.GH_TOKEN = '';
   }
   expect(posted[0]).toStartWith(
-    `Fixed [project]/src/a.ts; notes in [archon-home]/plan.md, sibling ${repository}-old/x, token [REDACTED]`
+    `Fixed [project]/src/a.ts; notes in [archon-home]/plan.md and [home]${sep}notes.md, sibling ${repository}-old/x, token [REDACTED]`
+  );
+});
+
+test('a comment is still posted, with known folders hidden, when the projects cannot be read', async () => {
+  await turnAdapter.sendMessage('example/repo#30', 'before');
+  const renameTable = (from: string, to: string): Promise<unknown> =>
+    getDatabase().query(`ALTER TABLE ${from} RENAME TO ${to}`);
+  await renameTable('remote_agent_codebases', 'codebases_away');
+  try {
+    await turnAdapter.sendMessage('example/repo#30', `See ${repository}/a.ts`);
+  } finally {
+    await renameTable('codebases_away', 'remote_agent_codebases');
+  }
+  expect(posted[1]).toStartWith('See [project]/a.ts');
+});
+
+/** What is posted for `text` while `key` has `value` in the process's env. */
+async function postedWith(key: string, value: string, text: string): Promise<string> {
+  const before = process.env[key];
+  process.env[key] = value;
+  try {
+    await turnAdapter.sendMessage('example/repo#30', text);
+  } finally {
+    if (before === undefined) delete process.env[key];
+    else process.env[key] = before;
+  }
+  return posted[0];
+}
+
+test.skipIf(process.platform === 'win32')(
+  'a comment is still posted when the real path of the Archon home cannot be read',
+  async () => {
+    const loop = join(root, 'loop');
+    await symlink(loop, loop);
+    expect(await postedWith('ARCHON_HOME', loop, `See ${loop}/a`)).toStartWith(
+      'See [archon-home]/a'
+    );
+  }
+);
+
+test("in Docker a repository's own .archon folder is posted as written", async () => {
+  const text = `<repoRoot>/.archon/workflows/ in ${repository}/.archon/config.yaml`;
+  expect(await postedWith('ARCHON_DOCKER', 'true', text)).toStartWith(
+    '<repoRoot>/.archon/workflows/ in [project]/.archon/config.yaml'
   );
 });
 
