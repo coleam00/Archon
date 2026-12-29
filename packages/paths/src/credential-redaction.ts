@@ -159,44 +159,23 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
 const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9._-]{5,}[A-Za-z0-9_-]/g;
 
 /**
- * Prefixes whose key goes on with letters and digits. Each is one the vendor's own docs or a
- * secret scanner's rules name; the test table says whose it is. The tail starts with 20 characters
- * without `_` or `-`, or with a UUID, so a snake_case name or a branch stays readable.
- */
-const PLAIN_KEY_PREFIXES = `
-  aat_ abl_ admin_ ag_ aism_ aki- api_org_ ar_ arm_ aug_cli_ aug_mcp_live_ bc_ cb_ cfat_ cfk_
-  cfut_ cm- csk- dh_live_ dh_test_ ewk- fb_ fb_api_ flash-plan- flp_ fpk_ fw_ gak_ gm- gn_
-  grid_at_ grid_rt_ gsk_ gw_ hf_ ia- ifu_ imp-rt- inf_scim_ jg- kapp_at_ kapp_rt_ kl- kn- lk_
-  llmgmk_ llmgtwy_ llmtr- luna-plan- mg-live- mg_ mgmt-eden- mk_ ms- msk_live_ mt- munitoai_
-  napi_ nco_ nk_ nsk_live_ nt_live_ op- op-mak- or_ingest_ phak_ phk_ pplx- prlc_ pt_live_
-  rc_live_ rcai- rlk- rt_ salad_cloud_user_ sb_live_ sbc_ sbk_ skr_ tf_ tk-live- tk-test- tk_
-  tn_ tp- ttp- uat_ up_ vca_ vci_ vck_ vcp_ vcr_ wandb_v1_ ws- xai- zgpu-api- zgpu-sdk- zgsk_
-  znf_
-`
-  .trim()
-  .split(/\s+/);
-
-/**
  * The formats vendors publish for their keys, for text anyone may read. A key is matched by its
  * prefix and at least 20 characters after it: enough to leave names and a vendor's own
- * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error.
+ * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error. A format
+ * belongs here only when ordinary text cannot match it: a prefix that no id or word starts with,
+ * then a long random part. This text is meant to be read, so a short prefix such as `ws-`, which
+ * ids use too, stays out however many vendors' keys start with it.
  */
 const PUBLISHED_KEY_FORMATS = [
-  `(?:${PLAIN_KEY_PREFIXES.join('|')})(?:[A-Za-z0-9]{20}|[a-f0-9]{8}-[a-f0-9]{4}-)[\\w-]*`,
-  // `sk-`, OpenAI's prefix, which most vendors and gateways took over with a label of their own:
-  // `sk-ant-api03-`, `sk-proj-`, `sk-or-v1-`. A capital or a digit tells a key from a slug.
-  String.raw`sk-(?:[A-Za-z0-9]{20,}|(?=[\w-]{0,40}[A-Z\d])[\w-]{24,})`,
-  // `sk_`, with labels before the key: Novita, Inference.net (`inf_sk_`), Augure (`aug_sk_live_`).
-  String.raw`sk_(?:[a-z0-9]{1,14}_){0,2}[A-Za-z0-9]{20,}[\w-]*`,
-  // Keys that may hold `_` or `-` anywhere: Nvidia, Together, Venice, and MegaNova and others.
-  String.raw`(?:nvapi-|tg[po]_v1_|VENICE[_-](?:INFERENCE|ADMIN)[_-]KEY[_-])[\w-]{20,}`,
-  String.raw`ak_(?=[\w-]{0,40}[A-Z\d])[\w-]{20,}`,
-  // Requesty: base64 after its own prefix.
-  String.raw`rqsty-sk-[A-Za-z0-9+/]{20,}=*`,
-  // Chutes, Meta and Baseten: parts joined by `.` or `_`.
-  String.raw`cpk_[\w.]{19,}\w`,
-  String.raw`LLM_\d{10,}_[\w-]{10,}`,
-  String.raw`b10_[A-Za-z0-9]{8}\.[A-Za-z0-9]{12,}`,
+  // Anthropic: API and admin keys, and Claude Code's login.
+  String.raw`sk-ant-[a-z]+\d+-[\w-]{20,}`,
+  // OpenAI's project, service account and admin keys, and OpenRouter's.
+  String.raw`sk-(?:proj|svcacct|admin|or-v1)-[\w-]{20,}`,
+  // OpenAI's older plain keys, a form other vendors use too.
+  String.raw`sk-[A-Za-z0-9]{20,}`,
+  // Groq, Hugging Face, xAI and Perplexity. No `_` or `-` after the prefix: names have them.
+  String.raw`(?:gsk_|hf_|xai-|pplx-)[A-Za-z0-9]{20,}`,
+  String.raw`nvapi-[\w-]{20,}`, // Nvidia
   // Amazon Bedrock, long and short term.
   String.raw`(?:ABSK|bedrock-api-key-)[A-Za-z0-9+/=]{20,}`,
   // Databricks and DigitalOcean: hexadecimal.
@@ -294,9 +273,9 @@ export function redactPublicText(text: string): string {
 
 /**
  * `text` a workflow means to publish on a forge, such as a pull request's description: every
- * secret `redactKnownSecrets` knows (the write's own token among them), then anything in a vendor's published key format. It leaves
- * out the env scan of `redactPublicText`: a workflow reads this text back as data, and a value
- * such as `SORT_KEY=main` must not rewrite it.
+ * secret `redactKnownSecrets` knows (the write's own token among them), then anything in a
+ * vendor's published key format. It leaves out the env scan of `redactPublicText`: a workflow
+ * reads this text back as data, and a value such as `SORT_KEY=main` must not rewrite it.
  */
 export function redactAuthoredText(text: string): string {
   return redactKnownSecrets(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
