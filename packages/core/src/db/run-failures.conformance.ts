@@ -289,6 +289,168 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
   );
 
   withHarness(
+    'a checkout_handoff launch failure whose source run ended before the merge leaves attention even when restarted after the merge, while a post-merge hand-off stays listed',
+    async harness => {
+      const { store } = harness;
+      const mergeAt = new Date(Date.now() + 60_000);
+      const preMergeSource = await createOnItem(harness, 'build', 'pr-11', false);
+      const postMergeSource = await createOnItem(harness, 'post-build', 'pr-11', false);
+      // Place preMergeSource strictly before mergeAt and postMergeSource strictly after mergeAt
+      // so the test is independent of SQLite's 1-second timestamp granularity.
+      await harness.db.query(
+        "UPDATE remote_agent_workflow_runs SET status = 'completed', started_at = $1, completed_at = $2 WHERE id = $3",
+        [
+          new Date(mergeAt.getTime() - 180_000).toISOString(),
+          new Date(mergeAt.getTime() - 120_000).toISOString(),
+          preMergeSource,
+        ]
+      );
+      await harness.db.query(
+        "UPDATE remote_agent_workflow_runs SET status = 'completed', started_at = $1, completed_at = $2 WHERE id = $3",
+        [
+          new Date(mergeAt.getTime() + 60_000).toISOString(),
+          new Date(mergeAt.getTime() + 120_000).toISOString(),
+          postMergeSource,
+        ]
+      );
+
+      // Restart started AFTER mergeAt carrying preMergeSource's hand-off: leaves attention.
+      const restartAfterMerge = await createOnItem(harness, 'merge-watch', 'pr-11', false);
+      await store.updateWorkflowRun(restartAfterMerge, {
+        metadata: {
+          checkout_handoff: {
+            runId: preMergeSource,
+            branch: 'feat/merged-outside',
+            commit: 'a'.repeat(40),
+            lane: 'continue',
+          },
+        },
+      });
+      await store.failWorkflowRun(
+        restartAfterMerge,
+        'neither its worktree nor its branch still exists',
+        { pendingOnly: true, exitReason: 'launch_failed' }
+      );
+      await harness.db.query(
+        'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2',
+        [new Date(mergeAt.getTime() + 180_000).toISOString(), restartAfterMerge]
+      );
+
+      const postMergeNoHandoff = await createOnItem(harness, 'landed', 'pr-11', true);
+      await store.failWorkflowRun(postMergeNoHandoff, 'remote could not be read', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+      });
+
+      const postMergeHandoff = await createOnItem(harness, 'follow-up', 'pr-11', true);
+      await store.updateWorkflowRun(postMergeHandoff, {
+        metadata: {
+          checkout_handoff: {
+            runId: postMergeSource,
+            branch: 'feat/post-merge',
+            commit: 'a'.repeat(40),
+            lane: 'continue',
+          },
+        },
+      });
+      await store.failWorkflowRun(postMergeHandoff, 'remote could not be read', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+      });
+
+      const unreadableSource = await createOnItem(harness, 'orphan', 'pr-11', true);
+      await store.updateWorkflowRun(unreadableSource, {
+        metadata: {
+          checkout_handoff: {
+            runId: crypto.randomUUID(),
+            branch: 'feat/merged-outside',
+            commit: 'a'.repeat(40),
+            lane: 'continue',
+          },
+        },
+      });
+      await store.failWorkflowRun(unreadableSource, 'remote could not be read', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+      });
+
+      // Before the merge is recorded, all four launch failures are listed.
+      expect((await failures(harness)).sort()).toEqual(
+        [restartAfterMerge, postMergeNoHandoff, postMergeHandoff, unreadableSource].sort()
+      );
+      const projectKey =
+        (await readItemOfRun(itemDeps(harness).queue, restartAfterMerge))?.item.projectKey ?? '';
+      await store.recordItemMerge({
+        projectKey,
+        key: 'pr-11',
+        change: 'https://example.test/pull/11',
+        commit: 'b'.repeat(40),
+        at: mergeAt.toISOString(),
+        via: 'engine',
+        fromRun: null,
+      });
+      // Once the merge is recorded, only the restart carrying a pre-merge hand-off leaves
+      // attention; post-merge stages and unreadable hand-off sources stay listed.
+      expect((await failures(harness)).sort()).toEqual(
+        [postMergeNoHandoff, postMergeHandoff, unreadableSource].sort()
+      );
+    }
+  );
+
+  withHarness(
+    'a checkout_handoff whose source run row cannot be read stays listed without failing the rest of attention',
+    async harness => {
+      const { store } = harness;
+      const mergeAt = new Date(Date.now() + 60_000);
+      const sourceRun = await createOnItem(harness, 'build', 'pr-12', false);
+      await harness.db.query(
+        "UPDATE remote_agent_workflow_runs SET status = 'completed', started_at = $1, completed_at = $2 WHERE id = $3",
+        [
+          new Date(mergeAt.getTime() - 180_000).toISOString(),
+          new Date(mergeAt.getTime() - 120_000).toISOString(),
+          sourceRun,
+        ]
+      );
+      const handoffLaunchFailed = await createOnItem(harness, 'merge-watch', 'pr-12', false);
+      await store.updateWorkflowRun(handoffLaunchFailed, {
+        metadata: {
+          checkout_handoff: {
+            runId: sourceRun,
+            branch: 'feat/merged-outside',
+            commit: 'a'.repeat(40),
+            lane: 'continue',
+          },
+        },
+      });
+      await store.failWorkflowRun(handoffLaunchFailed, 'branch no longer exists', {
+        pendingOnly: true,
+        exitReason: 'launch_failed',
+      });
+      const unrelated = await observe(harness, 'inspect', 'pr-13');
+
+      const projectKey =
+        (await readItemOfRun(itemDeps(harness).queue, handoffLaunchFailed))?.item.projectKey ?? '';
+      await store.recordItemMerge({
+        projectKey,
+        key: 'pr-12',
+        change: 'https://example.test/pull/12',
+        commit: 'b'.repeat(40),
+        at: mergeAt.toISOString(),
+        via: 'engine',
+        fromRun: null,
+      });
+
+      // Make the source run unreadable to this binary (unknown status) after the merge is recorded:
+      // attention must keep both this launch failure and unrelated failures on other items listed.
+      await harness.db.query(
+        "UPDATE remote_agent_workflow_runs SET status = 'from_newer_binary' WHERE id = $1",
+        [sourceRun]
+      );
+      expect((await failures(harness)).sort()).toEqual([handoffLaunchFailed, unrelated].sort());
+    }
+  );
+
+  withHarness(
     'an entry names the restart its run is waiting for until that is withdrawn',
     async harness => {
       const { store } = harness;

@@ -14,7 +14,8 @@
  * no answer. Asks, waits and starts refused before the end on an item whose end holds are
  * left out too. A failed run no stop shows, one that observes its item, one on no item or one
  * that failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
- * launch is listed whatever its item's state.
+ * launch stays listed whatever its item's state, except a `checkout_handoff` launch failure
+ * whose hand-off source run ended before the item's recorded merge.
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
@@ -61,6 +62,7 @@ import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
+import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
 import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
@@ -402,11 +404,6 @@ async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<
   return runFailureListed(run) || isItemDone(store, run.item_id);
 }
 
-/** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
-function isLaunchFailure(run: WorkflowRun): boolean {
-  return readRunStopReason(run.metadata)?.reason === 'launch_failed';
-}
-
 /**
  * Whether item `itemId` needs nothing more: its end holds or its merge is recorded. An
  * unreadable end or merge row reads as not done, so it does not hide what is listed.
@@ -443,17 +440,19 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getItem'
     | 'getItemPriority'
     | 'getProjectIdentity'
+    | 'getWorkflowRunForAttention'
     | 'openRestarts'
   >;
 
 /**
  * The failed runs no stop shows (`runFailureListed`), for `AttentionQueueSource.itemsWithoutRun`:
  * a run that observes its item, but for one on an item that needs nothing more (`isItemDone`),
- * a top-level run on no item, and a run that failed at launch, whatever its item's state. The
- * one rule for the list, the read by ref and the watch: `listRunFailures` decides what a later
- * run of the same work, a resume or an abandon closed. None of them says where its item
- * stands (`itemStanding`). An entry whose run's restart is open carries it (`openRestart`) and
- * stays listed until that restart's run closes it.
+ * a top-level run on no item, and a run that failed at launch, whatever its item's state except
+ * a `checkout_handoff` launch failure whose hand-off source run ended before the item's recorded
+ * merge. The one rule for the list, the read by ref and the watch: `listRunFailures` decides
+ * what a later run of the same work, a resume or an abandon closed. None of them says where its
+ * item stands (`itemStanding`). An entry whose run's restart is open carries it (`openRestart`)
+ * and stays listed until that restart's run closes it.
  * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
  * other run's change can, but for a step that reopens an ended item, which the next whole read
  * shows.
@@ -478,10 +477,7 @@ export async function runFailedItems(
       items.push(run);
       continue;
     }
-    // A launch failure ran no node. A stage that runs after a merge or an end fails on an item
-    // nothing else watches, so the item's state must not hide it; its abandon takes it off
-    // this list, and a step's is then its item's cancelled stop like any other abandoned step.
-    if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
+    if (await isRunFailureHidden(store, run)) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await codebaseFor({ store }, run, codebases);
     const openRestart = restarts.get(run.id);
