@@ -27,7 +27,7 @@ type ReportRun = Pick<WorkflowRun, 'id' | 'metadata' | 'status'>;
 /**
  * Which figure a run reports. `stored` is the total its row holds. `so_far` is what its rows,
  * and its unsettled children's, have recorded: the stored total of a run that has not ended is
- * absent or left from its last pause.
+ * absent or left from when it last stopped (paused, failed or cancelled).
  */
 export type UsageReading = 'so_far' | 'stored';
 
@@ -476,8 +476,6 @@ function hasUnknownPopulation(limitations: readonly UsageLimitation[]): boolean 
       limitation.reason !== 'total_invalid' &&
       limitation.reason !== 'total_mismatch' &&
       limitation.reason !== 'unfinished_execution' &&
-      // Every node the run has started so far is known; only its end is not.
-      limitation.reason !== 'run_not_ended' &&
       // The node is known to have executed; only where its figure came from is not.
       limitation.reason !== 'measurement_source_absent'
   );

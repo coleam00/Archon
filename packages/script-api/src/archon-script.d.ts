@@ -4292,7 +4292,7 @@ declare module 'archon:script' {
     };
   };
 
-  /** A page of the project's items with a run started in a window, each as `ItemRead` but for the item's spend, and with each run's stored total as its `spend`: null or left from the last pause for a run that has not ended. */
+  /** A page of the project's items with a run started in a window, each as `ItemRead` but for the item's spend, and with each run's stored total as its `spend`: for a run that has not ended, null or left from when it last stopped (paused, failed or cancelled). */
   export type ItemWindow = {
     readonly window: {
       readonly since: string;

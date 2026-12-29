@@ -130,7 +130,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * under the limit are counted in `used` and still run.
    */
   startLimit: z.string().nullable(),
-  /** The totals stored on the run row: null, or left from its last pause, until the run ends. */
+  /** The run row's stored totals: until the run ends, null or left from when it last stopped. */
   spend: z.object({
     usd: z.number().nullable(),
     inputTokens: z.number().nullable(),

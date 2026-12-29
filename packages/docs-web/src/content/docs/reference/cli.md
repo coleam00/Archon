@@ -2600,7 +2600,8 @@ over the window the first page fixed. The project is found as `runs --item` find
 the document `runs --item --json` prints, without the item's `spend` and each run's
 `spend.coverage`, and `next` is the cursor of the following page, or
 null on the last. Here a run's `spend` is the total stored on it, so for a run that has not
-ended it is null or left from its last pause; read what such a run has spent so far with
+ended it is null or left from when it last stopped (paused, failed or cancelled); read what
+such a run has spent so far with
 [`workflow get`](#workflow-get) or `runs --item`. The command exits 1 for a directory with no registered project, a malformed window
 or limit, and a cursor that is not one this read returned or is for another project. Items
 need the database store. It is the host command behind the `archon:script`
