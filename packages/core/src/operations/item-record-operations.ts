@@ -23,12 +23,12 @@ import { z } from 'zod';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
-  itemTargetRefusalKinds,
+  itemTargetRefusals,
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
@@ -58,12 +58,9 @@ export const itemChangeRecordRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { not_permitted: 'forbidden', ...projectTargetRefusalKinds, input_invalid: 'invalid' },
-  described: {
-    forbidden: "Only the operator or an admin may record an item's change",
-    unknown: 'No project matches the target',
-    invalid:
-      'The project name is shared by several projects, or the input is not a project, an item and a change of 1 to 2048 characters',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
   },
 });
 
@@ -77,17 +74,10 @@ export const itemMergeRecordRefusals = refusalSet({
     unknownItemRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    ...itemTargetRefusalKinds,
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: "Only the operator or an admin may record an item's merge",
-    unknown: 'No project matches the target, or the project has no item under the key',
-    invalid:
-      'The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset, a full lowercase commit hash and a valid branch name',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    ...itemTargetRefusals,
   },
 });
 

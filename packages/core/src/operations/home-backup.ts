@@ -39,7 +39,7 @@ import { getSqliteDbPath } from '../db/connection';
 import type { HomeBackupDeps } from './home-backup-install';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
 import { oldSourcesNotices, oldSourcesUses } from '../workflows/old-event-sources';
 
@@ -61,68 +61,52 @@ export const absolutePath = z
 export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may: a backup copies the install's secrets. */
   notPermittedRefusalSchema,
-  /** The store is not one this operation can copy consistently; nothing was written. */
   z.object({
     code: z.literal('store_not_copyable'),
     message: z.string(),
     store: z.enum(['postgresql', 'files']),
   }),
-  /** The SQLite store has not been created yet, so there is nothing to back up or compact. */
   z.object({ code: z.literal('store_absent'), message: z.string() }),
-  /** The destination is inside the home, and the caller did not say so on purpose. */
   z.object({ code: z.literal('destination_inside_home'), message: z.string() }),
-  /** The directory to list does not exist. */
   z.object({ code: z.literal('destination_missing'), message: z.string() }),
-  /** The database copy failed or did not check; nothing was kept. */
   z.object({ code: z.literal('copy_failed'), message: z.string(), verdict: z.string().optional() }),
-  /** Restore: there is no directory at the backup path. */
   z.object({ code: z.literal('backup_missing'), message: z.string() }),
-  /** Restore: the directory is not a backup, or its manifest does not read. */
   z.object({ code: z.literal('backup_unreadable'), message: z.string(), reason: z.string() }),
-  /** Restore: the database or a file the manifest lists is not in the backup. */
   z.object({
     code: z.literal('backup_incomplete'),
     message: z.string(),
     missing: z.array(z.string()),
   }),
-  /** Restore and compact: a server runs for this home and holds its store. */
   z.object({
     code: z.literal('server_running'),
     message: z.string(),
     pid: z.number(),
     port: z.number(),
   }),
-  /** Restore and compact: a waker may still open the store; `record` is what says so (`wakerAbsence`). */
   z.object({
     code: z.literal('waker_may_run'),
     message: z.string(),
     record: z.enum(['store', 'job', 'once', 'watch', 'unreadable']),
     path: z.string().optional(),
   }),
-  /** Restore and compact: the install hold is set, and the operation cannot tell whether its setter still runs. */
   z.object({
     code: z.literal('install_held'),
     message: z.string(),
     setBy: z.string(),
     setAt: z.string(),
   }),
-  /** Restore and compact: the store records runs as `live`, or `waiting` on a hold. */
   z.object({
     code: z.literal('runs_live'),
     message: z.string(),
     runs: z.array(z.object({ runId: z.string(), state: z.enum(['live', 'waiting']) })),
   }),
-  /** Restore and compact: a connection, which no record names, has the store open. */
   z.object({ code: z.literal('store_in_use'), message: z.string() }),
-  /** Restore and compact: the current store exists but does not open read-only, so its runs cannot be read. */
   z.object({ code: z.literal('store_unreadable'), message: z.string(), reason: z.string() }),
-  /** Compact: the store is not a SQLite file, so there is nothing Archon compacts. */
   z.object({
     code: z.literal('store_not_compactable'),
     message: z.string(),
     store: z.enum(['postgresql', 'files']),
   }),
-  /** Compact: the home's volume has less free space than the rewrite needs. */
   z.object({
     code: z.literal('disk_insufficient'),
     message: z.string(),
@@ -136,35 +120,84 @@ export type BackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
 export const backupRefusals = refusalSet({
   name: 'BackupRefusal',
   schema: homeBackupRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    store_not_copyable: 'conflict',
-    store_absent: 'conflict',
-    copy_failed: 'failed',
-    destination_inside_home: 'invalid',
-    destination_missing: 'unknown',
-    backup_missing: 'unknown',
-    backup_unreadable: 'invalid',
-    backup_incomplete: 'conflict',
-    server_running: 'conflict',
-    waker_may_run: 'conflict',
-    install_held: 'conflict',
-    runs_live: 'conflict',
-    store_in_use: 'conflict',
-    store_unreadable: 'conflict',
-    store_not_compactable: 'conflict',
-    disk_insufficient: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may back up, list, restore or compact the install',
-    conflict:
-      'The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space',
-    invalid:
-      'The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read',
-    unknown: 'The directory to list, or the backup to restore, does not exist',
-    failed:
-      'The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home',
+  byCode: {
+    ...notPermittedRefusals,
+    store_not_copyable: {
+      kind: 'conflict',
+      meaning:
+        "The install's store is PostgreSQL or the file store, which Archon cannot copy or replace consistently. store says which; back up PostgreSQL with its own tools.",
+    },
+    store_absent: {
+      kind: 'conflict',
+      meaning: 'The install has no database yet, so there is nothing to back up or compact.',
+    },
+    copy_failed: {
+      kind: 'failed',
+      meaning:
+        'The database copy failed or did not pass its check, so it was discarded. A restore changed nothing in the home. verdict is what the check reported, when it ran.',
+    },
+    destination_inside_home: {
+      kind: 'invalid',
+      meaning:
+        'The destination is inside the Archon home, where deleting the home would delete the backup too, or inside something the backup copies. Choose a directory outside the home; insideHome allows only the first.',
+    },
+    destination_missing: {
+      kind: 'unknown',
+      meaning: 'The directory to list does not exist.',
+    },
+    backup_missing: {
+      kind: 'unknown',
+      meaning: 'There is no directory at the backup path.',
+    },
+    backup_unreadable: {
+      kind: 'invalid',
+      meaning: 'The directory is not a backup, or its manifest cannot be read. reason says which.',
+    },
+    backup_incomplete: {
+      kind: 'conflict',
+      meaning:
+        'Parts of the backup are missing or differ from its manifest, so nothing was restored. missing lists them.',
+    },
+    server_running: {
+      kind: 'conflict',
+      meaning:
+        'The Archon server runs for this home and holds its store. Stop it, then try again after the wait the message gives.',
+    },
+    waker_may_run: {
+      kind: 'conflict',
+      meaning:
+        'A waker may still open the store. record says what shows it, and the message says how to rule it out.',
+    },
+    install_held: {
+      kind: 'conflict',
+      meaning:
+        'The install hold is set, and whether the process that set it still runs cannot be told. If none does, withdraw the hold and try again.',
+    },
+    runs_live: {
+      kind: 'conflict',
+      meaning:
+        'The store records runs as live or waiting on a hold, and runs lists them. Wait for them to end, or abandon a run whose process is gone.',
+    },
+    store_in_use: {
+      kind: 'conflict',
+      meaning:
+        'A process that no record names has the store open. Stop every Archon process that uses this home, then try again.',
+    },
+    store_unreadable: {
+      kind: 'conflict',
+      meaning:
+        'The current store cannot be opened, so whether it records live runs is not known. reason gives the error, and the message says how to go on.',
+    },
+    store_not_compactable: {
+      kind: 'conflict',
+      meaning:
+        "The install's store is PostgreSQL or the file store, which Archon does not compact. store says which.",
+    },
+    disk_insufficient: {
+      kind: 'conflict',
+      meaning:
+        "The home's volume has less free space (freeBytes) than the rewrite needs (neededBytes). Free some space, then try again.",
+    },
   },
 });
 

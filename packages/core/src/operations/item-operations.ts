@@ -16,12 +16,12 @@ import { z } from 'zod';
 import { itemOrderEntries } from './item-order-operation';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
-  itemTargetRefusalKinds,
+  itemTargetRefusals,
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
@@ -45,11 +45,9 @@ export const itemRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { not_permitted: 'forbidden', ...projectTargetRefusalKinds, input_invalid: 'invalid' },
-  described: {
-    forbidden: 'Only the operator or an admin may write an item',
-    unknown: 'No project matches the target',
-    invalid: 'The project name is shared by several projects, or the input is not valid',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
   },
 });
 
@@ -59,20 +57,14 @@ export const itemPriorityWithdrawRefusals = refusalSet({
     notPermittedRefusalSchema,
     unknownProjectRefusalSchema,
     projectAmbiguousRefusalSchema,
-    /** The project has no item under the key; a clear never creates one. */
+    /** A clear never creates an item. */
     unknownItemRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    ...itemTargetRefusalKinds,
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may withdraw an item priority',
-    unknown: 'No project, or no item in it, matches the target',
-    invalid: 'The project name is shared by several projects, or the input is not an item target',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    ...itemTargetRefusals,
   },
 });
 

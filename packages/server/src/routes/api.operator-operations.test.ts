@@ -57,12 +57,28 @@ describe('an operation the server has no code for', () => {
     expect(route?.summary).toBe('Echo a value');
     expect(Object.keys(route?.responses ?? {}).sort()).toEqual(['200', '400', '409', '415', '500']);
     expect(route?.responses['409']).toEqual({
-      description: 'The echo refused this value',
+      description: '- `echo_refused`: The echo refuses this value.',
       content: {
         'application/json': { schema: { $ref: '#/components/schemas/TestRefusalError' } },
       },
     });
+    expect(route?.responses['400']).toMatchObject({
+      description: expect.stringMatching(/^- `input_invalid`: /),
+    });
     expect(document.components?.schemas).toHaveProperty('TestRefusal');
+  });
+
+  test('documents a failed refusal beside the server error it shares 500 with', () => {
+    const document = operationApp(operatorOperations, {} as OperatorDeps).getOpenAPIDocument({
+      openapi: '3.0.0',
+      info: { title: 'Operations', version: '1' },
+    });
+    const { path } = operatorOperations.isolationComplete.http;
+    expect(document.paths?.[path]?.post?.responses['500']).toMatchObject({
+      description: expect.stringMatching(
+        /^- `removal_incomplete`: .+\n\nWithout a refusal: a server error\.$/
+      ),
+    });
   });
 });
 

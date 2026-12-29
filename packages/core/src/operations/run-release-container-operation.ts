@@ -11,11 +11,13 @@ import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
+  notPermittedRefusals,
   RunActionForbiddenError,
 } from './run-authorization';
 import {
   resolveRunTarget,
   runTargetByRunSchema,
+  runTargetRefusals,
   runTargetRefusalSchemas,
   type RunTargetDeps,
 } from './run-target';
@@ -30,13 +32,9 @@ const [unknownRunRefusalSchema] = runTargetRefusalSchemas;
 export const runReleaseContainerRefusalSchema = z.discriminatedUnion('code', [
   unknownRunRefusalSchema,
   notPermittedRefusalSchema,
-  /** The run has not ended: its owner removes the container when it ends. */
   z.object({ code: z.literal('not_ended'), message: z.string() }),
-  /** The run ran in no managed container, or it is already removed. */
   z.object({ code: z.literal('no_container'), message: z.string() }),
-  /** The container is kept on purpose: no removal of it has failed. */
   z.object({ code: z.literal('not_leaked'), message: z.string() }),
-  /** The removal failed again; attention keeps listing the container. */
   z.object({ code: z.literal('not_released'), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
@@ -44,21 +42,26 @@ export const runReleaseContainerRefusalSchema = z.discriminatedUnion('code', [
 export const runReleaseContainerRefusals = refusalSet({
   name: 'RunReleaseContainerRefusal',
   schema: runReleaseContainerRefusalSchema,
-  kinds: {
-    unknown_run: 'unknown',
-    not_permitted: 'forbidden',
-    not_ended: 'conflict',
-    no_container: 'conflict',
-    not_leaked: 'conflict',
-    not_released: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run has the id',
-    forbidden: "The caller may not release the run's container",
-    conflict:
-      'The run has not ended, has no container left, its container is kept on purpose, or the removal failed again',
-    invalid: 'The target is not one run id',
+  byCode: {
+    unknown_run: runTargetRefusals.unknown_run,
+    ...notPermittedRefusals,
+    not_ended: {
+      kind: 'conflict',
+      meaning: 'The run has not ended. Its owner removes the container when it ends.',
+    },
+    no_container: {
+      kind: 'conflict',
+      meaning: 'The run ran in no managed container, or its container is already removed.',
+    },
+    not_leaked: {
+      kind: 'conflict',
+      meaning: 'The container is kept on purpose: no removal of it has failed.',
+    },
+    not_released: {
+      kind: 'conflict',
+      meaning:
+        'The removal failed again, and attention keeps listing the container. The message gives the cause.',
+    },
   },
 });
 

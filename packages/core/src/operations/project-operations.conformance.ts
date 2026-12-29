@@ -242,7 +242,8 @@ export function projectConformance(host: ConformanceHost): void {
     // A `conflict` refusal is found before anything is removed, so the registration stays; a
     // `failed` one comes after removal started, so only its code is compared.
     for (const [kind, error] of Object.entries(PROJECT_REMOVAL_REFUSAL_CASES)) {
-      const keepsProject = projectRefusals.kinds[kind as ProjectRefusal['code']] === 'conflict';
+      const keepsProject =
+        projectRefusals.byCode[kind as ProjectRefusal['code']].kind === 'conflict';
       test(`removal refused as ${kind} reaches the operator by its code${keepsProject ? ', and the project is kept' : ''}`, async () => {
         const project = await registered('repo');
         const projectsDeps = host.deps.projects;

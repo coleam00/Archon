@@ -15,7 +15,11 @@ import { isConversationVisible } from '../db/conversation-visibility';
 import type { Conversation } from '../types';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { conversationVisibilityOf, notPermittedRefusalSchema } from './run-authorization';
+import {
+  conversationVisibilityOf,
+  notPermittedRefusalSchema,
+  notPermittedRefusals,
+} from './run-authorization';
 
 export interface NodeSessionDeps {
   nodeSessions: {
@@ -62,7 +66,6 @@ export const nodeSessionResetResultSchema = z.object({
 
 export const nodeSessionResetRefusalSchema = z.discriminatedUnion('code', [
   notPermittedRefusalSchema,
-  /** No conversation the caller may reach has the scope's id. */
   z.object({ code: z.literal('unknown_scope'), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
@@ -71,12 +74,13 @@ export type NodeSessionResetRefusal = z.infer<typeof nodeSessionResetRefusalSche
 const nodeSessionResetRefusals = refusalSet({
   name: 'NodeSessionResetRefusal',
   schema: nodeSessionResetRefusalSchema,
-  kinds: { not_permitted: 'forbidden', unknown_scope: 'unknown', input_invalid: 'invalid' },
-  described: {
-    unknown: 'No conversation the caller may reach has the scope as its id',
-    forbidden:
-      'The caller is not signed in, or asked for every scope while conversations are private',
-    invalid: 'The input names neither one scope nor every scope',
+  byCode: {
+    ...notPermittedRefusals,
+    unknown_scope: {
+      kind: 'unknown',
+      meaning:
+        'No conversation the caller can reach has this id. While conversations are private, only the operator can reset an item scope.',
+    },
   },
 });
 

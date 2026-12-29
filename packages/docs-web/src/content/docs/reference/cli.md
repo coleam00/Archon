@@ -1574,7 +1574,8 @@ engine could not read it. `null` means not recorded: the run predates this field
 started. Node execution records carry the same observation as `invocation.checkoutStart` and
 `attempt.checkoutStart`, so you can see which commit each node started at.
 
-Ctrl-C on [`workflow run`](#workflow-run) stops only the follower and leaves the run running.
+Ctrl-C on [`workflow run`](#workflow-run) stops only the follower: it leaves the run or
+queued start as it is and prints how to end it.
 The process that executes the run is the detached executor `workflow run` starts, or a
 `trigger execute`. When SIGINT or SIGTERM reaches that process, it stops the run without losing
 it: it records why the run stopped, and the run stays `failed`, which is the resumable status:
@@ -3339,7 +3340,6 @@ work in the way ends.
 | `run_files_retired` | `true` | Retention retired the run's source snapshot, artifacts and log. |
 | `checkout_released` | `gone` | The run's worktree was removed (`gone: true`) or is being removed. `restartCommand` starts the run, or its parent, again. |
 | `checkout_missing` | `true` | The run's working path (`path`) does not exist on this host. `restartCommand` starts it again. |
-| `outcome_unknown` | `false` | An automatic continuation met a node whose outcome is unknown; check what it did, then resume it by hand. |
 | `source_unavailable` | `true` | The run's stored workflow source (its store entry or its link to it) is gone; the message names which. The resume failed the run with stop reason `source_unavailable` (a paused run too, whether or not it still has a checkout), or found it failed and dropped its scheduled resume. A run that already failed with that stop reason, whatever made its source unusable, is refused from its record and nothing is written. `restartCommand`, when present, starts it again. |
 | `not_continuable_here` | `true` | The surface cannot continue the run (`reason`), such as the server for a container run; the message names where it can be resumed. |
 | `some_refused` | | With `--all`: `resumed` lists the runs resumed, `refused` each other with its refusal. |

@@ -98,7 +98,6 @@ const REFUSAL_STATUS = {
   run_files_retired: 409,
   checkout_released: 409,
   checkout_missing: 409,
-  outcome_unknown: 409,
   source_unavailable: 409,
   not_continuable_here: 409,
   not_terminal: 409,
