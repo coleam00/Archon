@@ -193,7 +193,7 @@ export type WakerKind = 'watch' | 'once';
 /**
  * Where a waker of `kind` that does not follow the installed job records its latest pass, in
  * the job record's shape with only a `wake` part. Each kind has its own record, since
- * `wakerAbsence` reads them by different rules; both are kept apart from the job's record,
+ * `wakerStanding` reads them by different rules; both are kept apart from the job's record,
  * so `wake schedule status` and `trigger check` report the job's watcher alone and `remove`
  * leaves them.
  */
@@ -243,21 +243,31 @@ export const CO_WRITER_GRACE_MS = 2 * WAKE_PASS_INTERVAL_MS;
 export type WatchUnproven = 'no_host' | 'other_host' | 'recent' | 'pid_live';
 
 /**
- * Whether this install provably has no waker that can pass, and when it may, which record
- * says so: `wakerAbsence`'s verdict. `store` is a PostgreSQL store, which another home may
- * wake; `watch` is a watch or server record whose writer may still be live, with its last
- * pass and why it still counts; `unreadable` a watch or server record that does not read.
+ * Whether a waker passes on this install: `wakerStanding`'s verdict. `present` is a watch or
+ * server proven to pass now, `absent` that none can, `unknown` that the records prove neither.
+ * Unless absent, `record` names the first record that keeps a waker possible: `store` is a
+ * PostgreSQL store, which another home may wake; `watch` is a watch or server record whose
+ * writer may still be live, with its last pass and why it still counts; `unreadable` a watch or
+ * server record that does not read.
  */
-export type WakerVerdict =
-  | ({ absent: true } & WakerAbsence)
-  | { absent: false; record: 'store' }
-  | { absent: false; record: 'job' | 'once' | 'unreadable'; path: string }
-  | { absent: false; record: 'watch'; path: string; lastPass: string; reason: WatchUnproven };
+export type WakerVerdict = ({ standing: 'absent' } & WakerAbsence) | WakerNotAbsent;
+
+/** A verdict that does not prove absence, with the record that keeps a waker possible. */
+export type WakerNotAbsent = { standing: 'present' | 'unknown' } & (
+  | { record: 'store' }
+  | { record: 'job' | 'once' | 'unreadable'; path: string }
+  | { record: 'watch'; path: string; lastPass: string; reason: WatchUnproven }
+);
 
 /**
- * Whether this install provably has no waker that can pass, from the records wakers write.
- * Absence is proven only when all of these hold; anything else is unknown, and unknown is
- * never absent:
+ * Whether a waker passes on this install, from the records wakers write: the one rule every
+ * reader asks.
+ *
+ * Present is proven only by the watch/serve record: it names this host, is no older than
+ * `CO_WRITER_GRACE_MS`, and its pid is not provably gone. No other record hides it. It says
+ * that a waker passes, not that a given run's continuation succeeds.
+ *
+ * Absent is proven only when all of these hold:
  * - the store is not PostgreSQL, where another home may wake the shared database;
  * - no installed job's record exists: its scheduler restarts it, and `wake schedule remove`
  *   deletes the record;
@@ -266,27 +276,32 @@ export type WakerVerdict =
  * - the watch/serve record is missing, or names this host, is older than
  *   `CO_WRITER_GRACE_MS`, and its pid is provably gone; otherwise the verdict's `reason`
  *   names the first of these that fails.
- * A record that does not read, or one an older Archon wrote with no host, is unknown. Whether
- * a pass succeeded is the record's diagnostic, not evidence either way.
+ *
+ * Anything else is unknown, such as a record that does not read, or one an older Archon wrote
+ * with no host. Whether a pass succeeded is the record's diagnostic, not evidence either way.
  */
-export async function wakerAbsence(now: Date, archonHome = getArchonHome()): Promise<WakerVerdict> {
-  // Loaded here so a file-store read does not load the database adapters.
-  if ((await import('../db/connection')).getDatabaseType() === 'postgresql')
-    return { absent: false, record: 'store' };
-  const jobPath = wakeLastPassPath({ id: wakeJobId(archonHomeIdentity(archonHome)), archonHome });
-  if ((await readWakeLastPass(jobPath)).kind !== 'none')
-    return { absent: false, record: 'job', path: jobPath };
-  const oncePath = wakerPassPath('once', archonHome);
-  if ((await readWakeLastPass(oncePath)).kind !== 'none')
-    return { absent: false, record: 'once', path: oncePath };
+export async function wakerStanding(
+  now: Date,
+  archonHome = getArchonHome()
+): Promise<WakerVerdict> {
   const watchPath = wakerPassPath('watch', archonHome);
   const watch = await readWakeLastPass(watchPath);
-  if (watch.kind === 'none') return { absent: true, lastPass: null };
-  if (watch.kind === 'unreadable') return { absent: false, record: 'unreadable', path: watchPath };
+  const standing = watch.kind === 'read' && watchPasses(watch.pass, now) ? 'present' : 'unknown';
+  // Loaded here so a file-store read does not load the database adapters.
+  if ((await import('../db/connection')).getDatabaseType() === 'postgresql')
+    return { standing, record: 'store' };
+  const jobPath = wakeLastPassPath({ id: wakeJobId(archonHomeIdentity(archonHome)), archonHome });
+  if ((await readWakeLastPass(jobPath)).kind !== 'none')
+    return { standing, record: 'job', path: jobPath };
+  const oncePath = wakerPassPath('once', archonHome);
+  if ((await readWakeLastPass(oncePath)).kind !== 'none')
+    return { standing, record: 'once', path: oncePath };
+  if (watch.kind === 'none') return { standing: 'absent', lastPass: null };
+  if (watch.kind === 'unreadable') return { standing, record: 'unreadable', path: watchPath };
   const reason = watchUnproven(watch.pass, now);
   return reason === undefined
-    ? { absent: true, lastPass: watch.pass.at }
-    : { absent: false, record: 'watch', path: watchPath, lastPass: watch.pass.at, reason };
+    ? { standing: 'absent', lastPass: watch.pass.at }
+    : { standing, record: 'watch', path: watchPath, lastPass: watch.pass.at, reason };
 }
 
 /** Why a watch/serve record still keeps a waker possible, or undefined once its writer is gone. */
@@ -295,4 +310,9 @@ function watchUnproven({ at, host, pid }: WakeLastPass, now: Date): WatchUnprove
   if (host !== currentProcessOwner.host) return 'other_host';
   if (now.getTime() - Date.parse(at) <= CO_WRITER_GRACE_MS) return 'recent';
   return isPidProvablyGone(pid) ? undefined : 'pid_live';
+}
+
+/** Whether a watch/serve record proves its writer passes: recent, on this host, and not gone. */
+function watchPasses(pass: WakeLastPass, now: Date): boolean {
+  return watchUnproven(pass, now) === 'recent' && !isPidProvablyGone(pass.pid);
 }

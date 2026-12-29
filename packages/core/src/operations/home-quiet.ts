@@ -4,7 +4,7 @@
  * (`./home-restore`) and compact (`./home-compact`) both call, in the backup family's refusals.
  *
  * Quiet is decided from the facts the engine already owns: the server record
- * (`readLiveServerRecord`), the wakers' records (`wakerAbsence`), the install hold, and the live
+ * (`readLiveServerRecord`), the wakers' records (`wakerStanding`), the install hold, and the live
  * runs and waiting hand starts (`listLiveRuns`, `readHeldStarts`), each a refusal that names what
  * to stop. Records are advisory, so once they all say idle it also checks that no connection has
  * the store open (`isSqliteStoreOpen`), and again under the claim. It never marks a run.
@@ -21,7 +21,11 @@ import { DatabaseAbsentError, DatabaseAlreadyOpenError } from '../db/adapters/re
 import { closeDatabase, getDatabase, getSqliteDbPath } from '../db/connection';
 import { listLiveRuns, readHeldStarts, type HeldStartsReader } from '../workflows/live-runs';
 import { createWorkflowStore } from '../workflows/store-adapter';
-import { CO_WRITER_GRACE_MS, wakerAbsence, type WakerVerdict } from '../workflows/wake-last-pass';
+import {
+  CO_WRITER_GRACE_MS,
+  wakerStanding,
+  type WakerNotAbsent,
+} from '../workflows/wake-last-pass';
 import { refuse } from './home-backup';
 import { recordedActorName, type RunActor } from './run-authorization';
 import { isSqliteStoreOpen } from './sqlite-backup';
@@ -48,7 +52,7 @@ export function storeReader(): HeldStartsReader & {
 const GRACE_SECONDS = String(CO_WRITER_GRACE_MS / 1000);
 
 /** The waker refusal's advice for the record that keeps a waker possible. */
-function wakerAdvice(op: QuietOperation, verdict: Exclude<WakerVerdict, { absent: true }>): string {
+function wakerAdvice(op: QuietOperation, verdict: WakerNotAbsent): string {
   switch (verdict.record) {
     case 'store':
       return 'The store is PostgreSQL, which another home may wake.';
@@ -66,7 +70,7 @@ function wakerAdvice(op: QuietOperation, verdict: Exclude<WakerVerdict, { absent
 /** What to do about a watch/serve record, by why it still keeps a waker possible. */
 function watchAdvice(
   op: QuietOperation,
-  { path, lastPass, reason }: Extract<WakerVerdict, { record: 'watch' }>
+  { path, lastPass, reason }: Extract<WakerNotAbsent, { record: 'watch' }>
 ) {
   const neverExpires = `so the record will not expire. Once no wake watcher or Archon server runs for this home, delete ${path} and run ${op} again.`;
   switch (reason) {
@@ -91,8 +95,8 @@ async function processRefusal(op: QuietOperation, now: Date) {
       port: server.port,
       message: `The Archon server runs for this home (pid ${String(server.pid)}, port ${String(server.port)}) and holds its store. Stop it, wait ${GRACE_SECONDS} seconds for its waker to count as gone, then run ${op} again.`,
     });
-  const verdict = await wakerAbsence(now);
-  if (verdict.absent) return undefined;
+  const verdict = await wakerStanding(now);
+  if (verdict.standing === 'absent') return undefined;
   return refuse({
     code: 'waker_may_run',
     record: verdict.record,
