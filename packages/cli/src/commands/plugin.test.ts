@@ -1,3 +1,5 @@
+import { changePlugin } from '@archon/core/plugins/change';
+import { brokenReceiptRepair } from '@archon/core/plugins/common';
 import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
@@ -7,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
 import { compileDiscoveryPlugin } from '@archon/forge/test-fixtures';
 import { removeTempTree, skipCompiledBinaryTests, trackTempRoots } from '@archon/paths/test-utils';
-import { receiptPath } from '@archon/plugin-manifest/store';
+import { receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
 import { claudeDescriptor } from '@archon/providers';
 import { pluginCommand } from './plugin';
 import { stagingName, type PluginCommandEnvironment } from '@archon/core/plugins/common';
@@ -699,6 +701,8 @@ describe('archon plugin with an unreadable receipt', () => {
         files: [{ path: 'archon-provider-old', sha256: 'b'.repeat(64) }],
       })
     );
+    const [entry] = (await scanReceipts(env.pluginsDir)).broken;
+    expect(entry && brokenReceiptRepair(entry).repairs).toEqual(['update', 'remove']);
     const updated = await run(env, 'update', `${ID}@v2.0.0`);
     expect(updated.code, updated.err).toBe(0);
     expect(updated.out).toContain('Replaced the unavailable receipt');
@@ -727,6 +731,20 @@ describe('archon plugin with an unreadable receipt', () => {
     expect(result.err).toContain(`Invalid JSON in plugin receipt ${other}`);
     expect(await snapshot(env.pluginsDir)).toEqual(before);
   });
+});
+
+test('a receipt no command accepts, or only remove does, says so', () => {
+  const file = '/plugins/installed/x/receipt.json';
+  expect(brokenReceiptRepair({ id: 'stray', file, message: 'Bad' }).repairs).toEqual([]);
+  expect(
+    brokenReceiptRepair({ id: ID, file, message: 'Bad', invalidLocation: true }).repairs
+  ).toEqual(['remove']);
+});
+
+test('a running server must restart to use or drop a forge plugin', async () => {
+  const env = await environment();
+  expect((await changePlugin('add', `${ID}@v2.0.0`, env)).needsRestart).toBe(true);
+  expect((await changePlugin('remove', ID, env)).needsRestart).toBe(true);
 });
 
 test('plugin references accept installable directories and reject unsafe segments', () => {

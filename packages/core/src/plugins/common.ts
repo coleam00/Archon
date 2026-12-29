@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import { isPluginId, type PluginManifest } from '@archon/plugin-manifest';
+import {
+  isMaintainedProviderPlugin,
+  isPluginId,
+  type PluginManifest,
+} from '@archon/plugin-manifest';
+import { isMaintainedProvider } from '@archon/provider-contract';
 import { acceptsArchon } from '@archon/plugin-manifest/release';
 import type { InstallKind } from '@archon/paths/install-kind';
 import type { BrokenReceipt } from '@archon/plugin-manifest/store';
@@ -40,15 +45,45 @@ export function stagingName(fileName: string): string {
   return `.${fileName}.${randomBytes(6).toString('hex')}.partial${fileName.endsWith('.exe') ? '.exe' : ''}`;
 }
 
-export function brokenReceiptNote(broken: BrokenReceipt): string {
-  if (!isPluginId(broken.id)) {
-    return `${broken.message}. It is not where archon plugin writes receipts; delete it by hand (${broken.file})`;
+/** The changes that can repair or clear a broken receipt. */
+export const RECEIPT_REPAIRS = ['update', 'remove'] as const;
+export type ReceiptRepair = (typeof RECEIPT_REPAIRS)[number];
+
+/** Why a receipt cannot be used, with the command that repairs it, and which changes accept it. */
+export function brokenReceiptRepair(broken: BrokenReceipt): {
+  message: string;
+  repairs: ReceiptRepair[];
+} {
+  const { id, message, incompatibleProviderReceipt } = broken;
+  if (!isPluginId(id)) {
+    return {
+      message: `${message}. It is not where archon plugin writes receipts; delete it by hand (${broken.file})`,
+      repairs: [],
+    };
   }
   if (broken.invalidLocation) {
-    return `${broken.message}. Remove this receipt: archon plugin remove ${broken.id}`;
+    return {
+      message: `${message}. Remove this receipt: archon plugin remove ${id}`,
+      repairs: ['remove'],
+    };
   }
-  if (broken.unavailableReason) return broken.message;
-  return `${broken.message}. Repair it: archon plugin update ${broken.id}, or archon plugin remove ${broken.id}`;
+  if (broken.unavailableReason) {
+    // `archon provider add` repairs a maintained provider: it pins the release of this Archon.
+    const provider = incompatibleProviderReceipt?.descriptor.id;
+    const maintained =
+      provider !== undefined &&
+      isMaintainedProvider(provider) &&
+      isMaintainedProviderPlugin(id, provider);
+    return { message, repairs: maintained ? ['remove'] : ['update', 'remove'] };
+  }
+  return {
+    message: `${message}. Repair it: archon plugin update ${id}, or archon plugin remove ${id}`,
+    repairs: ['update', 'remove'],
+  };
+}
+
+export function brokenReceiptNote(broken: BrokenReceipt): string {
+  return brokenReceiptRepair(broken).message;
 }
 
 export async function pathExists(path: string): Promise<boolean> {

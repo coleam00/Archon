@@ -38,7 +38,7 @@ function assertInstallAllowed(
   }
 }
 
-export interface InstallResult {
+interface InstallResult {
   kind: PluginReceipt['manifest']['kind'];
   /** False when it replaced a copy already installed, also one whose receipt is broken. */
   added: boolean;

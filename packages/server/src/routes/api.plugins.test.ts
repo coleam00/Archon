@@ -16,7 +16,7 @@ const installed: InstalledPlugins = {
       executable: 'archon-forge-x',
     },
   ],
-  broken: [{ id: 'acme/old', state: 'unreadable', message: 'Repair it' }],
+  broken: [{ id: 'acme/old', state: 'unreadable', message: 'Repair it', repairs: ['remove'] }],
   configured: [
     { kind: 'chat', source: 'chat.plugins.0', plugin: 'mine', command: '/secret/path' },
     { kind: 'forge', problem: 'bad block' },

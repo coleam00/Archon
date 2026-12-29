@@ -43,7 +43,6 @@
     "src/commands/project.test.ts": 1.9,
     "src/commands/provider-upgrade.test.ts": 99.6,
     "src/commands/provider.test.ts": 0.2,
-    "src/commands/publish-plugin.test.ts": 0.2,
     "src/commands/serve-binary.test.ts": 0.1,
     "src/commands/serve-source.integration.spec.ts": 3,
     "src/commands/serve-web-archive.test.ts": 0.1,

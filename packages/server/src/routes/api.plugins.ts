@@ -7,6 +7,7 @@
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { PLUGIN_CHANGES, type ChangedPlugin, type PluginChange } from '@archon/core/plugins/change';
+import { RECEIPT_REPAIRS } from '@archon/core/plugins/common';
 import type { InstalledPlugins } from '@archon/core/plugins/installed';
 import {
   matchingPlugins,
@@ -56,6 +57,9 @@ const installedPluginsSchema = z
         id: z.string(),
         state: z.enum(['unavailable', 'unreadable']),
         message: z.string(),
+        repairs: z.array(z.enum(RECEIPT_REPAIRS)).openapi({
+          description: 'The changes of `POST /api/plugins` that accept it',
+        }),
       })
     ),
     configured: z.array(

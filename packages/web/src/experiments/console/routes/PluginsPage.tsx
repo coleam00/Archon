@@ -133,11 +133,11 @@ function InstalledList({
           <PluginChangeButton
             change="remove"
             plugin={plugin.id}
-            confirm={`Remove ${plugin.id} and the files it installed?`}
+            question={`Remove ${plugin.id} and the files it installed?`}
           />
         </li>
       ))}
-      {broken.map(({ id, state, message }) => (
+      {broken.map(({ id, message, repairs }) => (
         <li key={id} className="flex flex-col gap-1 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-console-13 text-text-primary">{id}</span>
@@ -145,12 +145,18 @@ function InstalledList({
           </div>
           <p className="text-console-13 text-text-secondary [overflow-wrap:anywhere]">{message}</p>
           <div className="flex flex-wrap items-start gap-2">
-            {state === 'unreadable' && <PluginChangeButton change="update" plugin={id} />}
-            <PluginChangeButton
-              change="remove"
-              plugin={id}
-              confirm={`Remove the receipt of ${id}? The files it installed stay, because the receipt can't say which they are.`}
-            />
+            {repairs.map(change => (
+              <PluginChangeButton
+                key={change}
+                change={change}
+                plugin={id}
+                question={
+                  change === 'remove'
+                    ? `Remove the receipt of ${id}? The files it installed stay, because the receipt can't say which they are.`
+                    : undefined
+                }
+              />
+            ))}
           </div>
         </li>
       ))}
@@ -288,7 +294,7 @@ function Marketplace({ installed }: { installed: InstalledPlugins | undefined })
       {market.error && <ReadFailure retry={market.refetch}>{market.error.message}</ReadFailure>}
       {!market.data && !market.error && shown && <Note>Searching…</Note>}
       {shown ? (
-        <MarketplaceList plugins={shown.plugins} installed={installed} />
+        <MarketplaceList plugins={shown.plugins} notice={shown.notice} installed={installed} />
       ) : (
         !market.error && <Note>Loading the marketplace…</Note>
       )}
@@ -301,9 +307,11 @@ const lowerIds = (plugins: readonly { id: string }[] = []): Set<string> =>
 
 function MarketplaceList({
   plugins,
+  notice,
   installed,
 }: {
   plugins: readonly Listed[];
+  notice: string;
   installed: InstalledPlugins | undefined;
 }): ReactElement {
   if (plugins.length === 0) return <Note>No plugin matches.</Note>;
@@ -328,6 +336,7 @@ function MarketplaceList({
           </p>
           <InstallLine
             plugin={plugin}
+            notice={notice}
             installed={usable.has(plugin.id.toLowerCase())}
             broken={broken.has(plugin.id.toLowerCase())}
             known={installed !== undefined}
@@ -340,11 +349,14 @@ function MarketplaceList({
 
 function InstallLine({
   plugin,
+  notice,
   installed,
   broken,
   known,
 }: {
   plugin: Listed;
+  /** Asked with the install of a plugin that is not official. */
+  notice: string;
   installed: boolean;
   broken: boolean;
   /** Whether the installed plugins were read. Until then an install could be refused. */
@@ -359,11 +371,7 @@ function InstallLine({
     <PluginChangeButton
       change="add"
       plugin={plugin.id}
-      confirm={
-        plugin.official
-          ? undefined
-          : `Nobody at Archon has reviewed ${plugin.id}. Installing it runs its publisher's code as the user Archon runs as.`
-      }
+      question={plugin.official ? undefined : `Install ${plugin.id}? ${notice}`}
     />
   );
 }

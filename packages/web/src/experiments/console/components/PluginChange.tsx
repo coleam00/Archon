@@ -1,7 +1,7 @@
 /**
- * Adding, updating and removing a plugin from the Plugins page: one change at a time, asked
- * again before it runs a stranger's code or deletes files, and what it did said in the
- * installer's own words.
+ * Adding, updating and removing a plugin from the Plugins page: one change at a time, with
+ * what it did in the installer's own words. The page asks before it installs a plugin that is
+ * not official and before it removes one; an update does not ask.
  */
 import {
   createContext,
@@ -99,66 +99,31 @@ const LABELS: Record<PluginChange, { idle: string; busy: string }> = {
   remove: { idle: 'Remove', busy: 'Removing…' },
 };
 
-/** Runs one change of `plugin`; nothing for a caller who may not. `confirm` is asked first. */
+/** Runs one change of `plugin`; nothing for a caller who may not. `question` is asked first. */
 export function PluginChangeButton({
   change,
   plugin,
-  confirm,
+  question,
 }: {
   change: PluginChange;
   plugin: string;
-  confirm?: string;
+  question?: string;
 }): ReactElement | null {
   const changes = useContext(ChangesContext);
-  const [asking, setAsking] = useState(false);
   if (changes === undefined) throw new Error('PluginChangeButton needs PluginChanges above it');
   const { may, running, run } = changes;
   if (!may) return null;
   const { idle, busy } = LABELS[change];
-  const start = (): void => {
-    setAsking(false);
-    void run(change, plugin);
-  };
-  if (asking)
-    return (
-      <div
-        role="group"
-        aria-label={`Confirm: ${idle.toLowerCase()} ${plugin}`}
-        className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 px-3 py-2"
-      >
-        <p className="min-w-0 flex-1 basis-60 text-console-13 text-warning">{confirm}</p>
-        <button
-          type="button"
-          onClick={start}
-          disabled={running !== undefined}
-          className={PLUGIN_BUTTON}
-        >
-          {idle}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setAsking(false);
-          }}
-          className={PLUGIN_BUTTON}
-        >
-          Cancel
-        </button>
-      </div>
-    );
   const mine = running?.change === change && running.plugin === plugin;
   return (
     <button
       type="button"
       aria-label={`${idle} ${plugin}`}
       disabled={running !== undefined}
-      onClick={
-        confirm === undefined
-          ? start
-          : (): void => {
-              setAsking(true);
-            }
-      }
+      onClick={() => {
+        if (question !== undefined && !confirm(question)) return;
+        void run(change, plugin);
+      }}
       className={`${PLUGIN_BUTTON} self-start`}
     >
       {mine ? busy : idle}

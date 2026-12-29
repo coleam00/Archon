@@ -9,10 +9,10 @@
  * is unauthenticated, so a private repository cannot be installed.
  *
  * - `kind: forge`, `provider`, or `chat`: the executable comes from the release assets and lands in
- *   the plugins directory (`plugin-binary.ts`). No `@tag` means the latest release.
+ *   the plugins directory (`@archon/core/plugins/binary`). No `@tag` means the latest release.
  * - `kind: workflow-pack`: the tag, or the default branch head, is fetched with
  *   git at depth 1 and the plugin directory of that commit becomes one installed
- *   tree that workflow discovery reads (`plugin-pack.ts`).
+ *   tree that workflow discovery reads (`@archon/core/plugins/pack`).
  */
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { fail } from '../routes/context';

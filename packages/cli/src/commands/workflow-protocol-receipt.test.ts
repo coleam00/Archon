@@ -441,16 +441,15 @@ test.each([...MAINTAINED_PROVIDER_IDS])(
     const result = await captureCommand({ ARCHON_HOME: home }, async () => {
       const scan = await scanReceipts(pluginsDir);
       expect(scan.broken[0].message).toContain(`archon plugin remove ${entry.id}`);
-      const report = await removePlugin(parsePluginRef(entry.id), {
+      const { report } = await removePlugin(parsePluginRef(entry.id), {
         pluginsDir,
         archonVersion: '1.2.3',
       });
-      console.log(report.join('\n'));
+      expect(report.join()).toContain('Removed the unavailable receipt');
       expect((await scanReceipts(pluginsDir)).broken).toEqual([]);
       expect(await Bun.file(target).text()).toBe('old executable');
     });
     expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain('Removed the unavailable receipt');
     expect(result.output).not.toContain('unreadable');
   }
 );
