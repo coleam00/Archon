@@ -23,7 +23,11 @@ const releaseSchema = z.object({
   tag_name: z.string().min(1),
   assets: z.array(z.object({ name: z.string(), browser_download_url: z.url() })),
 });
-const contentSchema = z.object({ encoding: z.literal('base64'), content: z.string() });
+/** A file as GitHub's API answers with it, by blob or by path. */
+export const encodedFileSchema = z.object({
+  encoding: z.literal('base64'),
+  content: z.string(),
+});
 
 interface Lookup {
   repo: string;
@@ -86,9 +90,11 @@ async function manifestAt(
   const path = manifestPath.split('/').map(encodeURIComponent).join('/');
   const found = await github(`/repos/${repo}/contents/${path}?ref=${encodeURIComponent(tag)}`);
   if (found === null) return `Release ${tag} of ${repo} has no ${manifestPath}`;
+  // An unexpected answer is GitHub's fault and fails the build; what it holds is the plugin's.
+  const { content } = encodedFileSchema.parse(found);
   let raw: unknown;
   try {
-    raw = JSON.parse(Buffer.from(contentSchema.parse(found).content, 'base64').toString('utf8'));
+    raw = JSON.parse(Buffer.from(content, 'base64').toString('utf8'));
   } catch (error) {
     return `${manifestPath} at ${tag} does not read: ${(error as Error).message}`;
   }

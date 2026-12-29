@@ -30,7 +30,10 @@ function state(
       return (
         released && {
           encoding: 'base64',
-          content: Buffer.from(JSON.stringify(released)).toString('base64'),
+          content: (Buffer.isBuffer(released)
+            ? released
+            : Buffer.from(JSON.stringify(released))
+          ).toString('base64'),
         }
       );
     },
@@ -58,13 +61,32 @@ test.each([
   ['no manifest at the tag', release('v1', linux), { released: null }, 'has no x y/archon-plugin'],
   ['a bad manifest at the tag', release('v1', linux), { released: { kind: 'forge' } }, 'is invalid'],
   [
-    'an expired range at the tag',
+    'a file that is not JSON at the tag',
     release('v1', linux),
-    { released: { ...manifest, compatibility: { archon: '<0.21.0' } } },
-    'accepts Archon <0.21.0',
+    { released: Buffer.from('{') },
+    'does not read',
   ],
 ])('%s is a reason it cannot be installed', async (_case, latest, options, reason) => {
   const { problems, platforms } = await state(latest, options);
   expect(platforms).toEqual([]);
   expect(problems.join()).toContain(reason);
+});
+
+test('the Archon range that counts is the one at the release tag', async () => {
+  const released = { ...manifest, compatibility: { archon: '<0.21.0' } };
+  const checksums = `${'a'.repeat(64)}  ${linux}\n`;
+  const { problems } = await state(release('v1', linux, 'checksums.txt'), { released, checksums });
+  expect(problems).toEqual(['It accepts Archon <0.21.0, and the latest release is 0.21.0']);
+});
+
+test('an unexpected answer from GitHub fails, and is not the plugin\'s fault', async () => {
+  const answer = publishedState(manifest, {
+    repo: 'acme/tools',
+    manifestPath: 'archon-plugin.json',
+    archonVersion: '0.21.0',
+    github: async path =>
+      path.endsWith('/latest') ? release('v1', linux) : { encoding: 'none', content: '' },
+    download: async () => '',
+  });
+  await expect(answer).rejects.toThrow('encoding');
 });

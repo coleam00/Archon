@@ -5,7 +5,7 @@ import {
   pluginManifestSchema,
   type PluginManifest,
 } from '@archon/plugin-manifest';
-import { publishedState, type PublishedState } from './plugin-release';
+import { encodedFileSchema, publishedState, type PublishedState } from './plugin-release';
 import { fetchInstallCounts } from './plugin-installs';
 import denylist from '../../plugin-denylist.json';
 import officialList from '../../plugin-official.json';
@@ -35,7 +35,6 @@ const treeSchema = z.object({
 });
 const commitSchema = z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) });
 const tagsSchema = z.array(z.object({ name: z.string() }));
-const blobSchema = z.object({ encoding: z.literal('base64'), content: z.string() });
 
 export interface DiscoveredPlugin {
   id: string;
@@ -80,15 +79,12 @@ export async function discoverPlugins({
   token = process.env.GITHUB_TOKEN,
   deniedRepositories = denylist.repositories,
   officialPlugins = [],
-  archonVersion = site.version,
   log = console.warn,
 }: {
   fetch?: Fetch;
   token?: string;
   deniedRepositories?: readonly string[];
   officialPlugins?: readonly string[];
-  /** The Archon an install is judged for. The site deploys from `main`, so its own version is the latest release. */
-  archonVersion?: string;
   log?: (message: string) => void;
 } = {}): Promise<DiscoveredPlugin[]> {
   const denied = new Set(deniedRepositories.map(repository => repository.toLowerCase()));
@@ -200,7 +196,7 @@ export async function discoverPlugins({
         );
         continue;
       }
-      const blob = blobSchema.parse(await github(`/repos/${repo}/git/blobs/${file.sha}`));
+      const blob = encodedFileSchema.parse(await github(`/repos/${repo}/git/blobs/${file.sha}`));
       let manifest: PluginManifest;
       try {
         const value: unknown = JSON.parse(Buffer.from(blob.content, 'base64').toString('utf8'));
@@ -237,7 +233,8 @@ export async function discoverPlugins({
         published: await publishedState(manifest, {
           repo,
           manifestPath: file.path,
-          archonVersion,
+          // The site deploys from `main`, so its own version is the latest release.
+          archonVersion: site.version,
           github: path => github(path, { mayBeMissing: true }),
           download,
         }),

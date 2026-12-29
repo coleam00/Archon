@@ -291,6 +291,19 @@ test('official plugins are marked, and listed from a repository without the topi
   );
 });
 
+test('a repository without a release lists its plugin as not installable', async () => {
+  const { options } = fixture();
+  const plugins = await discoverPlugins({
+    ...options,
+    fetch: async (url, init) =>
+      url.endsWith('/releases/latest')
+        ? new Response('{}', { status: 404 })
+        : options.fetch(url, init),
+  });
+  const forge = plugins.find(plugin => plugin.manifest.kind === 'forge');
+  expect(forge?.published.problems).toEqual(['test-author/archived-forge has no release']);
+});
+
 test('a README is the one in the plugin folder, not in a folder that differs by case', async () => {
   const { options } = fixture();
   const file = (path: string) => ({ path, type: 'blob', mode: '100644', sha: 'root' });

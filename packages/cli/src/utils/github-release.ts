@@ -69,7 +69,7 @@ export async function latestReleaseTag(repo: string, githubUrl: string = GITHUB)
 }
 
 /** `checksumsOf` a release whose `checksums.txt` is downloaded for it. */
-export async function releaseChecksums({ repo, tag, file }: Release): Promise<Checksums> {
+async function releaseChecksums({ repo, tag, file }: Release): Promise<Checksums> {
   const checksums = await file('checksums.txt');
   return checksumsOf(repo, tag, checksums && new TextDecoder().decode(checksums));
 }

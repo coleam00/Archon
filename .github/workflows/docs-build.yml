@@ -18,6 +18,7 @@ on:
       - 'packages/plugin-manifest/**'
       # The plugin id rule the catalog applies, re-exported by plugin-manifest.
       - 'packages/paths/src/plugin-id.ts'
+      - 'packages/paths/src/release-asset.ts'
       - 'bun.lock'
       - '.github/workflows/docs-build.yml'
 

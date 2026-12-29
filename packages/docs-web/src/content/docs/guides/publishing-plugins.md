@@ -446,7 +446,12 @@ Add `archon-plugin` under your repository's About topics. The site searches publ
 
 Invalid manifests are skipped with their repository, manifest path, and validation reason in the site build log. Archived repositories remain visible with an archived flag.
 
-A plugin that `archon plugin add` would refuse stays listed, marked **Can't be installed**, with the reason on its page and no install command. The build judges it for the latest Archon release: the Archon versions it accepts, and for a forge, provider or chat plugin its latest GitHub release, by the rules `archon plugin check` uses. Such a plugin's page also lists the platforms it installs on. A workflow pack's files are not judged, so run `archon plugin check` for those. The mark goes at the first build after you fix it.
+A plugin that `archon plugin add` would refuse stays listed, marked **Can't be installed**, with the reason on its page and no install command. The build judges an install without a tag on the latest Archon release, by the rules `archon plugin check` uses:
+
+- **A workflow pack** by the Archon versions its manifest on the default branch accepts. Its files are not judged, so run `archon plugin check` for those.
+- **A forge, provider or chat plugin** by its latest GitHub release: the files it holds, and the Archon versions accepted by the manifest at that release's tag. A wider range on the default branch counts once you publish a release with it. The page of one that can be installed lists its platforms.
+
+The mark goes at the first build after you fix it.
 
 Listing is discovery, not endorsement or a code review. Maintainers can exclude a repository with a commit to `packages/docs-web/plugin-denylist.json`; entries are `owner/repo`, compared without case, and exclude every plugin in that repository. This affects listing only.
 
