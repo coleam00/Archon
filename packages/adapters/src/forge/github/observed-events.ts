@@ -83,11 +83,11 @@ export function prCheckEvents(observed: ChecksObservation): ObservedEvent[] {
 }
 
 /**
- * The `branch.checks.settled` event no webhook carries, once the checks on a branch's head
- * have settled green, with the checks the branch requires. A wait about a branch waits for
- * green, so a head still pending, settled red or gated, or with no checks at all, makes none
- * and the wait stays open. `revision` is the head that was read, so a head that moved reads
- * as a new state.
+ * The `branch.checks.settled` event no webhook carries, once the checks read for a branch have
+ * settled green, with the checks the branch requires. A wait about a branch waits for green,
+ * so a commit still pending or cancelled, settled red or gated, or with no checks at all, makes
+ * none and the wait stays open. `revision` is the commit that answered, which may not be
+ * the head, so another commit reads as a new state.
  */
 export function branchCheckEvents(observed: CommitChecksObservation): ObservedEvent[] {
   const result = settledChecks(observed);

@@ -1,7 +1,7 @@
 import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import type { ForgeRequest, ForgeResponse, RepoRef } from '@archon/forge';
-import { dispatchForge } from '@archon/forge/dispatch';
+import { dispatchForge, neededCapabilities } from '@archon/forge/dispatch';
 import { type HostForgeOptions, keptForgeConfig } from '@archon/forge/host-plugins';
 import { getArchonHome, getForgeReadCachePath } from '@archon/paths/archon-paths';
 import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
@@ -49,7 +49,7 @@ export function hostSourceForgeReader(
     if (kind === 'unsupported_op' && plugin !== null)
       throw new SourceForgeReadError(
         kind,
-        `${message}. Update plugin ${plugin.name} (installed ${plugin.version}) with \`archon plugin update\`; \`archon forge check\` with operations ["${request.op}"] confirms it`
+        `${message}. Update plugin ${plugin.name} (installed ${plugin.version}) with \`archon plugin update\`; \`archon forge check\` with operations ${JSON.stringify(neededCapabilities(request).map(({ capability }) => capability))} confirms it`
       );
     throw new SourceForgeReadError(kind, message);
   };
@@ -111,8 +111,8 @@ export function hostSourceForgeReader(
       return checks.result.value;
     },
     commitChecks: ({ remote, revision }) => commitChecksAt(remote, { kind: 'revision', revision }),
-    // The head the branch had when read; its checks are the ones its pushes ran.
-    branchChecks: ({ remote, branch }) => commitChecksAt(remote, { kind: 'branch', name: branch }),
+    branchChecks: ({ remote, branch, sinceCommit }) =>
+      commitChecksAt(remote, { kind: 'branch', name: branch, sinceCommit }),
     // A label binding names its repository, not a remote, so these need no resolve.
     async issuesWithLabel({ repo, label }) {
       const listed = await read(repo.host, forge =>

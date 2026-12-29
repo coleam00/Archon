@@ -33,7 +33,7 @@ import {
 import type { SourceBell, SourceBellStore } from './doorbell';
 import { createEventReads } from './event-reads';
 import type { EventWatcherRecorder } from './event-watchers';
-import { aboutIs, onPullRequest, type SourceReads } from './named-reads';
+import { aboutIs, onBranch, onPullRequest, type SourceReads } from './named-reads';
 import { freshOverdue, isTemporaryForgeFailure, nextBackoff } from './observe-read';
 import type { ObservedRepos } from './observed-repos';
 import {
@@ -513,8 +513,8 @@ export function createItemWaitObserver(input: {
     const { waits, labels, openedIssues } = reads;
     // The forge is asked only about what an open wait names: the item's invariant, held
     // here at the boundary rather than trusted to each plugin. A pull request is named by a
-    // wait on it (`onPullRequest`), a commit by a wait about that value, and a branch's head
-    // only by a wait about that branch. The wait names it where `observedRepos` lets it be read.
+    // wait on it (`onPullRequest`), a commit by a wait about that value, and a branch only by a
+    // wait on it (`onBranch`). The wait names it where `observedRepos` lets it be read.
     const requireNamed = (
       remote: string,
       names: (wait: ObservedItemWait) => boolean,
@@ -561,14 +561,11 @@ export function createItemWaitObserver(input: {
         return call(key, () => forge.commitChecks(request));
       },
       branchChecks: async request => {
-        requireNamed(
-          request.remote,
-          aboutIs({ branch: request.branch }),
-          `is about branch '${request.branch}'`
-        );
-        return call(JSON.stringify(['branch', request.remote, request.branch]), () =>
-          forge.branchChecks(request)
-        );
+        const { remote, branch, sinceCommit } = request;
+        const since = sinceCommit === undefined ? '' : ` since '${sinceCommit}'`;
+        requireNamed(remote, onBranch(branch, sinceCommit), `is about branch '${branch}'${since}`);
+        const key = JSON.stringify(['branch', remote, branch, sinceCommit]);
+        return call(key, () => forge.branchChecks(request));
       },
       prReviews: async request => {
         const key = JSON.stringify(['pr', request.remote, String(request.number)]);

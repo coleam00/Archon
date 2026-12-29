@@ -52,7 +52,15 @@ export function itemListConformance(host: ConformanceHost): void {
         ],
       });
       await completedStep('list-checks', {
-        waits: [{ event: 'checks', about: 'abc123', subject: null, within_minutes: 60 }],
+        waits: [
+          {
+            event: 'checks',
+            about: 'abc123',
+            subject: null,
+            since_commit: null,
+            within_minutes: 60,
+          },
+        ],
       });
       await completedStep('list-merged');
       const merged = await host.call('itemMergeRecord', {

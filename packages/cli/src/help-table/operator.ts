@@ -315,7 +315,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'projectAdd',
-      'Register a project before its first run: clone --url, or register --path in place\n(--folder for a directory to run in place, with or without git)'
+      'Register a project before its first run: clone --url, or register --path in place\n(--folder for a directory to run in place, with or without git). A taken name or storage folder\nis not refused: a new project gets the first free suffix, such as owner/repo-2, _local/<name>-2\nfor a repository without an owner, or <name>-2 for a folder project'
     ),
     operationEntry('projectRename', 'Rename a project; refused when another project has the name'),
     operationEntry(

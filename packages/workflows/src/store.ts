@@ -29,6 +29,12 @@ import type {
 import type { IStateDocumentStore } from './state-document-store';
 import type { ItemAct } from './schemas/item-act';
 import type {
+  ItemMerge,
+  ItemMergeDegraded,
+  ItemMergeRecorded,
+  ItemMergeReport,
+} from './schemas/item-merge';
+import type {
   ItemAsk,
   ItemAskActInput,
   ItemAskCloseResult,
@@ -40,6 +46,7 @@ import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attentio
 import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
+import type { IEndedRunStore } from './run-ended-list';
 import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
   NodeStateEventInput,
@@ -185,6 +192,7 @@ export interface IWorkflowStore
     IStateDocumentStore,
     IUsageHistoryStore,
     IWorkflowEventFeed,
+    IEndedRunStore,
     IAttentionClaimStore {
   setToolCallAttention(
     runId: string,
@@ -273,21 +281,13 @@ export interface IWorkflowStore
     limit: number;
   }): Promise<import('./schemas/workflow-run').WorkflowItem[]>;
   /** The merge recorded on an item; null when none is. An unreadable row is reported, not thrown. */
-  getItemMerge(
-    itemId: string
-  ): Promise<
-    | import('./schemas/item-merge').ItemMerge
-    | import('./schemas/item-merge').ItemMergeDegraded
-    | null
-  >;
+  getItemMerge(itemId: string): Promise<ItemMerge | ItemMergeDegraded | null>;
   /**
    * Record that the item `key` names merged, as the forge reported it. Recorded once: a
    * second report keeps the first and returns it with `recorded: false`. Null when the
    * project has no item under the key; a merge never creates an item.
    */
-  recordItemMerge(
-    input: import('./schemas/item-merge').ItemMergeReport
-  ): Promise<import('./schemas/item-merge').ItemMergeRecorded | null>;
+  recordItemMerge(input: ItemMergeReport): Promise<ItemMergeRecorded | null>;
   /** The landing branch recorded on an item; null when none is. An unreadable row is reported, not thrown. */
   getItemLanding(
     itemId: string

@@ -17,14 +17,10 @@
  * launch stays listed whatever its item's state, except a `checkout_handoff` launch failure
  * whose hand-off source run ended before the item's recorded merge.
  */
-import { readRunStopReason } from './schemas/run-metadata';
-import { launchFailureReason } from './schemas/run-terminal-reason';
 import { readOpenRestarts } from './schemas/start-acceptance';
-import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import {
   askItemRef,
-  NO_WAKER_REF,
   EVENT_SOURCES_REF,
   UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
@@ -70,8 +66,7 @@ import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './sche
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import { getTerminalRecord, terminalReason } from './terminal-record';
-import type { TerminalRecord } from './schemas/terminal-record';
+import { runFailureReason } from './run-failure-reason';
 import {
   isOutcomeUnknownRun,
   liveUnknownOutcomes,
@@ -80,9 +75,8 @@ import {
 import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
-import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
-import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
+import type { DagUsageEventRow, IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
 
 /** What placing an ask or a wait a run left on its item reads. */
@@ -301,13 +295,10 @@ export async function stoppedQueueItem(
 }
 
 /**
- * Why a failed run failed, as `workflow get` says it: the first failed node's error from the
- * terminal record. A run whose record is missing or unreadable falls back to the error the
- * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
- * A launch failure reads as `launchFailureReason` says; `workflow get` keeps the full error. A run
- * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
- * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
- * record cannot be read, that is the error, whatever failed first: the terminal record may
+ * What a failed run's stop says of the failure: its reason (`runFailureReason`), or null when it
+ * recorded none. A run that failed with stop reason `outcome_unknown` also names its live unknown
+ * outcomes (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's
+ * stored record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
  * A run its error says to fix and resume (`resumesAfterFix`) carries `resumeAfterFix`.
  */
@@ -316,27 +307,10 @@ function failedStop(
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
 ): NonNullable<StoppedQueueItem['failed']> {
-  const launch = launchFailureReason(readRunStopReason(run.metadata), run.metadata.error);
-  if (launch !== undefined) return { error: launch };
-  let record: TerminalRecord | null = null;
-  try {
-    record = getTerminalRecord('failed', events);
-  } catch (error) {
-    createLogger('workflow.attention_queue').warn(
-      { err: error as Error, runId: run.id },
-      'workflow.stopped_item_terminal_record_unreadable'
-    );
-  }
-  const reason = terminalReason(record)[0];
-  const recorded = run.metadata.error;
   const { cause, rerun } = describeUnknownOutcomes(unknownOutcomes);
   const error = unknownOutcomes.some(outcome => outcome.recordUnreadable)
     ? `${cause}.${rerun}`
-    : reason !== undefined && reason.trim() !== ''
-      ? reason
-      : typeof recorded === 'string' && recorded.trim() !== ''
-        ? recorded
-        : null;
+    : (runFailureReason(run, events)[0] ?? null);
   if (isOutcomeUnknownRun(run))
     return { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) };
   return resumesAfterFix(run) ? { error, resumeAfterFix: true } : { error };
@@ -662,35 +636,6 @@ export async function refusedStartItems(
   return items;
 }
 
-// Owned by `./wake-schedule-commands`; named here beside the waker list it heads.
-export { WAKE_SCHEDULE_INSTALL_COMMAND };
-
-/**
- * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
- * scheduler, which runs on the database store only (the server refuses `store: files`). The
- * one list every surface names a waker from: the `no_waker` item's `wakeWith`, and an
- * answer's or signal's continuation where no waker is known to pass. Asked by a server running with
- * `--no-wake` (`noWakeServer`), it leaves `archon serve` out: that server is the install's
- * server, and it is the one that wakes no runs.
- */
-export function wakerCommands(
-  kind: WorkflowStoreKind,
-  { noWakeServer = false }: { noWakeServer?: boolean } = {}
-): string[] {
-  return kind === 'files' || noWakeServer
-    ? [WAKE_SCHEDULE_INSTALL_COMMAND]
-    : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
-}
-
-/**
- * That this install provably has no waker that can pass, as a host judges it from the
- * records wakers write: `lastPass` is when the gone watch or server last recorded a pass, or
- * null when no watch or server record exists.
- */
-export interface WakerAbsence {
-  lastPass: string | null;
-}
-
 /**
  * The install's trigger files with `on` that do not read, as its one queue item, for
  * `AttentionQueueSource.itemsWithoutRun`; none when every file reads. The host reads the
@@ -734,60 +679,6 @@ export function eventSourcesItems(
       labels: {},
       pausedAt: null,
       files: [...files],
-    },
-  ];
-}
-
-/** What a host supplies for the `no_waker` item. */
-export interface NoWakerSource {
-  /** Undefined while a waker may still pass, which lists nothing. */
-  absence(now: Date): Promise<WakerAbsence | undefined>;
-  /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
-  due(now: Date): Promise<WorkflowRun[]>;
-  /**
-   * The commands that start a waker, as this host names them (`wakerCommands` for its store
-   * and host). Read only once no waker passes.
-   */
-  wakeWith(): Promise<string[]>;
-}
-
-/** The install's due continuations no waker passes, as one queue item. */
-export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
-
-/**
- * The due continuations no waker resumes, as the install's one queue item, for
- * `AttentionQueueSource.itemsWithoutRun`. Due is every continuation a wake pass would take,
- * by the pass's own rule (`NoWakerSource.due`), so the two cannot disagree; it is read only
- * once no waker passes. Once a waker passes, or resumes the runs, the next read lists nothing.
- */
-export async function noWakerItems(
-  store: Pick<IWorkflowStore, 'getProjectIdentity'>,
-  source: NoWakerSource,
-  now = new Date()
-): Promise<NoWakerQueueItem[]> {
-  const absent = await source.absence(now);
-  if (absent === undefined) return [];
-  const codebases: CodebaseCache = new Map();
-  const continuations: NoWakerQueueItem['continuations'] = [];
-  for (const run of await source.due(now))
-    continuations.push({
-      runId: run.id,
-      workflow: run.workflow_name,
-      project: await runProject({ store }, run, codebases),
-    });
-  if (continuations.length === 0) return [];
-  return [
-    {
-      kind: 'no_waker',
-      ref: NO_WAKER_REF,
-      project: null,
-      priority: false,
-      revision: 1,
-      labels: {},
-      pausedAt: null,
-      continuations,
-      lastPass: absent.lastPass,
-      wakeWith: await source.wakeWith(),
     },
   ];
 }

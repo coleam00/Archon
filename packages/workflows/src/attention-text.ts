@@ -10,6 +10,8 @@
 import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
+import { damagedReceiptText } from './drain-failed-items';
+import { noWakerLines } from './no-waker-item';
 import { resumeAfterFixLine, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
@@ -810,7 +812,7 @@ function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): 
   const waiting = starts.length - documents.length;
   return [
     `the drain of host ${host.hostId} has failed since ${host.failedAt}: ${host.cause}`,
-    ...documents.map(path => `receipt document ${path} does not read; repair or remove it`),
+    ...documents.map(damagedReceiptText),
     `${waiting === 0 ? '' : `${waiting === 1 ? '1 start waits' : `${String(waiting)} starts wait`} on it for the next drain or wake pass; `}once what the cause names is fixed, drain it again: ${drainWith}`,
   ];
 }
@@ -822,18 +824,5 @@ function usageLimitedStartLines(item: ItemOf<'usage_limited_start'>): string[] {
     `${workflow} queued on ${resource} (host ${hostId}) waits for the ${usageLimitName(item)}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
     ...limitCredentialLines(item.credential, 'the next drain retries it'),
     `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
-  ];
-}
-
-/** The due continuations no waker resumes: each run, and the commands that start a waker. */
-function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): string[] {
-  const count = item.continuations.length;
-  return [
-    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due, and no waker on this install passes:`,
-    ...item.continuations.map(
-      ({ runId, workflow, project }) =>
-        `  ${runId}  ${workflow}  ${project?.name ?? '(no project)'}`
-    ),
-    `start a waker: ${item.wakeWith.join(', or ')}`,
   ];
 }

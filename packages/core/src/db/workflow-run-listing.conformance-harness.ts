@@ -1,17 +1,81 @@
 /**
- * Item naming in the joined run reads, on both SQL stores: a run carries the key of the item
+ * The joined run reads on both SQL stores: how a run's stored ending is read, and item naming: a run carries the key of the item
  * its own `item_id` names, and that item's title once one is recorded; a run on no item,
  * including a `workflow:` sub-run of a run on one, carries neither. Called from each backend's conformance test with its harness factory,
  * after `makeSqlConformanceHarness` has routed the store to that backend's database.
  */
 import { expect, test } from 'bun:test';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
+import { namedOutcomeOf, runSaysFailed } from '@archon/workflows/run-ended-list';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IDatabase } from './adapters/types';
 
 export function describeRunItemListingConformance(
   makeHarness: () => Promise<WorkflowStoreHarness & { db: IDatabase }>
 ): void {
+  test('the ended-run list reads every stored ending by the one rule, older rows included', async () => {
+    const harness = await makeHarness();
+    try {
+      const { db, store } = harness;
+      // Every combination a row can hold. An older binary wrote `outcome` alone, and wrote it on
+      // runs that then did not complete.
+      const endings = (['completed', 'failed', 'cancelled', 'running'] as const).flatMap(status =>
+        ([null, 'succeeded', 'failed'] as const).flatMap(outcome =>
+          [null, 'succeeded', 'failed', 'replan'].map(completed_outcome => ({
+            status,
+            outcome,
+            completed_outcome,
+          }))
+        )
+      );
+      const rows: Pick<WorkflowRun, 'id' | 'status' | 'outcome' | 'completed_outcome'>[] = [];
+      for (const ending of endings) {
+        const { id } = await store.createWorkflowRun({ workflow_name: 'build', user_message: '' });
+        await db.query(
+          'UPDATE remote_agent_workflow_runs SET status = $1, outcome = $2, completed_outcome = $3 WHERE id = $4',
+          [ending.status, ending.outcome, ending.completed_outcome, id]
+        );
+        rows.push({ id, ...ending });
+      }
+      const listed = async (ending: Parameters<typeof store.listEndedRuns>[0]['ending']) => {
+        const read = await store.listEndedRuns({ since: new Date(0), limit: 100, ending });
+        return { ids: splitAttentionRead(read.runs).values.map(run => run.id), ...read };
+      };
+      const matching = (keep: (row: (typeof rows)[number]) => boolean): string[] =>
+        rows.filter(keep).map(row => row.id);
+
+      const failed = await listed({ kind: 'failed' });
+      expect(failed.ids.sort()).toEqual(matching(runSaysFailed).sort());
+      for (const outcome of ['succeeded', 'failed', 'replan']) {
+        const named = matching(row => namedOutcomeOf(row) === outcome);
+        expect((await listed({ kind: 'named', outcome })).ids).toEqual(named);
+        expect(failed.namedOutcomes).toContainEqual({ outcome, runs: named.length });
+      }
+
+      // The status filter of the dashboard list keeps its own meaning: the status alone.
+      const { listDashboardRuns } = await import('./workflow-run-lists');
+      const byStatus = await listDashboardRuns({ status: 'failed', limit: 100 });
+      expect(byStatus.runs.map(run => run.id).sort()).toEqual(
+        matching(row => row.status === 'failed').sort()
+      );
+
+      // A row that cannot be read is reported in the list and stays in its total.
+      const [unreadable = ''] = failed.ids;
+      await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
+        JSON.stringify({ conversationId: 7 }),
+        unreadable,
+      ]);
+      const degraded = await listed({ kind: 'failed' });
+      expect(degraded.total).toBe(failed.total);
+      expect(splitAttentionRead(degraded.runs).degraded.map(row => row.runId)).toEqual([
+        unreadable,
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test("joined run reads name a run's own item, and a sub-run of it names none", async () => {
     const harness = await makeHarness();
     try {

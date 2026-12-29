@@ -54,6 +54,7 @@ import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
 import { runStartConformance } from './run-start.conformance';
+import { runListEndedConformance } from './run-list-ended.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
@@ -128,6 +129,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runResumeConformance,
   runRestartConformance,
   runStartConformance,
+  runListEndedConformance,
   runCleanupConformance,
   runEndTurnConformance,
   nodeSessionConformance,
@@ -380,6 +382,7 @@ export function runOperatorConformance(
         },
         capacity: { store },
         events: { bundled: {}, codebases: records.codebases },
+        endedRuns: { store },
         runCleanup: { store },
         triggerRepairs: { store },
         itemConfig: { store },

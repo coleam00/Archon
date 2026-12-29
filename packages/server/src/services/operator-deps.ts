@@ -130,6 +130,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     hostWaking,
     drainQueuedStarts,
     capacity: { store },
+    endedRuns: { store },
     runCleanup: { store },
     triggerRepairs: { store },
     itemConfig: { store },

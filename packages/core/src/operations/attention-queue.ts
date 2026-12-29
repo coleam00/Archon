@@ -24,6 +24,8 @@ import {
   noWakerItems,
   wakerCommands,
   type NoWakerQueueItem,
+} from '@archon/workflows/no-waker-item';
+import {
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -48,7 +50,12 @@ import {
   type UndrainedStartItemStore,
 } from '@archon/workflows/undrained-start-items';
 import { unmetHoldItems, type UnmetHoldItemStore } from '@archon/workflows/unmet-hold-items';
-import { drainFailedItems, type DrainFailedItemStore } from '@archon/workflows/drain-failed-items';
+import {
+  drainFailedItems,
+  waitingStartsByHost,
+  type WaitingStart,
+  type WaitingStartStore,
+} from '@archon/workflows/drain-failed-items';
 import {
   containerLeakedItems,
   type ContainerLeakedItemStore,
@@ -70,7 +77,10 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
+import { readObservedRules } from '../workflows/event-files';
+import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watchers';
 import { eventSourceReports } from '../workflows/events-read';
+import { listLiveRuns, type HeldStartsReader } from '../workflows/live-runs';
 import { drainedHosts } from '../workflows/trigger-host';
 import { wakerStanding } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
@@ -86,7 +96,7 @@ type QueueStore = AttentionQueueSource['store'] &
   UnreadableStartItemStore &
   UndrainedStartItemStore &
   UnmetHoldItemStore &
-  DrainFailedItemStore &
+  WaitingStartStore &
   UsageLimitedStartItemStore &
   ContainerLeakedItemStore &
   Pick<
@@ -276,14 +286,15 @@ export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
  * The queue every operator surface lists and reads through: the CLI's attention list and the
  * operator table's deps on the CLI and the server, which the chat agent's operation tools run
  * over too. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
- * no run holds: the due continuations a wake pass would take, while the wakers' records
- * prove none can pass (`wakerStanding`). So a ref one surface lists, every other reads. The
+ * no run holds (`installNoWakerItems`). So a ref one surface lists, every other reads. The
  * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.
  * The item names wakers as `hostWaking` does, the same list an answer on this host reports.
  */
-export function operatorAttentionQueue<
-  Store extends QueueStore & Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
->(store: Store, isolation: QueueIsolation, hostWaking: HostWaking): HostQueueSource<Store> {
+export function operatorAttentionQueue<Store extends QueueStore & NoWakerStore>(
+  store: Store,
+  isolation: QueueIsolation,
+  hostWaking: HostWaking
+): HostQueueSource<Store> {
   const source = attentionQueueSource(store, isolation);
   const { itemsWithoutRun } = source;
   return {
@@ -295,12 +306,61 @@ export function operatorAttentionQueue<
   };
 }
 
+/** What the install's `no_waker` item reads from the store. */
+type NoWakerStore = Pick<
+  IWorkflowStore,
+  | 'getProjectIdentity'
+  | 'listDueWorkflowContinuations'
+  | 'listDrainableStarts'
+  | 'listFailedHostDrains'
+> &
+  WaitingStartStore &
+  HeldStartsReader['deps']['store'];
+
+/**
+ * The starts a drain of this install's hosts would move now, while nothing running makes one:
+ * none while a run is live, since its end drains every one of those hosts. A queued request is
+ * one only when admission says its next drain admits it (`listDrainableStarts`), so a start
+ * that waits for a hold, a usage limit, the run limit or an unfinished run, a paused one
+ * included, is left out: no waker could start it. A binding start not yet prepared is moved by
+ * any drain unless a hold keeps it. A host whose last drain failed has its own item.
+ */
+async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart[]> {
+  const failed = new Set((await store.listFailedHostDrains()).map(({ hostId }) => hostId));
+  const hosts = [...(await drainedHosts(store))].filter(hostId => !failed.has(hostId));
+  const waiting = [...(await waitingStartsByHost(store, hosts)).values()].flat();
+  if (waiting.length === 0 || (await listLiveRuns({ deps: { store } })).live.length > 0) return [];
+  const drainable = new Set(await store.listDrainableStarts());
+  const bindingKey = (start: { receiptId: string; bindingId: string }): string =>
+    JSON.stringify([start.receiptId, start.bindingId]);
+  const held = new Set(
+    (await store.listHeldStarts()).flatMap(start =>
+      start.kind === 'trigger' && start.holds.length > 0 ? [bindingKey(start)] : []
+    )
+  );
+  // A damaged receipt document is on every host; it is listed once.
+  const documents = new Set<string>();
+  return waiting.filter(start => {
+    switch (start.kind) {
+      case 'queued':
+        return drainable.has(start.requestId);
+      case 'trigger':
+        return !held.has(bindingKey(start));
+      case 'damaged_receipt':
+        return !documents.has(start.document) && documents.add(start.document);
+    }
+  });
+}
+
 /**
  * The install's `no_waker` item, when it has one: the due continuations a wake pass would
- * take, while the wakers' records prove none can pass (`wakerStanding`).
+ * take, while the wakers' records prove none can pass (`wakerStanding`), and, while no process
+ * that watches events runs either, the event rules nothing reads and the starts nothing drains.
+ * The two facts differ: a server started with `--no-wake` is no waker, and yet it reads the
+ * rules and drains the starts.
  */
 export function installNoWakerItems(
-  store: Pick<IWorkflowStore, 'getProjectIdentity' | 'listDueWorkflowContinuations'>,
+  store: NoWakerStore,
   hostWaking: HostWaking
 ): Promise<NoWakerQueueItem[]> {
   return noWakerItems(store, {
@@ -310,6 +370,12 @@ export function installNoWakerItems(
     },
     // Every due run, not one pass's batch, so each reader can find their own among them.
     due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+    eventsWatched: async now =>
+      (await readEventWatchers()).some(
+        ({ watcher }) => eventWatcherStanding(watcher, now) === 'running'
+      ),
+    rules: () => readObservedRules(),
+    starts: () => undrainedInstallStarts(store),
     // Loaded only once no waker passes, so an ordinary read pays nothing for it.
     wakeWith: () => installWakerCommands(hostWaking),
   });

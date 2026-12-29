@@ -95,7 +95,9 @@ export function resolveMetricsWindow(
   const until = input.until === undefined ? now : parseInstant('until', input.until);
   const since = resolveSince(input.since, until);
   if (since.getTime() >= until.getTime()) {
-    throw new MetricsQueryError('since must be before until');
+    throw new MetricsQueryError(
+      input.until === undefined ? 'since must be in the past' : 'since must be before until'
+    );
   }
   return { since, until };
 }

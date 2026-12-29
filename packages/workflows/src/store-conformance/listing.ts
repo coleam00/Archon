@@ -3,6 +3,8 @@ import type { IWorkflowStore } from '../store';
 import { RunFilesRetiredError, type WorkflowRun } from '../schemas/workflow-run';
 import { workflowNodeSessionSchema } from '../schemas/workflow-node-session';
 import { workflowRunNodeSessionSchema } from '../schemas/workflow-run-node-session';
+import type { EndedRunsQuery } from '../run-ended-list';
+import type { RunCompletedOutcome } from '../schemas/run-status';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -465,6 +467,90 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(
         await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 3 })
       ).toHaveLength(3);
+    });
+    test('ended runs are listed by when and how they ended, and counted past the limit', async () => {
+      const boundary = new Date(Math.floor(Date.now() / 1000) * 1000 - 3_600_000);
+      const at = (seconds: number) => new Date(boundary.getTime() + seconds * 1000);
+      const complete = (id: string, outcome?: RunCompletedOutcome) =>
+        store.completeWorkflowRun(id, { duration_ms: 1 }, undefined, { outcome });
+      const fail = (id: string) => store.failWorkflowRun(id, 'broke');
+      const ended = async (
+        end: (id: string) => Promise<unknown>,
+        dates: Parameters<WorkflowStoreHarness['backdate']>[1],
+        input: Parameters<typeof running>[1] = {}
+      ): Promise<string> => {
+        const run = await running(store, input);
+        await end(run.id);
+        // Every run started long before the window: only its end counts.
+        await harness.backdate(run.id, {
+          started_at: at(-900_000),
+          active_phase_started_at: at(-900_000),
+          ...dates,
+        });
+        return run.id;
+      };
+      const named = (value: string) => (id: string) => complete(id, { kind: 'enum', value });
+
+      await ended(fail, { completed_at: at(-1) });
+      const atBoundary = await ended(fail, { completed_at: at(0) });
+      const saidFailed = await ended(id => complete(id, { kind: 'boolean', value: 'failed' }), {
+        completed_at: at(10),
+      });
+      // An older writer's row with no end time is measured from its latest start.
+      const noEnd = await ended(fail, { completed_at: null, active_phase_started_at: at(20) });
+      const inProject = await ended(
+        fail,
+        { completed_at: at(30) },
+        { codebase_id: CONFORMANCE_CODEBASE_ID }
+      );
+      const approved = await ended(named('approve'), { completed_at: at(40) });
+      const namedFailed = await ended(named('failed'), { completed_at: at(50) });
+      await ended(named('approve'), { completed_at: at(-1) });
+      await ended(id => complete(id, { kind: 'boolean', value: 'succeeded' }), {
+        completed_at: at(60),
+      });
+      await ended(id => complete(id), { completed_at: at(70) });
+      await ended(id => store.cancelWorkflowRun(id), { completed_at: at(80) });
+
+      const list = async (query: Partial<EndedRunsQuery> = {}) => {
+        const read = await store.listEndedRuns({
+          since: boundary,
+          limit: 50,
+          ending: { kind: 'failed' },
+          ...query,
+        });
+        return { ...read, runs: read.runs.map(run => ('id' in run ? run.id : run)) };
+      };
+      const namedOutcomes = [
+        { outcome: 'approve', runs: 1 },
+        { outcome: 'failed', runs: 1 },
+      ];
+      const failures = [inProject, noEnd, saidFailed, atBoundary];
+      expect(await list()).toEqual({ runs: failures, total: 4, namedOutcomes });
+      expect(await list({ limit: 2 })).toEqual({
+        runs: failures.slice(0, 2),
+        total: 4,
+        namedOutcomes,
+      });
+      expect(await list({ since: at(1) })).toMatchObject({ total: 3 });
+      expect(await list({ codebaseId: CONFORMANCE_CODEBASE_ID })).toEqual({
+        runs: [inProject],
+        total: 1,
+        namedOutcomes: [],
+      });
+      expect(await list({ ending: { kind: 'named', outcome: 'approve' } })).toEqual({
+        runs: [approved],
+        total: 1,
+        namedOutcomes,
+      });
+      expect((await list({ ending: { kind: 'named', outcome: 'failed' } })).runs).toEqual([
+        namedFailed,
+      ]);
+      expect((await list({ ending: { kind: 'named', outcome: 'succeeded' } })).total).toBe(0);
+
+      // A resumed run has not ended.
+      await store.resumeWorkflowRun(atBoundary);
+      expect((await list()).runs).toEqual(failures.slice(0, 3));
     });
     test('cleanup keeps an old tree while a run in it is live and removes it once it ends', async () => {
       const old = new Date(Date.now() - 10 * 86_400_000);
