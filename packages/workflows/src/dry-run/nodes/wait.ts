@@ -36,23 +36,22 @@ export function simulateWait(
   const attentionAsk = attention?.trace;
   // An authored stub completes the wait, as an answer, a signal or the clock does in a
   // real run. Without one the simulation stops where the run would pause.
-  const stub =
-    condition.kind === 'attention' && hasAuthoredStub(node, ctx)
-      ? stubFor(node, ctx, iteration)
-      : authoredStub(node, ctx, iteration);
-  if (stub !== undefined) {
-    const hydrated = completedOutput(
-      node,
-      condition.kind === 'attention'
-        ? stubAnswerOutput(node, condition, stub, attention?.options)
-        : stubWaitResult(node, condition, stub, outputs, ctx)
-    );
+  const completion = stubbedCompletion(
+    node,
+    condition,
+    attention?.options,
+    outputs,
+    ctx,
+    iteration
+  );
+  if (completion !== undefined) {
+    const hydrated = completedOutput(node, completion.value);
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
       nodeType: nodeTypeName(node),
       state: 'stubbed',
-      reason: condition.kind === 'attention' ? 'answered by stub' : 'completed by stub',
+      reason: completion.reason,
       ...(resolvedText !== undefined ? { resolvedText } : {}),
       output: hydrated.output,
       ...(attentionAsk !== undefined ? { attentionAsk } : {}),
@@ -71,6 +70,28 @@ export function simulateWait(
     ...(iteration ? { iteration } : {}),
   });
   ctx.halted = 'paused';
+}
+
+/** What the node's authored stub completes the wait with, or undefined when it has none. */
+function stubbedCompletion(
+  node: WaitNode,
+  condition: WaitCondition,
+  options: readonly AttentionOption[] | undefined,
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  iteration: number | undefined
+): { reason: string; value: DryRunStubValue } | undefined {
+  if (condition.kind !== 'attention') {
+    const stub = authoredStub(node, ctx, iteration);
+    if (stub === undefined) return undefined;
+    return {
+      reason: 'completed by stub',
+      value: stubWaitResult(node, condition, stub, outputs, ctx),
+    };
+  }
+  const answer = hasAuthoredStub(node, ctx) ? stubFor(node, ctx, iteration) : undefined;
+  if (answer === undefined) return undefined;
+  return { reason: 'answered by stub', value: stubAnswerOutput(node, condition, answer, options) };
 }
 
 function resolveSimulatedAttentionAsk(
