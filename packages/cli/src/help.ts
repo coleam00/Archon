@@ -25,7 +25,7 @@ import {
 import { COMMAND_OPERATIONS, type CommandMode, modeOf } from './accepted-flags';
 import { operationFlags } from './routes/operator-operations';
 import { kebab } from '@archon/core/operations/operation-names';
-import { GLOBAL_FLAGS } from './args';
+import { SHARED_FLAGS } from './args';
 import { flagsIn, inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { stateHelp } from './help-table/state';
 import { trackerHelp } from './help-table/tracker';
@@ -302,7 +302,7 @@ interface HelpSlice {
 /**
  * The slice CLI positionals and the flags given with them name. A multi-word subcommand such
  * as `cleanup schedule` spans its words; otherwise the second positional is it. A flag beyond
- * the global ones, or a positional beyond the command's words, selects a mode as dispatch
+ * the shared ones (`SHARED_FLAGS`), or a positional beyond the command's words, selects a mode as dispatch
  * selects it (`modeOf`); with neither, the help is the command's overview. So a slice always
  * has entries: an unknown command names the global index; a word that names none of a command's
  * subcommands names its overview and selects no mode; a command with no subcommands reads the
@@ -326,10 +326,10 @@ function sliceOf(
     return { command, subcommand: undefined, selected: undefined };
   const subcommand = hasSubcommands ? word : undefined;
   const named = 1 + (subcommand?.split(' ').length ?? 0);
-  const globals: readonly string[] = GLOBAL_FLAGS;
+  const shared: readonly string[] = SHARED_FLAGS;
   const selects =
     positionals.length > named ||
-    Object.keys(values).some(flag => values[flag] !== undefined && !globals.includes(flag));
+    Object.keys(values).some(flag => values[flag] !== undefined && !shared.includes(flag));
   return { command, subcommand, selected: selects ? modeOf(positionals, values) : undefined };
 }
 

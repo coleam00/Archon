@@ -116,7 +116,7 @@ export async function runCli(
 
   // Version flag aliases bypass option parsing and the git-repo check so
   // `archon --version` works the same as `archon version` from any directory.
-  if (isVersionRequest(args)) return await runVersionRequest();
+  if (isVersionRequest(args)) return await runVersionRequest(args.includes('--json'));
 
   const parsed = await parseCliArgs(args, operations);
   if (typeof parsed === 'number') return parsed;
@@ -131,8 +131,11 @@ async function printIndexHelp(): Promise<PlainExit> {
   return 0;
 }
 
-async function runVersionRequest(): Promise<PlainExit> {
+async function runVersionRequest(json: boolean): Promise<PlainExit> {
   try {
+    // These spellings never reach the flag check, so it is asked here for `archon version`.
+    const refusal = json ? rejectFlags(['version'], { json }) : undefined;
+    if (refusal !== undefined) return await fail(json, refusal);
     refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
     const { versionCommand } = await import('./commands/version');
     await versionCommand();

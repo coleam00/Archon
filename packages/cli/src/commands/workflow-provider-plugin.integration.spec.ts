@@ -537,7 +537,7 @@ integration(
     process.chdir(env.projectDir);
     let doctor: { code: number; output: string };
     try {
-      doctor = await cli(env, ['doctor', '--json']);
+      doctor = await cli(env, ['doctor']);
     } finally {
       process.chdir(previousCwd);
     }

@@ -87,12 +87,9 @@ test("a member's shell reads runs, and every other command off the table is refu
     ['forge', 'pr.view'],
     ['workflow', 'run', '--internal-resume-run', otherUsersRun],
   ]) {
-    const refused = await asMember([...argv, '--json']);
+    const refused = await asMember(argv);
     expect(refused.status).toBe(1);
-    expect(JSON.parse(refused.stdout)).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('is not available under a chat turn'),
-    });
+    expect(refused.stderr).toContain('is not available under a chat turn');
   }
 });
 

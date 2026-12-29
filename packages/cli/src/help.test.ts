@@ -17,7 +17,7 @@ import {
 import { operationFacts, resultOutline } from './help-table/operation-facts';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { kebab } from '@archon/core/operations/operation-names';
-import { cliArgOptions, GLOBAL_FLAGS } from './args';
+import { cliArgOptions, SHARED_FLAGS } from './args';
 import {
   type AnyOperation,
   type OperationDeclaration,
@@ -119,11 +119,11 @@ describe('help shows only flags the command accepts', () => {
   const refusal = (positionals: readonly string[], flags: readonly string[]): string | undefined =>
     rejectFlags(positionals, Object.fromEntries(flags.map(flag => [flag, true])));
 
-  it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
-    const globals: readonly string[] = GLOBAL_FLAGS;
+  it('every owner of a listed flag accepts it, and a flag no command owns is shared', () => {
+    const shared: readonly string[] = SHARED_FLAGS;
     for (const { spec, owners = [] } of orderedFlags)
       for (const name of flagsIn(spec)) {
-        if (owners.length === 0) expect(globals, spec).toContain(name);
+        if (owners.length === 0) expect(shared, spec).toContain(name);
         for (const { command, subcommand } of owners) {
           const positionals = [command, ...(subcommand?.split(' ') ?? [])];
           expect(refusal(positionals, [name]), spec).toBeUndefined();
@@ -138,19 +138,23 @@ describe('help shows only flags the command accepts', () => {
       const scopedFlags = entry.kind === 'command' ? (entry.scopedFlags ?? []) : [];
       for (const flag of [{ spec: entry.spec }, ...scopedFlags]) {
         // A synopsis names its command; a scoped spec is relative to its entry. The flags one
-        // spec shows go in one argv, so they select the mode as dispatch would.
+        // spec shows go in one argv, so they select the mode as dispatch would. `--json` has
+        // its own test below: a synopsis may offer it in place of another flag.
         const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
         for (const positionals of invocationsOf(flag.spec, relativeTo))
           expect(
-            refusal(positionals, flagsIn(flag.spec)),
+            refusal(
+              positionals,
+              flagsIn(flag.spec).filter(name => name !== 'json')
+            ),
             `${positionals.join(' ')}: ${flag.spec}`
           ).toBeUndefined();
       }
     }
   });
 
-  const globals: readonly string[] = GLOBAL_FLAGS;
-  /** The non-global flags each Options block of `archon <argv> --help` shows, by its title. */
+  const shared: readonly string[] = SHARED_FLAGS;
+  /** The flags that are not shared, as each Options block of `archon <argv> --help` shows them, by its title. */
   const optionBlocks = (
     argv: readonly string[],
     values: Record<string, unknown> = {}
@@ -160,12 +164,12 @@ describe('help shows only flags the command accepts', () => {
         title,
         flags
           .flatMap(({ spec }) => flagsIn(spec))
-          .filter(flag => !globals.includes(flag))
+          .filter(flag => !shared.includes(flag))
           .sort(),
       ])
     );
   const acceptedOf = (argv: readonly string[], values: Record<string, unknown>): string[] =>
-    [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !globals.includes(flag));
+    [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !shared.includes(flag));
 
   /**
    * The flags that select an operation: its mode flag, its selecting input flag, or
@@ -210,7 +214,9 @@ describe('help shows only flags the command accepts', () => {
       // The argv an installed timer runs; no operator types it.
       if (path === 'home backup-schedule run') continue;
       const shown = [...optionBlocks(path.split(' ')).values()].flat();
-      expect(shown, path).toEqual(expect.arrayContaining([...flags]));
+      expect(shown, path).toEqual(
+        expect.arrayContaining(flags.filter(flag => !shared.includes(flag)))
+      );
     }
   });
 
@@ -234,6 +240,16 @@ describe('help shows only flags the command accepts', () => {
         for (const flag of [...optionBlocks(argv, values).values()].flat())
           expect(accepted, `${argv.join(' ')} ${JSON.stringify(values)}`).toContain(flag);
       }
+    }
+  });
+
+  it('a command accepts --json exactly when its usage shows [--json]', () => {
+    for (const entry of helpEntries) {
+      if (entry.kind === 'group') continue;
+      for (const positionals of invocationsOf(entry.spec, []))
+        expect(refusal(positionals, ['json']) === undefined, positionals.join(' ')).toBe(
+          flagsIn(entry.spec).includes('json')
+        );
     }
   });
 
@@ -485,7 +501,7 @@ describe('help spec spacing', () => {
 
   it('separates the real forge workitem.label.remove row from its description', () => {
     expect(renderHelp('forge')).toContain(
-      '  forge workitem.label.remove Remove one label from an issue or pull request, keeping the rest'
+      '  forge workitem.label.remove [--json]\n                             Remove one label from an issue or pull request, keeping the rest'
     );
   });
 });
@@ -1190,8 +1206,8 @@ Commands:
   tracker sync [--json]      Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release --project <key> [--data-file <path|->] [--json]
                              Let go of a project's tracker pass held by a process this host cannot prove gone
-  forge resolve              Resolve an explicit remote through optional forge plugins
-  forge checks               Observe checks for an explicit qualified pull request
+  forge resolve [--json]     Resolve an explicit remote through optional forge plugins
+  forge checks [--json]      Observe checks for an explicit qualified pull request
   user <list|link|role>      List users, link identities and manage roles as the operator
   operator token create --name <name> [--data-file <path|->] [--json]
                              Create a named operator token for HTTP and MCP callers; it is shown only once
@@ -1500,7 +1516,7 @@ Options:
   --spawn                    setup: Open the setup wizard in a new terminal window
   --quiet, -q                Log warnings and errors only (the default except for serve)
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
-  --json                     Print JSON, on a command whose usage shows [--json]
+  --json                     Print JSON, on a command whose usage shows [--json]; any other command refuses it
   --events                   workflow status|get: With --json --verbose: raw event rows instead of node summaries
   --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     workflow status: Only active runs reported unreachable: their recorded owner on this host does not answer

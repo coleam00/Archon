@@ -15,6 +15,7 @@
  *   tree that workflow discovery reads (`plugin-pack.ts`).
  */
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
+import { fail } from '../routes/context';
 import { parsePluginRef } from './plugin-source';
 import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
@@ -35,8 +36,7 @@ export async function pluginCommand(
 ): Promise<PlainExit> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {
-      console.error(USAGE);
-      return 1;
+      return await fail(options.json, USAGE);
     }
     // Exact arity: an ignored extra argument would install something the
     // operator did not ask for, or silently drop a second plugin.
@@ -50,8 +50,7 @@ export async function pluginCommand(
     }
     const [target] = args;
     if (!target || args.length !== 1 || subcommand === 'list') {
-      console.error(USAGE);
-      return 1;
+      return await fail(options.json, USAGE);
     }
     if (subcommand === 'check') return await checkPlugin(target, env, options);
     const ref = parsePluginRef(target);

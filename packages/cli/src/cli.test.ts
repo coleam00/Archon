@@ -829,7 +829,7 @@ describe('flags a command does not read (#7443)', () => {
     expect(rejectFlags(['workflow', 'run'], { input: ['a=b'] })).toBeUndefined();
   });
 
-  it.each(['json', 'cwd', 'quiet', 'verbose', 'help'])('accepts the global --%s', flag => {
+  it.each(['json', 'cwd', 'quiet', 'verbose', 'help'])('accepts --%s on an operation', flag => {
     expect(rejectFlags(['workflow', 'run', 'wf'], { [flag]: true })).toBeUndefined();
   });
 
@@ -1253,7 +1253,6 @@ describe('workflow read argument refusals', () => {
     ['get with an extra positional', ['get', 'abc123', 'extra'], 'Usage: archon workflow get'],
     ['logs without a run id', ['logs'], 'Usage: archon workflow logs'],
     ['logs with an extra positional', ['logs', 'abc123', 'extra'], 'Usage: archon workflow logs'],
-    ['logs with --json', ['logs', 'abc123', '--json'], 'already emits JSONL'],
     ['logs with an unknown --format', ['logs', 'abc123', '--format', 'yaml'], '--format must be'],
   ])('refuses %s', async (_label, args, refusal) => {
     const result = await captureCli(['workflow', ...args, '--cwd', repoRoot]);
@@ -2295,17 +2294,76 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   });
 
   it.each([
-    ['chat with an empty message', ['chat', '']],
-    ['chat with a message', ['chat', 'hello']],
-    ['an invalid setup --scope', ['setup', '--scope', 'bogus']],
     ['workflow get without a run id', ['workflow', 'get']],
-    [
-      'setup --scope project outside a git repo',
-      ['setup', '--scope', 'project', '--cwd', tmpdir()],
-    ],
+    ['plugin without a subcommand', ['plugin']],
+    ['script types without --out', ['script', 'types']],
   ])('emits { ok: false } on stdout for %s', async (_label, argv) => {
     const { status, envelope } = await jsonError([...argv, '--json']);
     expect({ status, envelope: envelope() }).toMatchObject({ status: 1, envelope: { ok: false } });
+  });
+});
+
+describe('setup and chat argument refusals', () => {
+  it.each([
+    ['chat with an empty message', ['chat', ''], 'Usage: archon chat'],
+    ['an invalid setup --scope', ['setup', '--scope', 'bogus'], 'Invalid --scope: "bogus"'],
+    [
+      'setup --scope project outside a git repo',
+      ['setup', '--scope', 'project', '--cwd', tmpdir()],
+      '--scope project requires running from inside a git repository',
+    ],
+  ])('refuses %s', async (_label, argv, refusal) => {
+    const result = await captureCli(argv, { ARCHON_HOME: jsonEnvelopeHome });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(refusal);
+  });
+});
+
+describe('--json on a command that prints only text', () => {
+  const NO_OUTPUT = 'It has no JSON output.';
+  it.each([
+    [['version'], 'version', NO_OUTPUT],
+    [['--version'], 'version', NO_OUTPUT],
+    [['help'], 'help', NO_OUTPUT],
+    [['user', 'list'], 'user', NO_OUTPUT],
+    [['chat', 'hi'], 'chat', NO_OUTPUT],
+    [['ai', 'tier', 'set', 'small', 'claude', 'haiku'], 'ai tier set', NO_OUTPUT],
+    [['plugin', 'add', 'x/y'], 'plugin add', NO_OUTPUT],
+    [['trigger', 'execute', 'x', '--host', 'h'], 'trigger execute', NO_OUTPUT],
+    [['state', 'get', 'x', '--raw'], 'state get --raw', NO_OUTPUT],
+    [
+      ['workflow', 'logs', 'x'],
+      'workflow logs',
+      'It already prints JSON, one document per line; --format text prints it as text.',
+    ],
+  ])('refuses %j in JSON and does nothing else', async (argv, path, reason) => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-no-json-'));
+    const store = spyOn(routeLoader, 'usesDatabaseStore');
+    try {
+      const result = await captureCli([...argv, '--json'], { ARCHON_HOME: home });
+      expect({ ...result, stdout: JSON.parse(result.stdout) }).toMatchObject({
+        status: 1,
+        stdout: { ok: false, error: `Error: --json does not apply to archon ${path}. ${reason}` },
+        stderr: '',
+      });
+      expect(store).not.toHaveBeenCalled();
+      // No config, database or install record.
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      store.mockRestore();
+      await removeTempTree(home);
+    }
+  });
+
+  it('is accepted where Archon itself passes it: an update, the wake timer and a run', () => {
+    const json = true;
+    for (const [positionals, values] of [
+      [['trigger', 'check'], { json }],
+      [['validate', 'workflows'], { json, 'workflow-source': 'src' }],
+      [['workflow', 'wake'], { json, watch: true }],
+      [['forge', 'pr.view'], { json, 'data-file': 'request.json' }],
+    ] as const)
+      expect(rejectFlags(positionals, values), positionals.join(' ')).toBeUndefined();
   });
 });
 
