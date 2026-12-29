@@ -44,8 +44,9 @@ export const MIN_PROCESS_SECRET_LENGTH = 8;
 /**
  * Registered values are never evicted: a token can appear in output for as long as anything
  * holds it, and dropping one early would unmask it. Growth is one entry per token minted,
- * resolved or read from a credential store, deduplicated. Measured at 5000 entries, the `replaceAll` loop below costs
- * about 0.17 ms on a 500-byte line, less than one combined alternation regex.
+ * resolved or read from a credential store, deduplicated. Measured at 5000 entries, the
+ * `replaceAll` loop below costs about 0.17 ms on a 500-byte line, less than one combined
+ * alternation regex.
  */
 const registeredSecrets = new Set<string>();
 
@@ -73,8 +74,9 @@ function isCredentialEnvKey(key: string, protectedEnvKeys: ReadonlySet<string>):
 
 /**
  * The credential values in `env`: secret-named keys (never a workflow input's `INPUTS_*`),
- * the names in `CREDENTIAL_ENV_KEYS`, and any key in `protectedEnvKeys`, plus `protectedCredentialValues` the
- * caller knows by provenance. Longest first, so a value that contains another is replaced whole.
+ * the names in `CREDENTIAL_ENV_KEYS`, and any key in `protectedEnvKeys`, plus
+ * `protectedCredentialValues` the caller knows by provenance. Longest first, so a value that
+ * contains another is replaced whole.
  */
 export function collectCredentialValues(
   env: Readonly<Record<string, string | undefined>>,
