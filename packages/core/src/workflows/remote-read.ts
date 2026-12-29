@@ -14,8 +14,8 @@ import { CONNECT_GITHUB_STEP } from '@archon/workflows/utils/workflow-requiremen
 import type { Codebase } from '../schemas/codebase';
 
 /**
- * Who a start or a check reads the remote as. `env` can hold a token, so it stays in memory: never
- * stored, never in a log.
+ * Who a start or a check reads the remote as. `env` can hold a token, so it stays in
+ * memory: never stored, never in a log.
  */
 export interface RemoteReadIdentity {
   env: NodeJS.ProcessEnv;
