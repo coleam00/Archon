@@ -42,13 +42,18 @@ export async function checkHolds(
     const message = `could not read the holds, so new runs may be held: ${(err as Error).message}`;
     return [{ label, status: 'fail', message }];
   }
-  const on = (scope: Hold['target']['scope']): Hold[] =>
-    holds.filter(hold => hold.target.scope === scope);
-  const items = on('item').length;
+  const on: Record<Hold['target']['scope'], Hold[]> = {
+    install: [],
+    project: [],
+    run: [],
+    item: [],
+  };
+  for (const hold of holds) on[hold.target.scope].push(hold);
+  const items = on.item.length;
   const results = [
-    ...on('install').map(startsHeld),
-    ...on('project').map(startsHeld),
-    ...on('run').map(runHeld),
+    ...on.install.map(startsHeld),
+    ...on.project.map(startsHeld),
+    ...on.run.map(runHeld),
     ...(items === 0
       ? []
       : [
