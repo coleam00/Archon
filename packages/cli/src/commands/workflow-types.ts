@@ -1,6 +1,7 @@
 import { loadConfig } from '@archon/core/config/config-loader';
 import { generateOutputTypes } from '@archon/workflows/output-types';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * `workflow types`: generate, or with `--check` compare, the TypeScript of a pack's or
@@ -10,7 +11,7 @@ export async function workflowTypesCommand(
   invokingCwd: string,
   target: string,
   options: { json?: boolean; check?: boolean; out?: string } = {}
-): Promise<number> {
+): Promise<PlainExit> {
   const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
   const cwd = await resolveDiscoveryCwd(invokingCwd);
   const config = await loadConfig(cwd);

@@ -1,10 +1,11 @@
 /**
  * Withdrawing a start that has not run, and the withdrawn starts on an item as its read lists
- * them. One withdrawn before it was prepared is recorded only on its binding, and one withdrawn
+ * them. One withdrawn unprepared or refused is recorded only on its binding, and one withdrawn
  * from the queue on its request. A queued start its drain sent back to preparation is
  * neither: that request is detached from its receipt.
  */
 import type {
+  BindingWithdrawal,
   IStartWithdrawalStore,
   QueuedWithdrawal,
   ResourceStartRequestInspection,
@@ -16,9 +17,13 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
+import { answererColumns } from './item-act';
+import { dropAnsweredRefusal } from './item-stops';
 import { getItem } from './items';
 import { isNotAUuid } from './not-a-uuid';
 import { sqlInList } from './sql-in-list';
+import { retryingReceiptSql } from './start-receipt-reads';
+import { takeRefusedStartTurn } from './start-receipt-writes';
 import { storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
 import { readableLaunch } from './unreadable-queue';
@@ -50,22 +55,49 @@ async function withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal
 }
 
 /**
- * Its status becomes `complete`: the column's CHECK admits no new value, and `complete` is the
- * one status no binary, this or an older one, claims, owes, refuses or retries. `withdrawn_at`
- * is what says the start was withdrawn.
+ * See `IStartWithdrawalStore.withdrawStartBinding`. The binding's status becomes `complete`: the
+ * column's CHECK admits no new value, and `complete` is the one status no binary, this or an
+ * older one, claims, owes, refuses, lists as refused or retries. `withdrawn_at` is what says the
+ * start was withdrawn. A refused start keeps its refusal and its error; the entry its causing
+ * run's stop shows goes, as when it is retried.
  */
-async function withdrawUnpreparedStart(input: {
-  receiptId: string;
-  bindingId: string;
-}): Promise<boolean> {
-  const now = getDialect().now();
-  const params: unknown[] = [input.receiptId, input.bindingId];
-  const result = await getDatabase().query(
-    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'complete', withdrawn_at = ${now}, preparation_owner = NULL, preparation_process = NULL, preparation_error = NULL, updated_at = ${now}
-      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})`,
-    params
-  );
-  return result.rowCount === 1;
+async function withdrawStartBinding({
+  receiptId,
+  bindingId,
+  from,
+  act,
+}: BindingWithdrawal): Promise<boolean> {
+  return getDatabase().withTransaction(async query => {
+    if (from === 'refused') await takeRefusedStartTurn(query, { receiptId, bindingId });
+    const now = getDialect().now();
+    const params: unknown[] = [
+      receiptId,
+      bindingId,
+      act.via,
+      ...answererColumns(act),
+      act.fromRun?.runId ?? null,
+      act.fromRun?.nodePath ?? null,
+    ];
+    const [cleared, inPhase] =
+      from === 'refused'
+        ? ['', `b.preparation_status = 'rejected' AND NOT EXISTS (${retryingReceiptSql})`]
+        : [
+            ', preparation_error = NULL',
+            `b.preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})`,
+          ];
+    const withdrawn = await query(
+      `UPDATE remote_agent_start_receipt_bindings AS b
+          SET preparation_status = 'complete', withdrawn_at = ${now}, withdrawn_via = $3,
+              withdrawn_by_declared = $4, withdrawn_by_user_id = $5, withdrawn_by_proof = $6,
+              withdrawn_from_run_id = $7, withdrawn_from_node_path = $8,
+              preparation_owner = NULL, preparation_process = NULL${cleared}, updated_at = ${now}
+        WHERE b.receipt_id = $1 AND b.binding_id = $2 AND ${inPhase}`,
+      params
+    );
+    if (withdrawn.rowCount !== 1) return false;
+    if (from === 'refused') await dropAnsweredRefusal(query, { receiptId, bindingId });
+    return true;
+  });
 }
 
 interface WithdrawnRow {
@@ -81,7 +113,7 @@ export const withdrawnBindingsSql = `SELECT CAST(b.receipt_id AS TEXT) AS receip
       WHERE b.withdrawn_at IS NOT NULL AND COALESCE(b.item_key, r.item_key) = $1`;
 
 /**
- * The withdrawn starts on item `itemId`, oldest first. An unprepared start names only a key, so its
+ * The withdrawn starts on item `itemId`, oldest first. One its binding records names only a key, so its
  * checkout says which project it was in (`projectKeyOf`, null when it has none), as for a held one.
  */
 async function listWithdrawnItemStarts(
@@ -91,7 +123,7 @@ async function listWithdrawnItemStarts(
   const item = await getItem(itemId);
   if (!item) return [];
   const db = getDatabase();
-  const unprepared = await db.query<WithdrawnRow & { intent: unknown }>(withdrawnBindingsSql, [
+  const onBindings = await db.query<WithdrawnRow & { intent: unknown }>(withdrawnBindingsSql, [
     item.key,
   ]);
   const queued = await db.query<WithdrawnRow & { launch: unknown }>(
@@ -108,7 +140,7 @@ async function listWithdrawnItemStarts(
     receivedAt: toIsoTimestamp(row.received_at),
   });
   const withdrawn = queued.rows.map(row => listed(row, storedWorkflowName(row.launch)));
-  for (const row of unprepared.rows) {
+  for (const row of onBindings.rows) {
     const intent = heldIntent(row.intent);
     if (intent !== null && (await projectKeyOf(intent.cwd)) === item.projectKey)
       withdrawn.push(listed(row, intent.workflow));
@@ -120,6 +152,6 @@ export const createStartWithdrawals = (
   projectKeyOf: (cwd: string) => Promise<string | null>
 ): IStartWithdrawalStore => ({
   withdrawQueuedResourceStart,
-  withdrawUnpreparedStart,
+  withdrawStartBinding,
   listWithdrawnItemStarts: itemId => listWithdrawnItemStarts(itemId, projectKeyOf),
 });

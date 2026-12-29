@@ -36,7 +36,13 @@ import {
   validateProviderConcurrencyConfig,
 } from './config-validation';
 import { patchYamlText, yamlTextReadsAs } from './config-yaml-patch';
-import { applyEnvOverrides, getDefaults, mergeGlobalConfig, mergeRepoConfig } from './config-merge';
+import {
+  applyEnvOverrides,
+  getDefaults,
+  mergeGlobalConfig,
+  mergeRepoConfig,
+  unusedStreamingWarnings,
+} from './config-merge';
 
 // Wrapper functions for file I/O - allows mocking without polluting fs/promises globally
 export async function readConfigFile(path: string): Promise<string> {
@@ -208,6 +214,8 @@ export async function loadConfig(repoPath?: string): Promise<MergedConfig> {
 
   // 2. Apply global config
   const globalConfig = await loadGlobalConfig();
+  // Here, not in loadGlobalConfig: that one also runs before the host sets platform policies.
+  logConfigWarnings(getArchonConfigPath(), 'global', unusedStreamingWarnings(globalConfig));
   config = mergeGlobalConfig(config, globalConfig);
 
   // 3. Apply repo config if path provided

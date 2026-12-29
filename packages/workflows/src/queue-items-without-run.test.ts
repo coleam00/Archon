@@ -355,7 +355,7 @@ describe('a refused restart', () => {
       `the restart of run run-1 (flaky) on item ITEM-1 was refused: preparing its launch failed: ${problem}`
     );
     expect(lines).toContain('restart it again: archon workflow restart --run run-1');
-    for (const trigger of ['trigger retry', 'binding restart', 'trigger file', 'fires again'])
+    for (const trigger of ['trigger retry', '(binding restart)', 'trigger file', 'fires again'])
       expect(lines).not.toContain(trigger);
   });
 });

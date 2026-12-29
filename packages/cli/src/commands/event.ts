@@ -43,6 +43,7 @@ import {
 } from './event-registration';
 import { provenanceOf } from './pack-apply-plan';
 import { parseLabellers } from './pack-target';
+import type { PlainExit } from '../utils/exit-codes';
 
 /** The flags of the event commands, as the parser gives them. */
 export interface EventOptions {
@@ -374,7 +375,7 @@ async function run(words: readonly string[], options: EventOptions): Promise<Eve
 export async function eventCommand(
   words: readonly string[],
   options: EventOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const { result, text } = await run(words, options);
   await writeStdout(
     options.json

@@ -33,6 +33,7 @@ import {
 import { readCliUserAiPrefs } from '../utils/cli-user-ai-prefs';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
 import type { WorkflowRunOptions } from './workflow-shared';
+import type { PlainExit } from '../utils/exit-codes';
 
 export async function resolveDryRunEnvironment(
   host: CliReaders,
@@ -116,7 +117,7 @@ export async function runDryRun(
   options: WorkflowRunOptions,
   /** The composed base-plus-local definitions a real run would capture, when there are any. */
   definitionsRoot?: string
-): Promise<number> {
+): Promise<PlainExit> {
   assertDryRunFlags(options);
   const modelOverrides = options.modelAssignments
     ? parseRunModelAssignments(options.modelAssignments)

@@ -35,6 +35,7 @@ import { checkGitHubApp, checkSlack } from './doctor-platforms';
 import { checkPublicUrl } from './doctor-public-url';
 import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 import { checkModelEfforts } from './doctor-model-efforts';
+import type { PlainExit } from '../utils/exit-codes';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
 
@@ -100,7 +101,7 @@ export async function doctorCommand(
   // Injected so tests can drive the exit-code contract and the
   // Promise.allSettled rejection branch with synthetic checks.
   checks?: (() => CheckOutcome)[]
-): Promise<number> {
+): Promise<PlainExit> {
   console.log('archon doctor — verifying your setup\n');
   doctorLog().info('doctor.run_started');
 

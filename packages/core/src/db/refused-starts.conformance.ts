@@ -474,6 +474,35 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       expect(await listedReceipts(harness)).toEqual([]);
     }));
 
+  test('a refused start on no item that is withdrawn leaves the list alone, and brings no earlier refusal back', () =>
+    withHarness(async harness => {
+      const withdraw = async (receiptId: string, bindingId: string) =>
+        expect(
+          await harness.store.withdrawStartBinding({
+            receiptId,
+            bindingId,
+            from: 'refused',
+            act: { via: 'cli', by: null, byProof: null, fromRun: null },
+          })
+        ).toBe(true);
+      const [dropped, other] = [await handStart(harness), await handStart(harness)];
+      for (const start of [dropped, other]) {
+        await answered(harness, start);
+        await refuseStart(harness, start);
+      }
+      await withdraw(dropped, OPERATOR_START_BINDING_ID);
+      expect(await listedReceipts(harness)).toEqual([other]);
+      await withdraw(other, OPERATOR_START_BINDING_ID);
+
+      await refusedTick(harness, 1);
+      const newest = await refusedTick(harness, 2);
+      expect(await listedReceipts(harness)).toEqual([newest]);
+      await withdraw(newest, 'tick');
+      expect(await listedReceipts(harness)).toEqual([]);
+      const next = await refusedTick(harness, 3);
+      expect(await listedReceipts(harness)).toEqual([next]);
+    }));
+
   test('an answer leaves its caller owed the outcome unless it refuses the start or names its run', () =>
     withHarness(async harness => {
       const { launch } = resourceStartFixtures(
@@ -557,6 +586,34 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
           resource: 'hand',
           overlap: 'queue',
           launch: { cwd: '/c', workflowName: 'plan', inputs: {}, isolation: { kind: 'in-place' } },
+        },
+      ],
+    });
+    return id;
+  }
+
+  /** The `minute`th tick of schedule binding `tick`, on no item, refused at the hand-off; its receipt. */
+  async function refusedTick(harness: Harness, minute: number): Promise<string> {
+    const id = randomUUID();
+    await harness.store.acceptStartReceipt({
+      receipt: {
+        id,
+        sourceInstanceId: 'schedule',
+        deliveryId: id,
+        contentDigest: id,
+        receivedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+      },
+      outcome: 'unmatched',
+      bindings: [],
+      evaluatedBindings: [
+        {
+          bindingId: 'tick',
+          bindingRevision: null,
+          status: 'rejected',
+          reason: 'its workflow is gone',
+          refused: { workflow: 'gone', reason: 'workflow_unknown' },
         },
       ],
     });

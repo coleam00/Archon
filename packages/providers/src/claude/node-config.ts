@@ -7,7 +7,7 @@ import type { HookCallbackMatcher, Options } from '@anthropic-ai/claude-agent-sd
 import { clampEffort, declaredSkillRoots, type AssertNever } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 import { locateSkillNames } from '@archon/paths/skills';
-import type { NodeConfig, ProviderWarning } from '../types';
+import type { NodeConfig, ProviderWarning, SendQueryOptions } from '../types';
 import { loadMcpConfig } from '../mcp/config';
 import { ClassifiedProviderError } from '../shared/failure';
 import { CLAUDE_SKILL_DISCOVERY } from './capabilities';
@@ -113,6 +113,7 @@ export async function applyNodeConfig(
   options: Options,
   nodeConfig: NodeConfig,
   cwd: string,
+  requestOptions: SendQueryOptions,
   skillSearch: SkillSearch,
   readPluginInventory: () => Promise<ClaudePluginInventory>
 ): Promise<{ warnings: ProviderWarning[]; pluginScope: PluginScope | undefined }> {
@@ -130,7 +131,8 @@ export async function applyNodeConfig(
   const selectsSkills = workflowNode && (nodeConfig.skills?.length ?? 0) > 0;
   applyToolLists(options, nodeConfig, workflowNode, selectsSkills);
   if (nodeConfig.hooks) mergeNodeHooks(options, nodeConfig.hooks);
-  if (nodeConfig.mcp) warnings.push(...(await applyMcpConfig(options, nodeConfig.mcp, cwd)));
+  if (nodeConfig.mcp)
+    warnings.push(...(await applyMcpConfig(options, nodeConfig.mcp, cwd, requestOptions)));
 
   // Native skill selection. The SDK requires Skill to remain allowed when an
   // explicit tool list is present; without a list, its normal tool set applies.
@@ -297,10 +299,11 @@ function mergeNodeHooks(options: Options, nodeHooks: NonNullable<NodeConfig['hoo
 async function applyMcpConfig(
   options: Options,
   mcpPath: string,
-  cwd: string
+  cwd: string,
+  requestOptions: SendQueryOptions
 ): Promise<ProviderWarning[]> {
   const warnings: ProviderWarning[] = [];
-  const { servers, serverNames, missingVars } = await loadMcpConfig(mcpPath, cwd);
+  const { servers, serverNames, missingVars } = await loadMcpConfig(mcpPath, cwd, requestOptions);
   options.mcpServers = servers as Options['mcpServers'];
   const mcpWildcards = serverNames.map(name => `mcp__${name}__*`);
   options.allowedTools = [...(options.allowedTools ?? []), ...mcpWildcards];

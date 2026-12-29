@@ -411,14 +411,15 @@ const refusedStartItemSchema = z
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.
      * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
      * start, shown once per binding; any later start of that binding, a retry included, closes it.
-     * An operator's start on no item is shown by itself, and only its retry closes it.
+     * An operator's start on no item is shown by itself, until it is retried. Either closes too
+     * when an operator withdraws it (`triggerWithdraw`), which no start on an item does.
      */
     start: refusedStartSchema,
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it.',
   });
 
 const preparationLostItemSchema = z

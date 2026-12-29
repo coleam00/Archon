@@ -65,7 +65,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Active runs whose recorded owner on this host does not answer | `archon workflow status --lost --json` |
 | Failed runs nothing has adopted or superseded | `archon workflow runs --open --json` |
 | One item's runs, open questions and answers | `archon workflow runs --item <key> --json` |
-| Block until the run ends or needs attention | `archon workflow wait <run-id> --json` (or `--item <key>` for any live run on the item) |
+| Block until the run ends or needs attention | `archon workflow wait <run-id> --json` (or `--item <key>` for any run on the item, live or waiting to start) |
 | Every run that needs someone (this project / all) | `archon workflow attention --json [--all] [--label k=v]` |
 | The queue item one run stands for | `archon workflow attention <run-id> --json` |
 | Everything that needs someone, as it happens | `archon workflow attention --watch --json [--all] [--label k=v]` (each line has `needs`: `answer`, `look` or `nothing`; `--notices` adds runs that completed, were cancelled or resumed, and the notices runs emitted) |
@@ -79,6 +79,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
 | Stop a running run (its live owner first), or a `pending` one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Drop a start still `queued` for its resource, which has no run yet (its request id is the `runId` that `workflow run --no-follow --json` prints) | `archon trigger withdraw --request <request-id>` |
+| Take a refused start on no item that nobody wants off attention, without starting it | `archon trigger withdraw --request <receipt-id> --binding <binding-id>` |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
 | Start a stopped run again from its record, as a new run that replaces it | `archon workflow restart --run <run-id>` (or `--project <p> --item <key>`) |

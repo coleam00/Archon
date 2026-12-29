@@ -15,6 +15,7 @@ import {
   captureWorkflowNoMatch,
   type TelemetryStatus,
 } from '@archon/paths';
+import type { PlainExit } from '../utils/exit-codes';
 
 function formatStatus(status: TelemetryStatus): string {
   const lines: string[] = [];
@@ -41,7 +42,7 @@ function formatStatus(status: TelemetryStatus): string {
   return lines.join('\n');
 }
 
-export function telemetryStatusCommand(): number {
+export function telemetryStatusCommand(): PlainExit {
   const status = getTelemetryStatus();
   console.log(formatStatus(status));
   if (status.enabled) {
@@ -50,7 +51,7 @@ export function telemetryStatusCommand(): number {
   return 0;
 }
 
-export function telemetryResetCommand(): number {
+export function telemetryResetCommand(): PlainExit {
   try {
     const newId = resetTelemetryId();
     console.log(`Rotated install UUID. New ID: ${newId}`);
@@ -62,7 +63,7 @@ export function telemetryResetCommand(): number {
   }
 }
 
-export function telemetryWorkflowNoMatchCommand(): number {
+export function telemetryWorkflowNoMatchCommand(): PlainExit {
   captureWorkflowNoMatch('cli');
   console.log('No workflow match recorded.');
   return 0;

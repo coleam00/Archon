@@ -9,8 +9,9 @@ sidebar:
 
 Use the same method you used to [install Archon](/getting-started/installation/).
 Read the [release notes](https://github.com/coleam00/Archon/releases) before updating,
-and the release's page under Upgrading, such as [Upgrading to 0.19](/upgrading/0-19/),
-which lists the actions that release needs.
+and the upgrading page of each release you cross, which lists the actions that release
+needs. `archon update --dry-run` names those pages; for an update by hand,
+[Upgrading](/upgrading/) lists them all.
 Let active workflows finish ([update without breaking running work](#update-without-breaking-running-work))
 and stop any running Archon server before replacing its executable or source checkout. Restart the server afterward so the console
 and new runs use the updated version.
@@ -549,7 +550,8 @@ archon version
 
 ## Docker
 
-`archon update` does not update a Docker install; it prints these steps.
+`archon update` does not update a Docker install; it prints these steps and the
+upgrading pages between your version and the latest release.
 
 For the [pre-built image](/deployment/docker/#pre-built-image), pull the new
 image and recreate the container from the directory that holds your

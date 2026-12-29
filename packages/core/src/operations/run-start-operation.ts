@@ -36,6 +36,7 @@ import {
   conversationVisibilityOf,
   notPermittedRefusal,
   notPermittedRefusalSchema,
+  notPermittedRefusals,
   requireStartActor,
   RunActionForbiddenError,
   type NotPermittedRefusal,
@@ -43,13 +44,19 @@ import {
 } from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusal,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-import { answerStart, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
+import {
+  answerStart,
+  startStandingOf,
+  startUnreadableRefusalSchema,
+  startRefusedRefusals,
+  startUnreadableRefusals,
+} from './start-read-back';
 import type { RefusedStart } from '../workflows/start-state';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
@@ -235,23 +242,15 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
   notPermittedRefusalSchema,
-  /** The project has no such workflow, or its definition does not load. */
   z.object({ code: z.literal('unknown_workflow'), message: z.string(), receiptId: z.string() }),
-  /** Required inputs had no value; `inputs` names them. */
   z.object({
     code: z.literal('missing_inputs'),
     message: z.string(),
     receiptId: z.string(),
     inputs: z.array(z.string()),
   }),
-  /** `configFromRun` names no run in the project, or several. */
   z.object({ code: z.literal('unknown_run'), message: z.string() }),
-  /** The run `adopt` or `supersedes` names cannot be continued, with why. */
   z.object({ code: z.literal('continuation_refused'), message: z.string() }),
-  /**
-   * The start was written and its preparation or admission refused it, with why. Start it
-   * again once the cause is fixed; `receiptId` is the refused start's.
-   */
   z.object({
     code: z.literal('refused'),
     message: z.string(),
@@ -267,22 +266,29 @@ export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
 export const runStartRefusals = refusalSet({
   name: 'RunStartRefusal',
   schema: runStartRefusalSchema,
-  kinds: {
-    ...projectTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    unknown_workflow: 'unknown',
-    missing_inputs: 'invalid',
-    unknown_run: 'unknown',
-    continuation_refused: 'conflict',
-    refused: 'conflict',
-    start_unreadable: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No project, workflow or run matches the one named',
-    forbidden: 'The caller may not start the run, or act on the run it continues',
-    conflict: 'The run it continues cannot be continued, or its start was refused or does not read',
-    invalid: 'The input is not a start, a required input has no value, or the project is ambiguous',
+  byCode: {
+    ...projectTargetRefusals,
+    ...notPermittedRefusals,
+    unknown_workflow: {
+      kind: 'unknown',
+      meaning:
+        'The start found no workflow of this name, or its definition does not load. The message says where the start looked.',
+    },
+    missing_inputs: {
+      kind: 'invalid',
+      meaning: 'The workflow requires inputs that got no value. inputs names them.',
+    },
+    unknown_run: {
+      kind: 'unknown',
+      meaning: "configFromRun names no run in the project, or several. Give the run's full id.",
+    },
+    continuation_refused: {
+      kind: 'conflict',
+      meaning:
+        'The run that adopt or supersedes names cannot be continued by this start. The message says why.',
+    },
+    ...startRefusedRefusals,
+    ...startUnreadableRefusals,
   },
 });
 

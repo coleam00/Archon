@@ -11,6 +11,7 @@ import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import { writeJsonLine } from '../utils/stdout';
 import { inheritedWorkflowCodebase } from './workflow-shared';
+import type { PlainExit } from '../utils/exit-codes';
 
 export type ItemTarget = { readonly item: string } | { readonly itemOf: string };
 
@@ -30,7 +31,7 @@ export async function itemWriteFailed(
   error: unknown,
   json: boolean | undefined,
   refusalCode: (error: unknown) => string | undefined = noItemCode
-): Promise<number> {
+): Promise<PlainExit> {
   const message = error instanceof Error ? error.message : String(error);
   if (json) await writeJsonLine({ ok: false, error: refusalCode(error) ?? message });
   else console.error(`Error: ${message}`);
