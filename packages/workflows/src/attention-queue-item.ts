@@ -509,16 +509,15 @@ const unmetHoldItemSchema = z
     /** The held item. */
     item: workflowItemSchema,
     /**
-     * The condition on it, what it waits for, and why that needs someone: the awaited item ended
-     * without a merge, the awaited pull request was closed without merging or cannot be read, or
-     * items wait on each other. `pausedAt` is when it was set.
+     * The condition on it, what it waits for, and why that needs someone (`cause`, and `why` in
+     * words). `pausedAt` is when it was set.
      */
     ...unmetHoldSchema.shape,
   })
   .meta({
     id: 'AttentionQueueUnmetHoldItem',
     description:
-      'A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `why` says which. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed.',
+      'A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `cause` says which, and `why` says it in words. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed.',
   });
 
 /**

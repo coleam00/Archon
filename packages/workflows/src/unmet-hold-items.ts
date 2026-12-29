@@ -3,18 +3,12 @@
  * --until-item|--until-pull-request`) that would wait for good unless someone acts, because it
  * can no longer be met or Archon cannot read the pull request (`listUnmetHolds`). It is judged on
  * each listing and stored nowhere, so it closes by itself once the condition can be met again, is
- * met, or is withdrawn. This module turns the holds into items and says what
- * each one needs.
+ * met, or is withdrawn. This module turns the holds into items and says what each one needs: the
+ * remedy of its cause and no other.
  */
 import { unmetHoldRef } from './attention-item-refs';
-import {
-  itemProject,
-  withPriority,
-  type AttentionQueueItem,
-  type UnmetHoldQueueItem,
-} from './attention-queue';
+import { itemProject, withPriority, type UnmetHoldQueueItem } from './attention-queue';
 import { spellWorkflowCommand, CLI_WORKFLOW_SURFACE } from './deps';
-import { endItemCommand } from './item-end-command';
 import {
   describeAwaited,
   withdrawHoldCommand,
@@ -40,7 +34,8 @@ export type UnmetHoldItemStore = Pick<
  */
 export async function unmetHoldItems(store: UnmetHoldItemStore): Promise<UnmetHoldQueueItem[]> {
   const items: UnmetHoldQueueItem[] = [];
-  for (const { until, ...hold } of await store.listUnmetHolds()) {
+  for (const { hold: unmet, cause } of await store.listUnmetHolds()) {
+    const { until, ...hold } = unmet;
     if (until === null || until.kind === 'unreadable' || hold.target.scope !== 'item') continue;
     const { item } = hold.target;
     const state = await readMemberState(store, item);
@@ -56,6 +51,7 @@ export async function unmetHoldItems(store: UnmetHoldItemStore): Promise<UnmetHo
       pausedAt: hold.setAt,
       hold,
       until: withoutRead(until),
+      cause,
       why: until.read.why,
     });
   }
@@ -69,30 +65,42 @@ function withoutRead(until: Exclude<HoldUntil, { kind: 'unreadable' }>): UnmetHo
     : { kind: until.kind, pullRequest: until.pullRequest };
 }
 
-/** What the held item waits for and why that needs someone, then each way on. */
-export function unmetHoldLines(
-  item: Extract<AttentionQueueItem, { kind: 'unmet_hold' }>
-): string[] {
+/** What the held item waits for and why that needs someone, then what to do about that cause. */
+export function unmetHoldLines(item: UnmetHoldQueueItem): string[] {
   const { hold, until, why } = item;
-  const held = item.item;
   const reason = hold.reason === null ? '' : `: ${hold.reason}`;
-  // Why it needs someone comes in words only, in the first line, so each way on names the case
-  // it is for and leaves an item's key open.
-  const inProject = `--project ${shellWord(item.project?.codebaseId ?? held.projectKey)}`;
-  const spell = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
   return [
-    `item ${held.key} waits for ${describeAwaited(until)}, and that needs someone: ${why}`,
+    `item ${item.item.key} waits for ${describeAwaited(until)}, and that needs someone: ${why}`,
     `set by ${hold.setBy} at ${hold.setAt}${reason}`,
-    `start its work now, without waiting: ${withdrawHoldCommand(hold)}`,
-    ...(until.kind === 'item_landed'
-      ? [
-          `or, when the first line names an item that ended, keep waiting and start work on that one again: ${spell(`run --workflow <workflow> ${inProject} --item <the item that ended>`)}`,
-        ]
-      : [
-          'or, when the pull request was closed, keep waiting and reopen it: its merge then starts the work',
-        ]),
-    'or, when a pull request could not be read, keep waiting and repair what the first line says: Archon reads it again by itself, at most 15 minutes later',
-    `or, when it names items that wait on each other, keep waiting and end one of the other waits: a link with archon link withdraw --link <id> (${spell('runs --item <key>')}, run in the project's directory, lists an item's links), or another condition with archon hold withdraw ${inProject} --item <key> --set-id <id> (archon hold list shows each set id)`,
-    `or, when nothing more will happen on ${held.key}, end it, or each open part when it is a work order: ${endItemCommand(held, item.project)}`,
+    ...remedyLines(item),
   ];
+}
+
+/** Withdrawing the hold is offered only where it answers the cause. */
+function remedyLines({ item, project, hold, cause }: UnmetHoldQueueItem): string[] {
+  const inProject = `--project ${shellWord(project?.codebaseId ?? item.projectKey)}`;
+  const spell = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
+  const stopWaiting = `stop waiting, which starts the held work: ${withdrawHoldCommand(hold)}`;
+  switch (cause.kind) {
+    case 'item_ended':
+      return [
+        `start work on ${cause.item.key} again: ${spell(`run --workflow <workflow> ${inProject} --item ${shellWord(cause.item.key)}`)}`,
+        `if it will not land, ${stopWaiting}`,
+      ];
+    case 'pull_request_closed':
+      return [
+        'reopen the pull request: its merge then starts the held work',
+        `if it will not merge, ${stopWaiting}`,
+      ];
+    case 'pull_request_unreadable':
+      return [
+        'repair what the first line says: Archon reads the pull request again by itself, at most 15 minutes later',
+      ];
+    case 'waits_on_each_other':
+      return [
+        `end one of the waits the first line names. This one: ${withdrawHoldCommand(hold)}`,
+        `another hold: archon hold withdraw ${inProject} --item <key> --set-id <id> (archon hold list shows each set id)`,
+        `a link: archon link withdraw --link <id> (${spell('runs --item <key>')}, run in the project's directory, lists an item's links)`,
+      ];
+  }
 }

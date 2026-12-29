@@ -4,8 +4,11 @@ import { unmetHoldLines } from './unmet-hold-items';
 
 const item = (key: string) => ({ id: `id-${key}`, projectKey: 'acme', key, title: null });
 
-/** `held` waits for `awaited`, and `why` says that cannot happen. */
-const unmet = (awaited: UnmetHoldQueueItem['until'], why: string): UnmetHoldQueueItem => ({
+/** `held` waits for `awaited`, which needs someone because of `cause`. */
+const unmet = (
+  awaited: UnmetHoldQueueItem['until'],
+  cause: UnmetHoldQueueItem['cause']
+): UnmetHoldQueueItem => ({
   kind: 'unmet_hold',
   ref: 'unmet-hold:h1',
   project: null,
@@ -23,36 +26,40 @@ const unmet = (awaited: UnmetHoldQueueItem['until'], why: string): UnmetHoldQueu
     setId: 'h1',
   },
   until: awaited,
-  why,
+  cause,
+  why: 'what is wrong',
 });
 
-// The awaited item is the one to start again only when it is itself what ended.
-test.each([
-  ['an ended item', 'b', 'b ended without a merge'],
-  ['an order with an ended part', 'ord', 'ord cannot land: its part q1 ended without a merge'],
-  ['a loop', 'd', 'd waits, as part of held, for d'],
-])('%s: each way on names its case, and no command names the awaited item', (_, awaited, why) => {
-  const [cause, , withdraw, ...rest] = unmetHoldLines(
-    unmet({ kind: 'item_landed', item: item(awaited) }, why)
-  );
-  expect(cause).toEndWith(why);
-  expect(withdraw).toContain('hold withdraw --project acme --item held --set-id h1');
-  const [ended, , loop] = rest;
-  expect(ended).toStartWith('or, when the first line names an item that ended,');
-  expect(ended).toContain('--item <the item that ended>');
-  expect(loop).toStartWith('or, when it names items that wait on each other,');
-  expect(loop).toContain('archon link withdraw --link <id>');
-  expect(rest.join('\n')).not.toContain(`--item ${awaited}`);
+const PULL_REQUEST = 'https://forge.test/acme/app/pull/7';
+const forPullRequest = { kind: 'pull_request_merged', pullRequest: PULL_REQUEST } as const;
+const WITHDRAW = 'archon hold withdraw --project acme --item held --set-id h1';
+
+/** What only the remedy of each cause says. */
+const REMEDIES: Record<UnmetHoldQueueItem['cause']['kind'], string> = {
+  item_ended: 'run --workflow <workflow>',
+  pull_request_closed: 'reopen the pull request',
+  pull_request_unreadable: 'repair what the first line says',
+  waits_on_each_other: 'archon link withdraw --link <id>',
+};
+const cases: [UnmetHoldQueueItem['until'], UnmetHoldQueueItem['cause'], boolean][] = [
+  // The awaited order cannot land because its part ended.
+  [{ kind: 'item_landed', item: item('order') }, { kind: 'item_ended', item: item('part') }, true],
+  [forPullRequest, { kind: 'pull_request_closed' }, true],
+  [forPullRequest, { kind: 'pull_request_unreadable' }, false],
+  [{ kind: 'item_landed', item: item('other') }, { kind: 'waits_on_each_other' }, true],
+];
+test.each(cases)('%j, %j: names what is wrong and that remedy alone', (until, cause, withdraws) => {
+  const [first, , ...remedy] = unmetHoldLines(unmet(until, cause));
+  expect(first).toEndWith('what is wrong');
+  const said = remedy.join('\n');
+  for (const [kind, text] of Object.entries(REMEDIES))
+    expect({ kind, said: said.includes(text) }).toEqual({ kind, said: kind === cause.kind });
+  expect(said.includes(WITHDRAW)).toBe(withdraws);
 });
 
-test('a wait for a pull request names it, and says to reopen it or repair its read', () => {
-  const pullRequest = 'https://forge.test/acme/app/pull/7';
-  const [cause, , withdraw, ...rest] = unmetHoldLines(
-    unmet({ kind: 'pull_request_merged', pullRequest }, 'the pull request was closed')
+test('the item to work on again is the one that ended, not the order it is part of', () => {
+  const lines = unmetHoldLines(
+    unmet({ kind: 'item_landed', item: item('order') }, { kind: 'item_ended', item: item('part') })
   );
-  expect(cause).toContain(pullRequest);
-  expect(withdraw).toContain('--set-id h1');
-  expect(rest[0]).toContain('reopen it');
-  expect(rest[1]).toContain('repair');
-  expect(rest.join()).not.toContain('--workflow');
+  expect(lines[2]).toEndWith('run --workflow <workflow> --project acme --item part');
 });

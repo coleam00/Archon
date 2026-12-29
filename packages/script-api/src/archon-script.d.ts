@@ -3762,6 +3762,21 @@ declare module 'archon:script' {
         readonly kind: 'pull_request_merged';
         readonly pullRequest: string;
       };
+      readonly cause: {
+        readonly kind: 'item_ended';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+      } | {
+        readonly kind: 'pull_request_closed';
+      } | {
+        readonly kind: 'pull_request_unreadable';
+      } | {
+        readonly kind: 'waits_on_each_other';
+      };
       readonly why: string;
     } | {
       readonly kind: 'drain_failed';
@@ -5317,6 +5332,21 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'pull_request_merged';
           readonly pullRequest: string;
+        };
+        readonly cause: {
+          readonly kind: 'item_ended';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+        } | {
+          readonly kind: 'pull_request_closed';
+        } | {
+          readonly kind: 'pull_request_unreadable';
+        } | {
+          readonly kind: 'waits_on_each_other';
         };
         readonly why: string;
       } | {

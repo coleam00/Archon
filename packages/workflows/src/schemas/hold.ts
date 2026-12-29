@@ -116,8 +116,21 @@ export const holdSchema = z.object({
 export type Hold = z.infer<typeof holdSchema>;
 
 /**
+ * Why a condition needs a person (`readCondition`), one cause at a time: each has its own remedy
+ * (`unmetHoldLines`). `item_ended` names the item that ended without a merge: the awaited one, or
+ * the part it cannot land without.
+ */
+const unmetHoldCauseSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('item_ended'), item: workflowItemSchema }),
+  z.object({ kind: z.literal('pull_request_closed') }),
+  z.object({ kind: z.literal('pull_request_unreadable') }),
+  z.object({ kind: z.literal('waits_on_each_other') }),
+]);
+export type UnmetHoldCause = z.infer<typeof unmetHoldCauseSchema>;
+
+/**
  * A condition that needs a person (`listUnmetHolds`), as attention lists it: the hold without its
- * read, whose time changes on every read, and why.
+ * read, whose time changes on every read, the cause, and why in words.
  */
 export const unmetHoldSchema = z.object({
   hold: holdSchema.omit({ until: true }),
@@ -125,6 +138,7 @@ export const unmetHoldSchema = z.object({
     itemLandedSchema.omit({ read: true }),
     pullRequestMergedSchema.omit({ read: true }),
   ]),
+  cause: unmetHoldCauseSchema,
   why: z.string(),
 });
 export type UnmetHold = z.infer<typeof unmetHoldSchema>;

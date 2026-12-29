@@ -3098,7 +3098,8 @@ What the engine does with them:
   naming each wait's event and `about` and when it opened. It stays open: a late event still
   meets it. It takes no answer; withdraw it with `archon workflow withdraw --ref wait:<run-id>`
   (held to the rule of the run that left it), or run the waiting workflow on the item again.
-  `archon workflow runs --item <key>` lists the item's open waits under `Waiting for`.
+  `archon workflow runs --item <key>` lists the item's open waits under `Waiting for`,
+  with the item or pull request each [hold](/reference/cli/#hold) on it waits for.
 - **The run stays while its waits are open.** Deleting a run that left open waits is refused,
   and run cleanup skips it, until the set is met, replaced or withdrawn.
 
