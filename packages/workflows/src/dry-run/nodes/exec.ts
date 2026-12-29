@@ -21,7 +21,11 @@ import {
   type RawSubprocessRejection,
 } from '../../subprocess';
 import { assertWorkflowSourceIntegrity } from '../../workflow-source';
-import { buildExecNodeEnvironment, hostCliEnvironment } from '../../exec-environment';
+import {
+  buildExecNodeEnvironment,
+  hostCliEnvironment,
+  SCRIPT_NODE_ENVIRONMENT,
+} from '../../exec-environment';
 import { deliverNodeEnvironment } from '../../env-delivery';
 import type { ExecInputSource } from '../../exec-input-validation';
 import type { NodeInputEnvironment } from '../../dag/references';
@@ -50,7 +54,7 @@ export async function prepareCodeExecution(
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...ctx.envVars,
-    PYTHONDONTWRITEBYTECODE: '1',
+    ...SCRIPT_NODE_ENVIRONMENT,
     PWD: ctx.execWorkspace,
     OLDPWD: ctx.execWorkspace,
     ...(await deliverNodeEnvironment(
