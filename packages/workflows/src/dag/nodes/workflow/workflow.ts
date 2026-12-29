@@ -128,8 +128,8 @@ export async function executeWorkflowNode(
     return executeFanOutWorkflowNode(node, ctx, node.fan_out, ctx.runChildWorkflow, execution);
   }
 
-  // A `with:` binding directive whose producer failed, or was skipped with no
-  // `if_skipped` (#5760), fails the node here, before the child spawns.
+  // A `with:` value whose producer failed, or was skipped with no `if_skipped`
+  // (#5760, #8609), fails the node here, before the child spawns.
   const resolved = resolveChildArguments(node, ctx, executionNodeId);
   if ('error' in resolved) return failResult(resolved.error, 'config');
   const childArgs = resolved.args;

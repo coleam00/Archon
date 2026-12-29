@@ -153,13 +153,13 @@ Skips carry a **reason** in the persisted `node_skipped` event (`archon workflow
 
 ### Node FAILED with an `OutputRefError`-style message about `$node.output.field`
 
-Not a skip. Strict field access failed loudly: the field isn't in the producer's `output_format` schema (typo), the schemaless producer's output isn't JSON / lacks the key, or the producer never ran. Fix the reference, add the field to the schema, or guard with `when:`/`trigger_rule`. (Only whole-text `$node.output` degrades silently to `''`.)
+Not a skip. Strict field access failed loudly: the field isn't in the producer's `output_format` schema (typo), the schemaless producer's output isn't JSON / lacks the key, or the producer never ran. Fix the reference, add the field to the schema, or guard with `when:`/`trigger_rule`. (Only whole-text `$node.output` inside other text degrades silently to `''`; as a whole `with:` value it fails the node when the producer was skipped, unless `{from, if_skipped}` supplies a value.)
 
 ### Node output is empty / a declared-optional field resolves to empty string
 
 Common causes:
 
-1. Upstream node was **skipped**: whole-text `$node.output` is `''` for skipped producers.
+1. Upstream node was **skipped**: whole-text `$node.output` in a prompt, body or mixed text is `''` for skipped producers.
 2. The field is declared in the producer's `output_format` but was absent/null in the actual output (declared-optional → `''` by design).
 3. Bash/script node printed to stderr, not stdout. Only stdout is captured.
 4. For script nodes, non-zero exit on a non-existent file / missing import fails the node. Check the run log for `node_error` entries.
