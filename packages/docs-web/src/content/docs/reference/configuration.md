@@ -571,7 +571,8 @@ These runs read their definitions as they are instead:
 
 - **An in-place run** (`--no-worktree`, a workflow with `worktree.enabled: false`, a binding with `isolation: in-place`, a folder project) reads its checkout, which is also its one commit. When the base branch's copy of a workflow and the checkout's copy disagree on whether it runs in place, the start is refused rather than run in a lane the other copy chose. A binding's checks (`archon trigger check`, `archon pack bindings`, and the check a run gets before it starts) read the same copy its start does.
 - **An explicit source** (`archon workflow try --source <dir>`, a binding's `launch.discoveryCwd`) reads its workflows, commands and scripts from that directory, and `.archon/config.yaml` from the launch checkout as it is. Its pack settings still come from the base branch with the launch checkout's uncommitted files on top, unless it runs in place, so such a start is refused too when the base branch cannot be read or a settings file changed on both sides. Name the checkout itself this way to run its committed branch changes.
-- **Adopting a run's worktree or branch** reads that worktree or branch.
+
+A run that adopts another run's worktree or branch is not one of them: its code comes from that checkout, and its definitions, pack settings included, from the base branch.
 
 The base layer is read from git objects at the base commit, so archive attributes such as `export-ignore` do not drop a committed definition, and a committed symlink to another file or directory in the repository reads that target at the same commit; an uncommitted edit to that target is a local change, listed under the link's path. An initialized submodule under the definition paths, a pack kept in its own repository for example, is read at the commit the base records for it, with its own uncommitted changes on top; one that lacks that commit refuses the start until it is fetched (`git submodule update`).
 

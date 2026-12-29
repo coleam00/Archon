@@ -832,6 +832,35 @@ describe("a run's definitions", () => {
     expect(found?.workflow.description).toBe('checkout');
   });
 
+  test('a check of a binding with an explicit source refuses settings its start cannot compose, unless it runs in place', async () => {
+    const { checkout, upstream } = project();
+    const source = join(dirname(checkout), 'source');
+    write(source, '.archon/workflows/land.yaml', stage('land'));
+    write(source, '.archon/workflows/pinned.yaml', stage('pinned', 'worktree: {enabled: false}\n'));
+    const check = (workflowName: string, kind: 'default' | 'in-place' = 'default') =>
+      discoverBindingWorkflows(
+        binding({ cwd: checkout, workflowName, discoveryCwd: source, isolation: { kind } }),
+        checkDeps(checkout, 'dev')
+      );
+    expect(await names(await check('land'))).toContain('land');
+
+    land(upstream, { '.archon/packs/kit.yaml': 'settings: {tone: theirs}\n' });
+    write(checkout, '.archon/packs/kit.yaml', 'settings: {tone: mine}\n');
+
+    expect(await check('land')).toEqual({
+      refused: {
+        problems: [expect.stringContaining('.archon/packs/kit.yaml: uncommitted in')],
+      },
+    });
+    expect(await names(await check('pinned'))).toContain('pinned');
+    expect(await names(await check('land', 'in-place'))).toContain('land');
+
+    git(checkout, 'remote', 'set-url', 'origin', join(dirname(checkout), 'gone.git'));
+    expect(await check('land')).toMatchObject({
+      refused: { problems: [expect.stringContaining('Cannot read')], fix: expect.any(String) },
+    });
+  });
+
   test('compose a local file that replaces a tracked directory', async () => {
     const { checkout, upstream } = project();
     land(upstream, { '.archon/scripts/lib/x.ts': 'x\n' });

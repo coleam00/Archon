@@ -110,7 +110,9 @@ export class FileSettingError extends PackSettingsError {
   ) {
     super([first, ...rest].map(finding => fileSettingMessage(source, pack, finding)).join('; '));
     this.name = 'FileSettingError';
-    this.fileSetting = { setting: first.setting, path: first.path, origin: first.origin };
+    const { setting, path, origin } = first;
+    const file = source.origin && settingsFileLabel(source, packSettingsFile(pack));
+    this.fileSetting = { setting, path, origin, ...(file ? { settingsFile: file } : {}) };
   }
 }
 

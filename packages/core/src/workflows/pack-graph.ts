@@ -172,25 +172,25 @@ async function installedArrows(
 }
 
 /**
- * The values the project sets, or none when its settings file does not read; that error is
+ * The values the project sets, or null when its settings file does not read; that error is
  * among the settings file's problems. A setting naming a missing file still shows its value.
  */
 async function projectValues(
   settings: PackSettingsSource,
   pack: Parameters<typeof readProjectPackSettings>[1]
-): Promise<Record<string, string>> {
+): Promise<Record<string, string> | null> {
   try {
     return await readProjectPackSettings(settings, pack);
   } catch (error) {
-    if (error instanceof PackSettingsError) return {};
+    if (error instanceof PackSettingsError) return null;
     throw error;
   }
 }
 
-/** A pack's settings as declared by `pack`, with the project's `values`, and their file. */
+/** A pack's settings as declared by `pack`, with the project's `values` when known, and their file. */
 function settingsView(
   pack: { key: string } & Partial<WorkflowPack>,
-  values: Readonly<Record<string, string>>,
+  values: Readonly<Record<string, string>> | null,
   problems: string[]
 ): Pick<PackGraph, 'settings' | 'settingsFile'> {
   return {
@@ -199,9 +199,9 @@ function settingsView(
       description: spec.description ?? null,
       type: spec.type,
       default: spec.default ?? null,
-      value: values[name] ?? null,
+      value: values?.[name] ?? null,
     })),
-    settingsFile: { path: packSettingsFile(pack), problems },
+    settingsFile: { path: packSettingsFile(pack), read: values !== null, problems },
   };
 }
 
@@ -246,11 +246,11 @@ async function packSettings(
   const read = await withRunPackSettings(cwd, source, deps, async view => {
     const own = inWorktree(view.discovered.workflows);
     if (own.length > 0) return settingsOf(own, packKey, view);
-    return settingsView(pack, {}, [
+    return settingsView(pack, null, [
       `the base branch has no workflow of pack '${packKey}' that loads and runs in a worktree, so no run can start it there yet`,
     ]);
   });
-  return 'value' in read ? read.value : settingsView(pack, {}, [read.refused]);
+  return 'value' in read ? read.value : settingsView(pack, null, [read.refused]);
 }
 
 export async function readPackGraph(

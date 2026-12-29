@@ -187,12 +187,16 @@ describe('a start from a checkout that has not pulled the base', () => {
     const fixture = await project('no-file');
     const commit = land(fixture, { [SETTINGS]: 'settings:\n  policy: docs/none.md\n' });
 
-    const started = await fixture.run('rules', '--item', 'issue-1');
+    const started = await fixture.run('rules', '--item', 'issue-1', '--json');
 
     expect(started.exitCode).not.toBe(0);
-    expect(started.stderr + started.stdout).toContain(
-      `${SETTINGS} (on origin/main at ${commit.slice(0, 12)}): setting 'policy' names file 'docs/none.md'`
-    );
+    const { refusal } = JSON.parse(started.stdout) as {
+      refusal: { message: string; refusal: { fileSetting: unknown } };
+    };
+    const side = `${SETTINGS} (on origin/main at ${commit.slice(0, 12)})`;
+    expect(refusal.refusal.fileSetting).toMatchObject({ setting: 'policy', settingsFile: side });
+    // The checkout's own copy sets no policy, so the refusal says where the value is.
+    expect(refusal.message).toContain(`(value from ${side}); on the base branch, add`);
     expect(await settledRuns(fixture, 0)).toEqual([]);
   });
 
@@ -238,7 +242,7 @@ describe('a start from a checkout that has not pulled the base', () => {
     const side = `on origin/main at ${commit.slice(0, 12)}`;
     expect(await graph()).toEqual({
       greeting: 'landed',
-      settingsFile: { path: SETTINGS, problems: [] },
+      settingsFile: { path: SETTINGS, read: true, problems: [] },
     });
     expect(await validate()).toEqual({
       exitCode: 0,
@@ -259,7 +263,7 @@ describe('a start from a checkout that has not pulled the base', () => {
 
     fixture.git('remote', 'set-url', 'origin', join(fixture.root, 'gone.git'));
     const unread = await graph();
-    expect(unread.greeting).toBeNull();
+    expect(unread).toMatchObject({ greeting: null, settingsFile: { read: false } });
     expect(unread.settingsFile.problems).toEqual([expect.stringContaining('Cannot read')]);
     expect(await validate()).toEqual({
       exitCode: 0,

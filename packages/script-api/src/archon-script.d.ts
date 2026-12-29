@@ -2879,6 +2879,7 @@ declare module 'archon:script' {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
           };
           readonly checkoutHeld?: {
             readonly runId: string;
@@ -3400,6 +3401,7 @@ declare module 'archon:script' {
           readonly setting: string;
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          readonly settingsFile?: string;
         };
         readonly checkoutHeld?: {
           readonly runId: string;
@@ -3452,6 +3454,7 @@ declare module 'archon:script' {
           readonly setting: string;
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          readonly settingsFile?: string;
         };
         readonly checkoutHeld?: {
           readonly runId: string;
@@ -3567,6 +3570,7 @@ declare module 'archon:script' {
           readonly setting: string;
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          readonly settingsFile?: string;
         };
         readonly checkoutHeld?: {
           readonly runId: string;
@@ -4401,6 +4405,7 @@ declare module 'archon:script' {
               readonly setting: string;
               readonly path: string;
               readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              readonly settingsFile?: string;
             };
             readonly checkoutHeld?: {
               readonly runId: string;
@@ -4922,6 +4927,7 @@ declare module 'archon:script' {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
           };
           readonly checkoutHeld?: {
             readonly runId: string;
@@ -4974,6 +4980,7 @@ declare module 'archon:script' {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
           };
           readonly checkoutHeld?: {
             readonly runId: string;
@@ -5089,6 +5096,7 @@ declare module 'archon:script' {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            readonly settingsFile?: string;
           };
           readonly checkoutHeld?: {
             readonly runId: string;

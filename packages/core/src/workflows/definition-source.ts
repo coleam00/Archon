@@ -662,7 +662,8 @@ type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
 /**
  * The workflows a binding's start would run, discovered by {@link bindingDefinitionsPlan}:
  * the binding's base, else the registered project's default branch, as fetched now by the
- * binding's run-as user, with the checkout's uncommitted changes on top.
+ * binding's run-as user, with the checkout's uncommitted changes on top. An explicit source
+ * is read as it is, and its run's pack settings are composed as the start composes them.
  *
  * A checkout outside git with no registered project is read as it is. When the base
  * cannot be composed and the workflow the binding starts pins itself in place, the
@@ -684,7 +685,12 @@ export async function discoverBindingWorkflows(
   if (!project && !(await readOnce(deps, `git:${launch.cwd}`, () => insideGit(launch.cwd))))
     return { discovered: await discoverOnce(launch.discoveryCwd ?? launch.cwd) };
   const plan = bindingDefinitionsPlan(launch, launch.cwd, project, undefined);
-  if (plan.kind === 'directory') return { discovered: await discoverOnce(plan.root) };
+  const asItIs = plan.kind === 'directory' ? plan.root : launch.cwd;
+  const fromCheckout = async (): Promise<{ discovered: WorkflowLoadResult }> => ({
+    discovered: await discoverOnce(asItIs),
+  });
+  const layers = plan.kind === 'directory' ? plan.settings : plan.input;
+  if (layers === undefined) return await fromCheckout();
   // Resolved before the read, as the start does, so a failure never reaches the fallback to
   // the checkout.
   let identity: RemoteReadIdentity;
@@ -702,16 +708,24 @@ export async function discoverBindingWorkflows(
   }
   // `none` is the install's own access, the same for every user. The key holds no credential.
   const readsAs = identity.user === 'none' ? null : runAsUserId;
-  const input = { ...plan.input, remoteIdentity: async () => identity };
-  const fromBase = async (): Promise<{ discovered: WorkflowLoadResult }> => ({
-    discovered: await readOnce(deps, `base:${JSON.stringify([plan.input, readsAs])}`, () =>
-      withLayeredDefinitions(input, composed => discover(composed.root))
-    ),
-  });
+  const input = { ...layers, remoteIdentity: async () => identity };
+  const layersKey = JSON.stringify([layers, readsAs]);
+  const fromBase = async (): Promise<{ discovered: WorkflowLoadResult }> => {
+    if (plan.kind === 'base')
+      return {
+        discovered: await readOnce(deps, `base:${layersKey}`, () =>
+          withLayeredDefinitions(input, composed => discover(composed.root))
+        ),
+      };
+    // The start freezes the project's settings beside this source, so it is refused when they
+    // cannot be composed.
+    await readOnce(deps, `settings:${layersKey}`, () =>
+      withBasePackSettings(input, async () => undefined)
+    );
+    return await fromCheckout();
+  };
   try {
-    return await readBindingDefinitions(launch, fromBase, async () => ({
-      discovered: await discoverOnce(launch.cwd),
-    }));
+    return await readBindingDefinitions(launch, fromBase, fromCheckout);
   } catch (error) {
     if (!(error instanceof DefinitionSourceError)) throw error;
     return {

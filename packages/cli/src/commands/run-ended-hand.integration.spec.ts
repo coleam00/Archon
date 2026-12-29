@@ -149,6 +149,7 @@ bindings:
     ]);
     expect(declared.settingsFile).toEqual({
       path: '.archon/packs/chain.yaml',
+      read: true,
       problems: [],
     });
     expect(declared.arrows).toEqual([

@@ -3369,8 +3369,10 @@ from the change it works on:
 - This holds also when the workflows come from an explicit source (`workflow try --source`, a
   binding's `launch.discoveryCwd`): settings belong to the project, not to the source. Such a start
   needs a base branch it can read, too.
-- A `workflow:` child takes the settings its parent started with. A run that edits the settings
-  file does not change the rules its children run under.
+- A `workflow:` child of such a run takes the settings its parent started with. A run that edits
+  the settings file does not change the rules its children run under. A child of an in-place run
+  reads the settings file in its own working directory instead: with `isolation: worktree`, that is
+  the committed file in the child's worktree.
 
 An in-place run and a folder project read the settings file in their working directory. The run
 records the commit and the uncommitted files its settings came from in
