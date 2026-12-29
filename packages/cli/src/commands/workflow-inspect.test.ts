@@ -16,7 +16,10 @@ import {
   newNodeInvocation,
   startNodeExecution,
 } from '@archon/workflows/node-execution';
-import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
+import {
+  serializeDeferredNodeUsage,
+  serializeNodeStateRecord,
+} from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, setSystemTime } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -897,7 +900,7 @@ describe('workflowGetCommand', () => {
       expect(JSON.stringify(body.usage)).not.toContain(marker);
   });
 
-  it('reports a paid suspension without inventing stored totals', async () => {
+  it('shows what a paused run has spent so far, as not final', async () => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({ workflow_name: 'usage', user_message: '' });
@@ -919,6 +922,8 @@ describe('workflowGetCommand', () => {
       { status: 'suspended', point: 'wait' },
       { costUsd: 0.25, tokens: { input: 4, output: 2 } }
     );
+    // An interrupted loop leaves its spend in this row, as the loop node writes it.
+    await store.persistWorkflowEvent(serializeDeferredNodeUsage(suspended));
     await store.pauseWorkflowRunForWait(
       run.id,
       {
@@ -938,13 +943,13 @@ describe('workflowGetCommand', () => {
     const body = JSON.parse(firstJsonPayload(stdoutSpy));
     expect(body.status).toBe('paused');
     const usage = runUsageReportSchema.parse(body.usage);
-    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
     for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
       expect(usage.coverage[metric]).toEqual({
-        state: 'unknown',
+        state: 'partial',
         recordedNodes: 1,
         expectedNodes: 1,
-        gaps: [{ reason: 'total_unavailable' }],
+        gaps: [{ reason: 'run_not_ended' }],
       });
     }
   });
@@ -1004,10 +1009,10 @@ describe('workflowGetCommand', () => {
     const usage = runUsageReportSchema.parse(JSON.parse(firstJsonPayload(stdoutSpy)).usage);
     for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
       expect(usage.coverage[metric]).toEqual({
-        state: 'not_applicable',
+        state: 'unknown',
         recordedNodes: 0,
         expectedNodes: 0,
-        gaps: [],
+        gaps: [{ reason: 'run_not_ended' }],
       });
     }
   });

@@ -570,6 +570,22 @@ function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
   }
 }
 
+/**
+ * Paths of `workflow` nodes that started or suspended and have not settled, so what their
+ * children spent since is not in this run's rows yet. A deferred-usage row is accounting only
+ * and leaves the node where its last lifecycle row put it.
+ */
+export function unsettledChildNodes(fold: DagUsageFold): Set<string> {
+  const paths = new Set<string>();
+  for (const { path, eventType, nodeKind } of fold.observations) {
+    if (eventType === DEFERRED_NODE_USAGE_EVENT_TYPE) continue;
+    if (nodeKind === 'workflow' && (eventType === 'node_started' || eventType === 'node_suspended'))
+      paths.add(path);
+    else paths.delete(path);
+  }
+  return paths;
+}
+
 export function countedUsage(
   fold: DagUsageFold
 ): Pick<DagResumeSnapshot, 'tokens' | 'tokensUnknown' | 'costUsd' | 'costPartial'> {

@@ -100,7 +100,7 @@ import {
 } from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
 import { recordedSpendSchema } from './schemas/run-usage-report';
-import { readItemUsage } from './run-usage-read';
+import { readItemUsage, type RunUsageReadStore } from './run-usage-read';
 
 // Parts of the item read's shape, owned where they are built.
 export type { ItemAnswer } from './item-answers';
@@ -326,13 +326,12 @@ export type ItemRead = z.infer<typeof itemReadSchema>;
 
 export interface ItemReadSource extends AttentionQueueSource {
   store: AttentionQueueSource['store'] &
+    RunUsageReadStore &
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
       | 'getProjectByKey'
-      | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
-      | 'listUsageHistories'
       | 'listItemRulings'
       | 'getItemMerge'
       | 'getItemLanding'
