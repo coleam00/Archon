@@ -8,6 +8,7 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowDisplay } from '@archon/workflows/schemas/display';
 import {
   packEventBindingSchema,
+  packFireBindingSchema,
   packRunEndedBindingSchema,
 } from '@archon/workflows/schemas/pack-bindings';
 
@@ -292,6 +293,11 @@ describe('validateWorkflowsCommand', () => {
       workflow: 'review',
       source: 'project',
       bindings: {
+        review: packFireBindingSchema.parse({
+          workflow: 'review',
+          resource: 'review',
+          overlap: 'queue',
+        }),
         'build-after-review': packRunEndedBindingSchema.parse({
           workflow: 'build',
           resource: 'build',
@@ -657,7 +663,7 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
-  test('warns for a quiet outcome of a workflow outside a pack, which nothing starts from', async () => {
+  test('gives no stops warning for a quiet outcome of a workflow no binding starts', async () => {
     const entry = makeTestWorkflowWithSource({
       name: 'standalone',
       nodes: [
@@ -679,12 +685,7 @@ describe('validateWorkflowsCommand', () => {
     try {
       expect(await validateWorkflowsCommand(validationCwd, 'standalone', true)).toBe(0);
       const output = JSON.parse(String(write.mock.calls[0]?.[0]));
-      expect(output.results[0].issues).toEqual([
-        expect.objectContaining({
-          field: 'stops',
-          message: expect.stringContaining("'not_ready'"),
-        }),
-      ]);
+      expect(output.results[0].issues).toEqual([]);
     } finally {
       write.mockRestore();
     }

@@ -102,7 +102,7 @@ function noWakeServerContinuation(host: ConformanceHost): void {
       'chat_tool'
     );
     // The server the chat runs in is the install's server, so it names no `archon serve`.
-    const wakeWith = ['archon workflow wake schedule install'];
+    const wakeWith = ['archon workflow wake schedule install', 'archon workflow wake --watch'];
     const expectContinuation = async (kind: string, commands: boolean): Promise<string[]> => {
       const moved = [await moveRun(tools, 'attention'), await moveRun(tools, 'event')];
       for (const { runId, outcome } of moved) {

@@ -1,5 +1,9 @@
 // @archon-test-isolated
-import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import {
+  NO_PROVIDER_INSTALLED_MESSAGE,
+  NoDefaultProviderError,
+  type ProviderRegistry,
+} from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
@@ -2041,7 +2045,7 @@ describe('validateWorkflowResources — provider resolution', () => {
     const [withoutProviders] = providerIssues(
       await validateWorkflowResources(workflow, tmpDir, none)
     );
-    expect(withoutProviders?.message).toBe(new NoDefaultProviderError(none).message);
+    expect(withoutProviders?.message).toBe(NO_PROVIDER_INSTALLED_MESSAGE);
   });
 
   test('an install model that does not resolve is refused with the message chat gives', async () => {

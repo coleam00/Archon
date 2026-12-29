@@ -1,6 +1,7 @@
 /** Fakes for the `@archon/workflows` engine: discovery, source capture, execution and dry runs. */
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
 import * as realRunSource from '@archon/workflows/run-source';
+import * as realFixtureRunner from '@archon/workflows/fixture-runner';
 import { afterAll, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -17,7 +18,8 @@ mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflowsWithConfig,
 }));
 mock.module('@archon/workflows/fixture-runner', () => ({
-  runFixtures: mock(() => Promise.resolve({ results: [], passed: 0, failed: 0 })),
+  ignoredFixtureLines: realFixtureRunner.ignoredFixtureLines,
+  runFixtures: mock(() => Promise.resolve({ results: [], passed: 0, failed: 0, ignored: [] })),
   formatFixtureReport: mock(() => 'FIXTURE REPORT'),
 }));
 const capturedSourceRecorders = new AsyncLocalStorage<string[]>();

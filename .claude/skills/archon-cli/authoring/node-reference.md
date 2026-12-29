@@ -19,7 +19,8 @@ returns: { node: implement, outcome: green }  # result node; `outcome` names a r
 worktree:
   enabled: true              # pin worktree isolation. Bounds git files ONLY,
                              # not ~/.archon, env vars, database, or sessions
-mutates_checkout: false      # declare when the workflow never touches the working tree
+mutates_checkout: false      # runs may share one checkout. A promise the engine does not check:
+                             # never commit or switch branch, and one writer per file
 ```
 
 An input default does not fall back to the invocation message automatically.
