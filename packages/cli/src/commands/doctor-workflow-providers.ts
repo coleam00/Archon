@@ -15,7 +15,13 @@ import {
   userAiPrefsRefusals,
 } from '@archon/workflows/run-preflight';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
-import { fixesOf, loadMergedConfig, resultsOf, type CheckResult } from './doctor-check';
+import {
+  loadMergedConfig,
+  problemOf,
+  resultsOf,
+  type CheckResult,
+  type Problem,
+} from './doctor-check';
 import { checkScriptRuntimes, scriptRuntimesSkipped } from './doctor-script-runtimes';
 
 /**
@@ -110,9 +116,9 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   try {
     discovered = await discoverWorkflowsWithConfig(cwd, async () => config);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const { message, fixes } = problemOf(error);
     return {
-      files: files.fail(message, fixesOf(error)),
+      files: files.fail(message, fixes),
       providers: providers.skip('workflows were not discovered', []),
       scriptRuntimes: scriptRuntimesSkipped('workflows were not discovered'),
       allowEmptyProviderInventory: false,
@@ -148,8 +154,8 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   try {
     aiProfile = buildBaseAiProfile(userAiPrefs, config);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return withProviders(providers.fail(message, fixesOf(error)), {
+    const { message, fixes } = problemOf(error);
+    return withProviders(providers.fail(message, fixes), {
       models: new Map(),
       unresolved: [...unreadFiles, message],
     });
@@ -190,26 +196,18 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   return withPrefs(check, selection.failures.length === 0 && !selection.workflowNeedsProvider);
 }
 
-/** One stored AI preference that cannot be used: the whole text, and what to do about it. */
-interface UserAiPrefsRepair {
-  message: string;
-  fixes: readonly string[];
-}
-
 /**
  * What is wrong with the user's stored AI preferences, each with its repair. When the stored
  * tiers or aliases are not valid, only the first of those, as a run is refused with.
  */
-function userAiPrefsProblems(
-  userAiPrefs: UserAiPrefsLayer | UserAiPrefsError
-): UserAiPrefsRepair[] {
+function userAiPrefsProblems(userAiPrefs: UserAiPrefsLayer | UserAiPrefsError): Problem[] {
   if (!(userAiPrefs instanceof UserAiPrefsError)) {
     const { unusable, unusableDefault } = userAiPrefs;
     return [...(unusableDefault ? [unusableDefault] : []), ...Object.values(unusable ?? {})].map(
-      storedPrefsRepair
+      error => problemOf(error)
     );
   }
-  if (userAiPrefs.kind !== 'unreadable') return [storedPrefsRepair(userAiPrefs)];
+  if (userAiPrefs.kind !== 'unreadable') return [problemOf(userAiPrefs)];
   // The error's own repair is to run doctor.
   const fixDatabase = 'Fix the Database check if it fails';
   const warning = 'the `workflow.user_ai_prefs_unusable` warning on stderr';
@@ -225,11 +223,6 @@ function userAiPrefsProblems(
   ];
 }
 
-const storedPrefsRepair = ({ message, fix }: UserAiPrefsError): UserAiPrefsRepair => ({
-  message,
-  fixes: [fix],
-});
-
 /**
  * The row for those problems: a failure when none of the preferences can be used or a
  * workflow needs one that cannot, a warning when no workflow needs it.
@@ -238,7 +231,7 @@ function checkUserAiPrefs(
   config: MergedConfig,
   workflows: Discovered['workflows'],
   aiProfile: ResolvedAiProfile,
-  problems: readonly UserAiPrefsRepair[]
+  problems: readonly Problem[]
 ): CheckResult | undefined {
   if (problems.length === 0) return undefined;
   const text = problems.map(({ message }) => message).join('\n');
@@ -246,11 +239,10 @@ function checkUserAiPrefs(
   if (aiProfile.userPrefsError) return providers.fail(text, fixes);
   for (const { workflow } of workflows) {
     const [refusal] = userAiPrefsRefusals(workflow, config, aiProfile);
-    if (refusal)
-      return providers.fail(
-        `${workflow.name}: Node '${refusal.nodeId}': ${refusal.error.message}`,
-        [refusal.error.fix]
-      );
+    if (refusal) {
+      const { message, fixes } = problemOf(refusal.error);
+      return providers.fail(`${workflow.name}: Node '${refusal.nodeId}': ${message}`, fixes);
+    }
   }
   return providers.warn(`No workflow that loaded needs this. ${text}`, fixes);
 }
@@ -328,11 +320,10 @@ function checkProviderSelection(selection: ProviderSelection): CheckResult {
       ? providers.pass('Workflows select their providers explicitly')
       : providers.pass('Discovered workflows need no provider');
   const { error, workflowName } = failure;
-  const message =
+  const { message, fixes } = problemOf(error, text =>
     error instanceof NoDefaultProviderError
       ? `${workflowName} needs a default provider. Run ${DEFAULT_PROVIDER_COMMANDS.map(command => `\`${command}\``).join(' or ')}.`
-      : error instanceof Error
-        ? error.message
-        : String(error);
-  return providers.fail(message, fixesOf(error));
+      : text
+  );
+  return providers.fail(message, fixes);
 }

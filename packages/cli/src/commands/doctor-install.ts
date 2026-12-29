@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { getArchonHome, getTelemetryStatus } from '@archon/paths';
 import { resolveInstallKind } from '@archon/paths/install-kind';
-import { doctorLog, type CheckResult } from './doctor-check';
+import { doctorLog, problemOf, type CheckResult } from './doctor-check';
 import { runningCheckout } from './update-entry';
 
 export async function checkWorkspaceWritable(): Promise<CheckResult> {
@@ -16,8 +16,7 @@ export async function checkWorkspaceWritable(): Promise<CheckResult> {
     return {
       label,
       status: 'fail',
-      message: `${home} not writable: ${(err as Error).message}`,
-      fixes: [],
+      ...problemOf(err, message => `${home} not writable: ${message}`),
     };
   }
   try {
@@ -46,8 +45,7 @@ export async function checkBundledDefaults(): Promise<CheckResult> {
     return {
       label,
       status: 'fail',
-      message: `failed to load: ${(err as Error).message}`,
-      fixes: [],
+      ...problemOf(err, message => `failed to load: ${message}`),
     };
   }
 }

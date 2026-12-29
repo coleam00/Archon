@@ -2,7 +2,7 @@ import { join } from 'path';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
 import { getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
-import { fixesOf, type CheckResult } from './doctor-check';
+import { problemOf, type CheckResult } from './doctor-check';
 import {
   configuredChatPlugins,
   configuredForgePlugins,
@@ -53,15 +53,16 @@ export async function checkConfigFiles(
   try {
     report = await inspect(cwd);
   } catch (err) {
-    return { label, status: 'fail', message: (err as Error).message, fixes: fixesOf(err) };
+    return { label, status: 'fail', ...problemOf(err) };
   }
   const ignored = report.ignored.length > 0 ? `; ignores: ${report.ignored.join('; ')}` : '';
   if (report.errors.length > 0) {
+    const problems = report.errors.map(error => problemOf(error));
     return {
       label,
       status: 'fail',
-      message: `${report.errors.map(error => error.message).join('; ')}${ignored}`,
-      fixes: report.errors.flatMap(fixesOf),
+      message: `${problems.map(({ message }) => message).join('; ')}${ignored}`,
+      fixes: problems.flatMap(({ fixes }) => fixes),
     };
   }
   if (report.ignored.length > 0) {
@@ -83,7 +84,7 @@ async function checkConfiguredPlugins(
   try {
     entries = await read();
   } catch (err) {
-    return { label, status: 'fail', message: (err as Error).message, fixes: fixesOf(err) };
+    return { label, status: 'fail', ...problemOf(err) };
   }
   const problems = entries.flatMap(entry =>
     'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []

@@ -19,10 +19,22 @@ export type CheckResult =
       fixes: readonly string[];
     };
 
-/** The fixes an error states: `fixes`, when the code that raised it set them. */
-export function fixesOf(error: unknown): readonly string[] {
-  if (!(error instanceof Error && 'fixes' in error && Array.isArray(error.fixes))) return [];
-  return error.fixes.filter(fix => typeof fix === 'string');
+/** What a result that is not a pass says: what is wrong, and each fix as a value. */
+export type Problem = Pick<Exclude<CheckResult, { status: 'pass' }>, 'message' | 'fixes'>;
+
+/**
+ * What a result says about a caught error: its message, put into words by `describe`, and the
+ * repairs the error holds as `fixes` (see `errorWithFixes`). The one place that reads a caught
+ * error for a result, so no check can print an error's advice and drop its fixes.
+ */
+export function problemOf(
+  error: unknown,
+  describe: (message: string) => string = message => message
+): Problem {
+  const message = describe(error instanceof Error ? error.message : String(error));
+  if (!(error instanceof Error && 'fixes' in error && Array.isArray(error.fixes)))
+    return { message, fixes: [] };
+  return { message, fixes: error.fixes.filter(fix => typeof fix === 'string') };
 }
 
 /** Builds the results of the check that prints as `label`. */

@@ -17,7 +17,10 @@ describe('checkDatabase', () => {
       getDatabaseType: () => 'sqlite',
       getSchemaVersion: async () => schemaVersion,
       getMissingTables: async () => [],
-      describeMissingTables: tables => ({ message: `lost: ${tables.join(', ')}`, fix: 'restore' }),
+      describeMissingTables: tables => ({
+        message: `lost: ${tables.join(', ')}`,
+        fixes: ['restore'],
+      }),
       ...over,
     };
   }

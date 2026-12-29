@@ -41,7 +41,7 @@ import {
 } from './schemas/model-binding';
 
 import {
-  aliasNameError,
+  assertAliasName,
   findPreset,
   findTierPreset,
   isTierName,
@@ -55,7 +55,6 @@ export {
   isTierName,
   resolveTierWithFallback,
   TierResolutionError,
-  tierResolutionMessage,
   tierSetupInstructions,
   TIER_DOCS_URL,
   TIER_SETTINGS_PATH,
@@ -85,11 +84,6 @@ const TIER_DEFAULTS = tierDefaults as Record<
   string,
   Record<TierName, { model: string; effort?: EffortLevel }>
 >;
-
-function assertAliasName(name: string): void {
-  const error = aliasNameError(name);
-  if (error !== null) throw new Error(error);
-}
 
 function assertValidEntry(name: string, entry: RawAliasEntry): void {
   if (Object.hasOwn(entry, 'thinking')) {
@@ -624,6 +618,8 @@ export class UnknownAliasError extends Error {
 
 /** An install `assistants.<provider>.model` that names an alias or tier the profile cannot resolve. */
 export class InstallModelError extends Error {
+  readonly fixes: readonly string[];
+
   constructor(
     readonly provider: string,
     readonly model: string,
@@ -631,6 +627,7 @@ export class InstallModelError extends Error {
   ) {
     super(`assistants.${provider}.model '${model}' does not resolve: ${cause.message}`, { cause });
     this.name = 'InstallModelError';
+    this.fixes = cause instanceof TierResolutionError ? cause.fixes : [];
   }
 }
 

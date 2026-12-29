@@ -95,8 +95,10 @@ export async function findRegisteredCheckout(
   }
   if (inside.length > 1) {
     const paths = inside.map(codebase => codebase.default_cwd).join(', ');
+    const fix = 'Remove all but one.';
     throw new ProjectRegistrationError(
-      `Repository ${root} is registered as several projects at its subdirectories: ${paths}. Remove all but one.`
+      `Repository ${root} is registered as several projects at its subdirectories: ${paths}. ${fix}`,
+      { fixes: [fix] }
     );
   }
   return inside[0] ?? null;

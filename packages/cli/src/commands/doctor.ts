@@ -7,7 +7,7 @@
  */
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
-import { doctorLog, type CheckResult } from './doctor-check';
+import { doctorLog, problemOf, type CheckResult } from './doctor-check';
 import {
   checkChatConfig,
   checkConfigFiles,
@@ -121,8 +121,8 @@ async function runChecks(checks: DoctorChecks): Promise<DoctorRow[]> {
         }));
       } catch (error) {
         doctorLog().error({ check, reason: error }, 'doctor.check_threw_unexpectedly');
-        const message = `check threw: ${error instanceof Error ? error.message : String(error)}`;
-        return [{ check, label: 'unknown', status: 'fail', message, fixes: [] }];
+        const problem = problemOf(error, message => `check threw: ${message}`);
+        return [{ check, label: 'unknown', status: 'fail', ...problem }];
       }
     })
   );

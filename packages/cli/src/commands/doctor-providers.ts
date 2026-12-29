@@ -13,7 +13,7 @@ import { isProviderReceipt } from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { getPluginsPath, BUNDLED_VERSION, BUNDLED_IS_BINARY } from '@archon/paths';
 import type { MergedConfig } from '@archon/core';
-import { fixesOf, loadMergedConfig, type CheckResult } from './doctor-check';
+import { loadMergedConfig, problemOf, type CheckResult } from './doctor-check';
 
 async function loadInstalledProviderInventory() {
   const { receipts, broken } = await scanReceipts(getPluginsPath());
@@ -74,8 +74,7 @@ export async function checkInstalledProviders(
     return {
       label,
       status: 'fail',
-      message: error instanceof Error ? error.message : String(error),
-      fixes: fixesOf(error),
+      ...problemOf(error),
     };
   }
 }
@@ -109,8 +108,7 @@ export async function checkProviderDiagnostics(
           {
             label,
             status: 'fail',
-            message: error instanceof Error ? error.message : String(error),
-            fixes: fixesOf(error),
+            ...problemOf(error),
           },
         ];
   let diagnose: NonNullable<IAgentProvider['diagnose']>;

@@ -120,6 +120,7 @@ describe('selectCredential', () => {
       scope: 'install',
       message:
         'No default anthropic credential is set for this project or the install. Set one with credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`).',
+      fixes: ['archon credential use --vendor anthropic --name <name>'],
     });
     const outside = await selectCredential('anthropic', null);
     expect(outside.state === 'refused' && outside.message).toStartWith(

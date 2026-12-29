@@ -18,7 +18,7 @@ import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeError } from '@archon/forge/operations';
 import { mapWithLimit } from '@archon/workflows/utils/map-with-limit';
 import { shellWord } from '@archon/paths/shell-word';
-import { doctorLog, fixesOf, resultsOf, type CheckResult } from './doctor-check';
+import { doctorLog, problemOf, resultsOf, type CheckResult } from './doctor-check';
 
 const { pass, warn, skip } = resultsOf('Project repositories');
 const DOCS =
@@ -264,11 +264,8 @@ async function followStep(
       known
     );
   } catch (err) {
-    plan = {
-      kind: 'refused',
-      reason: err instanceof Error ? err.message : String(err),
-      fixes: fixesOf(err),
-    };
+    const { message, fixes } = problemOf(err);
+    plan = { kind: 'refused', reason: message, fixes };
   }
   if (plan.kind === 'refused')
     return { text: `The project cannot follow it yet: ${plan.reason}`, fixes: plan.fixes };

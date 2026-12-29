@@ -140,6 +140,7 @@ test('a refused selection skips the title rather than spend another account', as
     vendor: 'anthropic',
     scope: 'install',
     message: 'No default anthropic credential is set.',
+    fixes: [],
   });
   await run();
   expect(read).not.toHaveBeenCalled();

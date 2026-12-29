@@ -153,17 +153,17 @@ function deliveryFailure({ vendor, status }: StoredCredentialDeliveryError): str
 /**
  * The stored credentials a turn outside any project spends for `providerId`: for each
  * vendor the provider consumes, the one the install chose (`selectCredential`). A
- * selection that refuses answers its message.
+ * selection that refuses answers its message and fixes.
  */
 export async function installStoredCredentials(
   providerId: string
-): Promise<{ credentials: StoredCredentialRef[] } | { failed: string }> {
+): Promise<{ credentials: StoredCredentialRef[] } | { failed: string; fixes: readonly string[] }> {
   const spec = getRegistration(providerId).credentials;
   const vendors = spec.kind === 'static' ? spec.specs.map(entry => entry.vendor) : [];
   const credentials: StoredCredentialRef[] = [];
   for (const vendor of new Set(vendors)) {
     const selection = await selectCredential(vendor, null);
-    if (selection.state === 'refused') return { failed: selection.message };
+    if (selection.state === 'refused') return { failed: selection.message, fixes: selection.fixes };
     if (selection.state === 'native') continue;
     if (!consumesStoredCredential(spec, vendor, selection.kind)) continue;
     credentials.push({ vendor, name: selection.name });

@@ -83,7 +83,7 @@ function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: stri
  */
 export class UserAiPrefsError extends Error {
   readonly problem: string;
-  readonly fix: string;
+  readonly fixes: readonly string[];
 
   constructor(
     readonly kind: UserAiPrefsProblem,
@@ -93,7 +93,7 @@ export class UserAiPrefsError extends Error {
     super(`${problem} ${fix}`, { cause });
     this.name = 'UserAiPrefsError';
     this.problem = problem;
-    this.fix = fix;
+    this.fixes = [fix];
   }
 }
 

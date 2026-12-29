@@ -54,7 +54,7 @@ export function validateUserAiPrefs(
       nodeId,
       field: 'model',
       message: error.problem,
-      hint: error.fix,
+      hint: error.fixes.join(' '),
     });
   }
 }

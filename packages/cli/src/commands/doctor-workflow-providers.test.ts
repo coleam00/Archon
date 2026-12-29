@@ -520,6 +520,18 @@ test.each([
   }
 );
 
+test('a tier that nothing sets fails the row with where to set it', async () => {
+  registerFixtureProvider();
+  await workflow(node('large'));
+  readPrefs = async () => ({ defaultProvider: 'fixture' });
+  const { providers } = await focusedDoctor();
+  expect(providers).toMatchObject({
+    status: 'fail',
+    fixes: [expect.stringContaining("'archon ai tier set large fixture <model>'")],
+  });
+  expect(providers.message).toContain("Tier 'large' has no configured preset");
+});
+
 /** The install default lives in the home config; a repo config cannot set it. */
 async function homeConfig(defaultProvider: string, extra = '') {
   await mkdir(join(root, 'home'), { recursive: true });

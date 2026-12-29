@@ -1,6 +1,6 @@
 import type { SchemaVersionInfo } from '@archon/core';
 import type { MissingTables } from '@archon/core/db/schema-tables';
-import { doctorLog, type CheckResult } from './doctor-check';
+import { doctorLog, problemOf, type CheckResult } from './doctor-check';
 
 export interface DatabaseDeps {
   pool: { query: (sql: string) => Promise<unknown> };
@@ -39,8 +39,7 @@ export async function checkDatabase(
     return {
       label,
       status: 'fail',
-      message: `failed to load database module: ${(err as Error).message}`,
-      fixes: [],
+      ...problemOf(err, message => `failed to load database module: ${message}`),
     };
   }
   try {
@@ -68,15 +67,14 @@ export async function checkDatabase(
       return { label, status: 'pass', message: `${reachable}; table check could not run` };
     }
     if (missing.length === 0) return { label, status: 'pass', message: reachable };
-    const { message, fix } = deps.describeMissingTables(missing);
-    return { label, status: 'fail', message: `${reachable}. ${message}`, fixes: [fix] };
+    const { message, fixes } = deps.describeMissingTables(missing);
+    return { label, status: 'fail', message: `${reachable}. ${message}`, fixes };
   } catch (err) {
     doctorLog().error({ err }, 'doctor.db_query_failed');
     return {
       label,
       status: 'fail',
-      message: `not reachable: ${(err as Error).message}`,
-      fixes: [],
+      ...problemOf(err, message => `not reachable: ${message}`),
     };
   }
 }

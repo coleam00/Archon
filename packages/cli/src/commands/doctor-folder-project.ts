@@ -1,5 +1,5 @@
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
-import { doctorLog, fixesOf, type CheckResult } from './doctor-check';
+import { doctorLog, problemOf, type CheckResult } from './doctor-check';
 
 export interface FolderProjectDeps {
   codebases: Parameters<typeof resolveCodebaseForPath>[1];
@@ -41,8 +41,7 @@ export async function checkFolderProject(
     return {
       label,
       status: 'fail',
-      message: `a run here would be refused: ${err instanceof Error ? err.message : String(err)}`,
-      fixes: fixesOf(err),
+      ...problemOf(err, message => `a run here would be refused: ${message}`),
     };
   }
   const { codebase, repoRoot } = resolved;

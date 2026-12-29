@@ -8,7 +8,7 @@ import {
 } from '@archon/provider-contract';
 import { getRegistration, providerRegistry } from '@archon/providers';
 import type { IAgentProvider } from '@archon/providers';
-import { doctorLog, fixesOf, loadMergedConfig, type CheckResult } from './doctor-check';
+import { doctorLog, loadMergedConfig, problemOf, type CheckResult } from './doctor-check';
 import { loadProviderDeps } from './doctor-connected-providers';
 import {
   diagnosisFor,
@@ -77,8 +77,7 @@ export async function checkAssistantLogin(
       {
         label: LABEL,
         status: 'warn',
-        message: `could not check assistant login: ${error instanceof Error ? error.message : String(error)}`,
-        fixes: fixesOf(error),
+        ...problemOf(error, message => `could not check assistant login: ${message}`),
       },
     ];
   }

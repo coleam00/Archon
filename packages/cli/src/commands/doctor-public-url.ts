@@ -1,6 +1,6 @@
 import { isLoopbackHost } from '@archon/paths/loopback';
 import { publicUrl } from '@archon/paths/public-url';
-import type { CheckResult } from './doctor-check';
+import { problemOf, type CheckResult } from './doctor-check';
 
 const label = 'Public URL';
 const DOCS = 'https://archon.diy/deployment/public-url/';
@@ -22,7 +22,7 @@ export async function checkPublicUrl(
   try {
     url = publicUrl(env);
   } catch (error) {
-    return { label, status: 'fail', message: (error as Error).message, fixes: [SET_URL] };
+    return { label, status: 'fail', ...problemOf(error), fixes: [SET_URL] };
   }
   if (url === undefined)
     return {
@@ -46,7 +46,11 @@ export async function checkPublicUrl(
     return {
       label,
       status: 'warn',
-      message: `${mcp} did not answer: ${(error as Error).message}; is \`archon serve\` running and the proxy or tunnel up?`,
+      ...problemOf(
+        error,
+        message =>
+          `${mcp} did not answer: ${message}; is \`archon serve\` running and the proxy or tunnel up?`
+      ),
       fixes: ['Check that `archon serve` is running and that the proxy or tunnel is up'],
     };
   }

@@ -1,6 +1,5 @@
 import type { CredentialStatus, StoredCredentialKind } from '@archon/provider-contract';
-import { credentialUseCommand } from '@archon/workflows/credential-switch';
-import type { CheckResult } from './doctor-check';
+import { problemOf, type CheckResult } from './doctor-check';
 
 /** A stored credential, metadata only. */
 interface StoredCredentialRow {
@@ -14,7 +13,7 @@ interface StoredCredentialRow {
 type InstallSelection =
   | { state: 'named'; name: string }
   | { state: 'native' }
-  | { state: 'refused'; message: string };
+  | { state: 'refused'; message: string; fixes: readonly string[] };
 
 export interface ProviderDeps {
   listCredentials: () => Promise<StoredCredentialRow[]>;
@@ -84,8 +83,7 @@ export async function checkConnectedProviders(
     return {
       label,
       status: 'skip',
-      message: `could not load credential module: ${(err as Error).message}`,
-      fixes: [],
+      ...problemOf(err, message => `could not load credential module: ${message}`),
     };
   }
   let checked: { row: StoredCredentialRow; status: CredentialStatus }[];
@@ -113,8 +111,7 @@ export async function checkConnectedProviders(
     return {
       label,
       status: 'skip',
-      message: `could not read credentials: ${(err as Error).message}`,
-      fixes: [],
+      ...problemOf(err, message => `could not read credentials: ${message}`),
     };
   }
   const states = checked.map(c => c.status.state);
@@ -134,8 +131,8 @@ export async function checkConnectedProviders(
     ...checked.flatMap(({ row, status: { state } }) =>
       state === 'unusable' || state === 'check_failed' ? [restoreCommand(row)] : []
     ),
-    ...selections.flatMap(({ vendor, selection }) =>
-      selection.state === 'refused' ? [credentialUseCommand(vendor, 'install')] : []
+    ...selections.flatMap(({ selection }) =>
+      selection.state === 'refused' ? selection.fixes : []
     ),
   ];
   return { label, status, message, fixes };

@@ -18,9 +18,16 @@ import {
 } from './project-registration-identity';
 
 export class ProjectRegistrationError extends PublicMessageError {
-  constructor(message: string, options?: PublicMessageOptions) {
+  /** Each repair the message names, when its raiser has it as a value. */
+  readonly fixes: readonly string[];
+
+  constructor(
+    message: string,
+    { fixes = [], ...options }: PublicMessageOptions & { fixes?: readonly string[] } = {}
+  ) {
     super(message, options);
     this.name = 'ProjectRegistrationError';
+    this.fixes = fixes;
   }
 }
 

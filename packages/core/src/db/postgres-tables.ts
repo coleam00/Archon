@@ -35,10 +35,10 @@ export const POSTGRES_PRESENT_TABLES_SQL =
 /**
  * A PostgreSQL store that completed this build's schema lacks some of its tables. Its message
  * is the one text for that loss: a query that needs a lost table fails with it, and
- * `archon doctor` prints it, with `fix` as what to do about it.
+ * `archon doctor` prints it, with `fixes` as what to do about it.
  */
 export class EngineTablesLostError extends Error {
-  readonly fix: string;
+  readonly fixes: readonly string[];
 
   constructor(tables: readonly string[], options?: ErrorOptions) {
     const fix =
@@ -49,6 +49,6 @@ export class EngineTablesLostError extends Error {
       options
     );
     this.name = 'EngineTablesLostError';
-    this.fix = fix;
+    this.fixes = [fix];
   }
 }

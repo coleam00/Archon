@@ -45,10 +45,10 @@ export async function findMissingTables(db: IDatabase): Promise<string[]> {
   return expected.filter(table => !have.has(table)).sort();
 }
 
-/** What missing engine tables mean; `message` ends with `fix`, what to do about it. */
+/** What missing engine tables mean; `message` ends with `fixes`, what to do about it. */
 export interface MissingTables {
   message: string;
-  fix: string;
+  fixes: readonly string[];
 }
 
 /** Describes `tables` missing from an open store of this dialect. */
@@ -61,5 +61,5 @@ export function describeMissingTables(
   const message =
     `The database lacks ${tables.length} engine table(s): ${tables.join(', ')}. Opening it just ` +
     `ran schema setup, which did not create them. ${fix}`;
-  return { message, fix };
+  return { message, fixes: [fix] };
 }

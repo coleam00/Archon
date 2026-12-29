@@ -9,6 +9,7 @@
  *   check reads the home only, so a scratch ARCHON_HOME clears it and a
  *   DATABASE_URL is then opened as given.
  */
+import { errorWithFixes } from '@archon/paths/error-fixes';
 import { existsSync } from 'node:fs';
 import { join } from 'path';
 import { getArchonHome } from '@archon/paths';
@@ -53,17 +54,20 @@ function refuseCodeUnderWork(): void {
   const build = runningBuildInsideWorkspaces();
   if (!build) return;
   const home = getArchonHome();
+  const scratchHome =
+    'Set ARCHON_HOME to a scratch directory, for example ARCHON_HOME="$(mktemp -d)".';
+  const scratchDatabase =
+    'unset DATABASE_URL or point it at a scratch database you create and drop.';
   const databaseHint = process.env.DATABASE_URL
     ? ' DATABASE_URL is set, and a scratch ARCHON_HOME does not change which database it ' +
-      'names: this check reads only the home, so unset DATABASE_URL or point it at a scratch ' +
-      'database you create and drop.'
+      `names: this check reads only the home, so ${scratchDatabase}`
     : '';
-  throw new Error(
+  throw errorWithFixes(
     `Refusing to open the database of Archon home ${home}. This build runs from ${build}, ` +
       "inside that home's workspaces, so it is code under work and not the install that owns " +
       "the home. Opening the database would apply this build's schema migrations to that " +
-      'live database. Set ARCHON_HOME to a scratch directory, for example ' +
-      `ARCHON_HOME="$(mktemp -d)".${databaseHint}`
+      `live database. ${scratchHome}${databaseHint}`,
+    [scratchHome, ...(process.env.DATABASE_URL ? [scratchDatabase] : [])]
   );
 }
 

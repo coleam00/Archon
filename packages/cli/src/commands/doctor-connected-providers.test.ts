@@ -76,14 +76,14 @@ describe('checkConnectedProviders', () => {
         [row('openrouter', 'ci', 'api_key')],
         {},
         {
-          openrouter: { state: 'refused', message },
+          openrouter: { state: 'refused', message, fixes: ['choose one'] },
         }
       ).load
     );
     expect(result.status).toBe('fail');
     expect(result.message).toContain(`openrouter: runs refuse. ${message}`);
     expect(result).toMatchObject({
-      fixes: ['archon credential use --vendor openrouter --name <name>'],
+      fixes: ['choose one'],
     });
   });
 
@@ -129,6 +129,21 @@ describe('checkConnectedProviders', () => {
     });
     expect(result.status).toBe('skip');
     expect(result.message).toContain('module load failed');
+  });
+
+  it('gives the repair of an encryption key that cannot be used', async () => {
+    const { getEncryptionKey } = await import('@archon/core/utils/token-crypto');
+    const result = await checkConnectedProviders(async () => ({
+      ...(await depsWith([row('anthropic', 'work', 'api_key')]).load()),
+      getCredentialStatus: async () => {
+        getEncryptionKey({ TOKEN_ENCRYPTION_KEY: 'abc' });
+        throw new Error('the key was accepted');
+      },
+    }));
+    expect(result).toMatchObject({
+      status: 'skip',
+      fixes: ['Generate with: openssl rand -hex 32'],
+    });
   });
 
   it('returns skip (not fail) when reading credentials throws', async () => {

@@ -1,4 +1,4 @@
-import { fixesOf, type CheckResult } from './doctor-check';
+import { problemOf, type CheckResult } from './doctor-check';
 
 export async function checkGitHubApp(env: NodeJS.ProcessEnv): Promise<CheckResult> {
   try {
@@ -14,8 +14,7 @@ export async function checkGitHubApp(env: NodeJS.ProcessEnv): Promise<CheckResul
     return {
       label: 'GitHub App',
       status: 'fail',
-      message: error instanceof Error ? error.message : 'Invalid GitHub App configuration.',
-      fixes: fixesOf(error),
+      ...problemOf(error),
     };
   }
   return { label: 'GitHub App', status: 'skip', message: 'App mode not configured', fixes: [] };
@@ -48,8 +47,7 @@ export async function checkSlack(env: NodeJS.ProcessEnv): Promise<CheckResult> {
     return {
       label,
       status: 'skip',
-      message: `ping skipped (${(err as Error).message})`,
-      fixes: [],
+      ...problemOf(err, message => `ping skipped (${message})`),
     };
   }
 }

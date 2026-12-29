@@ -55,7 +55,7 @@ async function spyInstallCredentials() {
       };
     }
     if (stored.some(entry => entry.vendor === vendor)) {
-      return { state: 'refused', vendor, scope: 'install', message: 'none chosen' };
+      return { state: 'refused', vendor, scope: 'install', message: 'none chosen', fixes: [] };
     }
     return { state: 'native', vendor };
   });

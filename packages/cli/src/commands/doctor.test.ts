@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { getLogLevel, setLogLevel } from '@archon/paths';
+import { errorWithFixes } from '@archon/paths/error-fixes';
 import { captureStreams } from '../test-support/command';
 import type { CheckResult } from './doctor-check';
 import { doctorCommand, type DoctorChecks, type DoctorReport } from './doctor';
@@ -14,7 +15,7 @@ const problem =
     fixes,
   });
 const throwing = (): never => {
-  throw new Error('blew up');
+  throw errorWithFixes('blew up', ['calm it']);
 };
 const rejecting = async (): Promise<never> => throwing();
 
@@ -111,7 +112,12 @@ describe('doctorCommand', () => {
     const { exit, report } = await json({ a: rejecting, b: throwing, c: pass('C') });
     expect(exit).toBe(1);
     expect(report.ok).toBe(false);
-    const threw = { label: 'unknown', status: 'fail', message: 'check threw: blew up', fixes: [] };
+    const threw = {
+      label: 'unknown',
+      status: 'fail',
+      message: 'check threw: blew up',
+      fixes: ['calm it'],
+    };
     expect(report.checks).toMatchObject([
       { check: 'a', ...threw },
       { check: 'b', ...threw },

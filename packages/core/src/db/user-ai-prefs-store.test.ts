@@ -192,7 +192,7 @@ describe('user-ai-prefs-store', () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
       const { defaultProvider, unusableDefault } = await requireUserAiPrefs(USER);
       expect(defaultProvider).toBeUndefined();
-      expect(unusableDefault?.fix).toContain('archon ai default');
+      expect(unusableDefault?.fixes[0]).toContain('archon ai default');
       expect(Bun.inspect(unusableDefault)).not.toContain('secret');
       mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
       await expect(getUserAiPrefs(USER)).resolves.toBeDefined();
@@ -209,8 +209,8 @@ describe('user-ai-prefs-store', () => {
     mockQuery.mockResolvedValueOnce(createQueryResult([row]));
     const { unusable } = await requireUserAiPrefs(USER);
     expect(Object.keys(unusable ?? {}).sort()).toEqual(['@retired', 'large']);
-    expect(unusable?.['@retired']?.fix).toContain('archon ai alias set @retired');
-    expect(unusable?.large?.fix).toContain('archon ai tier set large');
+    expect(unusable?.['@retired']?.fixes[0]).toContain('archon ai alias set @retired');
+    expect(unusable?.large?.fixes[0]).toContain('archon ai tier set large');
     expect(Bun.inspect(unusable, { depth: 10 })).not.toContain('secret');
 
     mockQuery.mockResolvedValueOnce(createQueryResult([row]));
