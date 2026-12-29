@@ -1574,7 +1574,8 @@ engine could not read it. `null` means not recorded: the run predates this field
 started. Node execution records carry the same observation as `invocation.checkoutStart` and
 `attempt.checkoutStart`, so you can see which commit each node started at.
 
-Ctrl-C on [`workflow run`](#workflow-run) stops only the follower and leaves the run running.
+Ctrl-C on [`workflow run`](#workflow-run) stops only the follower: it leaves the run or
+queued start as it is and prints how to end it.
 The process that executes the run is the detached executor `workflow run` starts, or a
 `trigger execute`. When SIGINT or SIGTERM reaches that process, it stops the run without losing
 it: it records why the run stopped, and the run stays `failed`, which is the resumable status:

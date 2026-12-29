@@ -17,10 +17,15 @@ export const worktreeHelp: HelpGroup = {
       "Remove a branch's worktree and local branch; keep its remote branch"
     ),
     {
+      kind: 'command',
       command: 'isolation',
       subcommand: 'cleanup schedule',
-      spec: 'isolation cleanup schedule install|remove|status',
+      spec: 'isolation cleanup schedule install|remove|status [--json]',
       description: 'Manage the OS timer that runs the merged cleanup',
+      prints:
+        'what it did, or for status the timer and when it last ran;\nwith --json, { ok, action, ... } with the same facts',
+      deletes:
+        'with remove, the timer. Each timed run removes what isolation cleanup --merged removes',
       scopedFlags: [
         {
           spec: 'install --interval <seconds>',
