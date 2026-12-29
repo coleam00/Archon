@@ -76,7 +76,7 @@ export const githubPluginMetadata = {
     'pr.view',
     PR_VIEW_ANY_STATE,
     'pr.create',
-    'pr.edit-body',
+    'pr.edit',
     'pr.ready',
     'pr.draft',
     'pr.close',

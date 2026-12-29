@@ -165,13 +165,16 @@ async function preparedSection(artifacts: string): Promise<string> {
 
 async function applyDescription(pr: PrRecord, section: string): Promise<void> {
   const ref = { repo: pr.repo, number: pr.number };
-  const live = viewPr(ref).body;
+  // The head comes from the read the new description is built on: `pr` may have been read
+  // before the push.
+  const { pr: current, body: live } = viewPr(ref);
   const body = await withDescriptionSection(live, section);
   if (body === live) {
     console.error(`publish-pr: ${pr.url}'s description section is already current.`);
     return;
   }
-  editPrBody(ref, body);
+  if (current.head_revision === null) throw new Error('the forge reports no head commit to write the description for');
+  editPrBody(ref, current.head_revision, body);
 }
 
 function recordPublishedPr(claimPath: string, pr: PrRecord, required: boolean): void {

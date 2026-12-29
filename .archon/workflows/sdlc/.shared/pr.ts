@@ -127,12 +127,13 @@ export const DESCRIPTION_SECTION = {
 } as const;
 
 /**
- * Replace a pull request's whole description and return the record read back from
- * the forge. The contract has no conditional body write, so an edit saved between
- * the caller's read and this write is lost.
+ * Replace a pull request's whole description, written for `headRevision`, and return the
+ * record read back from the forge. The forge refuses it when the pull request is at another
+ * head, but it does not see a text edit: one saved between the caller's read and this write
+ * is lost.
  */
-export function editPrBody(ref: QualifiedPr, body: string): PrRecord {
-  return forge('pr.edit-body', { ref: { repo: ref.repo, number: ref.number }, body }).pr;
+export function editPrBody(ref: QualifiedPr, headRevision: string, body: string): PrRecord {
+  return forge('pr.edit', { ref: { repo: ref.repo, number: ref.number }, headRevision, body }).pr;
 }
 
 /**

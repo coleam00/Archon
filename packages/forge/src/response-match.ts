@@ -508,8 +508,11 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     value.pr.head_revision === request.headRevision &&
     value.pr.is_draft === request.draft &&
     value.pr.state === 'open',
-  'pr.edit-body': (request, value) =>
-    sameTarget(value.target, mutationTarget(request)) && sameRef(value.pr, request.ref),
+  'pr.edit': (request, value) =>
+    sameTarget(value.target, mutationTarget(request)) &&
+    sameRef(value.pr, request.ref) &&
+    value.pr.head_revision === request.headRevision &&
+    (request.title === undefined || value.titleDigest === contentDigest(request.title)),
   'pr.ready': draftChange,
   'pr.draft': draftChange,
   'pr.close': closeChange,
@@ -583,7 +586,7 @@ type BodyWriteOp =
   | 'workitem.create'
   | 'comment.upsert'
   | 'workitem.comment.upsert'
-  | 'pr.edit-body'
+  | 'pr.edit'
   | 'pr.thread.reply'
   | 'workitem.edit-body';
 
@@ -592,7 +595,7 @@ const storedBodyDigests: { [Op in BodyWriteOp]: (value: OpValue<Op>) => string }
   'workitem.create': value => value.bodyDigest,
   'comment.upsert': value => value.comment.bodyDigest,
   'workitem.comment.upsert': value => value.comment.bodyDigest,
-  'pr.edit-body': value => value.bodyDigest,
+  'pr.edit': value => value.bodyDigest,
   'pr.thread.reply': value => value.comment.bodyDigest,
   'workitem.edit-body': value => value.bodyDigest,
 };
@@ -609,6 +612,8 @@ function isBodyWrite(op: ForgeOp): op is BodyWriteOp {
  */
 export function storedBody(request: ForgeRequest, response: ForgeResponse): BodyStored | undefined {
   if (!response.ok || !('body' in request) || !isBodyWrite(request.op)) return undefined;
+  // A pull request edit that names only a title writes no body.
+  if (request.body === undefined) return undefined;
   const { result } = response;
   if (result.op !== request.op) return undefined;
   // The equal `op` pairs the result with its own digest reader, as in matchesResult.

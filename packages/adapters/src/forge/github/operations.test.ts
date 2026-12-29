@@ -82,7 +82,7 @@ describe('GitHub outbound producer', () => {
         'pr.view',
         'pr.view:any-state',
         'pr.create',
-        'pr.edit-body',
+        'pr.edit',
         'pr.ready',
         'pr.draft',
         'pr.close',

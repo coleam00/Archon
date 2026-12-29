@@ -170,10 +170,10 @@ test('a body the forge stored differently returns the result and says so on stde
   const stderr = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
     const request = { ref, body: 'text  ', rewritten: true };
-    expect(forge('pr.edit-body', request as never)).toEqual({ echoed: request } as never);
+    expect(forge('pr.edit', request as never)).toEqual({ echoed: request } as never);
     expect(stderr.mock.calls).toEqual([
       [
-        "forge pr.edit-body applied; the forge stored the body differently than requested, and bodyDigest is the stored body's.",
+        "forge pr.edit applied; the forge stored the body differently than requested, and bodyDigest is the stored body's.",
       ],
     ]);
   } finally {
