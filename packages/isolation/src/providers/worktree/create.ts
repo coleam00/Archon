@@ -9,6 +9,7 @@ import { access, stat, writeFile } from 'fs/promises';
 import { join } from 'path';
 
 import {
+  CheckoutNotMovedError,
   execFileAsync,
   ConfiguredBaseBranchNotFoundError,
   chooseRemote,
@@ -47,7 +48,7 @@ import {
 } from './branches';
 import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
-import { copyWarning, linkWarning } from './setup-warnings';
+import { copyWarning, linkWarning, localWorkWarnings } from './setup-warnings';
 import {
   CREATION_MARKER,
   getForkReviewBranch,
@@ -231,7 +232,9 @@ async function createWorktree(
     return setupWarnings;
   });
 
-  // Last: `workflow status` shows only a run's latest notice, and this one needs action.
+  // First: `workflow status` shows only a run's latest notice, and this one can wait.
+  if (!existingBranch) warnings.unshift(...(await localWorkWarnings(repoPath)));
+  // Last, for the same reason: this one needs action.
   const lockWarning = await releaseSetupLock(repoPath, worktreePath);
   if (lockWarning) warnings.push(lockWarning);
   if (existingBranch) {
@@ -626,7 +629,7 @@ async function ensureStartCommit(
   repoPath: RepoPath,
   startCommit: { commit: string; branch: BranchName },
   remote: WorktreeStart,
-  request: SyncRequest,
+  request: Pick<IsolationRequest, 'remoteEnv'>,
   /** The setting that named the base when the definitions were read with these inputs. */
   source: BaseBranchSource | undefined
 ): Promise<string> {
@@ -657,35 +660,34 @@ async function ensureStartCommit(
  *   fallback to default.
  * - If `base` is omitted: Auto-detects the default branch via git.
  *
- * All sync failures are fatal — creating a worktree from an unknown
- * start-point risks branching from the wrong commit.
+ * A failed fetch is fatal: an unknown start-point risks branching from the wrong commit.
+ * A clone git refuses to fast-forward is not, since the cut does not read it.
  */
-type SyncRequest = Pick<IsolationRequest, 'landing' | 'remoteEnv'>;
-
 async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
   base: { branch: string; source: BaseBranchSource | undefined } | undefined,
   remote: string,
-  { landing, remoteEnv }: SyncRequest
+  { remoteEnv }: Pick<IsolationRequest, 'remoteEnv'>
 ): Promise<string> {
   try {
     getLog().debug(
       { repoPath, branch: base?.branch ?? 'auto-detect', remote },
       'workspace_sync_starting'
     );
-    // Only hard-reset for Archon-managed clones when creating isolated worktrees. A
-    // locally registered repository is the operator's checkout: it is only fetched,
-    // never moved, since the cut reads the remote-tracking ref anyway. An item's landing
-    // branch is only fetched too (see `landing` on the request).
-    const reset = isInsideArchonWorkspaces(repoPath) && landing === undefined;
+    // A clone Archon manages follows its base while it holds no work of its own. A locally
+    // registered repository is the operator's checkout: it is only fetched, never moved.
     const { branch } = await syncWorkspace(repoPath, base ? toBranchName(base.branch) : undefined, {
-      mode: reset ? 'reset' : 'fetch-only',
+      mode: isInsideArchonWorkspaces(repoPath) ? 'fast-forward' : 'fetch-only',
       remote,
       env: remoteEnv,
     });
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;
   } catch (error) {
+    if (error instanceof CheckoutNotMovedError) {
+      getLog().warn({ err: error, repoPath, remote }, 'workspace_checkout_not_moved');
+      return error.branch;
+    }
     // The named branch is proven absent: the fix is the setting that named it.
     if (error instanceof ConfiguredBaseBranchNotFoundError)
       throw new ConfiguredBaseBranchNotFoundError(

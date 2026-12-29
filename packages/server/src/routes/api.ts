@@ -1,5 +1,4 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import { cors } from 'hono/cors';
 import { join } from 'node:path';
 import { loadConfig, type CloneOptions, type ConversationLockManager } from '@archon/core';
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
@@ -112,10 +111,6 @@ export function registerApiRoutes(
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);
   app.openAPIRegistry.register(START_CAUSE_SCHEMA_NAME, startCauseApiSchema);
-
-  // CORS for Web UI — allow-all is fine for a single-developer tool.
-  // Override with WEB_UI_ORIGIN env var to restrict if exposing publicly.
-  app.use('/api/*', cors({ origin: process.env.WEB_UI_ORIGIN || '*' }));
 
   registerApiGate(app);
 

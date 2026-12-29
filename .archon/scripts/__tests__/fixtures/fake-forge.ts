@@ -310,10 +310,13 @@ export function installFakeForge(fake: TrackerFake, logs: FakeForgeLogs): Tracke
       exists = true;
       return done({ ...applied(request.repo), pr: record(request.repo) });
     },
-    'pr.edit-body': request => {
-      side('bodies', request.body);
-      pr.body = request.body;
-      return done({ ...applied(request.ref), pr: record(request.ref.repo), bodyDigest: DIGEST });
+    'pr.edit': request => {
+      if (request.title !== undefined) pr.title = request.title;
+      if (request.body !== undefined) {
+        side('bodies', request.body);
+        pr.body = request.body;
+      }
+      return done({ ...applied(request.ref), pr: record(request.ref.repo), titleDigest: DIGEST, bodyDigest: DIGEST });
     },
     'pr.ready': request => {
       pr.isDraft = false;

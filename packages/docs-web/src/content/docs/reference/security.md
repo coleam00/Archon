@@ -107,6 +107,8 @@ Archon uses structured logging (Pino) with explicit rules about what is and is n
 - Error messages and types (for debugging)
 - Unauthorized access attempts (with masked user IDs, e.g., `abc***`)
 
+**Errors shown in chat:** a chat error keeps its own words, with every credential Archon knows shown as `[REDACTED]`: stored AI credentials, credentials in its environment, and the project's variables (a value under 8 characters only when the variable's name says it is a secret). A key only a provider's own login knows appears as the vendor wrote it, usually left out or mostly masked. On a GitHub thread, which anyone may be able to read, a key in a [published format](/adapters/github/#usage) is masked too, also when Archon does not know it. The full error is in the server log, which masks [less than chat does](/reference/cli/#logs): a project variable, or the credential a chat turn gives its assistant, stands there in clear when an error repeats it. Treat the log as sensitive.
+
 **Log levels:**
 - Server and `archon serve`: `info` (operational events only)
 - Other CLI commands: `warn` (warnings and errors), on stderr
@@ -181,7 +183,7 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 **Stored AI credentials:**
 - AI credentials belong to the install, stored by vendor and name. Runs, chat turns and conversation titles spend their project's default for the vendor, else the install's; the user who starts them does not choose. A default whose credential was removed, or stored credentials with no default, refuse rather than fall back; a title is then skipped. A delivered stored credential takes precedence over installation and project authentication settings; with nothing stored for a vendor, the provider's native precedence applies.
 - Credentials are encrypted at rest with **AES-256-GCM** using an auto-provisioned key (`~/.archon/credential-key`) or an explicit `TOKEN_ENCRYPTION_KEY` on managed installs. They are never logged and **never returned by any endpoint**: responses carry only vendor, name and kind. See [AI Provider Credentials](/reference/api/#ai-provider-credentials).
-- Storing and removing a credential (`/api/auth/providers/*`) and setting a default (`credentialUse`) are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. Reading the catalog (`GET /api/auth/providers`) and the list of credentials and defaults (`credentialList`) is open to anyone who reaches the install. The model-config routes (`/api/config/*`, including `tiers`) carry no secrets and work without an identity on solo installs. They follow the general API authentication gate when it is enabled. Credential routes require identity even when that gate is off.
+- Storing and removing a credential (`/api/auth/providers/*`) and setting a default (`credentialUse`) are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. Reading the catalog (`GET /api/auth/providers`) and the list of credentials and defaults (`credentialList`) is open to anyone who reaches the install. The same rule covers what else applies to everyone: setting and removing a project's variables (`/api/codebases/{id}/env`) and changing the install's model settings (`PATCH /api/config/*`). It holds even when the general API authentication gate is off. A user's own preferences (`/api/auth/me/ai-prefs/*`) stay theirs to change, and an install without distinct users acts as the operator.
 
 ### Target repo `.env` isolation
 
@@ -202,12 +204,20 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 
 For a secret, use the database-stored variables, not a [workflow input](/reference/workflow-language/#running-a-workflow-that-declares-inputs): an input is stored in plain text and shown unmasked, whatever its name.
 
-**CORS:**
-- API routes use `WEB_UI_ORIGIN` to restrict CORS. The default is `*` (allow all), which is appropriate for local single-developer use. Set a specific origin when exposing the server publicly.
-
 **Docker deployments:**
 - A fresh container has no `claude /login` session, so set `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_API_KEY`.
 - For Caddy Basic Auth, follow the [Docker authentication recipe](/deployment/docker/#caddy-basic-auth). Its single-quoted multiline `.env` value preserves literal `$` characters in the hash.
+
+### Requests from other websites
+
+A page open in your browser can send requests to any address your machine reaches, Archon's included. Archon answers `403` to them:
+
+- **Another website.** Only pages of Archon's own console, of `ARCHON_PUBLIC_URL` and of the origins in `WEB_UI_ORIGIN` may call the server. A link to the console from another site still opens.
+- **A host name Archon does not know.** A website can point its own name at your machine (DNS rebinding). Over plain `http`, a page's request or a `GET` is answered only under an IP address, `localhost`, a name without a dot, a name ending in `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan` or `.ts.net`, the machine's own host name, or the host of `ARCHON_PUBLIC_URL` or `WEB_UI_ORIGIN`.
+
+A console behind an `https` proxy works in a browser without either setting. Set `ARCHON_PUBLIC_URL` when a client that is no browser, such as `curl`, also reads the API under the public name; a request with an [operator token](#operator-tokens) needs no setting. Set `WEB_UI_ORIGIN=http://archon.example.com:3090` for a console opened over plain `http` under such a name. In Docker the machine's own name is the container's, so a published port opened under the host's full domain name needs it too; `localhost`, the IP address and a name without a dot do not.
+
+`/mcp`, its OAuth endpoints and `/webhooks/*` check a token or signature on every request and take any origin and host; `/api/health` is public. Each refusal logs `request_origin.refused`.
 
 ## Operator tokens
 
@@ -345,6 +355,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runPause` | `archon workflow pause` | `POST /api/run/pause` | The run's starter or an admin |
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
+| `runListEnded` | `archon workflow runs` | `POST /api/run/list-ended` | Anyone who reaches the install |
 | `runEndTurn` | `archon workflow end-turn` | `POST /api/run/end-turn` | The run's starter or an admin |
 | `runReleaseContainer` | `archon workflow release-container` | `POST /api/run/release-container` | The run's starter or an admin |
 | `nodeSessionReset` | `archon workflow reset-sessions` | `POST /api/node-session/reset` | Whoever may reach the conversation |

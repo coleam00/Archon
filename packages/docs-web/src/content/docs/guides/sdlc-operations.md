@@ -269,7 +269,7 @@ The agent declares whether the pull request merges. A script node then reads the
 
 - the verdict says Ready for the head;
 - what the [`ci` setting](#pack-settings) trusts passes at the head: green CI, or a passing validation recorded at that head;
-- the base branch's CI is not red (pending does not hold a merge);
+- the base branch's CI is not red (pending does not hold a merge, and a cancelled run counts as pending, since it says nothing about the branch);
 - the pull request is open, not a draft, into the base branch, at the head the agent named;
 - that head contains the base branch's head, or the forge reports it merges cleanly;
 - under `merge_lane: manual`, or when the pull request changes a path `protected_paths` matches, the work item holds a maintainer's approval at exactly that head.

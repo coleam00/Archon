@@ -11,7 +11,7 @@ import {
   UserAiPrefsError,
   type UserAiPrefsLayer,
 } from '@archon/workflows/base-ai-profile';
-import { loadUserAiPrefs } from '@archon/workflows/run-preflight';
+import { effectiveDbCredentialValues, loadUserAiPrefs } from '@archon/workflows/run-preflight';
 import {
   isLiteralSpec,
   isTierName,
@@ -39,9 +39,12 @@ import { generateTitle } from '../services/title-credential';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import { getLog } from './agent-log';
 import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
+import {
+  collectCredentialValues,
+  MIN_PROCESS_SECRET_LENGTH,
+} from '@archon/paths/credential-redaction';
 import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
-import { PublicMessageError } from '../utils/public-message';
 
 export function applyPresetToRequestOptions(
   provider: string,
@@ -366,6 +369,11 @@ export interface ChatTurnRequest {
   providerKey: string;
   requestOptions: SendQueryOptions;
   caps: ProviderCapabilities;
+  /**
+   * The secrets in the turn's env, for masking an error that echoes one. They are passed along,
+   * not registered: registered values are never evicted, and each turn mints its own credential.
+   */
+  credentialValues: readonly string[];
 }
 
 /**
@@ -458,7 +466,18 @@ export async function prepareChatTurnRequest(
   if (titleRequest) {
     void generateTitle(conversation.id, message, titleRequest, cwd, conversation.codebase_id);
   }
-  return { providerKey, requestOptions, caps };
+  const env = requestOptions.env ?? {};
+  // As in a workflow run, a project variable is secret whatever its name. The length floor keeps
+  // one such as `DEBUG=1` from masking every "1" in an error.
+  const projectValues = effectiveDbCredentialValues(dbEnvVars, env).filter(
+    value => value.length >= MIN_PROCESS_SECRET_LENGTH
+  );
+  const credentialValues = collectCredentialValues(
+    env,
+    requestOptions.protectedEnvKeys,
+    projectValues
+  );
+  return { providerKey, requestOptions, caps, credentialValues };
 }
 
 /**
@@ -473,10 +492,10 @@ function withTurnCredentialEnv(
   turnCredential: string | undefined
 ): void {
   if (turnCredential === undefined) return;
-  if (!caps.envInjection) {
-    const refusal = `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`;
-    throw new PublicMessageError(refusal, { publicMessage: refusal });
-  }
+  if (!caps.envInjection)
+    throw new Error(
+      `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`
+    );
   requestOptions.env = { ...(requestOptions.env ?? {}), [TURN_CREDENTIAL_ENV]: turnCredential };
 }
 

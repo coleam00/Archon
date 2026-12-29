@@ -60,8 +60,8 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
   const { drainQueuedStarts, triggerHostId, wakes } = host;
   const store = createWorkflowStore();
   const records = createWorkflowHostStore();
-  // An answered pause is continued by this server's scheduler, when it wakes. The queue's
-  // `no_waker` item and an answer name wakers from this one fact, so they cannot disagree.
+  // An answered pause and a signalled wait are continued by this server's scheduler, when it
+  // wakes. The queue's `no_waker` item, an answer and a signal name wakers from this one fact.
   const hostWaking: HostWaking = wakes ? 'wakes' : 'no_wake_server';
   return {
     queue: operatorAttentionQueue(store, records.isolation, hostWaking),
@@ -125,15 +125,12 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       distinctUsers: () => installHasDistinctUsers(),
     },
     continueRun: serverContinueRun(host.platforms, host.webAdapter),
-    // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
-    // so the request does not wait for the run.
-    continueSignaledWait: async (_ref, runId) => ({
-      runId,
-      kind: wakes ? 'scheduled' : 'not_scheduled',
-    }),
+    // No `continueSignaledWait`: a signalled wait is due at once, so it is left to a waker and
+    // the request does not wait for the run.
     hostWaking,
     drainQueuedStarts,
     capacity: { store },
+    endedRuns: { store },
     runCleanup: { store },
     triggerRepairs: { store },
     itemConfig: { store },

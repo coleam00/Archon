@@ -54,6 +54,7 @@ import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
 import { runStartConformance } from './run-start.conformance';
+import { runListEndedConformance } from './run-list-ended.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
@@ -128,6 +129,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runResumeConformance,
   runRestartConformance,
   runStartConformance,
+  runListEndedConformance,
   runCleanupConformance,
   runEndTurnConformance,
   nodeSessionConformance,
@@ -368,8 +370,6 @@ export function runOperatorConformance(
           await store.resumeWorkflowRun(run.id);
           return { ok: true };
         },
-        // Nothing continues the signalled run here; the result says a wake pass will.
-        continueSignaledWait: async (_ref, runId) => ({ runId, kind: 'scheduled' }),
         hostWaking,
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
@@ -382,6 +382,7 @@ export function runOperatorConformance(
         },
         capacity: { store },
         events: { bundled: {}, codebases: records.codebases },
+        endedRuns: { store },
         runCleanup: { store },
         triggerRepairs: { store },
         itemConfig: { store },

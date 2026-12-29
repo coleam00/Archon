@@ -55,14 +55,17 @@ const wakes = {
 export const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 
-export function checks(about: ItemWaitAbout, withinMinutes = 60): ItemWait {
-  return { event: 'checks', about, subject: null, within_minutes: withinMinutes };
+/** A wait as a test names it: it counts from no commit unless it says so. */
+type LeftWait = Omit<ItemWait, 'since_commit'> & Partial<Pick<ItemWait, 'since_commit'>>;
+
+export function checks(about: ItemWaitAbout, within_minutes = 60): ItemWait {
+  return { event: 'checks', about, subject: null, since_commit: null, within_minutes };
 }
 
 /** Complete a run of `workflow` on `item` that leaves `waits`. */
 export async function completeWithWaits(
   harness: Harness,
-  waits: readonly ItemWait[] | undefined,
+  waits: readonly LeftWait[] | undefined,
   options: { item?: string; workflow?: string } = {}
 ): Promise<string> {
   const run = await harness.store.createWorkflowRun({
@@ -76,7 +79,7 @@ export async function completeWithWaits(
     run.id,
     { duration_ms: 1 },
     undefined,
-    waits === undefined ? undefined : { waits }
+    waits && { waits: waits.map(wait => ({ since_commit: null, ...wait })) }
   );
   return run.id;
 }
@@ -702,12 +705,19 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
   test('a wait about a branch meets only a wake about that branch, and text meets only text', async () => {
     const harness = await makeHarness();
     try {
-      const onBranch = await completeWithWaits(harness, [checks({ branch: 'dev' })]);
+      const wait = { ...checks({ branch: 'dev' }), since_commit: OLD };
+      const onBranch = await completeWithWaits(harness, [wait]);
       const onText = await completeWithWaits(harness, [checks('dev')], { item: 'issue-3' });
-      const abouts = (await harness.store.listOpenItemWaits()).map(wait => wait.about);
+      const open = await harness.store.listOpenItemWaits();
+      const abouts = open.map(({ about, sinceCommit }) => [about, sinceCommit]);
       // Waits opened in the same instant list in run-id order, so compare without order.
       expect(abouts).toHaveLength(2);
-      expect(abouts).toEqual(expect.arrayContaining([{ branch: 'dev' }, 'dev']));
+      expect(abouts).toEqual(
+        expect.arrayContaining([
+          [{ branch: 'dev' }, OLD],
+          ['dev', null],
+        ])
+      );
       const project = await projectKey(harness);
       // A binary that predates `about_kind` matches `about` as text, which a wake can equal
       // whatever is stored there. Its match, as it shipped (1ea603af1 `resolveWake` and
