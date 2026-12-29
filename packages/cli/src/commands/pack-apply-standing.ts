@@ -4,10 +4,11 @@
  * offers all of them, a later one adds those the pack has gained, and one the operator removed
  * stays out, whatever the pack changes in it, until they turn it on again.
  *
- * The record is `pack.applied` on the binding's own copy in `--out`: an apply offered it (of a
- * timer: an apply saw or made it run). A marked copy that runs nowhere was removed. It is found
- * by the pack's binding id, so a removed binding also stays out under a renamed or added outcome,
- * or as another kind.
+ * The record is `pack.applied` on the binding's own copy in `--out`. An apply marks each trigger
+ * and event binding it offers. A timer is only offered with `--schedule` or by hand, so there
+ * `archon trigger schedule remove` writes the mark. A marked copy that runs nowhere was turned
+ * off. It is found by the pack's binding id, so a removed binding also stays out under a renamed
+ * or added outcome, or as another kind.
  *
  * A copy without the mark can still have been offered, since an apply keeps an edited copy as it
  * is, and releases that marked only event copies applied triggers too (`offeredUnmarked`).
@@ -15,7 +16,7 @@
 import { basename, resolve } from 'node:path';
 import { isRecord } from '@archon/paths/record';
 import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
-import { type ApplyScope, ownedBy, type PackFile, type RegisteredFile } from './pack-apply-plan';
+import type { PackFile, RegisteredFile } from './pack-apply-plan';
 import { eventBindingId } from './pack-generated';
 import type { Generated } from './pack-next-steps';
 
@@ -44,8 +45,8 @@ export interface Installed {
   copies: readonly RegisteredFile[];
   /** The ids of the pack's registered event bindings. */
   events: ReadonlySet<string>;
-  /** Every file in the triggers directory. */
-  triggers: readonly PackFile[];
+  /** The name of every file in the triggers directory. */
+  triggers: ReadonlySet<string>;
   /** The binding ids the pack's installed timer jobs name, and every file a job fires. */
   timers: { owned: readonly { binding: string }[]; fired: ReadonlySet<string> };
 }
@@ -62,10 +63,10 @@ const marked = ({ pack }: PackFile): boolean => pack?.applied === true;
 
 /**
  * Whether an apply offered the binding of a copy it did not mark. An edited event copy: yes. A
- * trigger copy, only where something shows an apply ran: when it was edited, or when no trigger
+ * trigger copy, only where an apply marked another copy: when it was edited, or when no trigger
  * copy is marked, so the last apply was by a release that marked only event copies. That
  * release's predecessors wrote fire-only files without registering them, so one of those (no
- * `on`) says nothing. Nor does a timer's: each is written, and installed only with `--schedule`.
+ * `on`) says nothing. A registered trigger is no sign of an apply: `trigger add` places one too.
  */
 function offeredUnmarked(
   copies: readonly RegisteredFile[],
@@ -81,25 +82,22 @@ function offeredUnmarked(
 }
 
 /** How each file the pack generates stands on the install, by the rule above. */
-export function standingOf(
-  installed: Installed,
-  generated: readonly Generated[],
-  scope: ApplyScope
-): (item: Generated) => Standing {
-  const { copies, events, triggers, timers } = installed;
-  const triggerNames = new Set(triggers.map(({ name }) => name));
+export function standingOf({
+  copies,
+  events,
+  triggers,
+  timers,
+}: Installed): (item: Generated) => Standing {
   const timerIds = new Set(timers.owned.map(({ binding }) => binding));
   const runsAs: Record<Kind, (file: Placed) => boolean> = {
     event: ({ path, document }) => events.has(eventBindingId(document) ?? basename(path, '.json')),
-    trigger: ({ path }) => triggerNames.has(basename(path)),
+    trigger: ({ path }) => triggers.has(basename(path)),
     timer: ({ id, path }) => timerIds.has(id) || timers.fired.has(resolve(path)),
   };
   // Of any kind: a binding still runs as what it was until the apply that changes its kind.
   const runs = (file: Placed) => Object.values(runsAs).some(running => running(file));
-  const applyRan =
-    copies.some(marked) ||
-    triggers.some(file => ownedBy(file, scope)) ||
-    generated.some(({ path }) => triggerNames.has(basename(path)));
+  // A timer's mark is no sign of one: `trigger schedule remove` writes it.
+  const applyRan = copies.some(copy => marked(copy) && kindOf(copy.value) !== 'timer');
   const offered = offeredUnmarked(copies, applyRan);
   const removed = new Set(
     copies.flatMap(copy => {
@@ -122,7 +120,7 @@ export function standingOf(
   };
 }
 
-/** The document with its `pack` saying whether an apply offered the binding. */
+/** The document with its `pack` marked as above, or not. */
 export function withMark(
   document: Record<string, unknown>,
   offered: boolean

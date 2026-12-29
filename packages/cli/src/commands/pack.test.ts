@@ -1879,13 +1879,19 @@ ${more}`;
         if (idIn(name) === id)
           await run(`archon trigger remove ${basename(name, '.json')}`, schedules);
     };
-    /** Applies `ONE` with its timer, then removes `ids` and unschedules the timer. */
+    /** Schedules the timer with the command an apply prints, and unschedules it again. */
+    const scheduledByHand = async (schedules: NativeScheduleOptions) => {
+      const sweep = join(out, await fileFor('sweep'));
+      await run(`archon trigger schedule install --config '${sweep}'`, schedules);
+      expect(await firedFiles(schedules)).toEqual([sweep]);
+      await run(`archon trigger schedule remove --config '${sweep}'`, schedules);
+    };
+    /** Applies `ONE`, schedules its timer by hand, then removes `ids` and the timer again. */
     const removing = async (schedules: NativeScheduleOptions, ...ids: string[]) => {
       await writePack(ONE);
-      await apply(schedules, { schedule: true });
+      await apply(schedules);
       for (const id of ids) await removeTrigger(id, schedules);
-      const sweep = join(out, await fileFor('sweep'));
-      await run(`archon trigger schedule remove --config '${sweep}'`, schedules);
+      await scheduledByHand(schedules);
     };
     const leftIn = ({ left, timers }: Awaited<ReturnType<typeof applied>>) =>
       [...left, ...timers.left].map(({ name }) => idIn(name)).sort();
@@ -1954,23 +1960,38 @@ ${more}`;
 
     it('also when a release that marked no trigger copy applied it, told from what was never applied', async () => {
       const { schedules } = scheduler();
-      await removing(schedules, 'build', 'drain');
+      const OPENED = PACK.slice(PACK.indexOf('  opened:'));
+      await writePack(ONE + OPENED);
+      await apply(schedules);
+      for (const id of ['build', 'drain']) await removeTrigger(id, schedules);
       const live = await tree(join(root, 'home', 'triggers'));
       for (const name of await readdir(out)) {
         const { pack, ...document } = (await readJson(name)) as { pack: { applied?: boolean } };
         const { applied: _applied, ...unmarked } = pack;
+        if (name.includes('-opened-')) continue;
         await writeFile(join(out, name), fileText({ ...document, pack: unmarked }));
       }
-      await writePack(version('fast', '[planned]', 300, GAINED));
+      await writePack(version('fast', '[planned]', 300, GAINED + OPENED));
       const result = await applied(schedules);
-      // A fire-only copy may never have been registered, and an unmarked timer never scheduled.
+      // A fire-only copy may never have been registered.
       expect(leftIn(result)).toEqual(['build']);
       expect(result.new.map(idIn).sort()).toEqual(['drain', 'gained']);
-      expect(result.timers.notScheduled).toHaveLength(1);
       expect(await tree(join(root, 'home', 'triggers'))).toMatchObject(live);
 
       await removeTrigger('drain', schedules);
       expect(leftIn(await applied(schedules))).toEqual(['build', 'drain']);
+    });
+
+    it('and one never registered is not taken for removed when others were added by hand', async () => {
+      const { schedules } = scheduler();
+      await writePack(ONE);
+      await apply(schedules, { apply: false });
+      const build = join(out, await fileFor('build-planned'));
+      await run(`archon trigger add '${build}'`, schedules);
+      // The timer turned off by hand is no sign that an apply ran.
+      await scheduledByHand(schedules);
+      expect(leftIn(await applied(schedules, { schedule: true }))).toEqual(['sweep']);
+      expect(await registered()).toEqual(['build', 'build-again', 'drain']);
     });
 
     it('and what was never offered, or failed to install, is not taken for removed', async () => {

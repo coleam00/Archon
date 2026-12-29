@@ -158,7 +158,7 @@ export interface PackApplyPlan {
   triggers: SetPlan & { left: LeftOut[] };
   /**
    * `--out`, where every file is written; its `remove` is this pack's dropped files. `turnedOn`
-   * names those of bindings that do not run yet and are not left out.
+   * names those of trigger bindings this apply registers.
    */
   out: SetPlan & { turnedOn: ReadonlySet<string> };
   timers: TimerPlan;
@@ -395,7 +395,7 @@ async function readInstalled(
   triggersDirectory: string,
   schedules: NativeScheduleOptions
 ) {
-  const { generated, scope, outDir } = request;
+  const { scope, outDir } = request;
   const outBefore = withEdits(await readPackFiles(outDir));
   const copies = outBefore.filter(file => ownedBy(file, scope));
   const byName = new Map(copies.map(file => [file.name, file]));
@@ -406,8 +406,8 @@ async function readInstalled(
   const eventsRequest = { ...request, copies };
   const eventsRead = await readEvents(eventsRequest);
   const events = new Set(eventsRead.siblings.map(({ name }) => name));
-  const installed = { copies, events, triggers: triggersBefore, timers: jobs };
-  const standing = standingOf(installed, generated, scope);
+  const triggers = new Set(triggersBefore.map(({ name }) => name));
+  const standing = standingOf({ copies, events, triggers, timers: jobs });
   return { outBefore, triggersBefore, jobs, eventsRequest, eventsRead, standing };
 }
 
@@ -453,8 +453,8 @@ async function planPackApply(
   };
   const out = planApply(
     generated.map(item => {
-      // A timer nobody has scheduled yet was not offered: `--schedule` still installs it later.
-      const offered = item.kind !== 'timer' || standing(item) !== 'add' || scheduleNew;
+      // A timer keeps the mark `trigger schedule remove` wrote, and gets none here.
+      const offered = item.kind !== 'timer' || isLeft(item);
       return desiredFile(
         { ...item, document: withMark(item.document, offered) },
         events.leftSettings.get(eventBindingId(item.document) ?? '')
@@ -465,7 +465,7 @@ async function planPackApply(
     force
   );
   const turnedOn = new Set(
-    generated
+    triggerItems
       .filter(item => ['new', 'add'].includes(standing(item)))
       .map(({ path }) => basename(path))
   );
@@ -542,7 +542,7 @@ async function writeOut(files: readonly DesiredFile[]): Promise<void> {
  * Carries out a plan. `--out` is written first, since a timer's job reads its file there, but
  * for the event files: until a binding is registered, its copy is what holds the labellers it
  * was written with, so an apply that fails before that leaves it for the next one. The mark of a
- * binding this apply turns on (`pack-apply-standing`) is written last too: marked and not
+ * trigger this apply registers (`pack-apply-standing`) is written last too: marked and not
  * running, it would read as removed. A timer's job is removed before its file, so no tick fires
  * a file that is gone. A reschedule replaces the job, which keeps the old one listed when the
  * install fails, so running the apply again finds it to replace. The hosts the new event

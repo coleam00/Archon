@@ -15,11 +15,11 @@ import { z } from 'zod';
  * keeps it. A file written before the field has none. It is stored in every install's files, so
  * a change to how it is computed makes each of them read as edited.
  *
- * `applied` marks a binding an apply offered this install: of a trigger or event file, one it
- * wrote; of a timer, one it saw or made run. A binding marked in `--out` that does not run was
- * turned off by the operator, and no apply turns it on again. `pack-apply-standing` in the CLI
- * owns that rule and what an unmarked file means. The mark is written on the `--out` copy, and
- * on a registered event file, where nothing reads it.
+ * `applied` marks a binding this install was offered: an apply writes it on a trigger or event
+ * binding's file, `trigger schedule remove` on a timer's. A binding marked in `--out` that does
+ * not run was turned off by the operator, and no apply turns it on again. `pack-apply-standing`
+ * in the CLI owns that rule and what an unmarked file means. The mark is written on the `--out`
+ * copy, and on a registered event file, where nothing reads it.
  */
 export const triggerProvenanceSchema = z.object({
   key: z.string().min(1),
