@@ -142,10 +142,26 @@ export function resolveTopLevelInputs<V extends JsonValue>(
 }
 
 /**
+ * A value supplied under the name of one of the workflow's pack settings, checked against the
+ * setting's type. Undefined when `name` is not such a setting, or is also the workflow's own
+ * input, which it then is.
+ */
+export function suppliedSettingValue(
+  workflow: InputBearingWorkflow,
+  name: string,
+  value: JsonValue
+): ReturnType<typeof packSettingValue> | undefined {
+  const settings = workflow.pack?.settings ?? {};
+  return Object.hasOwn(settings, name) && !Object.hasOwn(workflow.inputs ?? {}, name)
+    ? packSettingValue(settings[name], value)
+    : undefined;
+}
+
+/**
  * The invocation contract every run-starting channel shares (`--input`, `runStart`,
  * the console, a trigger binding): a supplied name is the workflow's own input, checked by
- * {@link resolveDeclaredInputs}, or one of its pack's settings, checked against the
- * setting's type. A name that is both is the workflow's input.
+ * {@link resolveDeclaredInputs}, or one of its pack's settings, checked by
+ * {@link suppliedSettingValue}.
  *
  * @returns the supplied map, a pack setting's value as its checked text.
  * @throws WorkflowInputContractError on an undeclared name (listing the pack settings
@@ -157,20 +173,15 @@ export function resolveInvocationInputs(
 ): Record<string, JsonValue> {
   const context = `Cannot run workflow '${workflow.name ?? 'unknown'}'`;
   includeOnlyRefusal(workflow.inputs, context);
-  const settings = workflow.pack?.settings ?? {};
   const resolved: Record<string, JsonValue> = {};
   const forWorkflow: Record<string, JsonValue> = {};
   for (const [name, value] of Object.entries(supplied)) {
-    const spec =
-      Object.hasOwn(settings, name) && !Object.hasOwn(workflow.inputs ?? {}, name)
-        ? settings[name]
-        : undefined;
-    if (spec === undefined) {
+    const checked = suppliedSettingValue(workflow, name, value);
+    if (checked === undefined) {
       forWorkflow[name] = value;
       resolved[name] = value;
       continue;
     }
-    const checked = packSettingValue(spec, value);
     if ('error' in checked) {
       throw new WorkflowInputContractError(`${context}: pack setting '${name}' ${checked.error}.`);
     }
@@ -179,7 +190,7 @@ export function resolveInvocationInputs(
   try {
     resolveDeclaredInputs(forWorkflow, workflow.inputs, context, 'it');
   } catch (err) {
-    throw withPackSettingNames(err, Object.keys(settings));
+    throw withPackSettingNames(err, Object.keys(workflow.pack?.settings ?? {}));
   }
   return resolved;
 }

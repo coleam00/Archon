@@ -3328,7 +3328,8 @@ inputs:
 ```
 
 The declaration sits in a dot folder so neither workflow loader reads it as a workflow. Values
-stay text, as every `--input` is. An invalid declaration fails every workflow of the pack at
+stay text, as every `--input` is. A `default:` may be written as a bare number, as a
+project's value may (below). An invalid declaration fails every workflow of the pack at
 load, naming the file and the key.
 
 Two optional keys are for a reader that lists a pack's settings, such as a settings page:
@@ -3362,6 +3363,12 @@ settings:
   forge: glab
   reviewers: ann,bo
 ```
+
+A bare number is taken as the text you wrote, here and in a pack's `default:`: `max_usd: 5`
+reaches the workflow as `5`, and `version: 1.10` as `1.10`, never `1.1`. The text must still fit
+the setting's type. A number reached through a YAML alias, or in a file that sets a key twice, is
+refused; write it out in quotes. Releases before this one refuse a bare number in both places, so
+a pack that must load on them quotes its `default:`.
 
 `<pack>` is the pack's folder name; for an installed pack it is `<owner>.<manifest name>`
 (`acme.review-kit`), never its install path. A pack run from its own folder with
@@ -3411,9 +3418,11 @@ refused, naming the setting, the side it came from and the path: merge the base 
 change, or name the file by an absolute path.
 
 Run [`archon validate workflows`](/reference/cli/#validate-workflows-name) to check project
-pack settings before starting a run. It reports invalid values, undeclared names and missing
-files named by `file` settings against each discovered workflow's pack declaration. Required values that an invocation can supply
-are checked only at run start.
+pack settings before starting a run. It reports invalid values, undeclared names, `required` settings
+without a value and missing files named by `file` settings against each discovered workflow's pack
+declaration, and the same problems on each `workflow:` node that starts such a workflow. A
+`required` setting is reported also when you mean to pass it with `--input`: an input every run
+must supply belongs in the workflow's own `inputs:`.
 
 Pack folders of the same name in the project, home and bundled scopes share one file, and each
 reads it against its own declaration. A bundled pack ships its `.pack/pack.yaml` with it, so its

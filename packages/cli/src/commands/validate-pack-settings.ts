@@ -7,18 +7,24 @@ import {
 } from '@archon/core/workflows/run-pack-settings';
 import {
   misnamedPackSettingsFiles,
+  PACK_DECLARATION_PATH,
   packSettingsFile,
   PackSettingsError,
   type PackSettingsSource,
   readProjectPackSettings,
   validateProjectPackSettings,
 } from '@archon/workflows/pack-settings';
+import { nearestPackBindings, packWorkflowName } from '@archon/workflows/pack-graph';
+import { resolveWorkflowName } from '@archon/workflows/router';
+import { suppliedSettingValue } from '@archon/workflows/utils/workflow-requirements';
+import { callerSettingsRefusal } from '@archon/workflows/workflow-inputs';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import {
   makeWorkflowResult,
   type ValidationIssue,
   type WorkflowValidationResult,
+  workflowStarts,
 } from '@archon/workflows/validator';
 import { PACK_SETTINGS_DIR } from '@archon/workflows/workflow-source';
 
@@ -37,6 +43,80 @@ export async function packSettingsIssues(
   const misnamed = workflow.pack && (await misnamedPackSettingsFiles({ root: cwd }, workflow.pack));
   if (!misnamed) return issues;
   return [...issues, { level: 'warning', field: 'pack_settings', message: misnamed.message }];
+}
+
+/**
+ * What the settings of a started workflow's pack would refuse its start for, on each
+ * `workflow:` node of `entries` that makes the start, by the starting workflow's name.
+ * `catalog` is every discovered workflow, as the run resolves the node's target; a target not
+ * in it is not reported, because a run may write its child first.
+ */
+export async function childStartSettingsIssues(
+  cwd: string,
+  entries: readonly WorkflowWithSource[],
+  catalog: readonly WorkflowWithSource[]
+): Promise<Map<string, ValidationIssue[]>> {
+  const workflows = catalog.map(entry => entry.workflow);
+  const byWorkflow = new Map<string, ValidationIssue[]>();
+  for (const { workflow } of entries) {
+    const issues: ValidationIssue[] = [];
+    for (const { nodeId, target, supplied } of workflowStarts(workflow)) {
+      const child = resolveWorkflowName(target, workflows);
+      if (child === undefined) continue;
+      const refusal = callerSettingsRefusal(supplied, child, `workflow '${child.name}'`);
+      const problems = await validateProjectPackSettings(
+        { root: cwd },
+        { root: cwd },
+        child,
+        supplied.filter(name => Object.hasOwn(child.inputs ?? {}, name))
+      );
+      for (const problem of [...(refusal ? [refusal.message] : []), ...problems])
+        issues.push({
+          level: 'error',
+          nodeId,
+          field: 'pack_settings',
+          message: `starts '${child.name}', which would be refused: ${problem}`,
+        });
+    }
+    byWorkflow.set(workflow.name, issues);
+  }
+  return byWorkflow;
+}
+
+/**
+ * Each literal a pack's binding passes for a pack setting whose type refuses it, by the name of
+ * the workflow the binding starts. That workflow is one of the pack's own, so a setting without
+ * a value is already an error on it (`packSettingsIssues`).
+ */
+export function bindingSettingIssues(
+  groups: ReadonlyMap<string, readonly WorkflowWithSource[]>
+): Map<string, ValidationIssue[]> {
+  const byWorkflow = new Map<string, ValidationIssue[]>();
+  for (const entries of groups.values()) {
+    const stages = entries.map(entry => entry.workflow);
+    for (const [id, binding] of Object.entries(nearestPackBindings(entries) ?? {})) {
+      const name = packWorkflowName(
+        stages.map(stage => stage.name),
+        binding.workflow
+      );
+      const started = stages.find(stage => stage.name === name);
+      if (started === undefined) continue;
+      const issues = Object.entries(binding.inputs).flatMap(([input, value]): ValidationIssue[] => {
+        const checked =
+          typeof value === 'string' ? suppliedSettingValue(started, input, value) : undefined;
+        if (checked === undefined || 'value' in checked) return [];
+        return [
+          {
+            level: 'error',
+            field: 'pack_bindings',
+            message: `binding '${id}' in ${PACK_DECLARATION_PATH}: pack setting '${input}' ${checked.error}`,
+          },
+        ];
+      });
+      byWorkflow.set(started.name, [...(byWorkflow.get(started.name) ?? []), ...issues]);
+    }
+  }
+  return byWorkflow;
 }
 
 /**

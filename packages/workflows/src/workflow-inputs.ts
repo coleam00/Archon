@@ -81,7 +81,8 @@ function quoteNames(names: string[]): string {
     .join(', ');
 }
 
-function requiresCallerValue(spec: WorkflowInputSpec): boolean {
+/** Whether every start must supply this input itself: a start that does not is refused. */
+export function requiresCallerValue(spec: WorkflowInputSpec): boolean {
   return spec.session === true || spec.required === true;
 }
 
@@ -136,15 +137,35 @@ export function resolveDeclaredInputs(
 }
 
 /**
- * Resolve a `workflow:` node's `with:` map against the child workflow it launches.
+ * The refusal of a `workflow:` node whose `with:` names a setting of its child's pack, or
+ * undefined.
  *
  * The child is a run of its own and reads its own pack's settings, which only that run's
  * invocation (`--input`, a trigger) may set, checked against the setting's type. So the
  * parent's `with:` may not set one; a name the child also declares as its own input is
  * that input, and stays settable. The refusal holds whether or not the child declares
  * `inputs:`, so the passthrough of an undeclared child cannot smuggle one in either.
+ */
+export function callerSettingsRefusal(
+  supplied: readonly string[],
+  callee: Pick<WorkflowDefinition, 'inputs' | 'pack'>,
+  calleeLabel: string
+): { names: readonly string[]; message: string } | undefined {
+  const { pack } = callee;
+  const names = supplied.filter(
+    name => Object.hasOwn(pack?.settings ?? {}, name) && !Object.hasOwn(callee.inputs ?? {}, name)
+  );
+  if (pack === undefined || names.length === 0) return undefined;
+  return {
+    names,
+    message: `${calleeLabel} reads ${quoteNames(names)} as pack '${pack.key}' setting${names.length === 1 ? '' : 's'}, which 'with:' cannot set. Set ${names.length === 1 ? 'it' : 'them'} in .archon/packs/${packSettingsKey(pack)}.yaml, or pass --input to the run.`,
+  };
+}
+
+/**
+ * Resolve a `workflow:` node's `with:` map against the child workflow it launches.
  *
- * @throws WorkflowInputContractError on a pack-setting name, then as {@link resolveDeclaredInputs}.
+ * @throws WorkflowInputContractError on a pack-setting name ({@link callerSettingsRefusal}), then as {@link resolveDeclaredInputs}.
  */
 export function resolveCallerInputs(
   supplied: Record<string, JsonValue>,
@@ -153,15 +174,11 @@ export function resolveCallerInputs(
   calleeLabel: string
 ): Record<string, JsonValue> {
   includeOnlyRefusal(callee.inputs, `${context}: ${calleeLabel}`);
-  const settings = callee.pack?.settings ?? {};
-  const setsSetting = Object.keys(supplied).filter(
-    name => Object.hasOwn(settings, name) && !Object.hasOwn(callee.inputs ?? {}, name)
-  );
-  if (callee.pack !== undefined && setsSetting.length > 0) {
-    throw new WorkflowInputContractError(
-      `${context}: ${calleeLabel} reads ${quoteNames(setsSetting)} as pack '${callee.pack.key}' setting${setsSetting.length === 1 ? '' : 's'}, which 'with:' cannot set. Set ${setsSetting.length === 1 ? 'it' : 'them'} in .archon/packs/${packSettingsKey(callee.pack)}.yaml, or pass --input to the run.`,
-      { undeclared: setsSetting }
-    );
+  const refusal = callerSettingsRefusal(Object.keys(supplied), callee, calleeLabel);
+  if (refusal !== undefined) {
+    throw new WorkflowInputContractError(`${context}: ${refusal.message}`, {
+      undeclared: refusal.names,
+    });
   }
   return resolveDeclaredInputs(supplied, callee.inputs, context, calleeLabel);
 }

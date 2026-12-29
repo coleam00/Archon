@@ -105,6 +105,34 @@ Use lowercase words joined by hyphens for `name` and entrypoint names. Each entr
 
 From Archon 0.15.0, Archon ignores a manifest key it does not know, so a manifest that uses a field from a newer Archon still installs on 0.15.0 or later. Releases before 0.15.0 refuse a manifest with any key they do not know, so a pack that must install on them can use only the fields they read. `archon validate workflows --workflow-source <plugin root>` lists unknown keys as warnings, which catches a misspelled key. An unknown `schemaVersion` is refused. Do not add version, credentials, install scripts, dependencies, or permission grants: none of them is read. `compatibility.archon` is optional; when supplied, installation checks it. Put prerequisites and usage instructions in a `README.md` alongside the manifest. The index links to the README on GitHub; it does not execute plugin code or embed author-supplied HTML.
 
+### Settings a project fills in
+
+What each project decides for itself, such as a budget, is a [pack setting](/reference/workflow-language/#pack-settings). Declare it in `.pack/pack.yaml`, and mark it `required` when no default is right for everyone:
+
+```yaml
+# .pack/pack.yaml
+inputs:
+  max_usd:
+    description: the most one run may spend, in dollars
+    required: true
+```
+
+Every workflow of the pack reads it as `$INPUTS.max_usd`. A project that installed the pack sets it in its own repository:
+
+```yaml
+# .archon/packs/acme.review-kit.yaml
+settings:
+  max_usd: 5
+```
+
+A number needs no quotes: it reaches the workflow as you wrote it, so `5` is `5` and `1.10` stays `1.10`. Until the project sets a value, every run of the pack is refused at its start, and `archon validate workflows` says so and exits 1:
+
+```text
+ERROR [pack_settings] /path/to/project/.archon/packs/acme.review-kit.yaml: pack 'acme.review-kit' requires setting 'max_usd'; set it under 'settings:' or pass --input.
+```
+
+The same holds while you write the pack: `archon validate workflows --workflow-source <plugin root>` reads the settings of the project it runs in, or the one `--cwd` names, so put a value in that project's settings file. A value every run must be given, such as the pull request to review, is not a setting: declare it `required` under the workflow's own `inputs:`.
+
 ### The pack's document
 
 A pack may ship one markdown document that explains it to an operator, and name it in the manifest:

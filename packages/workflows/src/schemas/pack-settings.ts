@@ -188,7 +188,8 @@ export const packGraphSettingSchema = z.object({
 
 /**
  * The project's settings file for a pack in its graph, as a path within the project, and what
- * is wrong with it: an unknown key or a value of the wrong type. It may not exist. `read` is
+ * is wrong with it: an unknown key, a value of the wrong type or that names no file, or a
+ * `required` setting without a value. It may not exist. `read` is
  * false when the values a run would use could not be read, as `problems` says: each setting's
  * null `value` is then unknown, not unset.
  */

@@ -50,7 +50,12 @@ import {
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
 import { packBindingResults } from './validate-pack-bindings';
-import { packSettingsIssues, runSettingsResults } from './validate-pack-settings';
+import {
+  bindingSettingIssues,
+  childStartSettingsIssues,
+  packSettingsIssues,
+  runSettingsResults,
+} from './validate-pack-settings';
 import type { ValidationInstall } from '../utils/validation-install';
 import {
   PLUGIN_MANIFEST_FILE,
@@ -177,7 +182,8 @@ export async function validateWorkflowsCommand(
 }
 
 /**
- * The validation config, the workflows to report and the load errors. Each directory's config
+ * The validation config, the workflows to report, every discovered workflow (`catalog`, what a
+ * `workflow:` target can resolve to) and the load errors. Each directory's config
  * is read once, and a malformed one fails here with the loader's error, as a run would.
  *
  * Under an explicit source this is the split a fresh run makes (`prepareWorkflowSource`): the
@@ -192,6 +198,7 @@ async function discoverForValidation(
 ): Promise<{
   config: ValidationConfig;
   workflowEntries: readonly WorkflowWithSource[];
+  catalog: readonly WorkflowWithSource[];
   loadErrors: readonly WorkflowLoadError[];
 }> {
   const projectConfig = await loadConfig(cwd);
@@ -208,7 +215,7 @@ async function discoverForValidation(
   const loaded = async () => projectConfig;
   if (source === undefined) {
     const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, loaded);
-    return { config, workflowEntries: workflows, loadErrors: errors };
+    return { config, workflowEntries: workflows, catalog: workflows, loadErrors: errors };
   }
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
@@ -218,6 +225,7 @@ async function discoverForValidation(
   return {
     config,
     workflowEntries: workflows.filter(e => e.source === 'project'),
+    catalog: workflows,
     loadErrors: errors,
   };
 }
@@ -231,7 +239,7 @@ async function collectWorkflowResults(
   results: WorkflowValidationResult[];
   workflowEntries: readonly WorkflowWithSource[];
 }> {
-  const { config, workflowEntries, loadErrors } = await discoverForValidation(
+  const { config, workflowEntries, catalog, loadErrors } = await discoverForValidation(
     cwd,
     workflowSource,
     userAiPrefs
@@ -252,8 +260,12 @@ async function collectWorkflowResults(
     results.push(makeWorkflowResult(workflowLoadErrorName(loadError), issues, loadError.filename));
   }
 
-  const stops = stopIssues(workflowEntries);
-  const wakeInputs = wakeInputIssues(workflowEntries);
+  const issuesByWorkflow = [
+    await childStartSettingsIssues(cwd, workflowEntries, catalog),
+    bindingSettingIssues(packGroups(workflowEntries)),
+    stopIssues(workflowEntries),
+    wakeInputIssues(workflowEntries),
+  ];
   for (const { workflow, source, parseWarnings } of workflowEntries) {
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
       ...config,
@@ -277,7 +289,7 @@ async function collectWorkflowResults(
       }
     }
 
-    issues.push(...(stops.get(workflow.name) ?? []), ...(wakeInputs.get(workflow.name) ?? []));
+    for (const found of issuesByWorkflow) issues.push(...(found.get(workflow.name) ?? []));
     results.push(makeWorkflowResult(workflow.name, issues));
   }
 

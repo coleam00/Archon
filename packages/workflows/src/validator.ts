@@ -26,7 +26,7 @@ import {
   type WorkflowModelScope,
 } from './node-model-resolution';
 import type { DagNode, ResolvedWorkflow } from './schemas';
-import { isExecNode, isLoopGroupNode } from './schemas';
+import { isExecNode, isLoopGroupNode, isWorkflowNode } from './schemas';
 import type { ScriptRuntime } from './script-runtime';
 import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
@@ -128,6 +128,27 @@ export function scriptRuntimesOf(workflow: ResolvedWorkflow): ReadonlySet<Script
     runtimes.add(node.runtime);
   }
   return runtimes;
+}
+
+/** A `workflow:` node's start of another workflow. */
+export interface WorkflowStart {
+  nodeId: string;
+  /** The started workflow's name, as authored. */
+  target: string;
+  /** The names of the inputs the start passes: its `with:` keys and its `fan_out.as`. */
+  supplied: string[];
+}
+
+/** Every start a run of `workflow` can make through a `workflow:` node. */
+export function workflowStarts({ nodes }: ResolvedWorkflow): WorkflowStart[] {
+  return [...allNodes(nodes), ...composedBodyNodes(nodes)].filter(isWorkflowNode).map(node => ({
+    nodeId: node.id,
+    target: node.workflow,
+    supplied: [
+      ...Object.keys(node.with ?? {}),
+      ...(node.fan_out?.as === undefined ? [] : [node.fan_out.as]),
+    ],
+  }));
 }
 
 /** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */
