@@ -129,6 +129,12 @@ describe('help shows only flags the command accepts', () => {
   const commandsOf = (entry: string): string[] =>
     declaredPaths().filter(path => path === entry || path.startsWith(`${entry} `));
 
+  /** False for a bare group, as `trigger <list|schedule|...>` names one: its commands have entries. */
+  const namesNoGroup = (positionals: readonly string[]): boolean => {
+    const { path, runs } = declaredCommand(positionals);
+    return runs || path.length < positionals.length;
+  };
+
   it('every declared command has a help entry', () => {
     const covered = new Set(
       helpEntries.flatMap(({ command, subcommand }) =>
@@ -164,10 +170,7 @@ describe('help shows only flags the command accepts', () => {
         // spec shows go in one argv, so they select the mode as dispatch would. `--json` has
         // its own test below: a synopsis may offer it in place of another flag.
         const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
-        for (const positionals of invocationsOf(flag.spec, relativeTo)) {
-          // `trigger <list|schedule|...>` may name a group, whose own commands have their entry.
-          const { path, runs } = declaredCommand(positionals);
-          if (!runs && path.length === positionals.length) continue;
+        for (const positionals of invocationsOf(flag.spec, relativeTo).filter(namesNoGroup))
           expect(
             refusal(
               positionals,
@@ -175,7 +178,6 @@ describe('help shows only flags the command accepts', () => {
             ),
             `${positionals.join(' ')}: ${flag.spec}`
           ).toBeUndefined();
-        }
       }
     }
   });
