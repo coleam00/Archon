@@ -7,6 +7,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import {
   checkExistingConfig,
+  claudeCredentialsInTheWay,
   effectiveEnv,
   envLayers,
   formatExistingConfigSummary,
@@ -15,6 +16,7 @@ import {
   serializeEnv,
   resolveScopedEnvPath,
 } from './setup-env';
+import { claudeEnvCredential } from '@archon/providers/claude/credential-env';
 import { loadArchonEnv } from '@archon/paths/env-loader';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parse as parseDotenv } from 'dotenv';
@@ -69,6 +71,74 @@ describe('setup env file', () => {
         }
       }
     );
+  });
+
+  describe('claudeCredentialsInTheWay', () => {
+    const API_KEY = { CLAUDE_API_KEY: 'mine' };
+    const OAUTH_TOKEN = { CLAUDE_CODE_OAUTH_TOKEN: 'mine' };
+
+    it.each<{
+      name: string;
+      own: Record<string, string>;
+      shell?: Record<string, string>;
+      home?: Record<string, string>;
+      project: Record<string, string>;
+    }>([
+      {
+        name: "ANTHROPIC_API_KEY hides the project's own API key",
+        own: API_KEY,
+        shell: { ANTHROPIC_API_KEY: 'a' },
+        project: { CLAUDE_API_KEY: 'b' },
+      },
+      {
+        name: "every key is set, and the project's file blanks the operator's own",
+        own: API_KEY,
+        shell: { ANTHROPIC_API_KEY: 'a', CLAUDE_CODE_OAUTH_TOKEN: 'b' },
+        home: { ANTHROPIC_API_KEY: 'c' },
+        project: { CLAUDE_CODE_OAUTH_TOKEN: 'd', CLAUDE_API_KEY: '' },
+      },
+      {
+        name: 'an OAuth token has an API key and another token over it',
+        own: OAUTH_TOKEN,
+        shell: { CLAUDE_CODE_OAUTH_TOKEN: 'a', CLAUDE_API_KEY: 'b' },
+        home: { ANTHROPIC_API_KEY: 'c' },
+        project: { CLAUDE_CODE_OAUTH_TOKEN: 'd' },
+      },
+      {
+        name: 'a login has every key set',
+        own: {},
+        shell: { ANTHROPIC_API_KEY: 'a', CLAUDE_CODE_OAUTH_TOKEN: 'b' },
+        project: { ANTHROPIC_API_KEY: 'c', CLAUDE_API_KEY: 'd' },
+      },
+    ])('names all that must go when $name', ({ own, shell = {}, home = {}, project }) => {
+      const layers = [
+        { place: 'shell', env: shell },
+        { place: 'home', env: { ...home, ...own } },
+        { place: 'project', env: project },
+      ];
+      const inTheWay = claudeCredentialsInTheWay(layers, 'home', {
+        label: 'Claude',
+        entries: Object.entries(own),
+        exclusive: [],
+      });
+
+      expect(inTheWay).not.toEqual([]);
+      for (const { places } of inTheWay) expect(places).not.toEqual([]);
+      // Following the advice, and nothing more, leaves the operator's credential in use.
+      const followed = effectiveEnv(
+        layers.map(({ place, env }) => ({
+          place,
+          env: Object.fromEntries(
+            Object.entries(env).filter(
+              ([key]) => !inTheWay.some(entry => entry.key === key && entry.places.includes(place))
+            )
+          ),
+        }))
+      );
+      const inUse = claudeEnvCredential(followed);
+      expect(inUse).toBe(Object.keys(own)[0] as typeof inUse);
+      expect(inUse && followed[inUse]).toBe(Object.values(own)[0]);
+    });
   });
 
   describe('checkExistingConfig', () => {
