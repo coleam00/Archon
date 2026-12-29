@@ -83,8 +83,8 @@ logged in, and install it if not:
 - **Pi:** `npm install -g @earendil-works/pi-coding-agent`, then `pi /login`.
 
 Login is interactive, so the person usually runs it. On a solo install, the agent's
-native login is all Archon needs. https://archon.diy/getting-started/ai-assistants/
-has the details per provider.
+native login is all Archon needs. https://archon.diy/getting-started/agents/
+(Claude and Codex) and https://archon.diy/getting-started/pi/ have the details.
 
 ## The default provider
 
@@ -246,7 +246,7 @@ Rules worth knowing before suggesting entries:
 
 Other common entries: `.vscode/`, `.claude/`, and local-only fixture or plans
 directories. Full semantics, including path-traversal rejection and the
-`worktree.path` interaction, are at https://archon.diy/reference/configuration/.
+`worktree.path` interaction, are at https://archon.diy/guides/worktrees/.
 
 Large caches can be linked instead of copied. `worktree.linkFiles` makes each
 listed path a symlink to the canonical repo, so every worktree shares one

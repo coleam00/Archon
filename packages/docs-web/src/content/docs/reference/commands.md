@@ -1,12 +1,12 @@
 ---
 title: Commands Reference
-description: Archon orchestrator commands and how to submit them, including through a bot mention in Slack threads.
+description: Read this when you type commands to Archon in a chat.
 category: reference
 area: handlers
 audience: [user]
 status: current
 sidebar:
-  order: 4
+  order: 5
 ---
 
 All orchestrator commands available in Archon. Type `/help` in your conversation to see this list. On Slack, post an @mention carrying the command in the target thread, for example `@your-bot /help` or `@your-bot /setproject <name>`. Raw orchestrator slash commands are not registered with Slack; `/archon <message>` starts a new thread.
@@ -25,7 +25,7 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 
 | Command | Description |
 |---------|-------------|
-| `/remove-project <id\|name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). Refused, with nothing removed, while a run of the project is not terminal, a waiting start or open asks or waits hold one of its worktrees, Git would refuse to remove one of its worktrees (locked, an initialized submodule, uncommitted work, or missing from disk while Git still registers it), or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
+| `/remove-project <id\|name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-may-use-which-command)). Refused, with nothing removed, while a run of the project is not terminal, a waiting start or open asks or waits hold one of its worktrees, Git would refuse to remove one of its worktrees (locked, an initialized submodule, uncommitted work, or missing from disk while Git still registers it), or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
 | `/setproject <id\|name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible). In `archon chat`, where each call is a new conversation, it changes nothing and says to use `--project` |
 | `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through the CLI (`archon workflow cancel --run <run-id>` or `archon workflow abandon --run <run-id>`) or the Web UI run controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
 | `/commands` | List this project's command files and the shared ones in `~/.archon/commands` |
@@ -63,7 +63,7 @@ Chat commands do not operate runs, worktrees or saved sessions. Check, cancel, r
 | List, then delete, old runs or their files | [`archon workflow cleanup [--days <n>] [--yes]`](/reference/cli/#workflow-cleanup), `archon workflow cleanup --orphans [--yes]`, `archon workflow cleanup --retention [--yes]` |
 | Finish a branch and remove its worktree | `archon isolation complete --branch <branch>` |
 
-The chat agent can also run the operator operations among these through one tool each, such as `attentionFeed`, `attentionAnswer`, `runCancel`, `runResume` and `runAbandon` (see [Chat tools](/getting-started/ai-assistants/#chat-tools)). Slack's run-action buttons still work.
+The chat agent can also run the operator operations among these through one tool each, such as `attentionFeed`, `attentionAnswer`, `runCancel`, `runResume` and `runAbandon` (see [Chat tools](/reference/security/#the-chat-assistant)). Slack's run-action buttons still work.
 
 The chat commands that used to do this (`/workflow status`, `get`, `cancel`, `resume`, `abandon`, `approve`, `reject`, `respond`, and `/worktree`) are removed. Typing one does nothing and starts no AI turn: Archon answers `Unknown command: /workflow cancel` (or whichever was typed) and names the CLI command that replaces it.
 
