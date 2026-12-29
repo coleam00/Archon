@@ -81,7 +81,8 @@ export interface LayeredDefinitionsInput {
    * Who the base's remote reads (default-branch detection and the fetch) authenticate as;
    * this process when unset. A binding's start and its check set it to the binding's run-as
    * user's GitHub identity, so they never borrow the caller's credential, nor its scrub.
-   * Local reads stay on this process's env. Called only when the remote is read, since resolving it can fail.
+   * Local reads stay on this process's env. Called only when the remote is read, since
+   * resolving it can fail.
    */
   remoteIdentity?: () => Promise<RemoteReadIdentity>;
 }

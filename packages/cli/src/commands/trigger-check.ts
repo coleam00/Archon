@@ -30,7 +30,8 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * binding reads; for run-failed, the failed workflow declares every input the binding reads.
  * A binding with a problem refuses only its own starts, and is listed with its `fix`: what
  * removes or reconciles it, or, when its base's remote could not be read, what restores
- * the read. It also reports a missing `launch.cwd`, a run-ended binding that starts the workflow that ended, and two files that
+ * the read. It also reports a missing `launch.cwd`, a run-ended binding that starts the
+ * workflow that ended, and two files that
  * start the same stage. Each file with `on` that does not read (or that shares its source
  * with another) is listed under `unread`, with why and the command that fixes it, and fails
  * the check. Every other binding, including installed timers' config files
