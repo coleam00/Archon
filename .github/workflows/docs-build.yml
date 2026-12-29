@@ -18,6 +18,8 @@ on:
       - 'packages/plugin-manifest/**'
       # The plugin id rule the catalog applies, re-exported by plugin-manifest.
       - 'packages/paths/src/plugin-id.ts'
+      # The shape of /upgrading/pages.json.
+      - 'packages/paths/src/upgrading-pages.ts'
       - 'bun.lock'
       - '.github/workflows/docs-build.yml'
 

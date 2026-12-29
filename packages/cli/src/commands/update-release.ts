@@ -27,6 +27,7 @@ import {
   type Planned,
   type Steps,
 } from './update-move';
+import type { VersionRange } from './update-pages';
 import { PluginSync } from './update-plugins';
 import type { Command, ReleaseReport } from './update-report';
 import { swapExecutable } from './update-swap';
@@ -169,6 +170,11 @@ export class ReleaseMove implements Move {
         `${tag} is older than this install (v${install.version}); archon update does not go back: use the previous binary, or the installer with VERSION=${tag}`
       );
     report.target = version;
+  }
+
+  async versions(): Promise<VersionRange> {
+    if (this.report.target === null) throw new Error('versions before the target resolved');
+    return { from: this.install.version, to: this.report.target };
   }
 
   describe(): string[] {

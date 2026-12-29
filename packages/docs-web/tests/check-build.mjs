@@ -144,4 +144,20 @@ assert.ok(
     'archon-forge-example'
   )
 );
-console.log('Mocked plugin index and detail pages passed');
+
+// `archon update` reads this file; the upgrading index and the file list the same pages.
+const upgrading = new URL('../upgrading/', root);
+const { pages } = JSON.parse(readFileSync(new URL('pages.json', upgrading), 'utf8'));
+assert.ok(pages.length > 0);
+const listed = [
+  ...readFileSync(new URL('index.html', upgrading), 'utf8').matchAll(
+    /<li><a href="(\/upgrading\/[^"]+)">/g
+  ),
+].map(([, path]) => `https://archon.diy${path}`);
+assert.deepEqual(
+  pages.map(page => page.url),
+  listed
+);
+for (const { url } of pages)
+  assert.ok(existsSync(new URL(`..${new URL(url).pathname}index.html`, root)), url);
+console.log('Mocked plugin index, detail pages and upgrading list passed');

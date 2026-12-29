@@ -7,18 +7,40 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fetchWithRetry } from '@archon/git';
+import { z } from 'zod';
 import type { CommandResult, UpdateDeps, UpdateFlags } from './update';
 import type { Check, Move, Planned, Steps } from './update-move';
-import { tail } from './update-move';
+import { errorText, tail } from './update-move';
+import type { VersionRange } from './update-pages';
 import type { Command, SourceReport } from './update-report';
 
 /** The dependency install, with the Bun that runs this update, in the checkout. */
 const INSTALL = [process.execPath, 'install', '--frozen-lockfile'];
 
 /** The commit to move to, and for the upstream, where `fast-forward` fetches it from. */
-interface Target {
+interface TargetCommit {
   sha: string;
   upstream?: { remote: string; remoteRef: string };
+}
+
+interface Target extends TargetCommit {
+  /** What git answered for the root `package.json` of the checkout's commit and the target's. */
+  manifests: { from: CommandResult; to: CommandResult };
+}
+
+const manifestSchema = z.object({ version: z.string() });
+
+/** The release version a commit's root `package.json` states. */
+function versionIn(sha: string, manifest: CommandResult): string {
+  if (manifest.code !== 0)
+    throw new Error(`git could not read package.json at ${sha.slice(0, 12)}: ${tail(manifest)}`);
+  try {
+    return manifestSchema.parse(JSON.parse(manifest.stdout)).version;
+  } catch (error) {
+    throw new Error(`package.json at ${sha.slice(0, 12)} states no version: ${errorText(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 export class CheckoutMove implements Move {
@@ -98,6 +120,15 @@ export class CheckoutMove implements Move {
     this.report.target = this.target.sha;
   }
 
+  async versions(): Promise<VersionRange> {
+    const { target, report } = this;
+    if (!target) throw new Error('versions before the target resolved');
+    return {
+      from: versionIn(report.from, target.manifests.from),
+      to: versionIn(target.sha, target.manifests.to),
+    };
+  }
+
   /**
    * The target, checked to be a fast-forward of the checkout. `--ref` names a commit this
    * checkout knows; a dry run reads the upstream's local ref. Otherwise the upstream is read
@@ -148,8 +179,12 @@ export class CheckoutMove implements Move {
     });
   }
 
-  /** `target`, refused unless the checkout's HEAD is its ancestor. */
-  private async fastForwardOf(target: Target, env?: Record<string, string>): Promise<Target> {
+  /**
+   * `target`, refused unless the checkout's HEAD is its ancestor. The manifests are read here,
+   * while a quarantined target's objects exist; `versions` judges them, so one that does not
+   * read refuses nothing.
+   */
+  private async fastForwardOf(target: TargetCommit, env?: Record<string, string>): Promise<Target> {
     const { report } = this;
     const args = ['merge-base', '--is-ancestor', report.from, target.sha];
     if ((await this.deps.exec(['git', ...args], this.checkout, env)).code !== 0)
@@ -157,7 +192,12 @@ export class CheckoutMove implements Move {
         'preflight',
         `${report.targetRef} is not a fast-forward of the checkout's ${report.from}`
       );
-    return target;
+    const manifestAt = (sha: string) =>
+      this.deps.exec(['git', 'cat-file', 'blob', `${sha}:package.json`], this.checkout, env);
+    return {
+      ...target,
+      manifests: { from: await manifestAt(report.from), to: await manifestAt(target.sha) },
+    };
   }
 
   /**
