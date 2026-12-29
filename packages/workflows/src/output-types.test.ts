@@ -299,6 +299,52 @@ export const OUTPUT_ENUMS = {
     );
   });
 
+  const homeRoot = () => join(cwd, 'home', 'workflows');
+  async function writeHomeWorkflow(folder: string, yaml: string): Promise<void> {
+    const dir = join(homeRoot(), folder);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'workflow.yaml'), yaml);
+  }
+
+  test('a pack of the Archon home is found by name, written in that pack and current on check', async () => {
+    await writeHomeWorkflow('shared/block', BLOCK);
+    const path = join(homeRoot(), 'shared', '.shared', 'outputs.generated.ts');
+
+    expect(await generate({ target: 'shared' })).toMatchObject({ path, status: 'written' });
+    expect(await readFile(path, 'utf-8')).toContain('`archon workflow types shared`');
+    expect(await generate({ target: 'shared', check: true })).toMatchObject({ status: 'current' });
+  });
+
+  test('a workflow of the Archon home is found by name and by folder, also beside a broken project file', async () => {
+    await writeHomeWorkflow('shared/block', BLOCK);
+    await writePackWorkflow('alpha', 'broken', 'name: broken\n');
+
+    for (const target of ['block', join(homeRoot(), 'shared', 'block')])
+      expect(await generate({ target, out: 'block.gen.ts' })).toMatchObject({ workflows: 1 });
+  });
+
+  test('a project pack or workflow wins over one of the same name in the Archon home', async () => {
+    await writeHomeWorkflow('alpha/block', BLOCK);
+    await writeHomeWorkflow('shared/main', BLOCK.replace('name: block', 'name: main'));
+    await writePackWorkflow('alpha', 'main', MAIN);
+
+    expect(await generate({ target: 'alpha' })).toMatchObject({ path: packFile('alpha') });
+    // The project's `main` declares two outputs, the home's one.
+    expect(await generate({ target: 'main', out: 'main.gen.ts' })).toMatchObject({ nodes: 2 });
+  });
+
+  test('a name in neither folder is refused naming both and what did not load in each', async () => {
+    await writePackWorkflow('alpha', 'broken', 'name: broken\n');
+    await writeHomeWorkflow('shared/block', 'name: block\n');
+
+    const refusal = await generate({ target: 'missing' }).catch((error: Error) => error.message);
+    expect(refusal).toContain(
+      `No pack or workflow 'missing' in ${join(cwd, '.archon', 'workflows')} or ${homeRoot()}.`
+    );
+    expect(refusal).toContain('broken.yaml');
+    expect(refusal).toContain('workflow.yaml');
+  });
+
   test('a target that names nothing, and one with no output_format, are errors', async () => {
     await writePackWorkflow(
       'alpha',

@@ -8,7 +8,6 @@
  * build, the default home derived from HOME, telemetry left on, or the raw exit code
  * of one representative per contract.
  */
-import { NO_DEFAULT_PROVIDER_MESSAGE } from '@archon/provider-contract';
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { RUN_GITHUB_IDENTITY_KEYS } from '@archon/workflows/utils/github-token-policy';
 import { assertRunForgeAccess, ForgeRequirementError } from '@archon/workflows/run-forge-access';
@@ -3194,7 +3193,9 @@ it('validate and dry run resolve providers as a run does, and refuse what it ref
     cli('workflow', 'dry-run', name, '--message', 'hi', '--default-stubs', '--json');
   const expectRefused = ({ status, stdout, stderr }: Awaited<ReturnType<typeof cli>>) => {
     expect(status, stdout + stderr).toBe(1);
-    expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
+    expect(stdout + stderr).toContain(
+      `No default provider: set 'defaultAssistant' in ${join(home, 'config.yaml')}`
+    );
   };
   try {
     expectRefused(await dryRun());

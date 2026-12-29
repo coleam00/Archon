@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import { beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
@@ -995,7 +996,7 @@ test.each([
     nodes: [{ id: 'ai', prompt: 'never spend', ...model }],
   });
   await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
-    "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup"
+    `No default provider: set 'defaultAssistant' in ${getArchonConfigPath()} or run archon setup`
   );
   expect(deps.getAgentProvider).not.toHaveBeenCalled();
   await expect(

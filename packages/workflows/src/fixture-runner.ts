@@ -32,14 +32,13 @@
  * The TARGET that `exec-code: true` nodes execute against is a scratch worktree of the
  * caller repo's HEAD (see {@link withExecWorkspace}), never the operator's tree.
  */
-import { readdir, realpath, rm, stat } from 'node:fs/promises';
+import { realpath, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
 import { execFileAsync } from '@archon/git';
 import { runWorktreeCommand } from '@archon/git/worktree-command';
-import { readBundleIndex } from './defaults/bundle-inventory';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import {
   RESERVED_FIXTURE_KEYS,
@@ -68,8 +67,8 @@ import {
   type WorkflowSourceRoots,
 } from './workflow-source';
 import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
-import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
-import { parseYaml } from './loader';
+import { discoverFixtures, exists, type DiscoveredFixture } from './fixture-discovery';
+import { FIXTURE_SUFFIX } from './fixture-layout';
 import { attentionLabelsSchema } from './schemas/wait-node';
 import {
   fixtureReachedFailure,
@@ -184,141 +183,6 @@ function validateFixtureStubOwnership(
   return iterationStubs;
 }
 
-// Discovery walks user directories. This is a hang-guard margin for a pathological
-// tree, not a mirror of discovery's cap (MAX_DISCOVERY_DEPTH is 1, and the catalog
-// reaches one packaged-scanner level deeper): fixtures below the catalog's reach are
-// discovered here but can never match a loadable workflow.
-const MAX_WALK_DEPTH = 12;
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-interface DiscoveredFixture {
-  /** Display path relative to its discovery scope root, e.g. `sdlc/deliver/fixtures/clean.stubs.yaml`. */
-  readonly label: string;
-  /** Directory segments between the scope root and `fixtures/`, e.g. `['sdlc', 'deliver']`. */
-  readonly dirs: readonly string[];
-  readonly path: string;
-  readonly workflowNames: readonly string[];
-}
-
-/**
- * Collect every `*.yaml` sibling of a `fixtures/` dir and read its declared workflow
- * names. Sorted: these names reach the operator in a no-matching-workflow failure.
- */
-async function workflowNamesBeside(fixturesDir: string): Promise<string[]> {
-  const parent = join(fixturesDir, '..');
-  const names: string[] = [];
-  for (const entry of await readdir(parent)) {
-    if (!entry.endsWith('.yaml') && !entry.endsWith('.yml')) continue;
-    try {
-      const doc = parseYaml(await Bun.file(join(parent, entry)).text());
-      if (
-        doc !== null &&
-        typeof doc === 'object' &&
-        typeof (doc as { name?: unknown }).name === 'string'
-      ) {
-        names.push((doc as { name: string }).name);
-      }
-    } catch (error) {
-      getLog().debug(
-        { file: entry, error: (error as Error).message },
-        'fixture_runner.sibling_workflow_read_failed'
-      );
-    }
-  }
-  // Sorted, not merely deduped: two sibling workflow YAMLs beside one fixtures/ dir
-  // would otherwise yield names in filesystem order, and these reach the operator in
-  // a no-matching-workflow failure. Covered by the two-sibling test.
-  return [...new Set(names)].sort();
-}
-
-/** Every fixture file directly inside one `fixtures/` directory. */
-async function fixturesInDir(
-  scopeRoot: string,
-  workflowDir: string,
-  fixturesDir: string
-): Promise<DiscoveredFixture[]> {
-  const dirs = relative(scopeRoot, workflowDir)
-    .split(sep)
-    .filter(segment => segment.length > 0);
-  const workflowNames = await workflowNamesBeside(fixturesDir);
-  // No catch: the walk already saw this directory, so a read failure here is a real
-  // fault (EACCES/EIO), not an absence. Swallowing it would let `workflow test` exit 0
-  // having silently skipped a directory instead of certifying it.
-  const files = await readdir(fixturesDir);
-  return files
-    .filter(file => file.endsWith(FIXTURE_SUFFIX))
-    .map(file => ({
-      label: [...dirs, FIXTURES_DIR, file].join('/'),
-      dirs,
-      path: join(fixturesDir, file),
-      workflowNames,
-    }));
-}
-
-/** Depth-first walk below one scope root, in whatever order the filesystem yields. */
-async function walkForFixtures(
-  scopeRoot: string,
-  dir: string,
-  depth: number
-): Promise<DiscoveredFixture[]> {
-  if (depth > MAX_WALK_DEPTH) return [];
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-  const found: DiscoveredFixture[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const path = join(dir, entry.name);
-    found.push(
-      ...(entry.name === FIXTURES_DIR
-        ? await fixturesInDir(scopeRoot, dir, path)
-        : await walkForFixtures(scopeRoot, path, depth + 1))
-    );
-  }
-  return found;
-}
-
-/**
- * Fixtures of every scope, in scope order and by label within a scope. The bundled root also
- * holds packs that do not ship, so there only the packs the bundle index lists are walked.
- */
-async function discoverFixtures(
-  scopes: readonly { root: string; bundled: boolean }[]
-): Promise<DiscoveredFixture[]> {
-  const seen = new Set<string>();
-  const found: DiscoveredFixture[] = [];
-  for (const { root, bundled } of scopes) {
-    if (!(await exists(root))) continue;
-    // Path targets compare against fixture paths by real path, so discovery reports
-    // canonical spellings and a target spelled through a symlink still matches
-    // (e.g. macOS /tmp → /private/tmp).
-    const scopeRoot = await realpath(root).catch(() => root);
-    const starts = bundled
-      ? (await readBundleIndex()).map(pack => join(scopeRoot, pack))
-      : [scopeRoot];
-    const walked = await Promise.all(starts.map(dir => walkForFixtures(scopeRoot, dir, 0)));
-    // `readdir` order differs between machines, and this order reaches the report a human
-    // reads. This sort alone defines it; nothing downstream reorders.
-    for (const fixture of walked.flat().sort((a, b) => (a.label < b.label ? -1 : 1))) {
-      // Keyed on the scope-relative label, not the absolute path: an absolute path is
-      // unique per scope by construction, so keying on it would never dedup anything and
-      // a project copy of a bundled workflow would run both fixtures. The label is what
-      // makes an override shadow the copy it overrides, matching how `workflow-discovery`
-      // resolves the same scope chain for the workflow files themselves.
-      if (seen.has(fixture.label)) continue;
-      seen.add(fixture.label);
-      found.push(fixture);
-    }
-  }
-  return found;
-}
-
 export interface FixtureCheckResult {
   readonly fixture: string;
   readonly workflow: string;
@@ -348,6 +212,8 @@ export interface FixtureReport {
   readonly results: readonly FixtureCheckResult[];
   readonly passed: number;
   readonly failed: number;
+  /** Labels of the entries beside the selected fixtures that no fixture name marks. */
+  readonly ignored: readonly string[];
 }
 
 export interface RunFixturesOptions {
@@ -538,7 +404,7 @@ export async function runFixtures(options: RunFixturesOptions): Promise<FixtureR
   ]);
 
   const byName = new Map(options.workflows.map(ws => [ws.workflow.name, ws]));
-  const selected = await selectFixtures(all, byName, options);
+  const { selected, ignored } = await selectFixtures(all, byName, options);
 
   const results = await withCapturedFixtureSource(
     options.cwd,
@@ -556,6 +422,7 @@ export async function runFixtures(options: RunFixturesOptions): Promise<FixtureR
     results,
     passed: results.filter(r => r.pass).length,
     failed: results.filter(r => !r.pass).length,
+    ignored,
   });
 }
 
@@ -563,8 +430,8 @@ async function selectFixtures(
   all: DiscoveredFixture[],
   byName: ReadonlyMap<string, WorkflowWithSource>,
   options: RunFixturesOptions
-): Promise<DiscoveredFixture[]> {
-  let selected = all;
+): Promise<{ selected: DiscoveredFixture[]; ignored: string[] }> {
+  let matching = all;
   if (options.target !== undefined) {
     const targetName = options.target;
     // A target resolves when it names a discovered workflow, a directory above a
@@ -584,17 +451,18 @@ async function selectFixtures(
     // "no discovered workflow matches" failure instead of the documented exit-1 error. The
     // suggestion list below applies the same gate.
     const targetIsLoadedWorkflow = byName.has(targetName);
-    selected = all.filter(
+    matching = all.filter(
       fixture =>
         (targetIsLoadedWorkflow && fixture.workflowNames.includes(targetName)) ||
         fixture.dirs.includes(targetName) ||
         isPathInside(targetReal, fixture.path, { lexical: true })
     );
-    if (selected.length === 0) {
+    if (matching.every(entry => entry.ignored)) {
+      const fixtures = all.filter(entry => !entry.ignored);
       // Suggest only workflows a discovered fixture actually targets AND that the catalog
       // loaded; the full catalog would point the user at workflows that cannot satisfy the
       // command, and a fixture beside an unloadable workflow would too.
-      const names = [...new Set(all.flatMap(f => f.workflowNames))]
+      const names = [...new Set(fixtures.flatMap(f => f.workflowNames))]
         .filter(name => byName.has(name))
         .sort()
         .join(', ');
@@ -602,14 +470,25 @@ async function selectFixtures(
         names.length > 0
           ? ` Name a workflow with fixtures (${names}), a workflow folder or pack name ` +
             'containing them, or a path to such a directory.'
-          : all.length === 0
+          : fixtures.length === 0
             ? ' No workflow in any discovery scope declares fixtures.'
             : ' Discovered fixtures target no workflow in the discovery catalog.';
-      throw new Error(`No fixtures found for '${targetName}'.${hint}`);
+      throw new Error(
+        [
+          `No fixtures found for '${targetName}'.${hint}`,
+          ...ignoredFixtureLines(ignoredLabels(matching)),
+        ].join('\n')
+      );
     }
   }
-  return selected;
+  return {
+    selected: matching.filter(entry => !entry.ignored),
+    ignored: ignoredLabels(matching),
+  };
 }
+
+const ignoredLabels = (entries: readonly DiscoveredFixture[]): string[] =>
+  entries.filter(entry => entry.ignored).map(entry => entry.label);
 
 async function runOneFixture(
   fixture: DiscoveredFixture,
@@ -771,8 +650,18 @@ function traceLines(trace: readonly DryRunTraceSummary[] | undefined): string[] 
   return ['    trace:', ...trace.map(entry => `      ${formatDryRunTraceLine(entry)}`)];
 }
 
+/** The lines naming what `fixtures/` folders hold that no run reads; none when there is nothing. */
+export function ignoredFixtureLines(ignored: readonly string[]): string[] {
+  if (ignored.length === 0) return [];
+  return [
+    `Ignored, because a fixture's name ends in ${FIXTURE_SUFFIX}:`,
+    ...ignored.map(label => `  ${label}`),
+  ];
+}
+
 export function formatFixtureReport(report: FixtureReport): string {
-  if (report.results.length === 0) return 'No dry-run fixtures found.';
+  const ignored = ignoredFixtureLines(report.ignored);
+  if (report.results.length === 0) return ['No dry-run fixtures found.', ...ignored].join('\n');
   const lines: string[] = [];
   for (const r of report.results) {
     const mark = r.pass ? '✔' : '✘';
@@ -795,6 +684,6 @@ export function formatFixtureReport(report: FixtureReport): string {
       );
     }
   }
-  lines.push('', `${String(report.passed)} passed, ${String(report.failed)} failed`);
+  lines.push(...ignored, '', `${String(report.passed)} passed, ${String(report.failed)} failed`);
   return lines.join('\n');
 }

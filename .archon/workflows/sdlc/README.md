@@ -738,8 +738,8 @@ wait, and no step follows. So each workflow declares its endings:
 - Every other outcome stops the item on purpose. `returns.summary` names the property
   that says why, which the attention queue shows on the stop.
 
-`archon validate workflows` warns `[stops]` for each outcome left stopping. A warning
-that remains is an outcome a person or a later pass has to take.
+`archon validate workflows` warns `[stops]` for each outcome left stopping, of a workflow
+a binding starts. A warning that remains is an outcome a person or a later pass has to take.
 
 ### A node's streams are the operator's channel
 
