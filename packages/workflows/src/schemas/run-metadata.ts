@@ -719,7 +719,8 @@ const absolutePathSchema = z
 
 /**
  * Where a run's project definitions (workflows, commands, scripts, an in-repository pack,
- * `.archon/config.yaml`) came from.
+ * `.archon/config.yaml`) came from. Its pack settings have a record of their own
+ * ({@link runPackSettingsSchema}), since an explicit source does not supply them.
  *
  * - `base`: the base branch commit fetched at the start, with the files uncommitted in the
  *   operator's checkout laid on top. `local_files` names every file taken from the
@@ -826,8 +827,8 @@ export const workflowSourceMetadataSchema = z.object({
    */
   definitions: runDefinitionsSchema.optional(),
   /**
-   * Absent on a run that reads its settings from its working directory: an in-place run, a
-   * chat or web run, and one prepared before settings were captured.
+   * Absent on a run that reads its settings from its working directory: an in-place run, one
+   * of a folder project, and one prepared before settings were captured.
    */
   pack_settings: runPackSettingsSchema.optional(),
 });

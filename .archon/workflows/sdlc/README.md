@@ -150,8 +150,9 @@ survive.
 
 ### 6. Choose the pack settings
 
-A project sets the pack's settings in `.archon/packs/sdlc.yaml`, under `settings:`,
-committed so isolated runs see it:
+A project sets the pack's settings in `.archon/packs/sdlc.yaml`, under `settings:`. Runs
+read the file from the base branch, so land it there; a pull request that edits it is
+judged by the base branch's values until it merges:
 
 ```yaml
 settings:
