@@ -50,7 +50,9 @@ Route by intent:
    is missing, say which, propose wording, and get the user's agreement before
    launching. `operate/running.md` has the full check.
 3. **Launch without following.** Name the workflow and the project, and pass the work
-   as a message, the workflow's declared inputs with `--input`, or both. `--no-follow`
+   as a message, the workflow's declared inputs with `--input`, or both. When
+   `archon workflow list` shows `Message (required)` or `Message (optional)`, the message
+   fills one of those inputs: give the message or that input, not both. `--no-follow`
    returns once the start is admitted or queued, with the run's id:
 
    ```bash

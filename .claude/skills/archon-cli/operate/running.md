@@ -159,7 +159,11 @@ required, and an undeclared name is refused.
 archon workflow run --workflow sdlc-triage --project <project> --item issue-42 --input issue=42 --no-follow
 ```
 
-Inputs and a message can be combined.
+Inputs and a message can be combined, with one exception. When `archon workflow list
+<name>` shows a `Message (required)` or `Message (optional)` line, the message fills one of
+the inputs. Give the work as `--message` and leave that input out: a start that gives both
+is refused. `--json` names the input, as `message.input`. `Message (required)` also means
+that a start with neither is refused.
 
 ## Monitoring
 
