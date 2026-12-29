@@ -1766,6 +1766,18 @@ DROP INDEX IF EXISTS idx_workflow_runs_item;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
   ON remote_agent_workflow_runs(item_id, started_at)
   WHERE item_id IS NOT NULL AND (metadata->>'observes_item') IS NULL;
+-- The ended-run list: the runs that failed, and those that completed with a named outcome, by
+-- when each ended. Expression and predicates are spelled as the read spells them.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    codebase_id)
+  WHERE (status = 'failed' OR (status = 'completed' AND outcome = 'failed'));
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_named
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    completed_outcome, codebase_id)
+  WHERE status = 'completed' AND outcome IS NULL AND completed_outcome IS NOT NULL;
 -- Open-work inbox (#2747): adopter lookup by adopted run.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
   ON remote_agent_workflow_runs(adopted_from_run_id) WHERE adopted_from_run_id IS NOT NULL;

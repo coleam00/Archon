@@ -71,7 +71,8 @@ export const workflowHelp: HelpGroup = {
       command: 'workflow',
       subcommand: 'runs',
       spec: 'workflow runs [--json]',
-      description: 'List recent runs (all statuses) for this project',
+      description:
+        'List recent runs (all statuses) for this project; to ask what failed since a time, use --since',
       prints:
         "one line per run; with --item or --item-of, the item's runs, questions, answers and merge;\nwith --json, { runs, total, scopeFallback, ... }, or the item as one JSON document",
       scopedFlags: [
@@ -89,6 +90,10 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
+    operationEntry(
+      'runListEnded',
+      'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
+    ),
     {
       kind: 'command',
       command: 'workflow',

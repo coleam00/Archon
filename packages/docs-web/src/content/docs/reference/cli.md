@@ -1278,6 +1278,8 @@ List recent runs of every execution status for the current project, resolved fro
 archon workflow runs
 archon workflow runs --json
 archon workflow runs --json --verbose  # add per-node state and attention to each run
+archon workflow runs --since 7d --failed        # what failed since then, and why
+archon workflow runs --since 7d --outcome replan # completed with that named outcome
 archon workflow runs --status failed   # filter to one status
 archon workflow runs --limit 50        # cap rows (default 20)
 archon workflow runs --throughput      # effective output tok/s by run and model
@@ -1287,6 +1289,48 @@ archon workflow runs --open            # failed, unadopted runs; ended items are
 archon workflow runs --item issue-42   # one item: its runs, links, open questions, answers and rulings
 archon workflow runs --item-of <run-id> --json  # the item a run belongs to
 ```
+
+#### Runs that ended since a time
+
+`--since <time>` lists the runs that ended at or after a time, newest end first. It takes
+`40m`, `24h`, `7d`, `2w` or an ISO date or time, as [`archon metrics`](#metrics-name) does. The window
+is about when a run ended, not when it started: a run started before the weekend can fail during
+it. A failed run that was resumed leaves the list until it ends again. Say which runs you want:
+
+- `--failed` lists the runs that failed, each with why: those whose status is `failed`, and those
+  that completed with the boolean outcome `failed`. A run that recorded no reason says so. A
+  launch failure reads as `workflow attention` says it; `workflow get <run-id>` has the full error.
+- `--outcome <name>` lists the runs that completed with an outcome their workflow names itself,
+  such as `approve` or `replan`. It never matches the boolean `succeeded` or `failed`; asked for
+  one of those names, the list says so and points to `--failed`.
+
+Archon does not guess that a named outcome is a failure, not even one called `failed`. The
+`--failed` list ends with how many runs completed with each named outcome in the same time.
+(`workflow attention --watch` also marks a named outcome spelled `failed` with `look`: that asks
+you to read the run, and says nothing about whether it failed.) A failed sub-run and its failed
+parent are both listed and both counted; the sub-run names its parent.
+
+The list covers the working directory's project, `--project <id|name|key>` or `--all`, and prints
+at most `--limit` runs (default 20, at most 500). When more match, it says how many are not shown.
+The other flags of `workflow runs`, such as `--status`, `--open` and `--item`, are refused beside
+`--since`; `--status` still reads the execution status only. `--verbose` is accepted, as on every
+command, but only raises the log level: it adds nothing to this list.
+
+`--json` prints `{ since, ending, runs, total, namedOutcomes, degraded, note? }`. `note` is there
+when `--outcome` names `succeeded` or `failed`, and says that the boolean outcome is not included. `total` counts every
+match, `namedOutcomes` holds `{ outcome, runs }` per name, and `degraded` the listed runs that
+could not be read. An entry of `runs` has the run's `id`, `workflow`, `pack`, `status`, `outcome`,
+`startedAt`, `completedAt` and `cancelledByNode`, its `project` name, its `item`
+(`{ key, title }` or null), its `parentRunId`, and with `--failed` its `reason`: lines of text,
+empty when none was recorded.
+
+This list is an operator operation: the HTTP API ([`POST /api/run/list-ended`](/reference/api/)),
+the chat agent and the MCP connector's `operate_read` reach the same `runListEnded` entry, with
+the same input, result and refusals. There, a call without `project` reads the whole install.
+Anyone may read it. It refuses `unknown_project`, `project_ambiguous` and `input_invalid`, and
+exits 2 on a refusal.
+
+#### Recent runs
 
 `--throughput` adds effective output throughput per listed run and an aggregate grouped
 by exact provider + requested model across **only the listed runs**. It prints the sample's

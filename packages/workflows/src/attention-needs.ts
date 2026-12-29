@@ -92,7 +92,9 @@ export function attentionWatchReader(
           closesShown: shown.delete(line.ref) || options.resumed === true,
         };
       case 'terminal':
-        // A run that ran to the end and judged its work unsuccessful needs a look too.
+        // A run that ran to the end and judged its work unsuccessful needs a look too. A prompt
+        // to read the run, not a verdict on it: a named outcome spelled `failed` gets one too,
+        // though it does not make the run a failed one (`runSaysFailed`).
         return {
           needs: line.status === 'failed' || line.outcome === 'failed' ? 'look' : 'nothing',
         };

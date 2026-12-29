@@ -248,6 +248,13 @@ describe('help shows only flags the command accepts', () => {
     for (const flag of refused) expect(shown).not.toContain(flag);
   });
 
+  it("a command's own account of a global flag is not shown for the operation beside it", () => {
+    const showing = helpOptionGroups(['workflow', 'runs'])
+      .filter(({ flags }) => flags.some(({ spec }) => flagsIn(spec).includes('verbose')))
+      .map(({ title }) => title);
+    expect(showing).toEqual(['Options:']);
+  });
+
   it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
     expect(invocationsOf('trigger schedule <install|remove|status> --binding <file>', [])).toEqual([
       ['trigger', 'schedule', 'install'],
@@ -1279,7 +1286,10 @@ Commands:
                              Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
                              (<dir>/.archon/workflows, default: the current directory) instead of the project's
   workflow status [--json]   Show running/paused workflows for this project
-  workflow runs [--json]     List recent runs (all statuses) for this project
+  workflow runs [--json]     List recent runs (all statuses) for this project; to ask what failed since a time, use --since
+  workflow runs --since <40m|24h|7d|2w|ISO> [--failed] [--outcome <name>] [--project <id|name|key>] [--all] [--limit <n>] [--data-file <path|->] [--json]
+                             List the runs that failed since a time, by status or by the boolean outcome they completed
+                             with, each with why; or, with --outcome, those that completed with that named outcome
   workflow get <run-id> [--json] Show detail for a single run (any status)
   workflow artifacts <run-id> [path] [--json]
                              List a run's artifact files, or print one
@@ -1506,7 +1516,7 @@ Options:
   --events                   workflow status|get: With --json --verbose: raw event rows instead of node summaries
   --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     workflow status: Only active runs reported unreachable: their recorded owner on this host does not answer
-  --all                      workflow status|runs: All projects, not only the current one
+  --all                      workflow status: All projects, not only the current one
   --status <status>          workflow runs: Only runs in one status (running, completed, failed, ...)
   --item <key>               workflow runs: Read the item's runs, open questions and answers
                              workflow wait: The item to wait on: its live runs, and its starts still waiting to run
@@ -1514,8 +1524,7 @@ Options:
   --no-item                  trigger fire: Start the run on no item instead of inheriting the firing run's item
   --priority                 trigger fire: Give the start's item priority once, when the fire is accepted
   --open                     workflow runs: The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out
-  --limit <n>                workflow runs: Max rows (default 20)
-                             workflow items: Items a page (default 20, at most 100)
+  --limit <n>                workflow items: Items a page (default 20, at most 100)
   --timeout <seconds>        workflow wait: Give up after N seconds (default: wait indefinitely)
   --follow                   workflow logs: Stream appended rows until the run ends
   --format <jsonl|text>      workflow logs: jsonl (default) prints the exact transcript;
@@ -1534,6 +1543,7 @@ Examples:
   archon workflow dry-run archon-investigate --stubs ./stubs.yaml --json
   archon workflow try --workflow my-draft --project my-app --source ../my-app-draft
   archon workflow runs --json
+  archon workflow runs --since 7d --failed
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md
   archon project list --json

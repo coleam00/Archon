@@ -19,12 +19,15 @@ Every `<run-id>` below accepts the short 8-character id that `workflow runs` pri
 archon workflow status                         # running and paused runs in this project
 archon workflow status --all                   # the whole install
 archon workflow runs                           # recent runs of every status
-archon workflow runs --status failed --limit 50
+archon workflow runs --since 7d --failed       # what failed in the last seven days, and why
+archon workflow runs --since 7d --outcome replan   # runs that completed with that named outcome
 archon workflow get <run-id>                   # one run: status, nodes, outcome
 archon workflow logs <run-id> --follow --format text
 ```
 
 `get` reports two separate facts. The status (`running`, `paused`, `completed`, `failed`, `cancelled`) says how execution went. The outcome (`succeeded` or `failed`), when the workflow declares one, is the workflow's verdict on the work. A `completed` run with outcome `failed` ran to the end and judged the work unsuccessful.
+
+`--since 7d --failed` lists both kinds of failure that ended in that time, whenever the run started, each with its reason. A workflow can also declare outcomes of its own, such as `approve` or `replan`. Archon cannot tell whether one of those is a failure, so the list counts those runs without judging them; ask for them by name with `--outcome`, which never matches the boolean `succeeded` or `failed`. `--status failed` reads the status only, so it leaves out the runs that completed with outcome `failed`. `--since` takes `40m`, `24h`, `7d`, `2w` or an ISO date or time.
 
 To block until one run finishes or needs you, use `archon workflow wait <run-id>`. It is the partner of `archon workflow run ... --no-follow`: take the run id from the start and wait on it instead of polling `get`. It has no default timeout. It exits 0 when the run finishes or needs you, whatever the run's status; the status is on stdout.
 
