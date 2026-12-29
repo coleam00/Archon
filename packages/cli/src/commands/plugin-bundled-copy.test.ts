@@ -1,10 +1,11 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readBundledPacks } from '@archon/workflows/bundled-scope';
 import { pluginCommand } from './plugin';
+import { copyPackIntoProject } from './plugin-installed';
 
 const track = trackTempRoots();
 
@@ -55,4 +56,29 @@ test('copy of a name no bundled pack has fails and names the bundled packs', asy
   const result = await copy('no-such-pack', project);
   expect(result.code).toBe(1);
   expect(result.err).toContain('no-such-pack is not a bundled pack');
+});
+
+test('copy of a bundled pack refuses while another plugin command holds the lock', async () => {
+  const project = join(track(await mkdtemp(join(tmpdir(), 'archon-bundled-copy-'))), 'project');
+  await mkdir(join(project, '..', 'plugins', '.mutation-lock'), { recursive: true });
+  const [name = ''] = [...(await readBundledPacks()).keys()];
+  const result = await copy(name, project);
+  expect(result.code).toBe(1);
+  expect(result.err).toContain('.mutation-lock');
+});
+
+test('a copy that fails part way leaves nothing behind and can be retried', async () => {
+  const projectDir = track(await mkdtemp(join(tmpdir(), 'archon-partial-copy-')));
+  const env = { pluginsDir: join(projectDir, 'plugins'), archonVersion: '0.0.0-test', projectDir };
+  const write = (staging: string) => writeFile(join(staging, 'pack.yaml'), 'name: kit\n');
+  const workflows = join(projectDir, '.archon', 'workflows');
+  await expect(
+    copyPackIntoProject('kit', env, async staging => {
+      await write(staging);
+      throw new Error('disk full');
+    })
+  ).rejects.toThrow('disk full');
+  expect(await readdir(workflows)).toEqual([]);
+  await copyPackIntoProject('kit', env, write);
+  expect(await readdir(workflows)).toEqual(['kit']);
 });

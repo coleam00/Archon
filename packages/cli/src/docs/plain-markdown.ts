@@ -12,14 +12,22 @@ export function nextFence(fence: FenceState, line: string): FenceState {
 }
 
 /** What an MDX page adds to its Markdown: an import, or a component on a line of its own. */
-const MDX_LINE = /^(?:import\s.*\sfrom\s.*;|<[A-Z][^>]*\/>)\s*$/;
+const MDX_IMPORT = /^import\s.*\sfrom\s.*;\s*$/;
+const MDX_COMPONENT = /^<([A-Z]\w*)[^>]*\/>\s*$/;
+
+function withoutMdx(line: string, component: (name: string) => string): string {
+  if (MDX_IMPORT.test(line)) return '';
+  const name = MDX_COMPONENT.exec(line)?.[1];
+  return name === undefined ? line : component(name);
+}
 
 /**
  * Outside code fences: an aside (`:::note[Title]`) becomes a block quote that starts with its
- * type and title, and an HTML comment on a line of its own goes. In MDX, one-line imports and
- * self-closing components go too.
+ * type and title, and an HTML comment on a line of its own goes. An MDX page is given with
+ * `component`, which returns the Markdown that stands for a self-closing component; its
+ * one-line imports go.
  */
-export function plainMarkdown(source: string, { mdx }: { mdx: boolean }): string {
+export function plainMarkdown(source: string, component?: (name: string) => string): string {
   const out: string[] = [];
   let fence: FenceState;
   let aside = false;
@@ -28,14 +36,14 @@ export function plainMarkdown(source: string, { mdx }: { mdx: boolean }): string
     if (fence === undefined && line === '' && (out.length === 0 || out.at(-1) === '')) return;
     out.push(aside ? `> ${line}`.trimEnd() : line);
   };
-  for (const text of source.split('\n')) {
+  for (const line of source.split('\n')) {
     const inside = fence !== undefined;
-    fence = nextFence(fence, text);
+    fence = nextFence(fence, line);
     if (inside || fence !== undefined) {
-      emit(text);
+      emit(line);
       continue;
     }
-    if (mdx && MDX_LINE.test(text)) continue;
+    const text = component === undefined ? line : withoutMdx(line, component);
     const opening = /^\s*:::([a-z]+)(?:\[(.*)\])?\s*$/.exec(text);
     if (opening?.[1] !== undefined) {
       const type = opening[1].charAt(0).toUpperCase() + opening[1].slice(1);

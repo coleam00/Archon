@@ -62,7 +62,7 @@ export async function pluginCommand(
     if (subcommand === 'check') return await checkPlugin(target, env, options);
     // A bundled pack's name is one path segment, which no plugin id is.
     if (subcommand === 'copy' && !target.includes('/')) {
-      await copyBundledPack(target, env);
+      await withPluginMutationLock(env.pluginsDir, () => copyBundledPack(target, env));
       return 0;
     }
     const ref = parsePluginRef(target);

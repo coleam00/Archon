@@ -57,31 +57,51 @@ async function readGroup(docsRoot: string, directory: string): Promise<DocsPage[
   const files = (await readdir(join(docsRoot, directory), { recursive: true }))
     .filter(file => PAGE_EXTENSION.test(file))
     .map(file => `${directory}/${file.replaceAll('\\', '/')}`);
-  const pages = await Promise.all(files.map(file => readPage(docsRoot, file)));
-  return pages
+  const sources = (await Promise.all(files.map(file => readPage(docsRoot, file))))
     .filter(({ draft }) => !draft)
-    .sort((a, b) => a.order - b.order || a.page.slug.localeCompare(b.page.slug))
-    .map(({ page }) => page);
+    .sort((a, b) => a.order - b.order || a.slug.localeCompare(b.slug));
+  return sources.map(({ slug, title, description, body, mdx }) => {
+    const component = (name: string): string => {
+      if (name !== 'UpgradePages')
+        throw new Error(
+          `Docs page ${slug} uses <${name} />, which \`archon docs\` cannot print. Write it in Markdown, or render it in docs-site.ts.`
+        );
+      // The site's component lists the release pages: the group's other pages, in its order.
+      return sources
+        .filter(other => other.slug !== slug)
+        .map(other => `- [${other.title}](/${other.slug}/)`)
+        .join('\n');
+    };
+    const markdown = plainMarkdown(body, mdx ? component : undefined);
+    return { slug, description, markdown: `# ${title}\n\n${markdown}` };
+  });
 }
 
-async function readPage(
-  docsRoot: string,
-  file: string
-): Promise<{ page: DocsPage; order: number; draft: boolean }> {
+/** A page as its file states it, before its body is made plain Markdown. */
+interface PageSource {
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  mdx: boolean;
+  order: number;
+  draft: boolean;
+}
+
+async function readPage(docsRoot: string, file: string): Promise<PageSource> {
   const source = (await readFile(join(docsRoot, file), 'utf8')).replace(/\r\n/g, '\n');
   const block = FRONTMATTER.exec(source);
   const parsed = frontmatterSchema.safeParse(block ? parseYaml(block[1] ?? '') : undefined);
   if (!parsed.success)
     throw new Error(`Docs page ${file}: ${z.prettifyError(parsed.error)}`, { cause: parsed.error });
   const { title, description, draft, sidebar } = parsed.data;
-  const body = plainMarkdown(source.slice(block?.[0].length ?? 0), { mdx: file.endsWith('.mdx') });
   return {
-    page: {
-      // The site's path for the file: `index` names its folder.
-      slug: file.replace(PAGE_EXTENSION, '').replace(/\/index$/, ''),
-      description: description.trim().replace(/\s+/g, ' '),
-      markdown: `# ${title}\n\n${body}`,
-    },
+    // The site's path for the file: `index` names its folder.
+    slug: file.replace(PAGE_EXTENSION, '').replace(/\/index$/, ''),
+    title,
+    description: description.trim().replace(/\s+/g, ' '),
+    body: source.slice(block?.[0].length ?? 0),
+    mdx: file.endsWith('.mdx'),
     // Starlight puts pages without an order last.
     order: sidebar.order ?? Number.MAX_SAFE_INTEGER,
     draft,

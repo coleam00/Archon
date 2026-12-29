@@ -1,6 +1,7 @@
 /** `archon plugin remove | copy | list`: operations on plugins already installed, and copies of bundled packs. */
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import { isBinaryReceipt } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
 import {
@@ -16,6 +17,7 @@ import {
   pathExists,
   type PluginCommandEnvironment,
   type PluginEnvironment,
+  stagingName,
 } from './plugin-common';
 
 export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Promise<void> {
@@ -52,9 +54,9 @@ export async function copyPlugin(ref: PluginRef, env: PluginEnvironment): Promis
   if (receipt.manifest.kind !== 'workflow-pack') {
     throw new Error(`${ref.id} is a ${receipt.manifest.kind} plugin; only workflow packs copy`);
   }
-  const target = await projectPackTarget(env, receipt.manifest.name);
-  await mkdir(dirname(target), { recursive: true });
-  await cp(packTreePath(env.pluginsDir, receipt.id, receipt.commit), target, { recursive: true });
+  const target = await copyPackIntoProject(receipt.manifest.name, env, staging =>
+    cp(packTreePath(env.pluginsDir, receipt.id, receipt.commit), staging, { recursive: true })
+  );
   console.log(`Copied ${ref.id} (commit ${receipt.commit}) to ${target}`);
   console.log(
     '  Its workflows are now project workflows under their own names. `archon plugin update` does not change this copy.'
@@ -71,24 +73,43 @@ export async function copyBundledPack(name: string, env: PluginEnvironment): Pro
       `${name} is not a bundled pack (bundled: ${[...packs.keys()].join(', ') || 'none'}). An installed plugin is named by its id, owner/repo[/path].`
     );
   }
-  const target = await projectPackTarget(env, name);
-  for (const [path, content] of files) {
-    await mkdir(dirname(join(target, path)), { recursive: true });
-    await writeFile(join(target, path), content);
-  }
+  const target = await copyPackIntoProject(name, env, async staging => {
+    for (const [path, content] of files) {
+      await mkdir(dirname(join(staging, path)), { recursive: true });
+      await writeFile(join(staging, path), content);
+    }
+  });
   console.log(`Copied the bundled ${name} pack (Archon ${env.archonVersion}) to ${target}`);
   console.log(
     '  Its workflows are now project workflows under their own names. An Archon update does not change this copy.'
   );
 }
 
-/** Where a copied pack lands in the project; an existing folder is never overwritten. */
-async function projectPackTarget(env: PluginEnvironment, name: string): Promise<string> {
+/**
+ * Puts what `write` leaves in the folder it is given at the project's `.archon/workflows/<name>`
+ * and returns that path. An existing folder is never overwritten. The copy is written beside its
+ * place, under a dot name that workflow discovery skips, and renamed when it is complete: one
+ * that fails part way leaves nothing that blocks a retry.
+ */
+export async function copyPackIntoProject(
+  name: string,
+  env: PluginEnvironment,
+  write: (staging: string) => Promise<void>
+): Promise<string> {
   const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
-  const project = await resolveDiscoveryCwd(env.projectDir);
-  const target = join(project, '.archon', 'workflows', name);
+  const workflows = join(await resolveDiscoveryCwd(env.projectDir), '.archon', 'workflows');
+  const target = join(workflows, name);
   if (await pathExists(target)) {
     throw new Error(`${target} already exists. Move or delete it, then retry.`);
+  }
+  const staging = join(workflows, stagingName(name));
+  try {
+    await mkdir(staging, { recursive: true });
+    await write(staging);
+    await retryWindowsHandles('rename', target, () => rename(staging, target));
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
   }
   return target;
 }

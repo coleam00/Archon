@@ -61,7 +61,7 @@ const SITE: Record<string, string> = {
   'docs/howto/tabs.mdx': page(
     'Tabs',
     '',
-    `import List from './List.astro';
+    `import UpgradePages from './UpgradePages.astro';
 
 Before.
 
@@ -78,7 +78,7 @@ import x from 'x';
 <Card />
 \`\`\`
 
-<List />
+<UpgradePages />
 
 <!-- generated -->
 After.
@@ -166,6 +166,10 @@ Before.
 import x from 'x';
 <Card />
 \`\`\`
+
+- [Guides](/howto/)
+- [Zeta](/howto/zeta/)
+- [Alpha](/howto/alpha/)
 
 After.
 `);
