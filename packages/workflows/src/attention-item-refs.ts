@@ -66,6 +66,16 @@ export function refusedStartRef(receiptId: string, bindingId: string): string {
   return `${REFUSED_REF_PREFIX}${receiptId}:${bindingId}`;
 }
 
+const REFUSED_MESSAGES_REF_PREFIX = 'refused-messages:';
+
+/**
+ * The ref of the messages one rule refused for one fault, by the store's key for them. It stays
+ * the same while messages come and go; nothing reads it back.
+ */
+export function refusedMessagesRef(key: string): string {
+  return `${REFUSED_MESSAGES_REF_PREFIX}${key}`;
+}
+
 const PREPARING_REF_PREFIX = 'preparing:';
 
 /** The ref of a binding preparation whose preparer is gone; nothing reads it back. */
@@ -132,6 +142,8 @@ export function isItemWithoutRunRef(ref: string): boolean {
     stoppedRunIdOfRef(ref) !== undefined ||
     (ref.startsWith(RUN_FAILED_REF_PREFIX) && ref.length > RUN_FAILED_REF_PREFIX.length) ||
     (ref.startsWith(REFUSED_REF_PREFIX) && ref.length > REFUSED_REF_PREFIX.length) ||
+    (ref.startsWith(REFUSED_MESSAGES_REF_PREFIX) &&
+      ref.length > REFUSED_MESSAGES_REF_PREFIX.length) ||
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&
       ref.length > UNREADABLE_START_REF_PREFIX.length) ||

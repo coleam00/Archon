@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
+import { mappingFaultSchema } from './mapping-fault';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '@archon/paths/shell-word';
 import { withdrawCommand } from '../trigger-commands';
@@ -38,7 +39,8 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
  * (`binding`), or `rejected_by_source` when the event was rejected before a start was
  * recorded, by the source plugin while mapping it or while its wake was resolved (its reason
  * is recorded as `problem` too and stays whole in `preparation_error`, and `route` names how
- * the event reaches the binding again). A preparation refused at a bare stage
+ * the event reaches the binding again; `fault` names the part of the rule the event did not
+ * fit, when its source rejected it). A preparation refused at a bare stage
  * (`launch_preparation_failed` and the like) records what failed as `problem` too. Either is
  * stored through `storedProblem`, masked and cut. The reader takes any length, since an older
  * binary wrote it whole. An older binary drops it and reads the stage alone. An item's stop
@@ -52,6 +54,7 @@ export const bindingRefusalSchema = z.object({
   checkoutHeld: checkoutHeldSchema.optional(),
   binding: triggerFileReportSchema.optional(),
   route: recordedRouteSchema.optional(),
+  fault: mappingFaultSchema.optional(),
   problem: z.string().optional(),
   /** The required inputs an `inputs_missing` refusal had no value for. */
   inputs: z.array(z.string()).optional(),
@@ -77,11 +80,13 @@ export function storedProblem(text: string): string {
 }
 /**
  * A refusal as a binding row holds it, which a newer binary may have written: a `waitingFor`
- * or a route this one does not know reads as absent, and the reason and the run still read.
+ * or a route this one does not know reads as absent, and the reason and the run still read. A
+ * fault it does not know reads as `unnamed`, so its message is still listed.
  */
 export const storedBindingRefusalSchema = bindingRefusalSchema.extend({
   checkoutHeld: storedCheckoutHeldSchema.optional(),
   route: recordedRouteSchema.optional().catch(undefined),
+  fault: mappingFaultSchema.optional().catch({ kind: 'unnamed' }),
 });
 /**
  * The run on another item whose end or settled asks caused a refused start, which a refusal
@@ -89,6 +94,21 @@ export const storedBindingRefusalSchema = bindingRefusalSchema.extend({
  */
 export const refusalCauseSchema = z.object({ runId: z.string(), workflow: z.string() });
 export type RefusalCause = z.infer<typeof refusalCauseSchema>;
+
+/**
+ * The messages one rule of `source` refused for the same `fault`, on no item, which attention
+ * lists as one entry: how many are neither started since nor withdrawn, and when the first and
+ * the last of them came. A message sent again counts once, at the time it first came.
+ */
+export const refusedMessagesSchema = z.object({
+  /** The source instance the messages came to. */
+  source: z.string(),
+  count: z.number().int().positive(),
+  firstReceivedAt: z.string().datetime(),
+  lastReceivedAt: z.string().datetime(),
+});
+/** Those messages as a store lists them; `key` names the entry and holds while they come and go. */
+export type RefusedMessages = z.infer<typeof refusedMessagesSchema> & { key: string };
 /** The codes this binary writes into `BindingRefusal.reason`. */
 export type BindingRefusalReason = StartRefusalReason | 'start_limit' | 'rejected_by_source';
 
@@ -164,6 +184,35 @@ function refusalRoute(
   return refusal && refusalRecordsStart(refusal.reason) ? { kind: 'unkept' } : { kind: 'cause' };
 }
 
+/** Where an event binding is fixed, and when the fix applies. */
+const BINDING_CHANGE =
+  "a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart";
+
+/** What starts one of the messages a rule refused, by the route their refusal recorded. */
+function messageStartsAgainText(refusal: Parameters<typeof refusalRoute>[0]): string {
+  const starts = 'then each message starts, and leaves this entry, when';
+  const route = refusalRoute(refusal);
+  switch (route.kind) {
+    case 'redeliver':
+      return `${starts} it is redelivered from the GitHub webhook's Recent Deliveries`;
+    case 'resend':
+      return `${starts} its sender sends it again with the same id and body`;
+    case 'readd_label':
+      return `then remove label '${route.label}' and add it again; each add is its own event, so the refused one stays in this entry until it is withdrawn`;
+    default:
+      return `${starts} its source delivers it again`;
+  }
+}
+
+/** What to fix for the messages a rule refused (`RefusedMessages`), and what then starts them. */
+export function refusedMessagesFixLines(refusal: Parameters<typeof refusalRoute>[0]): string[] {
+  return [
+    `fix the binding, where ${BINDING_CHANGE}; or, when what the source sends is wrong, correct it there for later messages`,
+    messageStartsAgainText(refusal),
+    'archon trigger retry does not apply, since Archon keeps none of a message; `archon trigger list` has the id of each under `refusal.route`',
+  ];
+}
+
 /**
  * What starts a refused start again when `archon trigger retry` cannot, by its route
  * (`refusalRoute`): one text for attention and the retry's refusal. A source's route names
@@ -175,8 +224,7 @@ export function refusalRouteLine(
   refusal: { reason: string; route?: RecordedRoute } | null | undefined
 ): string {
   const route = refusalRoute(refusal);
-  const mapped =
-    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart; then";
+  const mapped = `it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where ${BINDING_CHANGE}; then`;
   switch (route.kind) {
     case 'redeliver':
       return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;

@@ -168,6 +168,8 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
         const bindingRevision = createHash('sha256')
           .update(JSON.stringify({ ...binding, inputMapping }))
           .digest('hex');
+        // The binding as configured, no event input: a rejection keeps it to name and place it.
+        const template = resourceStartBindingIntentSchema.parse({ ...binding, bindingRevision });
         const mapped = new Map<string, JsonValue>();
         let missing: { input: string; pointer: string } | undefined;
         for (const [input, pointer] of Object.entries(inputMapping)) {
@@ -184,16 +186,17 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
             bindingRevision,
             status: 'rejected',
             reason: `Input '${missing.input}': pointer ${missing.pointer} did not resolve`,
+            fault: {
+              kind: 'input',
+              input: missing.input,
+              field: missing.pointer,
+              problem: 'missing',
+            },
+            intent: template,
           });
           continue;
         }
-        bindings.push(
-          resourceStartBindingIntentSchema.parse({
-            ...binding,
-            bindingRevision,
-            eventInputs: Object.fromEntries(mapped),
-          })
-        );
+        bindings.push({ ...template, eventInputs: Object.fromEntries(mapped) });
       }
       const [first, ...rest] = bindings;
       return {

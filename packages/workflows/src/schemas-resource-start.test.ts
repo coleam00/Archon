@@ -278,13 +278,13 @@ describe('item mapping', () => {
     const mapping = { field: 'number', prefix: 'issue-' };
     expect(mappedItemKey(mapping, 42)).toEqual({ ok: true, key: 'issue-42' });
     expect(mappedItemKey({ field: 'id' }, 'abc')).toEqual({ ok: true, key: 'abc' });
-    for (const [value, reason] of [
-      [undefined, "field 'number' is missing"],
-      ['', "field 'number' is empty"],
-      [true, "field 'number' is not text or a number"],
-      ['x'.repeat(200), "field 'number' makes an item key longer than 200 characters"],
+    for (const [value, problem, reason] of [
+      [undefined, 'missing', "field 'number' is missing"],
+      ['', 'unusable', "field 'number' is empty"],
+      [true, 'unusable', "field 'number' is not text or a number"],
+      ['x'.repeat(200), 'unusable', "field 'number' makes an item key longer than 200 characters"],
     ] as const)
-      expect(mappedItemKey(mapping, value)).toEqual({ ok: false, reason });
+      expect(mappedItemKey(mapping, value)).toEqual({ ok: false, problem, reason });
   });
 
   test("a run-ended or asks-settled file reads the item's answers; a linked one is refused", async () => {

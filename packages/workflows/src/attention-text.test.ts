@@ -6,6 +6,7 @@ import {
   runAttentionLines,
   runStopRecordLines,
   stopCause,
+  refusalReasonText,
 } from './attention-text';
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
@@ -585,6 +586,73 @@ test("a run's stop record shows the way past its limit, as attention does", () =
   const older = runStopRecordLines(ID, { limit }).join('\n');
   expect(older).toContain('or a start of review by hand');
   expect(older).not.toContain('--grant');
+});
+
+describe('messages a rule refused for the same fault', () => {
+  type Item = Extract<AttentionQueueItem, { kind: 'refused_start' }>;
+  const linesFor = (
+    count: number,
+    {
+      fault = { kind: 'input', input: 'service', field: '/service', problem: 'missing' },
+      route,
+    }: Pick<Item['start'], 'fault' | 'route'> = { route: { kind: 'resend', messageId: 'm-9' } }
+  ) =>
+    attentionItemWithoutRunLines({
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      kind: 'refused_start',
+      ref: 'refused-messages:k',
+      start: {
+        receiptId: 'r-9',
+        bindingId: 'alerts',
+        hostId: null,
+        workflow: 'incident',
+        itemKey: null,
+        reason: 'rejected_by_source',
+        fault,
+        reasonText: refusalReasonText({ reason: 'rejected_by_source', fault }),
+        retryable: false,
+        route,
+      },
+      messages: {
+        source: 'pager',
+        count,
+        firstReceivedAt: '2026-12-01T10:00:00.000Z',
+        lastReceivedAt: '2026-12-02T10:00:00.000Z',
+      },
+    });
+
+  test('several say how many, which rule, why, when, and the one withdrawal', () => {
+    const lines = linesFor(3);
+    expect(lines[0]).toBe(
+      "3 messages to binding alerts of source pager started nothing (it starts incident): the event was rejected before a start was recorded: input 'service' reads /service, which the message does not have"
+    );
+    expect(lines[1]).toBe(
+      'the first came 2026-12-01T10:00:00.000Z, the last 2026-12-02T10:00:00.000Z'
+    );
+    expect(lines.join('\n')).toContain('when its sender sends it again with the same id and body');
+    expect(lines.join('\n')).toContain(
+      'archon trigger withdraw --request r-9 --binding alerts --same-fault'
+    );
+    // The entry is no binding's newest start: another start of the binding clears nothing.
+    expect(lines.join('\n')).not.toContain('it clears when the binding next starts');
+  });
+
+  test('one message, whose source named no field and no route', () => {
+    const lines = linesFor(1, { fault: { kind: 'unnamed' } });
+    expect(lines[0]).toStartWith('1 message to binding alerts');
+    expect(lines[0]).toContain('the source did not say which field');
+    expect(lines.join('\n')).toContain('when its source delivers it again');
+  });
+
+  test('a refused label add says it stays until it is withdrawn', () => {
+    expect(linesFor(1, { route: { kind: 'readd_label', label: 'triage' } }).join('\n')).toContain(
+      "remove label 'triage' and add it again; each add is its own event, so the refused one stays"
+    );
+  });
 });
 
 describe('a start its source rejected, listed on its item', () => {

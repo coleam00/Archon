@@ -53,7 +53,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `ask` | A question from a run | Answer it |
 | `stopped` | An item that nothing moves any more | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
 | `run_failed` | A failed run that no `stopped` entry covers. For a run on no item, the entry can close [before anyone reads it](#find-what-failed) | Resume, restart or abandon it |
-| `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
+| `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item. With `messages`, it stands for [webhook messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding): a retry does not start those |
 | `owner_lost` | The process of a run is gone | Check that it is, then resume or abandon |
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
 | `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Do what the entry says for its cause. Withdrawing the hold starts the held work |

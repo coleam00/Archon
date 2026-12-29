@@ -48,6 +48,7 @@ const REFUSAL_STATUS = {
   unknown_receipt: 404,
   not_refused: 409,
   binding_required: 400,
+  no_message_fault: 400,
   not_retryable: 409,
   refused_again: 409,
   start_unreadable: 409,
