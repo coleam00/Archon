@@ -1,7 +1,8 @@
 /**
  * The capacity operations: list how many runs each resource admits at once, with its live
- * holders and queued starts, and set that number for one resource. Each is the implementation
- * of its declaration in `./operator-declarations`; the operator table holds them.
+ * holders, the paused runs waiting for it and its queued starts, and set that number for one
+ * resource. Each is the implementation of its declaration in `./operator-declarations`; the
+ * operator table holds them.
  *
  * The number lives in the install config (`concurrency.resources.<resource>`) and nowhere
  * else: a set writes it there and then drains, so a start waiting on the resource is admitted
@@ -89,7 +90,14 @@ async function listCapacity(
   const listed = new Set(slots.map(slot => slot.resource));
   for (const [name, limit] of await loadResourceCapacities())
     if (!listed.has(name) && (resource === undefined || name === resource))
-      slots.push({ resource: name, limit, source: 'install_config', holders: [], queued: [] });
+      slots.push({
+        resource: name,
+        limit,
+        source: 'install_config',
+        holders: [],
+        waiters: [],
+        queued: [],
+      });
   return slots.sort((a, b) => compareCodeUnits(a.resource, b.resource));
 }
 
@@ -100,7 +108,10 @@ export const listCapacityResultSchema = z.object({
   resources: z.array(resourceSlotInspectionSchema),
 });
 
-/** Each resource's limit and where it comes from, its live holders and its queued starts. */
+/**
+ * Each resource's limit and where it comes from, its live holders, the paused runs waiting for
+ * it and its queued starts.
+ */
 const capacityList = operation(operatorDeclarations.capacityList, {
   input: listCapacityInputSchema,
   result: listCapacityResultSchema,

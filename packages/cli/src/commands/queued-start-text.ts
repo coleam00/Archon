@@ -67,18 +67,19 @@ export async function readQueuedStart(
   return { request, slot, holds: held?.holds ?? [], runHolds };
 }
 
-const named = (id: string, workflow: string | null): string =>
+/** A run or start id with its workflow, when that is known. */
+export const namedId = (id: string, workflow: string | null): string =>
   workflow === null ? id : `${id} (${workflow})`;
 
 /** The runs that fill a slot; none while the resource has room, when no holder is in the way. */
-export const fullSlotRuns = (slot: ResourceSlotInspection | null): string[] =>
+const fullSlotRuns = (slot: ResourceSlotInspection | null): string[] =>
   slot === null || slot.holders.length < slot.limit ? [] : slot.holders.map(({ runId }) => runId);
 
 export function fullSlotLines(slot: ResourceSlotInspection | null): string[] {
   if (slot === null || fullSlotRuns(slot).length === 0) return [];
   return [
     `Waiting for resource '${slot.resource}': ${String(slot.holders.length)} of ${String(slot.limit)} held by`,
-    ...slot.holders.map(holder => `  run ${named(holder.runId, holder.workflowName)}`),
+    ...slot.holders.map(holder => `  run ${namedId(holder.runId, holder.workflowName)}`),
   ];
 }
 
@@ -105,7 +106,7 @@ export const runHoldLines = (runHolds: readonly Hold[]): string[] =>
 export function queuedStartLines(queued: QueuedStart): string[] {
   const { request, holds, runHolds } = queued;
   return [
-    `Workflow run ${named(request.id, request.launch.run.workflow_name)} is queued and has not started.`,
+    `Workflow run ${namedId(request.id, request.launch.run.workflow_name)} is queued and has not started.`,
     ...fullSlotLines(queued.slot),
     ...queuedBehindLines(queued),
     ...runHoldLines(runHolds),
@@ -114,6 +115,17 @@ export function queuedStartLines(queued: QueuedStart): string[] {
     `Withdraw this start: ${withdrawCommand(request.id)}`,
   ];
 }
+
+/** A paused run waiting for a slot as `workflow get --json` prints it. */
+export const waiterJson = ({
+  runId,
+  workflowName,
+  since,
+}: ResourceSlotInspection['waiters'][number]) => ({
+  run_id: runId,
+  workflow_name: workflowName,
+  since,
+});
 
 /** A resource's slot as `workflow get --json` prints it. */
 export function slotJson(slot: ResourceSlotInspection) {
@@ -124,6 +136,7 @@ export function slotJson(slot: ResourceSlotInspection) {
       run_id: holder.runId,
       workflow_name: holder.workflowName,
     })),
+    waiters: slot.waiters.map(waiterJson),
   };
 }
 
@@ -161,7 +174,7 @@ function preparationLines(start: ReturnedStart['start'], host: string): string[]
 /** A start a drain sent back from the queue, which waits to be prepared again. */
 function pendingStartLines({ request, start }: ReturnedStart): string[] {
   return [
-    `Workflow run ${named(request.id, request.launch.run.workflow_name)} was sent back from the queue to be prepared again and has not started.`,
+    `Workflow run ${namedId(request.id, request.launch.run.workflow_name)} was sent back from the queue to be prepared again and has not started.`,
     ...preparationLines(start, `host ${request.hostId}`),
   ];
 }

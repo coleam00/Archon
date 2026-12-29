@@ -31,7 +31,8 @@ import {
   type UsageLimitedStart,
   type HoldWithdrawal,
 } from '../resource-start-store';
-import { commit, readJson, readSnapshot, recoverBeforeRead } from './commit';
+import { commit, listRunSnapshots, readJson, readSnapshot, recoverBeforeRead } from './commit';
+import type { WorkflowRun } from '../schemas/workflow-run';
 import {
   createAdmissionTransaction,
   documentPaths,
@@ -104,19 +105,20 @@ export function createFileAdmissionStore(
     }
     return names;
   }
-  /** A slot as admission reads it: its limit, its live run holders and its queue in order. */
+  /**
+   * A slot as admission reads it: its limit, its live run holders, the paused runs waiting for
+   * it and its queue in order. `runs` is every run.
+   */
   async function inspectSlot(
     tx: AdmissionTransaction,
-    resource: string
+    resource: string,
+    runs: readonly WorkflowRun[]
   ): Promise<ResourceSlotInspection> {
     const row = await tx.live(resource);
-    const holders: ResourceSlotInspection['holders'] = [];
-    for (const holder of row.holders)
-      if (holder.kind === 'run')
-        holders.push({
-          runId: holder.id,
-          workflowName: (await readSnapshot(root, holder.id))?.workflow_name ?? null,
-        });
+    const inspectRun = (id: string): ResourceSlotInspection['holders'][number] => ({
+      runId: id,
+      workflowName: runs.find(run => run.id === id)?.workflow_name ?? null,
+    });
     const queued: ResourceSlotInspection['queued'] = [];
     for (const id of row.queue) {
       const request = await tx.request(id);
@@ -130,7 +132,11 @@ export function createFileAdmissionStore(
     return {
       resource,
       ...admissionCapacity(await resourceCapacity(resource), row.capacity),
-      holders,
+      holders: row.holders.flatMap(({ kind, id }) => (kind === 'run' ? [inspectRun(id)] : [])),
+      waiters: (await tx.waiters(resource, runs)).map(({ id, since }) => ({
+        ...inspectRun(id),
+        since,
+      })),
       queued,
     };
   }
@@ -327,13 +333,14 @@ export function createFileAdmissionStore(
     listResourceSlots: ({ resources } = {}) =>
       query(async tx => {
         const names = [...new Set(resources ?? (await requestedResources()))];
+        const runs = await listRunSnapshots(root);
         const slots: ResourceSlotInspection[] = [];
         for (const resource of names.sort(compareCodeUnits))
           if (
             !ENGINE_RESOURCE_PREFIXES.some(prefix => resource.startsWith(prefix)) &&
             (await tx.read(pathFor('slots', resource), z.unknown())) !== null
           )
-            slots.push(await inspectSlot(tx, resource));
+            slots.push(await inspectSlot(tx, resource, runs));
         return slots;
       }),
     withdrawQueuedResourceStart: id =>

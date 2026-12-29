@@ -66,6 +66,7 @@ export function capacityConformance(host: ConformanceHost): void {
           limit: 1,
           source: 'start',
           holders: [holder(held)],
+          waiters: [],
           queued: [queued(waiting)],
         },
       ]);
@@ -82,6 +83,7 @@ export function capacityConformance(host: ConformanceHost): void {
         limit: 4,
         source: 'install_config',
         holders: [],
+        waiters: [],
         queued: [],
       };
       expect(await call('capacityList', { resource: 'unused' })).toEqual({
@@ -158,6 +160,7 @@ export function capacityConformance(host: ConformanceHost): void {
             limit: 3,
             source: 'install_config',
             holders: expect.arrayContaining([held, first, second].map(holder)),
+            waiters: [],
             queued: [],
           },
           undrainedHosts: [],
@@ -194,6 +197,7 @@ export function capacityConformance(host: ConformanceHost): void {
             limit: 1,
             source: 'install_config',
             holders: expect.arrayContaining(held.map(holder)),
+            waiters: [],
             queued: [queued(waiting), queued(elsewhere, 'elsewhere-host')],
           },
           undrainedHosts: ['elsewhere-host'],

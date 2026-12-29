@@ -6039,7 +6039,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each resource's limit, where it comes from, its holders and its queue */
+    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue */
     get: {
       parameters: {
         query?: {
@@ -18093,6 +18093,11 @@ export interface components {
           runId: string;
           workflowName: string | null;
         }[];
+        waiters: {
+          runId: string;
+          workflowName: string | null;
+          since: string;
+        }[];
         queued: {
           requestId: string;
           hostId: string;
@@ -18198,6 +18203,11 @@ export interface components {
         holders: {
           runId: string;
           workflowName: string | null;
+        }[];
+        waiters: {
+          runId: string;
+          workflowName: string | null;
+          since: string;
         }[];
         queued: {
           requestId: string;

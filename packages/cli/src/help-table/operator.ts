@@ -92,7 +92,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityList',
-      "Show each resource's limit and its source, holders and queue (--resource <name> for one)"
+      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue (--resource <name> for one)"
     ),
     operationEntry(
       'capacitySet',
