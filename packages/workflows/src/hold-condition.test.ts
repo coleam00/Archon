@@ -95,7 +95,12 @@ describe('readLanded', () => {
       { merged: ['a'], ended: ['a'] },
       { state: 'landed', why: 'a has landed' },
     ],
-    ['an ended item', 'a', { ended: ['a'] }, { state: 'cannot', why: 'a ended without a merge' }],
+    [
+      'an ended item',
+      'a',
+      { ended: ['a'] },
+      { state: 'cannot', why: 'a ended without a merge', ended: item('a') },
+    ],
     [
       'every part merged',
       'order',
@@ -121,7 +126,11 @@ describe('readLanded', () => {
       'a part ended',
       'order',
       { parts: order, merged: ['a'], ended: ['b'] },
-      { state: 'cannot', why: 'order cannot land: its part b ended without a merge' },
+      {
+        state: 'cannot',
+        why: 'order cannot land: its part b ended without a merge',
+        ended: item('b'),
+      },
     ],
     [
       'an operator ended the order, its parts open',
@@ -145,6 +154,7 @@ describe('readLanded', () => {
       {
         state: 'cannot',
         why: 'top cannot land: its part order cannot land: its part a ended without a merge',
+        ended: item('a'),
       },
     ],
     [
@@ -225,13 +235,17 @@ describe('readCondition', () => {
     expect(await judge({}, ['a', 'b'])).toEqual({
       answer: 'not_yet',
       why: 'b is open',
-      loop: false,
-      asks: false,
+      cause: null,
     });
     expect(await judge({ merged: ['b'] }, ['a', 'b'])).toMatchObject({ answer: 'met' });
     expect(await judge({ ended: ['b'] }, ['a', 'b'])).toMatchObject({
       answer: 'cannot',
-      loop: false,
+      cause: { kind: 'item_ended', item: item('b') },
+    });
+    // The item to work on again is the part that ended, not the awaited order.
+    expect(await judge({ parts: [['q', 'b']], ended: ['q'] }, ['a', 'b'])).toMatchObject({
+      answer: 'cannot',
+      cause: { kind: 'item_ended', item: item('q') },
     });
     expect(await judge({ unreadMerge: ['b'] }, ['a', 'b'])).toMatchObject({ answer: 'not_yet' });
   });
@@ -315,8 +329,7 @@ describe('readCondition', () => {
       expect(await judge(facts, condition, others)).toEqual({
         answer: 'cannot',
         why,
-        loop: true,
-        asks: true,
+        cause: { kind: 'waits_on_each_other' },
       });
     });
 
@@ -349,14 +362,25 @@ describe('readCondition', () => {
 
   const down = { kind: 'no_credential', message: 'no token' };
   const failing = (asks: boolean): Partial<PullRequestRead> => ({ failure: { ...down, asks } });
+  const closed = { kind: 'pull_request_closed' };
+  const unreadable = { kind: 'pull_request_unreadable', item: null };
   const pullRequests: [string, Partial<PullRequestRead>, Record<string, unknown>][] = [
-    ['not read yet', {}, { answer: 'not_yet', asks: false }],
-    ['open', { state: 'open' }, { answer: 'not_yet', asks: false }],
-    ['merged', { state: 'merged' }, { answer: 'met', asks: false }],
-    ['closed', { state: 'closed' }, { answer: 'cannot', asks: true, loop: false }],
-    ['that never answered', failing(false), { answer: 'not_yet', asks: false }],
-    ['whose reads keep failing', failing(true), { answer: 'not_yet', asks: true }],
-    ['closed, then unreadable', { state: 'closed', ...failing(false) }, { answer: 'cannot' }],
+    ['not read yet', {}, { answer: 'not_yet', cause: null }],
+    ['open', { state: 'open' }, { answer: 'not_yet', cause: null }],
+    ['merged', { state: 'merged' }, { answer: 'met', cause: null }],
+    ['closed', { state: 'closed' }, { answer: 'cannot', cause: closed }],
+    ['that never answered', failing(false), { answer: 'not_yet', cause: null }],
+    ['whose reads keep failing', failing(true), { answer: 'not_yet', cause: unreadable }],
+    [
+      'closed, then unreadable for now',
+      { state: 'closed', ...failing(false) },
+      { answer: 'cannot', cause: closed },
+    ],
+    [
+      'closed, whose reads keep failing',
+      { state: 'closed', ...failing(true) },
+      { answer: 'cannot', cause: unreadable },
+    ],
     ['merged, then unreadable', { state: 'merged', ...failing(true) }, { answer: 'met' }],
   ];
   for (const [name, read, expected] of pullRequests)
@@ -376,13 +400,12 @@ describe('readCondition', () => {
     expect(await judge({ ...facts, reads: { '#1': failing(true) } }, ['a', 'b'])).toEqual({
       answer: 'not_yet',
       why: 'b is open: its part q is open; the change of q, #1, could not be read: no token',
-      loop: false,
-      asks: true,
+      cause: { kind: 'pull_request_unreadable', item: item('q') },
     });
     // A change that is no pull request lands by a recorded merge: nothing is there to repair.
     const failure = { kind: 'not_a_pull_request', message: 'an issue', asks: true };
     expect(await judge({ ...facts, reads: { '#1': { failure } } }, ['a', 'b'])).toMatchObject({
-      asks: false,
+      cause: null,
     });
   });
 });
