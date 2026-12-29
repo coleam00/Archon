@@ -3798,14 +3798,15 @@ declare module 'archon:script' {
       readonly pausedAt: string | null;
       readonly host: {
         readonly hostId: string;
-        readonly cause: string;
-        readonly failedAt: string;
+        readonly cause: string | null;
+        readonly failedAt: string | null;
       };
       readonly starts: ReadonlyArray<{
         readonly kind: 'trigger';
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string | null;
+        readonly reason: string | null;
       } | {
         readonly kind: 'queued';
         readonly requestId: string;
@@ -3891,6 +3892,7 @@ declare module 'archon:script' {
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string | null;
+        readonly reason: string | null;
       } | {
         readonly kind: 'queued';
         readonly requestId: string;
@@ -5369,14 +5371,15 @@ declare module 'archon:script' {
         readonly pausedAt: string | null;
         readonly host: {
           readonly hostId: string;
-          readonly cause: string;
-          readonly failedAt: string;
+          readonly cause: string | null;
+          readonly failedAt: string | null;
         };
         readonly starts: ReadonlyArray<{
           readonly kind: 'trigger';
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string | null;
+          readonly reason: string | null;
         } | {
           readonly kind: 'queued';
           readonly requestId: string;
@@ -5462,6 +5465,7 @@ declare module 'archon:script' {
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string | null;
+          readonly reason: string | null;
         } | {
           readonly kind: 'queued';
           readonly requestId: string;

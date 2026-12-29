@@ -673,6 +673,7 @@ export function makeApp(
       webAdapter: mockWebAdapter,
       drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
       triggerHostId: 'test-host',
+      drainedHostIds: ['test-host'],
       wakes,
       appVersion: 'test',
     }),

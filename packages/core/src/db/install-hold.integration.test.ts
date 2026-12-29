@@ -154,6 +154,14 @@ describe('install hold', () => {
     const store = createWorkflowStore();
     const receiptId = await accept(store, binding('/tmp/test'));
     const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+    // A fault stopped an earlier try.
+    await store.claimStartBindingPreparation(identity);
+    await store.resetStartBindingPreparation({ ...identity, problem: 'EBUSY' });
+    expect(await store.listStartsNotPrepared()).toMatchObject([{ receiptId, reason: 'EBUSY' }]);
+    // Under a hold, the hold is why it waits.
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
+    expect(await store.listStartsNotPrepared()).toEqual([]);
+    await store.withdrawHold({ scope: 'install' });
     expect(await store.claimStartBindingPreparation(identity)).toBe(true);
     const { hold } = await store.setHold({
       target: { scope: 'install' },
@@ -167,6 +175,8 @@ describe('install hold', () => {
       holds: [hold],
     });
     expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
+    // This try got past the fault, so its reason is gone.
+    expect((await store.getStartReceipt(receiptId))?.bindings[0]?.error).toBeNull();
     expect(await store.getResourceStartRequest(held.run.id)).toBeNull();
     expect(await store.getWorkflowRun(held.run.id)).toBeNull();
     expect(await store.listHeldStarts()).toMatchObject([

@@ -9,9 +9,17 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import type { StartStanding } from '@archon/workflows/schemas/start-acceptance';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { refusedStart, startStateOf, type RefusedStart } from '../workflows/start-state';
 import type { AttentionStart } from './attention-operations';
 import type { DeclaredRefusal } from './operation';
+import {
+  startRetrier,
+  startRetrierSchema,
+  startRetrierText,
+  type StartRetrier,
+  type StartRetrierDeps,
+} from './start-retrier';
 
 /** Where each readable binding of a start stands, as its receipt reads now. */
 function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
@@ -33,6 +41,18 @@ function unreadBindings({ damagedBindings }: StartReceiptInspection): string | u
   return damagedBindings.length === 0
     ? undefined
     : damagedBindings.map(({ error }) => error).join('; ');
+}
+
+/** The binding that waits because a fault stopped its preparation, with its host and the fault. */
+function stoppedPreparation(
+  inspected: StartReceiptInspection
+): { hostId: string; problem: string } | undefined {
+  for (const { bindingId, hostId } of inspected.bindings) {
+    const state = startStateOf(inspected, bindingId);
+    if (state.status !== 'pending' || state.preparing || hostId === null) continue;
+    if (state.problem !== null) return { hostId, problem: state.problem };
+  }
+  return undefined;
 }
 
 /**
@@ -82,6 +102,24 @@ export const startUnreadableRefusalSchema = z.object({
   message: z.string(),
   receiptId: z.string(),
 });
+
+/** Not a refused start either: it is recorded, and a second one would start beside it. */
+const startNotPreparedRefusalSchema = z.object({
+  code: z.literal('start_not_prepared'),
+  message: z.string(),
+  receiptId: z.string(),
+  /** The fault that stopped the preparation, as the start stores it. */
+  reason: z.string(),
+  retry: startRetrierSchema,
+});
+
+/** The refusals of a start that is recorded and did not begin: every operation that writes one has them. */
+export const notBegunRefusalSchemas = [
+  startUnreadableRefusalSchema,
+  startNotPreparedRefusalSchema,
+] as const;
+type NotBegunRefusal = z.infer<(typeof notBegunRefusalSchemas)[number]>;
+
 type StartUnreadableRefusal = z.infer<typeof startUnreadableRefusalSchema>;
 
 export const startUnreadableRefusals = {
@@ -91,6 +129,15 @@ export const startUnreadableRefusals = {
       'The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.',
   },
 } as const satisfies Record<StartUnreadableRefusal['code'], DeclaredRefusal>;
+
+export const notBegunRefusals = {
+  ...startUnreadableRefusals,
+  start_not_prepared: {
+    kind: 'conflict',
+    meaning:
+      'The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.',
+  },
+} as const satisfies Record<NotBegunRefusal['code'], DeclaredRefusal>;
 
 /** For an operation that answers `refused` when the start it wrote is refused. */
 export const startRefusedRefusals = {
@@ -102,7 +149,7 @@ export const startRefusedRefusals = {
 } as const satisfies Record<'refused', DeclaredRefusal>;
 
 type StartAnswer =
-  | { unreadable: StartUnreadableRefusal }
+  | { notBegun: NotBegunRefusal }
   | { start: AttentionStart; inspected: StartReceiptInspection | null; refused?: RefusedStart };
 
 /**
@@ -112,12 +159,15 @@ type StartAnswer =
  * reading the start again: one refused since this read was still answered as waiting.
  */
 export async function answerStart(
-  store: Pick<IWorkflowStore, 'getStartReceipt' | 'recordAnswerOwed'>,
+  deps: StartRetrierDeps,
+  store: Pick<IWorkflowStore, 'getStartReceipt' | 'recordAnswerOwed'> & RecordedHostsStore,
   receiptId: string,
   written: Pick<SourceReceiptAcceptance, 'outcome'>
 ): Promise<StartAnswer> {
   const inspected = await store.getStartReceipt(receiptId);
-  const answer = readBack(inspected, receiptId, written);
+  const answer = await readBack(inspected, receiptId, written, hostId =>
+    startRetrier(deps, store, hostId)
+  );
   const settled =
     inspected === null ||
     ('refused' in answer && answer.refused !== undefined) ||
@@ -129,14 +179,15 @@ export async function answerStart(
 /**
  * The start as its receipt reads now (`inspected`, null when the receipt is gone), and why it
  * was refused when it was: at the hand-off (unmatched) or in preparation or admission
- * (rejected). A start with a binding that does not read has only `unreadable`, so no caller can
- * report it as waiting.
+ * (rejected). A start with a binding that does not read, or one a fault stopped before it was
+ * prepared, has only `notBegun`, so no caller can report it as waiting its turn.
  */
-function readBack(
+async function readBack(
   inspected: StartReceiptInspection | null,
   receiptId: string,
-  written: Pick<SourceReceiptAcceptance, 'outcome'>
-): StartAnswer {
+  written: Pick<SourceReceiptAcceptance, 'outcome'>,
+  retrierOf: (hostId: string) => Promise<StartRetrier>
+): Promise<StartAnswer> {
   if (inspected === null)
     return {
       start: { receiptId, outcome: written.outcome, bindings: [], unread: 'the receipt is gone' },
@@ -145,12 +196,26 @@ function readBack(
   const unread = unreadBindings(inspected);
   if (unread !== undefined)
     return {
-      unreadable: {
+      notBegun: {
         code: 'start_unreadable',
         message: `The start is recorded as receipt ${receiptId}, but it does not read, so nothing runs it. Repair it rather than start it again: its host's next drain then prepares it. The cause: ${unread}`,
         receiptId,
       },
     };
+  const stopped = stoppedPreparation(inspected);
+  if (stopped !== undefined) {
+    const retry = await retrierOf(stopped.hostId);
+    return {
+      notBegun: {
+        code: 'start_not_prepared',
+        // The cause comes last, so nothing is appended to text that may end in its own period.
+        message: `The start is recorded as receipt ${receiptId}, but it did not begin. Do not start it again. ${startRetrierText(retry)} See where it stands: archon trigger inspect ${receiptId}. The cause: ${stopped.problem}`,
+        receiptId,
+        reason: stopped.problem,
+        retry,
+      },
+    };
+  }
   const start = {
     receiptId,
     outcome: inspected.outcome,
