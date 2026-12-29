@@ -667,11 +667,13 @@ export function forgeAuditResponse(response: ForgeResponse): ForgeAuditResponse 
 }
 /**
  * The host's verdict on a body write that was applied: whether the body the forge stored, by
- * the receipt's `bodyDigest`, is the requested one, or the forge stored it differently (it
+ * the receipt's `bodyDigest`, is the requested one (with its secrets masked), or the forge stored it differently (it
  * rewrote the Markdown, or the item was edited since a recovered create).
  */
 export const bodyStoredSchema = z.enum(['as_requested', 'differently']);
 export type BodyStored = z.infer<typeof bodyStoredSchema>;
+/** Says that a write's text held a secret, never which one; absent when it held none. */
+export const textMaskedSchema = z.literal(true);
 export const forgeOperationAuditSchema = z.object({
   operationId: z.string().min(1),
   operation: z.enum(forgeRequestSchema.options.map(schema => schema.shape.op.value)),
@@ -683,6 +685,8 @@ export const forgeOperationAuditSchema = z.object({
   durationMs: z.number().nonnegative(),
   // Set for an applied body write only; a digest comparison, never the body.
   bodyStored: bodyStoredSchema.optional(),
+  // Set when a secret in a write's text was replaced before the plugin got the request.
+  textMasked: textMaskedSchema.optional(),
   // Set on a refused attempt the host waits out; it resends the same operation at `until`
   // unless a signal ends the wait first, when the refusal is the call's answer.
   limitWait: z.object({ until: z.iso.datetime({ offset: true }) }).optional(),

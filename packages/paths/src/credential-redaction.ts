@@ -18,8 +18,9 @@
  * shown to an operator gets both through `redactCredentialText`, and log lines get both
  * through `redactLogLine`.
  *
- * Text anyone may read goes through `redactPublicText`, which also masks a key Archon does not
- * know when it has a vendor's published format.
+ * Text anyone may read also loses a key Archon does not know when it has a vendor's published
+ * format: a comment the GitHub adapter posts through `redactPublicText`, and the text of a
+ * forge write, which a workflow means to publish as written, through `redactAuthoredText`.
  */
 
 import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
@@ -158,21 +159,35 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
 const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9._-]{5,}[A-Za-z0-9_-]/g;
 
 /**
- * The fixed prefixes vendors publish for their keys, for `redactPublicText`. A key is matched by
- * its prefix and at least 20 characters after it: enough to leave names and a vendor's own
- * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error.
+ * The formats vendors publish for their keys, for text anyone may read. A key is matched by its
+ * prefix and at least 20 characters after it: enough to leave names and a vendor's own
+ * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error. A format
+ * belongs here only when ordinary text cannot match it: a prefix that no id or word starts with,
+ * then a long random part. This text is meant to be read, so a short prefix such as `ws-`, which
+ * ids use too, stays out however many vendors' keys start with it.
  */
 const PUBLISHED_KEY_FORMATS = [
   // Anthropic: API and admin keys, and Claude Code's login.
   String.raw`sk-ant-[a-z]+\d+-[\w-]{20,}`,
-  // OpenAI: project, service account and admin keys, and the older plain ones.
-  String.raw`sk-(?:proj|svcacct|admin)-[\w-]{20,}`,
+  // OpenAI's project, service account and admin keys, and OpenRouter's.
+  String.raw`sk-(?:proj|svcacct|admin|or-v1)-[\w-]{20,}`,
+  // OpenAI's older plain keys, a form other vendors use too.
   String.raw`sk-[A-Za-z0-9]{20,}`,
+  // Groq, Hugging Face, xAI and Perplexity. No `_` or `-` after the prefix: names have them.
+  String.raw`(?:gsk_|hf_|xai-|pplx-)[A-Za-z0-9]{20,}`,
+  String.raw`nvapi-[\w-]{20,}`, // Nvidia
+  // Amazon Bedrock, long and short term.
+  String.raw`(?:ABSK|bedrock-api-key-)[A-Za-z0-9+/=]{20,}`,
+  // Databricks and DigitalOcean: hexadecimal.
+  String.raw`dapi[a-f0-9]{20,}(?:-\d)?`,
+  String.raw`do[opr]_v1_[a-f0-9]{20,}`,
   // A JWT, which Codex's ChatGPT login is.
   String.raw`eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{20,}`,
   // GitHub: personal, OAuth, installation, user and refresh tokens.
   String.raw`gh[oprsu]_[\w.-]{20,}[\w-]`,
   String.raw`github_pat_\w{20,}`,
+  // GitLab: personal, deploy, OAuth, CI job, trigger and runner tokens.
+  String.raw`gl(?:pat|dt|oas|cbt|ptt|rt)-[\w.-]{19,}[\w-]`,
   // Slack: bot, user, app-level, workflow and rotated tokens.
   String.raw`(?:xoxe\.)?(?:xox[a-z]|xapp|xwfp)-[A-Za-z0-9-]{20,}`,
   // Google API keys, older and newer.
@@ -254,6 +269,16 @@ export function redactCredentialText(
  */
 export function redactPublicText(text: string): string {
   return redactCredentialValues(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
+}
+
+/**
+ * `text` a workflow means to publish on a forge, such as a pull request's description: every
+ * secret `redactKnownSecrets` knows (the write's own token among them), then anything in a
+ * vendor's published key format. It leaves out the env scan of `redactPublicText`: a workflow
+ * reads this text back as data, and a value such as `SORT_KEY=main` must not rewrite it.
+ */
+export function redactAuthoredText(text: string): string {
+  return redactKnownSecrets(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
 }
 
 /** Characters JSON never escapes, so a run of them reads the same at every nesting level. */

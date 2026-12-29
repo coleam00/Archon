@@ -2456,6 +2456,7 @@ declare module 'archon:script' {
       readonly outcome: 'outcome_unknown';
     };
     readonly credentialSource?: string;
+    readonly textMasked?: true;
     readonly itemRecord?: {
       readonly recorded: true;
       readonly landing: 'recorded' | 'kept';

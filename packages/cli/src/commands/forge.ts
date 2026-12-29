@@ -396,10 +396,18 @@ async function dispatchRequest(
   return result;
 }
 
-/** The response with what dispatch reports beside it: how a body was stored, or a next step. */
+/**
+ * The response with what dispatch reports beside it: whether its text was masked, how a body
+ * was stored, or a next step.
+ */
 function dispatchedResponse({ response, audit, remedy }: ForgeDispatchResult): CliForgeResponse {
-  if (!response.ok) return remedy ? { ...response, remedy } : response;
-  return audit.bodyStored ? { ...response, bodyStored: audit.bodyStored } : response;
+  const masked = audit.textMasked ? { textMasked: audit.textMasked } : {};
+  if (!response.ok) return { ...response, ...masked, ...(remedy ? { remedy } : {}) };
+  return {
+    ...response,
+    ...masked,
+    ...(audit.bodyStored ? { bodyStored: audit.bodyStored } : {}),
+  };
 }
 
 /** What a run-owned operation left on the run, and what the caller is told about it. */

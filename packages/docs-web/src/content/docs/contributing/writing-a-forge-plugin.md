@@ -20,7 +20,7 @@ The host is the Archon process that runs your plugin. Do not repeat these decisi
 | Whether an operation is supported | The host refuses an operation your metadata does not list, before it starts the plugin for it. |
 | Whether to retry | The host repeats a read that fails with `unavailable`. For a workflow node's call it waits out a `rate_limited` call that applied nothing (a read, or a write you report as `refused`) until your `retryAt` and sends it once more. It never repeats any other failed write. |
 | Whether an answer is valid | The host checks each answer with the operation's schema and against the request. |
-| Timeouts, audit records and token redaction | The host applies them to every operation. |
+| Timeouts, audit records and token redaction | The host applies them to every operation. It also [masks secrets in the text of a write](/reference/forge/#secrets-in-a-writes-text) before your plugin gets it. |
 
 Your plugin reads remotes, calls the forge's API, and reports what happened.
 
