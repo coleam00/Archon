@@ -2313,6 +2313,105 @@ describe('workflowGetCommand', () => {
     expect(printed).toContain('archon workflow resume --run run-limit-credential');
   });
 
+  describe('a paused run whose continuation was refused for capacity', () => {
+    const PAST = '2026-08-25T12:00:00.000Z';
+    const SINCE = '2026-08-25T12:00:01.000Z';
+    const RETRY = '2026-08-25T12:01:01.000Z';
+    const wait = { owner: 'node', nodeId: 'gate', pauseId: 'p-1', waitingSince: PAST };
+    const TIME_WAIT = { ...wait, kind: 'time', resumeAt: PAST };
+    const MARKS = { capacity_wait: { since: SINCE }, continuation_retry_at: RETRY };
+
+    /** What `workflow get` prints of the run, as text and as JSON, with its resource as `slot`. */
+    async function getRefused(
+      metadata: Record<string, unknown>,
+      slot: QueuedStart['slot'] = QUEUED_START.slot,
+      request = async () => ({ ...QUEUED_START.request, status: 'admitted' as const })
+    ) {
+      const host = createTestWorkflowHost();
+      host.deps.store.getResourceStartRequest = request;
+      host.deps.store.listResourceSlots = async () => (slot === null ? [] : [slot]);
+      const run = { id: 'run-refused', status: 'paused' as const, metadata };
+      await queueRun(run);
+      expect(await workflowGetCommand(host, run.id)).toBe(0);
+      await queueRun(run);
+      expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+      const text: string = consoleSpy.mock.calls.flat().join('\n');
+      return { text, json: JSON.parse(firstJsonPayload(stdoutSpy)) };
+    }
+
+    it.each<[string, Record<string, unknown>]>([
+      ['time wait', TIME_WAIT],
+      ['event wait', { ...wait, kind: 'event', event: 'checks.complete', resumeAt: PAST }],
+      ['usage-limit wait', { ...wait, kind: 'quota', resumeAt: PAST }],
+      [
+        'answered attention wait',
+        {
+          ...wait,
+          kind: 'attention',
+          message: 'Which base?',
+          form: 'select',
+          options: [{ id: 'main' }],
+          answer: { decision: 'main', text: '' },
+          answeredAt: PAST,
+          answeredVia: 'cli',
+        },
+      ],
+    ])('names the full resource and its holder in place of the past %s', async (_, waited) => {
+      const { text, json } = await getRefused({ wait: waited, ...MARKS });
+      expect(text).toContain(
+        [
+          "  Waiting for resource 'plan-slot': 1 of 1 held by",
+          '    run holder (plan)',
+          `  The run is ready to continue and needs no answer. The first wake pass after ${RETRY} tries it again.`,
+        ].join('\n')
+      );
+      expect(text).not.toContain(PAST);
+      expect(json.capacity_wait).toEqual({
+        resource: 'plan-slot',
+        since: SINCE,
+        retry_at: RETRY,
+        slot: {
+          limit: 1,
+          source: 'start',
+          holders: [{ run_id: 'holder', workflow_name: 'plan' }],
+        },
+        run_holds: [],
+      });
+    });
+
+    it.each<[string, Record<string, unknown>, QueuedStart['slot']]>([
+      ['its resource has room', MARKS, { ...QUEUED_START.slot, holders: [] }],
+      ['it was not refused for capacity', { continuation_retry_at: RETRY }, QUEUED_START.slot],
+      [
+        'its host gave up on it',
+        {
+          ...MARKS,
+          continuation_given_up: {
+            at: SINCE,
+            attempts: 3,
+            path: null,
+            cursor: { kind: 'wait', nodeId: 'gate', resumeAt: PAST, pauseId: 'p-1' },
+          },
+        },
+        QUEUED_START.slot,
+      ],
+    ])('shows the wait itself when %s', async (_, marks, slot) => {
+      const { text, json } = await getRefused({ wait: TIME_WAIT, ...marks }, slot);
+      expect(text).toContain(`  Wait:   until ${PAST}`);
+      expect(text).not.toContain('Waiting for resource');
+      expect(json.capacity_wait).toBeNull();
+    });
+
+    it('still shows the run when its resource cannot be read, and leaves the field out', async () => {
+      const { text, json } = await getRefused({ wait: TIME_WAIT, ...MARKS }, null, () =>
+        Promise.reject(new Error('damaged request'))
+      );
+      expect(text).toContain(`  Wait:   until ${PAST}`);
+      expect(json).toMatchObject({ id: 'run-refused', event_wait_ref: null });
+      expect(json).not.toHaveProperty('capacity_wait');
+    });
+  });
+
   it('names a wait recorded without a pause identity, and offers only abandon', async (): Promise<void> => {
     await queueRun({
       id: 'run-action-human',

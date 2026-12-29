@@ -866,7 +866,7 @@ archon workflow run --workflow archon-ship --project my-app \
 
 `--project` names a registered project by id, name or key (`archon project list` shows them); register one with [`project add`](#project-add). The run works in that project's registered checkout, not in the directory the command runs in. A relative `--config` or `--input-file` path resolves from the directory the command runs in (or `--cwd`): the CLI reads the file and the start carries its content. The start runs as the CLI's user, `ARCHON_USER_ID`, else `$USER`; with neither set, it is refused.
 
-**What it does.** The start is recorded for this install's trigger host, which admits it, queues it or refuses it, as it does every start. The CLI then drains that host, so an admitted run starts at once in a detached background executor, and the command follows it: it prints the run's transcript as text, as [`workflow logs <run-id> --follow --format text`](#workflow-logs) does, until the run ends or waits for an operator. A run paused on a time, event or usage-limit wait, or on its child runs, has not ended, and following goes on; nor has a paused run [asked to stop](#workflow-cancel), which is followed until it is recorded `cancelled`. For a usage-limit wait the command prints, on stderr, what [`workflow get`](#workflow-get) says of it: which credential ran out and how to switch it, when the failure recorded one. When a time, event or usage-limit wait comes due, the follower starts a detached [`workflow wake`](#workflow-wake) pass, so the run continues on a machine with no wake job. If that pass is refused, for example because the run's resource is full, the run stays paused and the engine records when it may be tried again, about a minute later; the follower then starts another pass, and so on until the run continues. A usage-limit wait also comes due before its reset when you [switch the default](/getting-started/ai-assistants/#which-credential-a-run-spends) to another credential: the follower starts a pass within a few seconds of the switch, and tries again in the same way if it is refused.
+**What it does.** The start is recorded for this install's trigger host, which admits it, queues it or refuses it, as it does every start. The CLI then drains that host, so an admitted run starts at once in a detached background executor, and the command follows it: it prints the run's transcript as text, as [`workflow logs <run-id> --follow --format text`](#workflow-logs) does, until the run ends or waits for an operator. A run paused on a time, event or usage-limit wait, or on its child runs, has not ended, and following goes on; nor has a paused run [asked to stop](#workflow-cancel), which is followed until it is recorded `cancelled`. For a usage-limit wait the command prints, on stderr, what [`workflow get`](#workflow-get) says of it: which credential ran out and how to switch it, when the failure recorded one. When a time, event or usage-limit wait comes due, the follower starts a detached [`workflow wake`](#workflow-wake) pass, so the run continues on a machine with no wake job. If that pass is refused, for example because the run's resource is full, the run stays paused and the engine records when it may be tried again, about a minute later; the follower then starts another pass, and so on until the run continues. When the resource is full it also prints, once per such wait and on stderr, what `workflow get` says of it: which resource, which runs hold it, and when the run may be tried again. A usage-limit wait also comes due before its reset when you [switch the default](/getting-started/ai-assistants/#which-credential-a-run-spends) to another credential: the follower starts a pass within a few seconds of the switch, and tries again in the same way if it is refused.
 
 | Exit | When |
 |------|------|
@@ -1376,6 +1376,34 @@ The id of a start that was [sent back](#workflow-run) from the queue answers for
 ```
 
 A run can be `pending` too; only a start carries `receipt_id`.
+
+A paused run can be ready to continue, because its time came, its event was signaled or its question was answered, while its resource is full. Such a run needs no answer: it stays paused until a [wake pass](#workflow-wake) finds room. In place of the wait it is past, `workflow get` then prints the full resource with its limit, the runs that hold it now, each [run hold](#run-holds) on them, and the time after which a wake pass tries the run again:
+
+```text
+  Waiting for resource 'plan': 1 of 1 held by
+    run <holder-id> (plan)
+  The run is ready to continue and needs no answer. The first wake pass after 2026-12-28T21:40:22.000Z tries it again.
+```
+
+Every `--json` view carries the same as `capacity_wait`:
+
+```json
+{
+  "capacity_wait": {
+    "resource": "plan",
+    "since": "2026-12-28T21:39:22.000Z",
+    "retry_at": "2026-12-28T21:40:22.000Z",
+    "slot": {
+      "limit": 1,
+      "source": "start",
+      "holders": [{ "run_id": "<holder-id>", "workflow_name": "plan" }]
+    },
+    "run_holds": []
+  }
+}
+```
+
+`since` is when the run was first refused, and `retry_at` is `null` when no retry time is recorded. `slot` and `run_holds` read as they do for a queued start. `capacity_wait` is `null` for any other run, also once the resource has room and the run has yet to continue, and absent when it could not be read.
 
 ```bash
 archon workflow get <run-id>
