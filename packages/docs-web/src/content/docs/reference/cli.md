@@ -2891,8 +2891,9 @@ ends (including a launch failure after its credentials are prepared) and the ite
 on record, the engine reads the change's merge from the forge and records a merge the forge
 reports, with its landing branch, under the rules [`item merge-record`](#item-merge-record)
 and [`landing record`](#landing) describe for `archon forge pr.merge`, however the change was
-merged. While another item is held until this one lands (`archon hold set --until-item`), the
-server and `workflow wake` read it too, about once a minute, with no run ending.
+merged. While a hold waits for this item or its pull request (`archon hold set --until-item` or
+`--until-pull-request`), the server and `workflow wake` read it too, about once a minute, with
+no run ending.
 When the item has no recorded change yet and the run carries a `checkout_handoff`,
 the engine falls back to looking up a pull request on `checkout_handoff.branch` in the
 project's repository at each run end and launch failure, accepting it only when the hand-off's
@@ -2941,8 +2942,8 @@ plugin that lacks `resolve:subject`, records nothing and leaves an `item_merge_o
 event on the run with `outcome: "unobserved"` and the reason, and the next run end on the item
 reads again. A change the forge reports open, or closed without merging, records nothing and
 writes no event. A merge made after the item's last run ended is not read until another run
-on the item ends. Called from inside a workflow node, it records the node's run and node as
-`fromRun`. It needs the database store.
+on the item ends, unless a hold waits for it. Called from inside a workflow node, it records the
+node's run and node as `fromRun`. It needs the database store.
 
 ### `workflow answer`
 

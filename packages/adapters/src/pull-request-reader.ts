@@ -1,8 +1,9 @@
 /**
  * How a host, which has no run, reads a pull request: through its forge plugins, with the
- * credential of the project whose item waits for it (`projectCredentialEnv` with no user). So a
- * read never uses a person's token, and a project's GitHub App serves it when there is one. The
- * server, `workflow wake` and `archon hold set` all read through here.
+ * credential of the project whose item waits for it (`projectCredentialEnv` with no user): its
+ * GitHub App when there is one, else the login the process has. The server and `workflow wake`
+ * read through here with their host's login, never a person's token; `archon hold set` reads
+ * once with the login of whoever calls it.
  */
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
