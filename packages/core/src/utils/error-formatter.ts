@@ -8,6 +8,7 @@ import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-writ
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import { TierResolutionError } from '@archon/workflows/model-validation';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
+import { AppNotInstalledError } from '../github-auth/errors';
 import { WorkflowAdoptionError } from '../operations/workflow-adoption';
 import type { ProviderFailure } from '@archon/provider-contract';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
@@ -108,13 +109,16 @@ export function classifyAndFormatError(error: Error, surface: WorkflowCommandSur
     return `⚠️ ${message}`;
   }
 
-  // A config refusal names a setting or a YAML mistake ("Unexpected scalar token"), so a marker
-  // word in it is no sign of a credential.
-  const namesConfig = error instanceof InvalidConfigError || error instanceof ConfigParseError;
+  // Authored messages that hold no credential. A marker word in one is a setting, a YAML mistake
+  // ("Unexpected scalar token") or part of a repository's name.
+  const authored =
+    error instanceof InvalidConfigError ||
+    error instanceof ConfigParseError ||
+    error instanceof AppNotInstalledError;
   const lower = message.toLowerCase();
   if (
     message.trim().length === 0 ||
-    (!namesConfig &&
+    (!authored &&
       (CREDENTIAL_MARKERS.some(marker => lower.includes(marker)) || lower.includes('api key')))
   ) {
     return '⚠️ An unexpected error occurred.';

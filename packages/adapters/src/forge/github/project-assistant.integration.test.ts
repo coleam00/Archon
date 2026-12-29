@@ -1,4 +1,6 @@
-import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
+import { depsWith, operatorDepsWith, unusedOperatorDeps } from '@archon/core/test/operator-deps';
+import { AppNotInstalledError } from '@archon/core/github-auth/errors';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { startOperatorDeps } from '@archon/core/test/start-operator-deps';
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rename, symlink, writeFile } from 'node:fs/promises';
@@ -564,6 +566,27 @@ test('/status and a workflow that does not load name no server path on a thread'
     await removeTempTree(join(repository, '.archon/scripts'));
     await removeTempTree(join(repository, '.archon/workflows'));
   }
+});
+
+test('a missing App install keeps its install link when the repository name holds "token"', async () => {
+  await deliver(33);
+  const operatorDeps = operatorDepsWith({
+    nodeSessions: depsWith<OperatorDeps['nodeSessions']>(
+      {
+        distinctUsers: () => {
+          throw new AppNotInstalledError('acme', 'token-service', 'archon');
+        },
+      },
+      'node session dep'
+    ),
+  });
+  await handleMessage(turnAdapter, 'example/repo#33', 'run it', {
+    operatorDeps,
+    actor: { kind: 'user', userId: 'user-1' },
+  });
+  expect(posted).toEqual([
+    expect.stringContaining('https://github.com/apps/archon/installations/new'),
+  ]);
 });
 
 test('a refused start keeps its cause and next step on a thread, without the server path', async () => {
