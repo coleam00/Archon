@@ -232,11 +232,11 @@ test('a mention whose project cannot be told is answered on the thread and creat
   }
   expect(posted).toHaveLength(1);
   expect(posted[0]).toContain(
-    'Archon cannot tell which project a remote belongs to, because the forge plugins could not be read: discovery:github: [archon-home]/plugins/forge-github: metadata handshake failed'
+    `Archon cannot tell which project a remote belongs to, because the forge plugins could not be read: discovery:github: ${join('[archon-home]', 'plugins', 'forge-github')}: metadata handshake failed`
   );
   expect(posted[0]).not.toContain(root);
   expect(errors.filter(line => line.includes('github.project_lookup_failed'))).toEqual([
-    expect.stringContaining('plugins/forge-github'),
+    expect.stringContaining(inLog(join('plugins', 'forge-github'))),
   ]);
   expect(await listCodebaseClaims()).toEqual(before);
 });
@@ -303,23 +303,25 @@ async function privateReplies(conversationId: string, text = 'run it'): Promise<
   return sent;
 }
 
+/** The project's config file as a thread shows it. */
+const shownConfig = join('[project]', '.archon', 'config.yaml');
+
 test.each([
   {
     problem: 'an invalid worktree value',
     yaml: 'worktree:\n  baseBranch: 5\n',
-    reason:
-      "Invalid worktree config in '[project]/.archon/config.yaml': worktree.baseBranch: Invalid input",
+    reason: `Invalid worktree config in '${shownConfig}': worktree.baseBranch: Invalid input`,
   },
   {
     problem: 'an unclosed quote',
     yaml: 'assistant: "codex\n',
-    reason: "'[project]/.archon/config.yaml' is not valid YAML (",
+    reason: `'${shownConfig}' is not valid YAML (`,
   },
   {
     // The parser's reason contains "token", which the formatter takes for a credential in other errors.
     problem: 'a nested mapping on one line',
     yaml: 'a: b: c\n',
-    reason: "'[project]/.archon/config.yaml' is not valid YAML (",
+    reason: `'${shownConfig}' is not valid YAML (`,
   },
 ])(
   'a mention on a repository config with $problem names the file and the reason, not the path',
@@ -361,7 +363,7 @@ test('a first mention on a repository with a bad config names the file and the s
     await writeFile(repoConfig, 'assistant: codex\n');
   }
   expect(posted).toHaveLength(1);
-  expect(posted[0]).toContain("'[project]/.archon/config.yaml': worktree.baseBranch");
+  expect(posted[0]).toContain(`'${shownConfig}': worktree.baseBranch`);
   expect(posted[0]).not.toContain(root);
 });
 
