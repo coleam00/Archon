@@ -5,12 +5,13 @@ import {
   pluginManifestSchema,
   type PluginManifest,
 } from '@archon/plugin-manifest';
-import { encodedFileSchema, publishedState, type PublishedState } from './plugin-release';
+import { publishedState, type PublishedState } from './plugin-release';
 import { fetchInstallCounts } from './plugin-installs';
 import denylist from '../../plugin-denylist.json';
 import officialList from '../../plugin-official.json';
 import site from '../../package.json';
 
+const blobSchema = z.object({ encoding: z.literal('base64'), content: z.string() });
 const repositorySchema = z.object({
   full_name: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
   default_branch: z.string().min(1),
@@ -120,9 +121,10 @@ export async function discoverPlugins({
     return response.json();
   }
 
-  /** A release file, which GitHub serves without the API or its token. */
-  async function download(url: string): Promise<string> {
+  /** A public file, which GitHub serves without the API or its token. */
+  async function download(url: string): Promise<string | undefined> {
     const response = await request(url, { signal: AbortSignal.timeout(30_000) });
+    if (response.status === 404) return undefined;
     if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
     return response.text();
   }
@@ -196,7 +198,7 @@ export async function discoverPlugins({
         );
         continue;
       }
-      const blob = encodedFileSchema.parse(await github(`/repos/${repo}/git/blobs/${file.sha}`));
+      const blob = blobSchema.parse(await github(`/repos/${repo}/git/blobs/${file.sha}`));
       let manifest: PluginManifest;
       try {
         const value: unknown = JSON.parse(Buffer.from(blob.content, 'base64').toString('utf8'));

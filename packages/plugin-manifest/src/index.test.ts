@@ -191,8 +191,6 @@ describe('compatibility.archon', () => {
     }
   });
 
-  // Bun.semver.satisfies returns true for every one of these, which would
-  // silently disable the install-time compatibility check.
   test('refuses a compatibility range outside the grammar', () => {
     for (const range of ['', 'xyz', '>=', 'not-a-range']) {
       expect(withRange(range)).toBe(false);

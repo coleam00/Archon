@@ -291,6 +291,19 @@ test('official plugins are marked, and listed from a repository without the topi
   );
 });
 
+test('a failed read of a release file fails the build, and is not the plugin\'s fault', async () => {
+  const { options } = fixture();
+  await expect(
+    discoverPlugins({
+      ...options,
+      fetch: async (url, init) =>
+        url.startsWith('https://raw.githubusercontent.com/')
+          ? new Response('', { status: 503 })
+          : options.fetch(url, init),
+    })
+  ).rejects.toThrow('HTTP 503');
+});
+
 test('a repository without a release lists its plugin as not installable', async () => {
   const { options } = fixture();
   const plugins = await discoverPlugins({

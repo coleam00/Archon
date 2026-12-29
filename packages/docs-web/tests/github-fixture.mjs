@@ -49,6 +49,8 @@ export const officialOnlyRepositories = {
 /** The fixture's answer as GitHub would send it: 404 for a repository it does not have. */
 export function fixtureFetchResponse(url) {
   if (url === `${download}/checksums.txt`) return new Response(checksums);
+  if (url.startsWith('https://raw.githubusercontent.com/test-author/archived-forge/refs/tags/v1.0.0/'))
+    return Response.json(forge);
   const body = fixtureResponse(url);
   return body === null ? new Response('{}', { status: 404 }) : Response.json(body);
 }
@@ -72,8 +74,6 @@ export function fixtureResponse(url) {
     };
   }
   if (pathname.endsWith('/archived-forge/releases/latest')) return forgeRelease;
-  if (pathname.includes('/archived-forge/contents/'))
-    return { encoding: 'base64', content: Buffer.from(JSON.stringify(forge)).toString('base64') };
   if (pathname.endsWith('/commits/main')) return { sha: commit };
   if (pathname.includes('/git/trees/'))
     return {

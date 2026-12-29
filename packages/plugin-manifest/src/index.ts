@@ -45,9 +45,9 @@ function executableSchema(kind: 'forge' | 'provider' | 'chat') {
 }
 
 // `>=0.11.0`, `^1.2.0 <2.0.0`, `>=1.0.0 || ^2.0.0`: comparators on full versions only. A
-// range outside this grammar is refused here with a reason. `semver` would match it with no
-// version, so every install would be refused for its Archon version. Releases up to 0.21
-// match it with every version, which turns their install-time check off.
+// range outside this grammar is refused here with a reason. `semver` matches an unparseable
+// range with no version, so every install would be refused for its Archon version. Releases up
+// to 0.21 match one with every version, which turns their install-time check off.
 const comparator = String.raw`(?:>=|<=|>|<|=|\^|~)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`;
 const versionRange = z
   .string()

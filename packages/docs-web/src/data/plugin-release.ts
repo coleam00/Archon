@@ -23,12 +23,6 @@ const releaseSchema = z.object({
   tag_name: z.string().min(1),
   assets: z.array(z.object({ name: z.string(), browser_download_url: z.url() })),
 });
-/** A file as GitHub's API answers with it, by blob or by path. */
-export const encodedFileSchema = z.object({
-  encoding: z.literal('base64'),
-  content: z.string(),
-});
-
 interface Lookup {
   repo: string;
   /** The manifest's path in the repository. */
@@ -36,7 +30,8 @@ interface Lookup {
   archonVersion: string;
   /** GitHub's API; null for what does not exist. Any other failure fails the build. */
   github: (path: string) => Promise<unknown>;
-  download: (url: string) => Promise<string>;
+  /** A file's text; undefined for one that does not exist. Any other failure fails the build. */
+  download: (url: string) => Promise<string | undefined>;
 }
 
 /** A workflow pack installs from the default branch, any other plugin from the latest release. */
@@ -82,19 +77,22 @@ async function releasedState(lookup: Lookup): Promise<PublishedState> {
   return { platforms, problems: [...version, ...problems] };
 }
 
-/** The plugin's manifest at a tag, or why an install could not read it. */
+/**
+ * The plugin's manifest at a tag, or why an install could not read it. Read raw, as the install
+ * reads it, so whatever a publisher has at that path gets the install's outcome.
+ */
 async function manifestAt(
   tag: string,
-  { repo, manifestPath, github }: Lookup
+  { repo, manifestPath, download }: Lookup
 ): Promise<PluginManifest | string> {
   const path = manifestPath.split('/').map(encodeURIComponent).join('/');
-  const found = await github(`/repos/${repo}/contents/${path}?ref=${encodeURIComponent(tag)}`);
-  if (found === null) return `Release ${tag} of ${repo} has no ${manifestPath}`;
-  // An unexpected answer is GitHub's fault and fails the build; what it holds is the plugin's.
-  const { content } = encodedFileSchema.parse(found);
+  const text = await download(
+    `https://raw.githubusercontent.com/${repo}/refs/tags/${encodeURIComponent(tag)}/${path}`
+  );
+  if (text === undefined) return `Release ${tag} of ${repo} has no ${manifestPath}`;
   let raw: unknown;
   try {
-    raw = JSON.parse(Buffer.from(content, 'base64').toString('utf8'));
+    raw = JSON.parse(text);
   } catch (error) {
     return `${manifestPath} at ${tag} does not read: ${(error as Error).message}`;
   }
