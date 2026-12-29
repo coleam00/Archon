@@ -57,6 +57,8 @@ import { refusedStartBindingsSql } from './refused-starts';
 import { receiptBindingsSql } from './start-receipt-reads';
 import { listItemLinksSql } from './item-links';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
+import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
+import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
 import {
   describePostgresItemEndOverlap,
   describeSqlItemEndConformance,
@@ -619,6 +621,94 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       await gate.query('COMMIT');
       gateOpen = false;
       await expectHandedOnOnce(harness, await raced, runId, file);
+    } finally {
+      if (gateOpen) await gate.query('ROLLBACK');
+      await endPgPool(gate);
+      await harness.close();
+    }
+  });
+  // A retry never writes the refused row, so only the turn both take (`takeRefusedStartTurn`)
+  // makes it see a withdrawal under way. A gate holds the row until both wait: the withdrawal on
+  // the row with the turn taken, the retry on the turn.
+  test('a retry that overlaps the withdrawal of its refused start is refused and writes nothing', async () => {
+    const harness = await makeHarness();
+    const gate = new Pool({ connectionString: harness.url, max: 1 });
+    let gateOpen = false;
+    const waitOnLocks = async (count: number, who: string) => {
+      for (let tries = 0; ; tries++) {
+        const waiting = await harness.db.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        );
+        if ((waiting.rows[0]?.n ?? 0) >= count) return;
+        if (tries > 200) throw new Error(`Expected ${who} to wait on a lock`);
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    };
+    try {
+      const { store } = harness;
+      const received = (extra: { deliveryId: string | null; retries?: string }) => ({
+        receipt: {
+          id: randomUUID(),
+          sourceInstanceId: 'source',
+          contentDigest: 'digest',
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: null,
+          ...extra,
+        },
+        outcome: 'matched' as const,
+        bindings: [
+          {
+            bindingId: 'binding',
+            bindingRevision: null,
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: 'resource',
+            overlap: 'queue' as const,
+            launch: {
+              cwd: '/conformance',
+              workflowName: 'conformance',
+              inputs: {},
+              isolation: { kind: 'in-place' as const },
+            },
+          },
+        ] as [ResourceStartBindingIntent],
+      });
+      const first = received({ deliveryId: null });
+      await store.acceptStartReceipt(first);
+      const refused = { receiptId: first.receipt.id, bindingId: 'binding' };
+      await store.claimStartBindingPreparation({ ...refused, ownerId: 'owner' });
+      await store.failStartBindingPreparation({
+        ...refused,
+        ownerId: 'owner',
+        error: 'launch_preparation_failed',
+        refusal: 'no_default_provider',
+      });
+      const retry = received({
+        deliveryId: `${refused.receiptId}:binding`,
+        retries: refused.receiptId,
+      });
+
+      await gate.query('BEGIN');
+      gateOpen = true;
+      await gate.query(
+        'SELECT 1 FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 FOR UPDATE',
+        [refused.receiptId]
+      );
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null };
+      const withdrawal = store.withdrawStartBinding({ ...refused, from: 'refused', act });
+      await waitOnLocks(1, 'the withdrawal');
+      const raced = Promise.allSettled([withdrawal, store.acceptStartReceipt(retry)]);
+      await waitOnLocks(2, 'the retry too');
+      await gate.query('COMMIT');
+      gateOpen = false;
+
+      expect(await raced).toEqual([
+        { status: 'fulfilled', value: true },
+        { status: 'rejected', reason: expect.any(RefusedStartWithdrawnError) },
+      ]);
+      expect(await store.getStartReceipt(retry.receipt.id)).toBeNull();
     } finally {
       if (gateOpen) await gate.query('ROLLBACK');
       await endPgPool(gate);

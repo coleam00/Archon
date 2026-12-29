@@ -442,7 +442,6 @@ assistants:
 # Commands configuration
 commands:
   folder: .archon/commands
-  autoLoad: true
 
 # Worktree settings
 worktree:
@@ -1069,8 +1068,6 @@ defaultAssistant: codex
 ```yaml
 # .archon/config.yaml in your repo
 assistant: claude  # Workflows inherit this provider unless they specify their own
-commands:
-  autoLoad: true
 ```
 
 ### Docker with Custom Volume

@@ -3298,7 +3298,7 @@ export interface paths {
           };
         };
         /**
-         * @description - `not_refused`: The receipt has no refused start, or the binding named is not a refused one that can be read.
+         * @description - `not_refused`: The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.
          *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
@@ -3359,7 +3359,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue, whose captured source is removed */
+    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item, which leaves attention */
     post: {
       parameters: {
         query?: never;
@@ -3383,7 +3383,7 @@ export interface paths {
           };
         };
         /**
-         * @description - `binding_required`: The receipt has several starts that can be withdrawn. bindings lists them; name one as binding.
+         * @description - `binding_required`: The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -3414,6 +3414,7 @@ export interface paths {
         };
         /**
          * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
+         *     - `stops_item`: The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
          *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
          */
@@ -12955,7 +12956,7 @@ export interface components {
         withdrawCommand?: string;
       };
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `triggerWithdraw` closes one that names no item without starting it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -14705,6 +14706,8 @@ export interface components {
           bindingId: string;
           /** @enum {string} */
           source: 'not_captured';
+          /** @enum {string} */
+          from: 'unprepared' | 'refused';
         };
     TriggerWithdrawRefusalError: {
       error: string;
@@ -14719,6 +14722,11 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'not_queued';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'stops_item';
           message: string;
         }
       | {

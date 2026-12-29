@@ -374,7 +374,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'triggerWithdraw',
-      'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue'
+      'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
     ),
     operationEntry(
       'triggerRecoverPreparation',

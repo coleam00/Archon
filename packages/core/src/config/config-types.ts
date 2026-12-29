@@ -251,7 +251,6 @@ export interface MergedConfig {
      * Searched after .archon/commands/ but before .claude/commands/
      */
     folder?: string;
-    autoLoad: boolean;
   };
   defaults: {
     loadDefaultCommands: boolean;

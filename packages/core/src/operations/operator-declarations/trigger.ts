@@ -47,13 +47,14 @@ export const triggerDeclarations = declareOperations({
     permission: 'admin',
     readOnly: false,
     cli: {
+      takesAs: true,
       input: {
         request: {
           kind: 'string',
           value: '<request-id>',
           required: true,
           description:
-            'The start to withdraw: the receipt `workflow run` prints, or the queued request `trigger inspect` or attention names',
+            'The start to withdraw: the receipt `workflow run` prints or attention names, or the queued request `trigger inspect` names',
         },
         binding: {
           kind: 'string',
@@ -66,7 +67,7 @@ export const triggerDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, or one waiting in its queue, whose captured source is removed',
+        'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item, which leaves attention',
       failure: 'Failed to withdraw the start',
     },
   },

@@ -34,7 +34,11 @@ import {
   type IResourceStartStore,
   type StartBindingInspection,
 } from '../resource-start-store';
-import type { OpenRestart, StartStanding } from '../schemas/start-acceptance';
+import {
+  RefusedStartWithdrawnError,
+  type OpenRestart,
+  type StartStanding,
+} from '../schemas/start-acceptance';
 import { rejectedPreparationRefusal } from '../schemas/binding-refusal';
 import { readJson, readSnapshot } from './commit';
 import { FileStoreUnsupportedError } from './errors';
@@ -77,7 +81,7 @@ type ReceiptOperations = Pick<
   | 'listStartReceipts'
   | 'listPendingStartBindings'
   | 'claimStartBindingPreparation'
-  | 'withdrawUnpreparedStart'
+  | 'withdrawStartBinding'
   | 'completeStartBindingPreparation'
   | 'failStartBindingPreparation'
   | 'resetStartBindingPreparation'
@@ -117,7 +121,7 @@ export function createReceiptOperations(
     requestId: string | null = null
   ): Promise<StartBindingInspection> {
     // Rejoin the overrides the stored document keeps beside the intent (see `bindingSchema`).
-    const { startOverrides, refusal, withdrawnAt, ...stored } = item;
+    const { startOverrides, refusal, withdrawnAt, withdrawal, ...stored } = item;
     const inspection = startBindingInspectionSchema.parse({
       ...stored,
       intent: item.intent && startOverrides ? { ...item.intent, startOverrides } : item.intent,
@@ -127,6 +131,7 @@ export function createReceiptOperations(
     return {
       ...inspection,
       ...(refusal === undefined ? {} : { refusal }),
+      ...(withdrawal === undefined ? {} : { withdrawal }),
       requestId,
       requestStatus,
       withdrawn: startWithdrawn({ withdrawnAt, requestStatus }),
@@ -229,6 +234,11 @@ export function createReceiptOperations(
             : deliveryPathFor(input.receipt.sourceInstanceId, input.receipt.deliveryId);
         const replay = await replayed(tx, input, deliveryPath);
         if (replay) return replay;
+        const { retries } = input.receipt;
+        if (retries !== undefined)
+          for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
+            if ((await tx.binding({ receiptId: retries, bindingId }))?.withdrawnAt !== undefined)
+              throw new RefusedStartWithdrawnError(retries, bindingId);
         const row: z.infer<typeof receiptSchema> = {
           ...input.receipt,
           outcome: input.outcome,
@@ -377,15 +387,23 @@ export function createReceiptOperations(
         item.ownerId = input.ownerId;
         return true;
       }),
-    // `complete`, as the SQL store's `withdrawUnpreparedStart` says why.
-    withdrawUnpreparedStart: input =>
+    // `complete`, as the SQL store's `withdrawStartBinding` says why.
+    withdrawStartBinding: ({ from, act, ...input }) =>
       write(async tx => {
         const item = await tx.binding(input);
-        if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+        if (!item) return false;
+        if (from === 'refused') {
+          const receipt = await tx.receipt(input.receiptId);
+          if (item.status !== 'rejected' || !receipt) return false;
+          if ((await retriedBy(receipt)).has(item.bindingId)) return false;
+        } else {
+          if (!CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+          item.error = null;
+        }
         item.status = 'complete';
         item.withdrawnAt = new Date().toISOString();
+        item.withdrawal = { at: item.withdrawnAt, ...act };
         item.ownerId = null;
-        item.error = null;
         return true;
       }),
     completeStartBindingPreparation: input =>

@@ -8,7 +8,7 @@ import {
 } from '../schemas/resource-start';
 import type { IWorkflowStore } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './fixtures';
+import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID, OPERATOR_ACT } from './fixtures';
 
 export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('restarts of one run', () => {
@@ -158,7 +158,12 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
 
     test('one withdrawn, refused or whose run ended lets the run be restarted again', async () => {
       const ends: Record<string, (receiptId: string) => Promise<unknown>> = {
-        'withdrawn unprepared': receiptId => store.withdrawUnpreparedStart(owned(receiptId)),
+        'withdrawn unprepared': receiptId =>
+          store.withdrawStartBinding({
+            ...owned(receiptId),
+            from: 'unprepared',
+            act: OPERATOR_ACT,
+          }),
         'withdrawn while queued': async receiptId => {
           const holder = start();
           await store.admitResourceStart(holder);

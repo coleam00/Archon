@@ -219,7 +219,7 @@ export function runStartConformance(host: ConformanceHost): void {
 
       expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
         ok: true,
-        result: { receiptId, bindingId, source: 'not_captured' },
+        result: { receiptId, bindingId, source: 'not_captured', from: 'unprepared' },
       });
       expect(await call('triggerWithdraw', { request: receiptId })).toEqual({
         ok: false,

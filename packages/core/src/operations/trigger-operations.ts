@@ -2,7 +2,7 @@
  * The trigger operations: `archon trigger retry`, which starts a refused binding start again
  * (by its receipt) or finishes a hand-off trigger files that did not read left incomplete (by
  * the stopped item's ref); and the repairs of a stuck start, `trigger withdraw` (a start that
- * has not run is dropped, unprepared or queued, its captured source with it) and `trigger
+ * has not run is dropped: unprepared, queued with its captured source, or refused on no item) and `trigger
  * recover-preparation` (a binding whose preparation owner stopped is pending again). Each is
  * the implementation of its declaration in `./operator-declarations`; the operator table
  * (`./operator-operations`) holds them, and every surface reaches them through it.
@@ -91,7 +91,7 @@ export const triggerRetryRefusals = refusalSet({
     not_refused: {
       kind: 'conflict',
       meaning:
-        'The receipt has no refused start, or the binding named is not a refused one that can be read.',
+        'The receipt has no refused start left to retry, or the binding named is not a refused one that can be read.',
     },
     binding_required: {
       kind: 'invalid',
@@ -268,7 +268,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
           return refuse({
             code: 'refused_again',
             // The cause comes last, so nothing is appended to text that may end in its own period.
-            message: `The retry was refused again. Fix the cause, then retry it with ${refusalRetryCommand({ receipt: result.receiptId }, refusedAgain.refusal)}.${result.snapshot ? ` ${snapshotNote(result.bindingRevision)}` : ''} The cause: ${refusedAgain.reason}`,
+            message: `The retry was refused again. Fix the cause, then retry it with ${refusalRetryCommand({ receipt: result.receiptId }, refusedAgain.refusal)}.${result.snapshot ? ` ${snapshotNote(result)}` : ''} The cause: ${refusedAgain.reason}`,
             receiptId: result.receiptId,
             replay: result.replay,
             ...refusedAgain,
@@ -336,7 +336,8 @@ async function handOffFileOf(
 /** What the repairs of a stuck start write. */
 export interface TriggerRepairDeps {
   triggerRepairs: {
-    store: WithdrawStartStore & Pick<IWorkflowStore, 'resetStartBindingPreparation'>;
+    store: WithdrawStartStore &
+      Pick<IWorkflowStore, 'resetStartBindingPreparation' | 'getWorkflowRun'>;
   };
 }
 
@@ -345,6 +346,7 @@ const repair = operationOver<TriggerRepairDeps>();
 const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('unknown_start'), message: z.string() }),
   z.object({ code: z.literal('not_queued'), message: z.string() }),
+  z.object({ code: z.literal('stops_item'), message: z.string() }),
   z.object({ code: z.literal('preparing'), message: z.string() }),
   z.object({
     code: z.literal('binding_required'),
@@ -371,6 +373,11 @@ const triggerWithdrawRefusals = refusalSet({
       meaning:
         'Nothing is left to withdraw under this id. The message says where the start stands.',
     },
+    stops_item: {
+      kind: 'conflict',
+      meaning:
+        'The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
+    },
     preparing: {
       kind: 'conflict',
       meaning:
@@ -379,7 +386,7 @@ const triggerWithdrawRefusals = refusalSet({
     binding_required: {
       kind: 'invalid',
       meaning:
-        'The receipt has several starts that can be withdrawn. bindings lists them; name one as binding.',
+        'The receipt has several starts a withdrawal could be for. bindings lists them; name one as binding.',
     },
     ...startUnreadableRefusals,
     ...notPermittedRefusals,
@@ -387,7 +394,8 @@ const triggerWithdrawRefusals = refusalSet({
 });
 
 /**
- * A start withdrawn before it was prepared, which had captured no source (`not_captured`); or a
+ * A start withdrawn before it was prepared or once it was refused (`from`), which had captured no
+ * source (`not_captured`); or a
  * withdrawn request, and what became of the source its launch captured: `released` (or it
  * captured none), `unreadable_launch` when its stored launch did not read so no source could be
  * found, or `left` with why its removal failed, so storage needs inspecting.
@@ -396,11 +404,16 @@ const triggerWithdrawResultSchema = z.discriminatedUnion('source', [
   z.object({ requestId: z.string(), source: z.literal('released') }),
   z.object({ requestId: z.string(), source: z.literal('unreadable_launch') }),
   z.object({ requestId: z.string(), source: z.literal('left'), problem: z.string() }),
-  z.object({ receiptId: z.string(), bindingId: z.string(), source: z.literal('not_captured') }),
+  z.object({
+    receiptId: z.string(),
+    bindingId: z.string(),
+    source: z.literal('not_captured'),
+    from: z.enum(['unprepared', 'refused']),
+  }),
 ]);
 export type TriggerWithdrawResult = z.infer<typeof triggerWithdrawResultSchema>;
 
-/** Withdraw a start that has not run, unprepared or queued (`withdrawStart`). */
+/** Withdraw a start that has not run: unprepared, queued, or refused on no item (`withdrawStart`). */
 const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
   input: z.strictObject({
     request: z
@@ -420,10 +433,19 @@ const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
   result: triggerWithdrawResultSchema,
   refusals: {
     set: triggerWithdrawRefusals,
-    codes: ['unknown_start', 'not_queued', 'preparing', 'binding_required', 'start_unreadable'],
+    codes: [
+      'unknown_start',
+      'not_queued',
+      'stops_item',
+      'preparing',
+      'binding_required',
+      'start_unreadable',
+    ],
   },
-  run: async (deps, input) => {
-    const withdrawn = await withdrawStart(deps.triggerRepairs.store, input.request, input.binding);
+  run: async (deps, input, actor, via) => {
+    const { store } = deps.triggerRepairs;
+    const act = await itemAct(store, actor, via);
+    const withdrawn = await withdrawStart(store, act, input.request, input.binding);
     return 'code' in withdrawn
       ? triggerWithdrawRefusals.refuse(withdrawn)
       : { ok: true, result: withdrawn };
