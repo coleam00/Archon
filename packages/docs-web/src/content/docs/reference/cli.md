@@ -2993,8 +2993,9 @@ depend on it.
 The command records the answer and does not continue the run itself. An answered pause is a
 due continuation: a running `archon serve` (unless started with `--no-wake`) or
 [`workflow wake`](#workflow-wake) continues it, and `workflow resume --run <run-id>` continues it by
-hand. The reply names the commands that start a waker and the `resume` command, since the CLI
-cannot tell whether a waker runs. A container run is only continued by hand; the result names
+hand. The reply says [whether a waker continues the run](#answering-by-ref), and names the
+commands that start a waker and the `resume` command only when none runs or when that cannot
+be known. A container run is only continued by hand; the result names
 only the `resume` command for it.
 
 **Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume --run <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child.  A parent an older version paused on its `child_workflow` or `fan_out` gate is not continued: attention lists it as `unreadable` and names `workflow abandon`.
