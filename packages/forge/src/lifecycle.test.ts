@@ -518,7 +518,12 @@ test('a plugin without review submission refuses it by name without running', as
       scanPath: false,
     },
   });
-  for (const plugin of discovery.byHost.values()) plugin.command = '/missing-operation-executable';
+  for (const plugin of discovery.byHost.values()) {
+    plugin.metadata.capabilities = plugin.metadata.capabilities.filter(
+      op => op !== 'pr.review.submit'
+    );
+    plugin.command = '/missing-operation-executable';
+  }
   const review = {
     operationId: 'review-1',
     op: 'pr.review.submit',
@@ -819,6 +824,103 @@ describe('a body the forge stored differently', () => {
       expect(result.audit.bodyStored).toBe('as_requested');
     }
   );
+});
+
+describe("a key in a write's text", () => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-masked-'));
+  afterAll(() => removeTempTree(root));
+  // Built from parts, so no scanner takes this file for a leak.
+  const key = `sk-or-v1-${'0a1b2c3d'.repeat(8)}`;
+  const said = `gateway refused ${key} today`;
+  const masked = 'gateway refused [REDACTED] today';
+  const keyMarker = `<!-- ${key} -->`;
+  const maskedMarker = '<!-- [REDACTED] -->';
+  const item = {
+    subject: { kind: 'issue', ref },
+    marker: keyMarker,
+    body: `${keyMarker}\n${said}`,
+  };
+  const maskedItem = { marker: maskedMarker, body: `${maskedMarker}\n${masked}` };
+
+  /** Dispatch `request`, and what the plugin process was sent. */
+  async function received(request: ForgeRequest) {
+    const calls = join(root, crypto.randomUUID());
+    const args = [fixture, '--mode', 'temporary', '--calls', calls, '--fail', '0'];
+    const discovery = await discoverPlugins({
+      config: {
+        plugins: [{ plugin: 'mutator', command: process.execPath, args }],
+        scanPath: false,
+      },
+    });
+    const { response, audit } = await dispatchForge(request, { discovery });
+    return { response, audit, sent: JSON.parse(readFileSync(calls, 'utf8')) as unknown };
+  }
+
+  const writes: [ForgeRequest, object][] = [
+    [
+      { ...create, title: said, body: said },
+      { title: masked, body: masked },
+    ],
+    [{ ...edit, body: said }, { body: masked }],
+    [{ operationId: 'issue-body', op: 'workitem.edit-body', ref, body: said }, { body: masked }],
+    [
+      { operationId: 'reply', op: 'pr.thread.reply', ref, thread: key, body: said },
+      { body: masked },
+    ],
+    [{ ...upsert, marker: keyMarker, body: item.body }, maskedItem],
+    [{ operationId: 'c', op: 'workitem.comment.upsert', ...item } as ForgeRequest, maskedItem],
+    [
+      {
+        operationId: 'new',
+        op: 'workitem.create',
+        repo: ref.repo,
+        title: said,
+        marker: keyMarker,
+        body: item.body,
+      },
+      { title: masked, ...maskedItem },
+    ],
+    [
+      {
+        operationId: 'review',
+        op: 'pr.review.submit',
+        ref,
+        commit: 'headsha',
+        key: 'run-1',
+        summary: said,
+        comments: [{ path: 'src/a.ts', line: 3, body: said }],
+      },
+      { summary: masked, comments: [{ path: 'src/a.ts', line: 3, body: masked }] },
+    ],
+    [
+      {
+        operationId: 'label',
+        op: 'repo.label.ensure',
+        repo: ref.repo,
+        name: key,
+        color: 'aabbcc',
+        description: said,
+      },
+      { description: masked },
+    ],
+  ];
+
+  test.each(writes.map(([request, text]) => ({ op: request.op, request, text })))(
+    'never reaches the plugin, and the write is accepted and says so: $op',
+    async ({ request, text }) => {
+      const { response, audit, sent } = await received(request);
+      // Only the authored text differs: a thread id or a label name is sent as given.
+      expect(sent).toEqual({ ...request, ...text });
+      expect(response).toMatchObject({ ok: true, result: { value: { outcome: 'applied' } } });
+      expect(audit.textMasked).toBe(true);
+    }
+  );
+
+  test('a write without one is sent as given and says nothing', async () => {
+    const { audit, sent } = await received(create);
+    expect(sent).toEqual(create);
+    expect(audit.textMasked).toBeUndefined();
+  });
 });
 
 describe('temporary failures at the dispatch boundary', () => {

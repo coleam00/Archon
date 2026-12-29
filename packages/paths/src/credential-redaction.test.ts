@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
   collectCredentialValues,
+  redactAuthoredText,
   redactCredentialText,
   redactCredentialValues,
   redactKnownSecrets,
@@ -15,6 +16,7 @@ const ENV_KEYS = [
   'GITLAB_TOKEN',
   'GITEA_TOKEN',
   'SHORT_TOKEN',
+  'SORT_KEY',
   'DB_PASSWORD',
   'SCHEME_TOKEN',
   'INPUTS_KEY',
@@ -127,7 +129,58 @@ describe('redactCredentialValues', () => {
   });
 });
 
+// Built from parts, so no scanner takes this file for a leak.
+const tail = 'aB3dE5gH7jK9mN1pQ2rS'.repeat(5);
+const hex = '0a1b2c3d'.repeat(8);
+const openRouterKey = `sk-or-v1-${hex}`;
+
 describe('redactPublicText', () => {
+  it.each([
+    ['Anthropic API', `sk-ant-api03-${tail.slice(0, 93)}AA`],
+    ['Claude Code login', `sk-ant-oat01-${tail.slice(0, 95)}`],
+    ['OpenAI project', `sk-proj-${tail}_-${tail.slice(0, 54)}`],
+    ['older OpenAI', `sk-${tail.slice(0, 48)}`],
+    ['Codex ChatGPT login', `eyJ${tail.slice(0, 40)}.eyJ${tail}.${tail.slice(0, 86)}`],
+    ['OpenRouter', openRouterKey],
+    ['MiniMax plan', `sk-cp-${tail}`],
+    ['MiniMax API', `sk-api-${tail}`],
+    ['Qwen plan', `sk-sp-${hex.slice(0, 32)}`],
+    ['Kimi Code', `sk-kimi-${tail.slice(0, 64)}`],
+    ['Groq', `gsk_${tail.slice(0, 52)}`],
+    ['xAI', `xai-${tail.slice(0, 80)}`],
+    ['Hugging Face', `hf_${tail.slice(0, 34)}`],
+    ['Hugging Face organization', `api_org_${tail.slice(0, 34)}`],
+    ['Nvidia', `nvapi-${tail.slice(0, 31)}_-${tail.slice(0, 31)}`],
+    ['Cerebras', `csk-${tail.slice(0, 48)}`],
+    ['Fireworks', `fw_${tail.slice(0, 22)}`],
+    ['Together project', `tgp_v1_${tail.slice(0, 43)}`],
+    ['Baseten', `b10_${tail.slice(0, 8)}.${tail.slice(0, 32)}`],
+    ['Vercel AI Gateway', `vck_${tail.slice(0, 56)}`],
+    ['Cloudflare', `cfut_${tail.slice(0, 48)}`],
+    ['Xiaomi plan', `tp-${tail.slice(0, 48)}`],
+    ['Bedrock long-term', `ABSK${tail}${tail.slice(0, 27)}=`],
+    ['Bedrock short-term', `bedrock-api-key-${tail}/+${tail}==`],
+    ['Perplexity', `pplx-${tail.slice(0, 48)}`],
+    ['Databricks', `dapi${hex.slice(0, 32)}-2`],
+    ['DigitalOcean', `dop_v1_${hex}`],
+    ['Weights & Biases', `wandb_v1_${tail.slice(0, 27)}_${tail.slice(0, 49)}`],
+    ['GitHub personal', `ghp_${tail.slice(0, 36)}`],
+    ['GitHub fine-grained', `github_pat_${tail.slice(0, 22)}_${tail.slice(0, 59)}`],
+    ['GitHub installation', `ghs_123456_eyJ${tail}.eyJ${tail}.${tail.slice(0, 86)}`],
+    ['GitLab personal', `glpat-${tail.slice(0, 20)}`],
+    ['newer GitLab personal', `glpat-${tail.slice(0, 27)}.01.${hex.slice(0, 9)}`],
+    ['Slack bot', `xoxb-123456789012-1234567890123-${tail.slice(0, 24)}`],
+    ['Slack app-level', `xapp-1-A0123456789-1234567890123-${tail.slice(0, 64)}`],
+    ['Google API', `AIza${tail.slice(0, 35)}`],
+    ['newer Google API', `AQ.Ab${tail.slice(0, 48)}`],
+    ['AWS access', `AKIA${'ABCD2345'.repeat(2)}`],
+    ['private', `-----BEGIN PRIVATE KEY-----\n${tail.slice(0, 64)}\n-----END PRIVATE KEY-----`],
+  ])('masks a full %s key Archon does not know, whole', (_kind, key) => {
+    expect(redactPublicText(`refused "${key}" at ${key}.`)).toBe(
+      'refused "[REDACTED]" at [REDACTED].'
+    );
+  });
+
   const pem = (body: string): string => `-----BEGIN RSA PRIVATE KEY-----${body}`;
   const line = 'MIIEowIBAAKCAQEA'.repeat(4);
 
@@ -153,9 +206,21 @@ describe('redactPublicText', () => {
     'max output tokens exceeded for design-tokens; the password field is a secret',
     `commit cc710335c270a50335b072e46e1bebc85b9cb7b7 on task-cc710335c270a50335b072e46e1bebc85b9cb7b7`,
     'Incorrect API key provided: sk-proj-****WXYZ.',
+    'Set OPENROUTER_API_KEY=sk-or-v1-... and call hf_tokenizer_config_loader_for_tests()',
+    'See http-connectionpoolsettingsreference and fw_rule_table_for_the_gateway_hosts',
     'A PEM file starts with -----BEGIN PRIVATE KEY----- and then holds base64 text.',
   ])('leaves ordinary text as written: %s', text => {
     expect(redactPublicText(text)).toBe(text);
+  });
+});
+
+describe('redactAuthoredText', () => {
+  it('masks a registered secret and a published key, and no env value', () => {
+    process.env.SORT_KEY = 'main';
+    registerSecret('registered-for-authored-text');
+    expect(
+      redactAuthoredText(`merge main into dev: registered-for-authored-text, ${openRouterKey}`)
+    ).toBe('merge main into dev: [REDACTED], [REDACTED]');
   });
 });
 

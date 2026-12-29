@@ -38,6 +38,7 @@ const OPS = [
   'pr.threads',
   'pr.thread.reply',
   'pr.thread.resolve',
+  'pr.review.submit',
   'workitem.edit-body',
   'workitem.comments',
   'checks.commit',
@@ -82,6 +83,10 @@ else {
     body?: string;
     marker?: string;
     title?: string;
+    commit?: string;
+    key?: string;
+    summary?: string;
+    comments?: { path: string; line: number }[];
     labels?: string[];
     name?: string;
     color?: string;
@@ -413,6 +418,18 @@ else {
     }),
     'pr.thread.reply': () => answer(ref, { thread: input.thread, comment }),
     'pr.thread.resolve': () => answer(ref, { thread: input.thread, resolved: true }),
+    'pr.review.submit': () =>
+      answer(ref, {
+        review: {
+          ref,
+          id: '901',
+          url: `${pr.url}#review-901`,
+          commit: input.commit,
+          key: input.key,
+          bodyDigest: digest(input.summary ?? ''),
+        },
+        comments: input.comments?.map(({ path, line }) => ({ path, line, placed: 'inline' })),
+      }),
     'workitem.edit-body': () =>
       answer(ref, {
         workitem: { ...subject, kind: 'issue' },

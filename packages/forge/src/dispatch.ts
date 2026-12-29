@@ -35,6 +35,7 @@ import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugi
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
+import { type SentRequest, withTextMasked } from './authored-text';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
@@ -199,21 +200,20 @@ export async function dispatchForge(
   input: ForgeRequest,
   options: DispatchOptions = {}
 ): Promise<ForgeDispatchResult> {
-  const request = forgeRequestSchema.parse(input);
-  return waitOutLimit(request, await dispatchOnce(request, options), options, () =>
-    dispatchOnce(request, options)
-  );
+  const sent = withTextMasked(forgeRequestSchema.parse(input));
+  const send = (): Promise<ForgeDispatchResult> => dispatchOnce(sent, options);
+  return waitOutLimit(sent.request, await send(), options, send);
 }
 
 async function dispatchOnce(
-  request: ForgeRequest,
+  { request, textMasked }: SentRequest,
   options: DispatchOptions
 ): Promise<ForgeDispatchResult> {
   const started = performance.now();
   const dispatched = await dispatch(request, options);
   const { response, plugin, credentialSource, remedy: nextStep, retries = 0 } = dispatched;
   return {
-    ...finish(request, plugin, named(request, response, retries), retries, started),
+    ...finish({ request, textMasked }, plugin, named(request, response, retries), retries, started),
     ...(credentialSource ? { credentialSource } : {}),
     ...(nextStep ? { remedy: nextStep } : {}),
   };
@@ -779,7 +779,7 @@ function pluginResponse(
 }
 
 function finish(
-  request: ForgeRequest,
+  { request, textMasked }: SentRequest,
   plugin: ForgeDispatchResult['plugin'],
   response: ForgeResponse,
   retries: number,
@@ -794,6 +794,7 @@ function finish(
     retries,
     durationMs: Math.max(0, performance.now() - started),
     bodyStored: storedBody(request, response),
+    textMasked: textMasked || undefined,
   });
   return { response, plugin, audit };
 }

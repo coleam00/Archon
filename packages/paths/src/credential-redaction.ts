@@ -18,8 +18,9 @@
  * shown to an operator gets both through `redactCredentialText`, and log lines get both
  * through `redactLogLine`.
  *
- * Text anyone may read goes through `redactPublicText`, which also masks a key Archon does not
- * know when it has a vendor's published format.
+ * Text anyone may read also loses a key Archon does not know when it has a vendor's published
+ * format: a comment the GitHub adapter posts through `redactPublicText`, and the text of a
+ * forge write, which a workflow means to publish as written, through `redactAuthoredText`.
  */
 
 import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
@@ -158,16 +159,40 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
 const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9._-]{5,}[A-Za-z0-9_-]/g;
 
 /**
- * The fixed prefixes vendors publish for their keys, for `redactPublicText`. A key is matched by
+ * The fixed prefixes vendors publish for their keys, for text anyone may read. A key is matched by
  * its prefix and at least 20 characters after it: enough to leave names and a vendor's own
- * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error.
+ * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error. After a
+ * prefix that ends in `_` the tail takes no `_` where the vendor's has none, so a snake_case name
+ * stays readable.
  */
 const PUBLISHED_KEY_FORMATS = [
   // Anthropic: API and admin keys, and Claude Code's login.
   String.raw`sk-ant-[a-z]+\d+-[\w-]{20,}`,
   // OpenAI: project, service account and admin keys, and the older plain ones.
   String.raw`sk-(?:proj|svcacct|admin)-[\w-]{20,}`,
+  // The plain form is also DeepSeek's, Moonshot's, OpenCode Zen's and pay-as-you-go Qwen's.
   String.raw`sk-[A-Za-z0-9]{20,}`,
+  String.raw`sk-or-v1-[\w-]{20,}`, // OpenRouter
+  // MiniMax (`cp`, `api`), Qwen's plans (`sp`), Kimi Code.
+  String.raw`sk-(?:cp|api|sp|kimi)-[\w-]{20,}`,
+  String.raw`gsk_[A-Za-z0-9]{20,}`, // Groq
+  String.raw`xai-\w{20,}`, // xAI
+  String.raw`(?:hf|api_org)_[A-Za-z0-9]{20,}`, // Hugging Face
+  String.raw`nvapi-[\w-]{20,}`, // Nvidia
+  String.raw`csk-[A-Za-z0-9]{20,}`, // Cerebras
+  String.raw`fw_[A-Za-z0-9]{20,}`, // Fireworks
+  String.raw`tg[po]_v1_[\w-]{20,}`, // Together: project and organization
+  String.raw`b10_[A-Za-z0-9]{8}\.[A-Za-z0-9]{12,}`, // Baseten
+  String.raw`vc[piark]_[A-Za-z0-9]{20,}`, // Vercel, its AI Gateway too
+  String.raw`cf(?:ut|at|k)_[A-Za-z0-9]{20,}`, // Cloudflare
+  String.raw`t?tp-[A-Za-z0-9]{20,}`, // Xiaomi's token plan
+  String.raw`(?:ABSK|bedrock-api-key-)[A-Za-z0-9+/=]{20,}`, // Amazon Bedrock: long and short term
+  String.raw`pplx-[A-Za-z0-9]{20,}`, // Perplexity
+  String.raw`dapi[a-f0-9]{20,}(?:-\d)?`, // Databricks
+  String.raw`do[opr]_v1_[a-f0-9]{20,}`, // DigitalOcean
+  String.raw`wandb_v1_\w{20,}`, // Weights & Biases
+  // GitLab: personal, deploy, OAuth, CI job, trigger and runner tokens.
+  String.raw`gl(?:pat|dt|oas|cbt|ptt|rt)-[\w.-]{19,}[\w-]`,
   // A JWT, which Codex's ChatGPT login is.
   String.raw`eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{20,}`,
   // GitHub: personal, OAuth, installation, user and refresh tokens.
@@ -254,6 +279,16 @@ export function redactCredentialText(
  */
 export function redactPublicText(text: string): string {
   return redactCredentialValues(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
+}
+
+/**
+ * `text` a workflow means to publish on a forge, such as a pull request's description: every
+ * secret `redactKnownSecrets` knows, then anything in a vendor's published key format. It leaves
+ * out the env scan of `redactPublicText`: a workflow reads this text back as data, and a value
+ * such as `SORT_KEY=main` must not rewrite it.
+ */
+export function redactAuthoredText(text: string): string {
+  return redactKnownSecrets(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
 }
 
 /** Characters JSON never escapes, so a run of them reads the same at every nesting level. */
