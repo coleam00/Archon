@@ -285,6 +285,15 @@ export type OperationPermission =
   | 'conversationAccess'
   | 'admin';
 
+/** Each permission as people read it: the CLI help and the security page's table. */
+export const PERMISSION_PHRASES: Readonly<Record<OperationPermission, string>> = {
+  anyone: 'Anyone who reaches the install',
+  runStarter: "The run's starter or an admin",
+  identified: 'Anyone identified; continuing a run needs its starter or an admin',
+  conversationAccess: 'Whoever may reach the conversation',
+  admin: 'Admin only',
+};
+
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
   userOf: UserOf;
@@ -313,6 +322,8 @@ export interface OperationDeclaration {
    * Independent of the HTTP method: a read may need POST for its body, as `attentionFeed` does.
    */
   readOnly: boolean;
+  /** What the operation deletes, `null` for nothing; a read has none. See `DeclaredOperation`. */
+  deletes?: string | null;
   cli: CliAddress;
   http: OperationHttp;
 }

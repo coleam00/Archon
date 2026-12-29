@@ -34,7 +34,6 @@ import { readDependsOn, waitsOn } from '@archon/workflows/item-depends-on';
 import type { ItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { RefusalStanding } from '@archon/workflows/schemas/start-grant';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
-import type { WorkOrderStore } from '@archon/workflows/work-order';
 import {
   OPERATOR_START_SOURCE_ACTOR,
   RESOURCE_START_METADATA_KEY,
@@ -45,12 +44,12 @@ import { retryingReceiptSql } from './start-receipt-reads';
 import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
 import { readItemLinks } from './item-links';
-import { readMerge } from './item-merges';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
 import { liveStepOn, queuedItemStarts, storedStartCause } from './item-step';
 import { causingRun, causingRunOf, refusalStopRun, steppedPast } from './item-stops';
 import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
+import { workOrderStore } from './work-order-store';
 import { parseStoredJson } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
@@ -473,7 +472,7 @@ export async function dependencyHold(
   itemId: string
 ): Promise<WorkflowItem | null> {
   const dependencies = await readDependsOn(
-    dependsOnStore(query),
+    workOrderStore(query),
     itemId,
     await readItemLinks(query, itemId, { active: true })
   );
@@ -483,18 +482,4 @@ export async function dependencyHold(
     if ((await query(`SELECT 1 AS live WHERE ${liveStepOn('$1')}`, [item.id])).rows.length > 0)
       return item;
   return null;
-}
-
-/**
- * The reads `readDependsOn` judges a dependency by, through `query`. An end holds unless a
- * start of a step waits on its item (`readHoldingItemEnd`); only a queued start has that role,
- * so the queued starts are all of an item's starts that read can tell apart.
- */
-function dependsOnStore(query: TransactionQuery): WorkOrderStore {
-  return {
-    listItemLinks: (itemId, filter) => readItemLinks(query, itemId, filter),
-    getItemMerge: itemId => readMerge(query, itemId),
-    getHoldingItemEnd: itemId => holdingItemEnd(query, itemId),
-    listItemStarts: itemId => queuedItemStarts(query, itemId),
-  };
 }

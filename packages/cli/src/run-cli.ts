@@ -20,7 +20,7 @@ import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry
 import { leavesHomeUntouched } from './utils/home-untouched';
 import { resolve } from 'path';
 import { existsSync } from 'fs';
-import { type CliRouteContext, fail, getLog, printUsageFor } from './routes/context';
+import { type CliRouteContext, fail, getLog, printHelpFor, printUsageFor } from './routes/context';
 import {
   closeDb,
   markDatabaseRouteLoaded,
@@ -240,7 +240,7 @@ async function runParsedCommand(
   // parsed positionals so `archon <command> [--subcommand] --help` shows only
   // the matching slice instead of the full index.
   if (values.help) {
-    await printUsageFor(positionals, values);
+    await printHelpFor(positionals, values);
     await shutdownTelemetry();
     return 0;
   }

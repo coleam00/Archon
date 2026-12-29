@@ -9,7 +9,13 @@ import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/path
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
-import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
+import {
+  type CliRouteContext,
+  fail,
+  isPathDirectory,
+  printHelpFor,
+  printUsageFor,
+} from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
 import { unknownCommand } from '../dispatch-guards';
@@ -384,10 +390,8 @@ export async function runVersion(): Promise<PlainExit> {
 }
 
 export async function runHelp({ positionals }: CliRouteContext): Promise<PlainExit> {
-  // Mirror `archon <command> [--subcommand] --help`: bare `archon help`
-  // is the global index; `archon help <cmd>` scopes to one command;
-  // `archon help <cmd> <subcmd>` scopes further to one subcommand.
-  await printUsageFor(positionals.slice(1));
+  // `archon help <cmd> [<subcmd>]` prints what `archon <cmd> [<subcmd>] --help` does.
+  await printHelpFor(positionals.slice(1));
   return 0;
 }
 
@@ -789,12 +793,8 @@ export async function runSkill({
 export async function runUnknownCommand({ command, json }: CliRouteContext): Promise<PlainExit> {
   // A declared command no route serves: the pre-dispatch guard refuses undeclared words.
   const problem = unknownCommand(command);
-  // Help text goes to stdout, which would corrupt the
-  // machine-readable payload under --json.
-  if (json) {
-    return await fail(true, problem);
-  }
-  console.error(problem);
-  await printUsageFor();
+  // Usage goes to stdout, where --json prints only its one document.
+  await fail(json, problem);
+  if (!json) await printUsageFor();
   return 1;
 }

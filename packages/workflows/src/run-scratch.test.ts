@@ -47,6 +47,7 @@ test('keeps the scratch of a run a run hold names', async () => {
     setAt: new Date().toISOString(),
     reason: null,
     setId: 'hold',
+    until: null,
   };
 
   await releaseRunScratch(
