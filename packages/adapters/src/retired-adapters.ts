@@ -68,7 +68,7 @@ const PLUGIN_EXAMPLE = {
 } as const;
 
 function removedMessage(adapter: RemovedAdapter): string {
-  return `The bundled ${adapter.name} adapter was removed from Archon, which now supports only Slack for chat and GitHub for forges. ${adapter.name} can come back as a community ${adapter.kind} plugin: see https://archon.diy/guides/publishing-plugins/ and the worked example ${PLUGIN_EXAMPLE[adapter.kind]}.`;
+  return `The bundled ${adapter.name} adapter was removed from Archon, which now supports only Slack for chat and GitHub for forges. ${adapter.name} can come back as a community ${adapter.kind} plugin: see https://archon.diy/contributing/writing-a-${adapter.kind}-plugin/ and the worked example ${PLUGIN_EXAMPLE[adapter.kind]}.`;
 }
 
 /**
