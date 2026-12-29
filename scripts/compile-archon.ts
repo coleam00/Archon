@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
  * The one recipe for an Archon executable: `bun build --compile` of one entry, with the
- * build-time constants and the embedded packs substituted at compile time. The release
- * build (scripts/build-binaries.sh) compiles through it.
+ * build-time constants, the embedded packs and the docs substituted at compile time. The
+ * release build (scripts/build-binaries.sh) compiles through it.
  *
- * Bun.build bundles the entry into a temp directory with an onLoad plugin that replaces two
+ * Bun.build bundles the entry into a temp directory with an onLoad plugin that replaces three
  * modules only: `@archon/paths` bundled-build.ts gets `BUNDLED_IS_BINARY = true` and the given
- * values, and bundled-data.ts gets the pack contents as literals from
- * generate-bundled-defaults.ts. The `bun build --compile` CLI then compiles that bundle. The
+ * values, bundled-data.ts gets the pack contents as literals from
+ * generate-bundled-defaults.ts, and the CLI's bundled-docs.ts gets the docs pages. The `bun build --compile` CLI then compiles that bundle. The
  * checkout is never rewritten, so a failed or interrupted build leaves nothing to restore.
  *
  * Usage: bun scripts/compile-archon.ts --entry <path> --outfile <path> [--target <bun-target>]
@@ -17,11 +17,13 @@ import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { readDocsSite } from '../packages/cli/src/docs/docs-site';
 import { bundledDataSource } from './generate-bundled-defaults';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const BUNDLED_BUILD = join(REPO_ROOT, 'packages/paths/src/bundled-build.ts');
 const BUNDLED_DATA = join(REPO_ROOT, 'packages/workflows/src/defaults/bundled-data.ts');
+const BUNDLED_DOCS = join(REPO_ROOT, 'packages/cli/src/docs/bundled-docs.ts');
 /** Bun executables are typically 50MB+; anything under 1MB is a broken build. */
 const MIN_BINARY_SIZE = 1_000_000;
 /**
@@ -56,8 +58,13 @@ function bundledBuildSource(options: CompileArchonOptions): string {
   ].join('\n');
 }
 
+async function bundledDocsSource(): Promise<string> {
+  const groups = await readDocsSite(join(REPO_ROOT, 'packages/docs-web/src/content'));
+  return `export const BUNDLED_DOCS = ${JSON.stringify(groups)};\n`;
+}
+
 /**
- * Bundles `entry` into `<dir>/entry.js` with the two module substitutes. The compile itself is
+ * Bundles `entry` into `<dir>/entry.js` with the module substitutes. The compile itself is
  * a second step (`compileBundle`): on Windows, an executable that `Bun.build({ compile })`
  * writes names its embedded entry without `.exe`, so `import.meta.main` is false and every
  * entry that gates on it (the server, the plugins) exits 0 doing nothing (Bun 1.4.5, probed on
@@ -79,9 +86,9 @@ async function bundle(
       {
         name: 'archon-bundled-modules',
         setup(build) {
-          // Only the two substituted modules carry these names. Loading one from any other
+          // Only the substituted modules carry these names. Loading one from any other
           // path would compile a binary that runs in source mode while reporting success.
-          build.onLoad({ filter: /[\\/]bundled-(build|data)\.ts$/ }, args => {
+          build.onLoad({ filter: /[\\/]bundled-(build|data|docs)\.ts$/ }, args => {
             const contents = substitutes.get(resolve(args.path));
             if (contents === undefined) {
               throw new Error(
@@ -140,6 +147,7 @@ async function compileArchon(options: CompileArchonOptions): Promise<void> {
   const substitutes = new Map([
     [BUNDLED_BUILD, bundledBuildSource(options)],
     [BUNDLED_DATA, await bundledDataSource(REPO_ROOT)],
+    [BUNDLED_DOCS, await bundledDocsSource()],
   ]);
   const outfile = resolve(options.outfile);
   const dir = mkdtempSync(join(tmpdir(), 'archon-compile-'));

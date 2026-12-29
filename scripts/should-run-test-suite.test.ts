@@ -233,8 +233,8 @@ describe('test-suite change decision', () => {
     ).toBe(false);
   });
 
-  test('skips pack prose outside commands and .shared directories', () => {
-    expect(shouldRunTestSuite(['.archon/workflows/example/README.md'])).toBe(false);
+  test('skips pack prose the bundle does not embed', () => {
+    expect(shouldRunTestSuite(['.archon/workflows/example/flow/README.md'])).toBe(false);
   });
 
   /** `bundle-inventory.ts` selects what the binary embeds, so it owns this family. */

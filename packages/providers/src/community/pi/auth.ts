@@ -9,6 +9,7 @@
 import {
   collectCredentialValues,
   redactCredentialValues,
+  registerSecret,
 } from '@archon/paths/credential-redaction';
 import { createLogger } from '@archon/paths';
 import {
@@ -142,7 +143,10 @@ export async function resolvePiAuth(
     // is only visible here.
     signal?.throwIfAborted();
     if (!resolution) return { status: { state: 'not_connected', source: 'native' } };
-    return { status: { state: 'usable', source: 'native' }, apiKey: resolution.auth.apiKey };
+    const { apiKey } = resolution.auth;
+    // From Pi's own login, so no caller knows it: a custom endpoint may echo it in an error.
+    if (apiKey) registerSecret(apiKey);
+    return { status: { state: 'usable', source: 'native' }, apiKey };
   } catch (error) {
     return {
       status: {

@@ -195,8 +195,8 @@ When a run ends, whether it completes, fails or is cancelled, its executor ends 
 host nodes left running. A node whose process exited while its group still had members (a
 background job, a detached command) keeps that group until the run ends; the executor then
 sends it `SIGKILL` and waits up to five seconds for it to be gone. On Windows such leftovers
-cannot be stopped, and the executor looks them up in the process table instead. A tree it cannot
-confirm gone, and a process outside the group that still holds a node's output, hold the run: the
+cannot be stopped, so the executor waits up to five seconds for them to leave the process
+table. A tree it cannot confirm gone, and a process outside the group that still holds a node's output, hold the run: the
 engine sets a
 [run hold](/reference/cli/#run-holds) before it records the run's end, and the run keeps its
 resource slots and checkout until an operator stops those processes and runs
@@ -1786,9 +1786,9 @@ Three properties worth knowing:
   `…[truncated to last 2000 chars]`. The cap applies only to this evidence copy: a node's output
   still reaches its consumers whole.
 - **Credentials are removed on write.** Values the engine put in the subprocess environment
-  (keys ending in `TOKEN`/`KEY`/`SECRET`/`PASSWORD`, `DATABASE_URL`, and credentials Archon
-  injected), the same secret-named values of Archon's own environment, and every GitHub token
-  Archon minted or selected are replaced with `[REDACTED]` before the row is written. The key-name
+  ([keys named like a secret](/reference/cli/#logs), and credentials Archon injected), the same
+  secret-named values of Archon's own environment, every GitHub token Archon minted or selected,
+  and every stored AI credential Archon has read are replaced with `[REDACTED]` before the row is written. The key-name
   rule does not apply to workflow inputs (`INPUTS_*`): they
   [are not for secrets](#running-a-workflow-that-declares-inputs) and stay readable. This protects
   the transcript, not the `node_output` preview above. The "never print secrets" rule still stands.
@@ -3239,8 +3239,8 @@ Archon masks instead:
   project row in the web console), masked by value whatever its name;
 - a credential Archon delivers itself, such as a [stored AI credential](/reference/security/#secrets-handling)
   or the run's GitHub token;
-- a key in `~/.archon/.env` whose name ends in `TOKEN`, `KEY`, `SECRET` or `PASSWORD`, or
-  `DATABASE_URL`. These are masked by that name only, and do not reach a container run.
+- a key in `~/.archon/.env` [named like a secret](/reference/cli/#logs), such as one ending in
+  `TOKEN` or `CREDENTIAL`. These are masked by that name only, and do not reach a container run.
 :::
 
 One consequence worth knowing in **chat**, which reuses a conversation: invoking a workflow there

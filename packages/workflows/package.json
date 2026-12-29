@@ -1,6 +1,6 @@
 {
   "name": "@archon/workflows",
-  "version": "0.21.1",
+  "version": "0.21.2",
   "type": "module",
   "exports": {
     "./schemas/*": "./src/schemas/*.ts",
@@ -101,6 +101,8 @@
     "./workflow-discovery": "./src/workflow-discovery.ts",
     "./pack-layout": "./src/workflow-discovery/pack-layout.ts",
     "./workflow-files": "./src/workflow-discovery/files.ts",
+    "./bundled-scope": "./src/workflow-source/bundled-scope.ts",
+    "./fuzzy-match": "./src/utils/fuzzy-match.ts",
     "./workflow-source": "./src/workflow-source.ts",
     "./model-validation": "./src/model-validation.ts",
     "./run-config": "./src/run-config.ts",

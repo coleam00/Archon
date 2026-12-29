@@ -10,10 +10,10 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *
  * An entry ending in `/` matches a directory, anything else matches one file. Each is here
  * because a named check reads it:
- *   - Pack prompts (`commands/`) and `.shared/` documents under `.archon/workflows/` are read
- *     by the bundle tests and embedded into the binary by `scripts/compile-archon.ts`
- *     (`serve-binary`); `isPackPrompt` matches them. Pack READMEs and design notes are prose
- *     unless a test reads them.
+ *   - Pack prompts (`commands/`), `.shared/` documents and the Markdown directly in a pack's
+ *     folder under `.archon/workflows/` are read by the bundle tests and embedded into the
+ *     binary by `scripts/compile-archon.ts` (`serve-binary`); `isPackMarkdown` matches them.
+ *     Markdown elsewhere in a pack is prose unless a test reads it.
  *     Every other file under `.archon/workflows/` is not Markdown, so it runs the suite anyway.
  *   - `.claude/skills/` is imported as text by `packages/cli/src/bundled-skill.ts`, so it is
  *     compiled into the CLI itself (CLI skill tests).
@@ -75,11 +75,12 @@ const matches = (entries: readonly string[], file: string): boolean =>
 
 const isInert = (file: string): boolean => matches(INERT_PATHS, file);
 
-const isPackPrompt = (file: string): boolean =>
-  file.startsWith('.archon/workflows/') &&
-  file.split('/').some(segment => segment === 'commands' || segment === '.shared');
+const isPackMarkdown = (file: string): boolean =>
+  /^\.archon\/workflows\/[^/]+\/[^/]+\.md$/.test(file) ||
+  (file.startsWith('.archon/workflows/') &&
+    file.split('/').some(segment => segment === 'commands' || segment === '.shared'));
 
-const isBuildInput = (file: string): boolean => isPackPrompt(file) || matches(BUILD_INPUTS, file);
+const isBuildInput = (file: string): boolean => isPackMarkdown(file) || matches(BUILD_INPUTS, file);
 
 export function shouldRunTestSuite(files: Iterable<string>): boolean {
   for (const file of files) {
@@ -341,7 +342,7 @@ export function shouldRunEveryJob(
  *     these.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
  *     tests run. The image also copies every package, which is why the push builds it.
- *   - `serve-binary`: the scripts that build and compile the release binaries, and the release smoke entry
+ *   - `serve-binary`: the scripts that build and compile the release binaries, the docs they embed, and the release smoke entry
  *     point the job runs against them with the smoke scripts it calls.
  */
 const PUSH_ONLY_MODES = {
@@ -365,6 +366,7 @@ const PUSH_ONLY_MODES = {
     'scripts/smoke-script-steps.ts',
     'packages/cli/src/entry.ts',
     'packages/cli/src/embedded-script.ts',
+    'packages/cli/src/docs/',
     'packages/core/src/test/provider-plugin-smoke.ts',
     'packages/chat-slack/src/test/smoke.ts',
   ],

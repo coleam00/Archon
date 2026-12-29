@@ -21,7 +21,7 @@
     },
     "packages/adapters": {
       "name": "@archon/adapters",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
         "@archon/core": "workspace:*",
@@ -41,7 +41,7 @@
     },
     "packages/chat-contract": {
       "name": "@archon/chat-contract",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/provider-contract": "workspace:*",
         "zod": "^4.4.3",
@@ -52,7 +52,7 @@
     },
     "packages/chat-slack": {
       "name": "@archon/chat-slack",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
         "@slack/bolt": "^4.6.0",
@@ -61,7 +61,7 @@
     },
     "packages/cli": {
       "name": "@archon/cli",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "bin": {
         "archon": "./src/cli.ts",
       },
@@ -80,6 +80,7 @@
         "@clack/prompts": "^1.0.0",
         "@hono/zod-openapi": "^1.4.0",
         "dotenv": "^17.2.3",
+        "github-slugger": "^2.0.0",
         "yaml": "^2.9.0",
         "zod": "^4.4.3",
       },
@@ -89,7 +90,7 @@
     },
     "packages/core": {
       "name": "@archon/core",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
         "@archon/git": "workspace:*",
@@ -116,7 +117,7 @@
     },
     "packages/docs-web": {
       "name": "@archon/docs-web",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/paths": "workspace:*",
         "@archon/plugin-manifest": "workspace:*",
@@ -129,7 +130,7 @@
     },
     "packages/forge": {
       "name": "@archon/forge",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/paths": "workspace:*",
         "zod": "^4.4.3",
@@ -140,7 +141,7 @@
     },
     "packages/git": {
       "name": "@archon/git",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/paths": "workspace:*",
       },
@@ -150,7 +151,7 @@
     },
     "packages/isolation": {
       "name": "@archon/isolation",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/git": "workspace:*",
         "@archon/paths": "workspace:*",
@@ -164,7 +165,7 @@
     },
     "packages/paths": {
       "name": "@archon/paths",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "dotenv": "^17",
         "pino": "^9",
@@ -178,7 +179,7 @@
     },
     "packages/plugin-manifest": {
       "name": "@archon/plugin-manifest",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
         "@archon/paths": "workspace:*",
@@ -195,7 +196,7 @@
     },
     "packages/provider-contract": {
       "name": "@archon/provider-contract",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "zod": "^4.4.3",
       },
@@ -208,7 +209,7 @@
     },
     "packages/providers": {
       "name": "@archon/providers",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.354",
         "@archon/paths": "workspace:*",
@@ -232,7 +233,7 @@
     },
     "packages/script-api": {
       "name": "@archon/script-api",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "devDependencies": {
         "@archon/paths": "workspace:*",
       },
@@ -242,7 +243,7 @@
     },
     "packages/server": {
       "name": "@archon/server",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/adapters": "workspace:*",
         "@archon/chat-contract": "workspace:*",
@@ -273,7 +274,7 @@
     },
     "packages/web": {
       "name": "@archon/web",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@better-auth/oauth-provider": "~1.7.30",
         "@dagrejs/dagre": "^2.0.4",
@@ -315,7 +316,7 @@
     },
     "packages/workflows": {
       "name": "@archon/workflows",
-      "version": "0.21.1",
+      "version": "0.21.2",
       "dependencies": {
         "@archon/forge": "workspace:*",
         "@archon/git": "workspace:*",
