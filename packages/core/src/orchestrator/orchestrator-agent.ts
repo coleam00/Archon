@@ -375,8 +375,8 @@ async function reportSourceWork(
 ): Promise<void> {
   // Direct-chat turns may have written to source/. If there is local-only state
   // (uncommitted edits, unpushed commits), surface a one-line reminder so the
-  // user can push or commit + push before the next worktree creation or
-  // re-clone reclaims that work. No-op when no codebase is attached.
+  // user knows to push it: a run's worktree is cut from the remote. No-op when
+  // no codebase is attached.
   // Use the codebase already fetched by discoverAllWorkflows — no second DB call.
   if (codebase) {
     try {

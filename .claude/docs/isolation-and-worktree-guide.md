@@ -64,6 +64,7 @@ The drain decides a start's lane when it prepares the start, and lays it out whe
 **2. Sync workspace**
 - Calls `syncWorkspace(repoPath, baseBranch)` from `@archon/git/repo.ts`
 - Runs `git fetch origin <branch>` (60s timeout)
+- In an Archon-managed clone, fast-forwards the clone when it is clean, on that branch and only behind; otherwise leaves it, and the run says what work it holds
 - Auto-detects default branch: `symbolic-ref` → `origin/main` → `master`
 
 **3. Create worktree**
