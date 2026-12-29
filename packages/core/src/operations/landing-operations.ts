@@ -31,11 +31,11 @@ import {
   type RefusedOutcome,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
@@ -55,25 +55,22 @@ export const landingRecordRefusals = refusalSet({
     unknownProjectRefusalSchema,
     projectAmbiguousRefusalSchema,
     inputInvalidRefusalSchema,
-    /** The start point names no commit in the project; nothing was created or recorded. */
     z.object({ code: z.literal('unknown_start_point'), message: z.string() }),
-    /** The branch could not be created on the project's remote; nothing was recorded. */
     z.object({ code: z.literal('create_failed'), message: z.string() }),
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    input_invalid: 'invalid',
-    unknown_start_point: 'invalid',
-    create_failed: 'failed',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may record a landing branch',
-    unknown: 'No project matches the target',
-    invalid:
-      'The project name is shared by several projects, the branch is not a valid branch name, the start point names no commit, or the input is not a project, an item and a branch',
-    failed:
-      "The branch could not be created on the project's remote: the project has no usable registered checkout or no remote, or the push failed; nothing was recorded",
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    unknown_start_point: {
+      kind: 'invalid',
+      meaning:
+        'The start point given as from names no commit in the project. Nothing was created or recorded.',
+    },
+    create_failed: {
+      kind: 'failed',
+      meaning:
+        "The branch could not be created on the project's remote, so nothing was recorded. The message gives the cause.",
+    },
   },
 });
 

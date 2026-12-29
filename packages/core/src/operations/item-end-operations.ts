@@ -23,12 +23,12 @@ import { z } from 'zod';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
-  itemTargetRefusalKinds,
+  itemTargetRefusals,
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
@@ -48,13 +48,11 @@ export type ItemEndDeps = RunTargetDeps & {
 export const itemEndRefusals = refusalSet({
   name: 'ItemEndRefusal',
   schema: z.discriminatedUnion('code', [
-    /** Only the operator or an admin may end an item. */
     notPermittedRefusalSchema,
     unknownProjectRefusalSchema,
     projectAmbiguousRefusalSchema,
     /** Ending never creates an item. */
     unknownItemRefusalSchema,
-    /** Something on the item is active or waiting; `blocker` names it. */
     z.object({
       code: z.literal('item_active'),
       message: z.string(),
@@ -62,19 +60,15 @@ export const itemEndRefusals = refusalSet({
     }),
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    ...itemTargetRefusalKinds,
-    item_active: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may end an item',
-    unknown: 'No project matches the target, or the project has no item under the key',
-    invalid:
-      'The project name is shared by several projects, or the input is not a project, an item and a non-blank reason',
-    conflict: 'Something on the item is active or waiting',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    ...itemTargetRefusals,
+    item_active: {
+      kind: 'conflict',
+      meaning:
+        'A run, a queued start, an ask or a wait on the item is still open. blocker names it; settle it first.',
+    },
   },
 });
 
