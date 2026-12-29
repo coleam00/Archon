@@ -3,7 +3,15 @@
  * again before it runs a stranger's code or deletes files, and what it did said in the
  * installer's own words.
  */
-import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { useMayAdminister } from '../lib/use-may-administer';
 import * as skill from '../skills';
 import type { PluginChange, PluginChanged } from '../skills';
@@ -29,6 +37,11 @@ export function PluginChanges({ children }: { children: ReactNode }): ReactEleme
   const { may, note } = useMayAdminister('change plugins');
   const [running, setRunning] = useState<Changes['running']>();
   const [outcome, setOutcome] = useState<Outcome>();
+  const top = useRef<HTMLDivElement>(null);
+  // The button may be far down the marketplace, out of sight of what it did.
+  useEffect(() => {
+    if (outcome) top.current?.scrollIntoView({ block: 'nearest' });
+  }, [outcome]);
   const run = async (change: PluginChange, plugin: string): Promise<void> => {
     setRunning({ change, plugin });
     setOutcome(undefined);
@@ -45,7 +58,7 @@ export function PluginChanges({ children }: { children: ReactNode }): ReactEleme
   return (
     <ChangesContext.Provider value={{ may, running, run }}>
       <AdminOnlyNote note={note} />
-      {outcome && <OutcomeNote outcome={outcome} />}
+      <div ref={top}>{outcome && <OutcomeNote outcome={outcome} />}</div>
       {children}
     </ChangesContext.Provider>
   );
