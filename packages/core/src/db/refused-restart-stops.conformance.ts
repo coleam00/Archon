@@ -123,7 +123,7 @@ async function entriesOn(harness: Harness, key: string) {
  * seconds into a fixed minute so restarts keep their order on SQLite. Its binding is left
  * unprepared.
  */
-async function acceptRestart(harness: Harness, runId: string, key: string, second = 0) {
+export async function acceptRestart(harness: Harness, runId: string, key: string, second = 0) {
   const receiptId = crypto.randomUUID();
   await harness.store.acceptStartReceipt({
     receipt: {
@@ -153,7 +153,7 @@ async function acceptRestart(harness: Harness, runId: string, key: string, secon
 }
 
 /** A restart of run `runId` that preparation refuses: its workflow is gone. */
-async function refuseRestart(harness: Harness, runId: string, key: string, second = 0) {
+export async function refuseRestart(harness: Harness, runId: string, key: string, second = 0) {
   const receiptId = await acceptRestart(harness, runId, key, second);
   const identity = { receiptId, bindingId: RESTART_BINDING_ID, ownerId: 'owner' };
   await harness.store.claimStartBindingPreparation(identity);

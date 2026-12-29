@@ -329,7 +329,7 @@ const failed = stopped(
   'stage-build',
   [
     'stage-build failed: provider stream ended before settled',
-    'start it again from its record, which closes this: archon workflow restart --run run-1',
+    'start it again from its record, which closes this once it completes: archon workflow restart --run run-1',
   ],
   true
 );
@@ -389,7 +389,7 @@ test("a stopped item prints the server's lines as they came, links its run, and 
 test("a failed run prints the server's lines, links the run and offers what the engine accepts", async () => {
   const resumable = runFailed('run-6', 'inspect', true, [
     "inspect failed: Bash node 'review' failed: the provider refused the request",
-    'no stop on the item shows this failure, and no other step on it clears it',
+    'no stop on the item shows this failure; a later step on it that completes clears it',
     'to clear this, start it again from its record: archon workflow restart --run run-6',
   ]);
   // A run on a pull request's head: its restart is from its binding, which no button takes.
@@ -996,7 +996,7 @@ test('a stopped card with resumeAfterFix offers Resume before Restart, and Resum
     [
       'stage-build failed: the run ended off its branch',
       'fix what its error names, then resume it, which continues in its worktree with its completed steps: archon workflow resume --run run-9',
-      'or start it again from its record, which closes this: archon workflow restart --run run-9',
+      'or start it again from its record, which closes this once it completes: archon workflow restart --run run-9',
     ],
     true,
     true

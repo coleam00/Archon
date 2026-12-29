@@ -440,19 +440,19 @@ export interface IWorkflowStore
    */
   withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult>;
   /**
-   * Steps (not `observes: true` runs) that stopped their item while its last step, and every
-   * run that failed with stop reason `outcome_unknown` until resumed or abandoned. With
-   * `scope`, only those the whole read would return that it covers, in the whole read's
-   * order; a scope that covers nothing returns none without reading.
+   * The steps (not `observes: true` runs) that stopped their item: a failed one until a later step
+   * completes or it is abandoned, but not while a restart or resume of it waits or runs; any other
+   * while it is the last step and nothing moves the item. And every run that failed with stop reason
+   * `outcome_unknown`, until resumed or abandoned. `scope` keeps only those it covers, in order.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
-   * The failed top-level runs whose failure no stop shows (`runFailureListed`),
-   * oldest first, while no later run of the same work exists and no resume is scheduled. An
-   * unknown outcome is a stop (`listStoppedItemRuns`), not listed here. With `runIds`, only
-   * those among them. A store without items has none.
+   * The failed top-level runs whose failure no stop shows (`runFailureListed`), oldest first, while
+   * no resume is scheduled: one on an item by the rule for a failed step above, one on no item until
+   * a later run of the same work starts. An unknown outcome is a stop, not listed here. With
+   * `scope`, only those it covers. A store without items has none.
    */
-  listRunFailures(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
+  listRunFailures(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;

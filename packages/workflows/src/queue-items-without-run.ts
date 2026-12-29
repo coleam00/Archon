@@ -5,10 +5,11 @@
  * `AttentionQueueSource.itemsWithoutRun`. A wait's deadline raises attention and wakes
  * nothing; the set stays open until an event meets it, a newer run of its workflow replaces
  * it, or it is withdrawn by its `wait:` ref. A step that stopped its item, by the store's one
- * rule (`listStoppedItemRuns`: a recorded stop, asks or waits that all closed, a cancel or a
- * failure of a top-level step), is listed while it is the newest step on the item (a run that
- * observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is
- * recorded on it (`getItemMerge`); a stop that is no failure is also left out while an item
+ * rule (`listStoppedItemRuns`), is listed while the item's end does not hold (`item-end.ts`) and
+ * no merge is
+ * recorded on it (`getItemMerge`): a failure until a later step completes or the run is
+ * abandoned, and any other stop (one recorded, asks or waits that all closed, or a cancel) while
+ * it is the newest step. A stop that is no failure is also left out while an item
  * it depends on holds it, which the store decides (`listStoppedItemRuns`), and a quiet one
  * while it has parts. It takes
  * no answer. Asks, waits and starts refused before the end on an item whose end holds are
@@ -253,8 +254,7 @@ export type StoppedItemStore = Pick<
  * refused, which restarting it again answers. A run that failed with stop
  * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
  * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
- * changes the item. Each surface spells the commands that read it and start a new run on it,
- * or end it, either of which closes the item.
+ * changes the item. Each surface spells the commands that read it and act on it.
  */
 export async function stoppedQueueItem(
   store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getProjectIdentity'>,
@@ -370,8 +370,7 @@ export async function stoppedItems(
 /**
  * Whether the stop `run` left is not listed. A run whose outcome is unknown stays until resumed
  * or abandoned, even past an item end. A step's launch failure is the run-failure list's
- * while it is failed (`runFailureListed`), listed there by its own closing rule and not again as
- * a stop; once abandoned it is listed as the cancelled stop it is. Any other is hidden once its
+ * (`runFailureListed`), listed there and not again as a stop. Any other is hidden once its
  * item needs nothing more.
  */
 async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
@@ -416,6 +415,8 @@ export type RunFailedItemStore = ItemDoneStore &
     | 'getItemPriority'
     | 'getProjectIdentity'
     | 'getWorkflowRunForAttention'
+    | 'getWorkflowRunItemIds'
+    | 'listItemLinks'
     | 'openRestarts'
   >;
 
@@ -425,20 +426,17 @@ export type RunFailedItemStore = ItemDoneStore &
  * a top-level run on no item, and a run that failed at launch, whatever its item's state except
  * a `checkout_handoff` launch failure whose hand-off source run ended before the item's recorded
  * merge. The one rule for the list, the read by ref and the watch: `listRunFailures` decides
- * what a later run of the same work, a resume or an abandon closed. None of them says where its
- * item stands (`itemStanding`). An entry whose run's restart is open carries it (`openRestart`)
- * and stays listed until that restart's run closes it.
- * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
- * other run's change can, but for a step that reopens an ended item, which the next whole read
- * shows.
+ * which failures ended or are held back. None of them says where its
+ * item stands (`itemStanding`). An entry for a run on no item whose restart is open carries it
+ * (`openRestart`) and stays listed until that restart's run closes it.
+ * With `scope`, only the failures it covers, as `stoppedItems` reads its stops: a restart that is
+ * cancelled lists the failure it held back again.
  */
 export async function runFailedItems(
   store: RunFailedItemStore,
   scope?: AttentionScope
 ): Promise<AttentionRead<RunFailedQueueItem>[]> {
-  const runs = await store.listRunFailures(
-    scope === undefined ? undefined : [...new Set([...scope.shown, ...scope.changed])]
-  );
+  const runs = await store.listRunFailures(await stoppedRunsScope(store, scope));
   const ids = runs.flatMap(run => (isAttentionDegraded(run) ? [] : [run.id]));
   const events =
     ids.length === 0

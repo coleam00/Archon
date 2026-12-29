@@ -86,11 +86,11 @@ When a stage completes, one of these holds:
 1. A rule starts the next stage.
 2. The outcome is in `ends`. The item is finished.
 3. The stage left a question or a wait.
-4. None of these. The item is `stopped`, and attention lists it until a new stage runs on it, it merges, or someone ends it with `archon item end`.
+4. None of these. The item is `stopped`, and attention lists it until a new stage runs on it, it merges, or someone ends it with `archon item end`. A stage that failed stays listed [until a later one completes](/getting-started/operate/#when-a-failure-on-an-item-closes).
 
 A failed or cancelled run has no outcome, so it starts no next stage, and its item stops too.
 
-A workflow that only looks at an item, such as a report, declares `observes: true`. Its runs neither move nor stop the item.
+A workflow that only looks at an item, such as a report, declares `observes: true`. Its runs neither move nor stop the item. One that fails is listed as [`run_failed`](/getting-started/operate/#when-a-failure-on-an-item-closes).
 
 ## Rules connect the stages
 

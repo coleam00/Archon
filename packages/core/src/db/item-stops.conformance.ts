@@ -2,8 +2,8 @@
  * Conformance for stopped items on the SQL stores, run by the SQLite and PostgreSQL
  * integration tests: a completed run that recorded a stop (`itemStoppedMetadata`) puts its
  * item in the attention queue as `stopped` while it is the item's last run, the item takes
- * no answer, and any later run on the item, whatever its status, takes it out, as does a
- * merge recorded on the item. The runs follow each other at once, as fast stages do, so on
+ * no answer, and any later run on the item takes it out, as does a merge recorded on it; when a
+ * failed run's stop goes is in `item-failures.conformance.ts`. The runs follow each other at once, as fast stages do, so on
  * SQLite they share one second.
  */
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
@@ -425,7 +425,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a failed run that is the newest on its item is listed as stopped with why it failed', async () => {
+  test('a failed run is listed as stopped with why it failed', async () => {
     const harness = await makeHarness();
     try {
       const deps = itemDeps(harness);
@@ -451,8 +451,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       ).filter(item => 'kind' in item && item.kind === 'stopped');
       expect(shown).toEqual(await stopped());
 
-      // Any later run on the item closes it, as its restart does.
-      await createOnItem(harness, 'check');
+      // A later step that completes on the item closes it.
+      await completeOnItem(harness, 'check', 'ok');
       expect(await stopped()).toEqual([]);
 
       // A failed run with a scheduled resume moves on by itself: it is not listed.
