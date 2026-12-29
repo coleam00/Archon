@@ -9,7 +9,7 @@
  * may write, so a loop is looked for on each read and not only when the condition is set.
  */
 import { NOT_A_PULL_REQUEST } from './pull-request-read';
-import type { HoldRead } from './schemas/hold';
+import type { HoldRead, UnmetHoldCause } from './schemas/hold';
 import type { WorkflowItem } from './schemas/workflow-run';
 import { membersOf, readLanded, readUnmerged, type WorkOrderStore } from './work-order';
 
@@ -60,25 +60,33 @@ export interface FailedChangeRead {
 
 /** What a judgement found, without its time. */
 export interface ConditionRead extends Omit<HoldRead, 'at'> {
-  /** It can never be met because it waits on itself. */
-  loop: boolean;
-  /** Someone must act or it may wait for good: it cannot be met, or its reads keep failing. */
-  asks: boolean;
+  /**
+   * Why someone must act or it may wait for good: it cannot be met, or its reads keep failing.
+   * Null when nobody is needed.
+   */
+  cause: UnmetHoldCause | null;
 }
 
-const met = (why: string): ConditionRead => ({ answer: 'met', why, loop: false, asks: false });
-const cannot = (why: string, loop = false): ConditionRead => ({
+const met = (why: string): ConditionRead => ({ answer: 'met', why, cause: null });
+const cannot = (why: string, cause: UnmetHoldCause): ConditionRead => ({
   answer: 'cannot',
   why,
-  loop,
-  asks: true,
+  cause,
 });
-const notYet = (why: string, asks: boolean): ConditionRead => ({
+const waitsOnEachOther = (why: string): ConditionRead =>
+  cannot(why, { kind: 'waits_on_each_other' });
+const notYet = (why: string, cause: UnmetHoldCause | null): ConditionRead => ({
   answer: 'not_yet',
   why,
-  loop: false,
-  asks,
+  cause,
 });
+
+/**
+ * Whether a failed read of an item's recorded change is one to repair. A change may be anything
+ * a pack records. One that is no pull request lands by a recorded merge, as before Archon read
+ * any, so there is nothing to repair.
+ */
+export const isRepairableChangeRead = (kind: string): boolean => kind !== NOT_A_PULL_REQUEST;
 
 /** Judge a condition that waits for `awaited`. */
 export function readCondition(facts: ConditionFacts, awaited: WaitsFor): Promise<ConditionRead> {
@@ -88,15 +96,18 @@ export function readCondition(facts: ConditionFacts, awaited: WaitsFor): Promise
 }
 
 async function readItemLanded(facts: ConditionFacts, item: WorkflowItem): Promise<ConditionRead> {
-  const { state, why } = await readLanded(facts.store, item);
-  if (state === 'landed') return met(why);
-  if (state === 'cannot') return cannot(why);
+  const landed = await readLanded(facts.store, item);
+  const { why } = landed;
+  if (landed.state === 'landed') return met(why);
+  if (landed.state === 'cannot') return cannot(why, { kind: 'item_ended', item: landed.ended });
   const loop = await loopThrough(facts, [item]);
-  if (loop !== null) return cannot(loop, true);
+  if (loop !== null) return waitsOnEachOther(loop);
   const failed = await failedReadsOf(facts, item);
+  // One at a time: once the first is repaired, the next read names another that still asks.
+  const asking = failed.find(({ asks }) => asks);
   return notYet(
     [why, ...failed.map(({ text }) => text)].join('; '),
-    failed.some(({ asks }) => asks)
+    asking === undefined ? null : { kind: 'pull_request_unreadable', item: asking.of }
   );
 }
 
@@ -104,19 +115,18 @@ async function readItemLanded(facts: ConditionFacts, item: WorkflowItem): Promis
 async function failedReadsOf(
   facts: ConditionFacts,
   item: WorkflowItem
-): Promise<{ text: string; asks: boolean }[]> {
+): Promise<{ of: WorkflowItem; text: string; asks: boolean }[]> {
   const reads = await facts.failedChangeReads();
   if (reads.size === 0) return [];
-  return (await readUnmerged(facts.store, item)).flatMap(({ id, key }) => {
-    const read = reads.get(id);
+  return (await readUnmerged(facts.store, item)).flatMap(of => {
+    const read = reads.get(of.id);
     if (read === undefined) return [];
     const { kind, message, asks } = read.failure;
     return [
       {
-        text: `the change of ${key}, ${read.change}, could not be read: ${message}`,
-        // A change may be anything a pack records. One that is no pull request lands by a
-        // recorded merge, as before Archon read any, so there is nothing to repair.
-        asks: asks && kind !== NOT_A_PULL_REQUEST,
+        of,
+        text: `the change of ${of.key}, ${read.change}, could not be read: ${message}`,
+        asks: asks && isRepairableChangeRead(kind),
       },
     ];
   });
@@ -129,15 +139,24 @@ async function readPullRequestMerged(
   // Before the loop: whatever waits on whom, a merge is what this waits for.
   if (last.state === 'merged') return met('the pull request has merged');
   const loop = await loopThrough(facts, await itemsOf(facts, pullRequest, last));
-  if (loop !== null) return cannot(loop, true);
+  if (loop !== null) return waitsOnEachOther(loop);
   const { failure } = last;
   const again = failure === null ? '' : `, and could not be read again: ${failure.message}`;
-  if (last.state === 'closed') return cannot(`the pull request was closed without merging${again}`);
-  if (last.state === 'open')
-    return notYet(`the pull request is open${again}`, failure?.asks === true);
-  return failure === null
-    ? notYet('the pull request has not been read yet', false)
-    : notYet(`the pull request could not be read: ${failure.message}`, failure.asks);
+  const unreadable: UnmetHoldCause | null =
+    failure?.asks === true ? { kind: 'pull_request_unreadable', item: null } : null;
+  // While reads need a repair, Archon would not notice a reopen, so the repair comes first.
+  if (last.state === 'closed')
+    return cannot(
+      `the pull request was closed without merging${again}`,
+      unreadable ?? { kind: 'pull_request_closed' }
+    );
+  if (last.state === 'open') return notYet(`the pull request is open${again}`, unreadable);
+  return notYet(
+    failure === null
+      ? 'the pull request has not been read yet'
+      : `the pull request could not be read: ${failure.message}`,
+    unreadable
+  );
 }
 
 /** The items the pull request is the change of, recorded under the awaited URL or the forge's. */

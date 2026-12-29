@@ -43,6 +43,8 @@ export interface DagResumeSnapshot extends RunUsageFigures {
   reportedChildUsage?: Map<string, RunUsageFigures>;
   /** Historical workflow spend with no unambiguous child attribution, keyed by path. */
   unattributedChildUsagePaths?: Set<string>;
+  /** Paths of `workflow:` nodes whose children's spend these rows do not hold in full yet. */
+  unsettledChildNodes?: Set<string>;
   /** Latest unfinished invocation, keyed by canonical path and enclosing loop lineage. */
   unfinishedInvocations?: Map<string, NodeExecutionMetadata>;
   completedNodeOutputs: Map<string, PersistedNodeOutput>;

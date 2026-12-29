@@ -24,8 +24,6 @@ function needs(
       outputs: {
         'run-tests': runTests,
         'run-workspace-tests': runWorkspaceTests,
-        'run-pack-tests': runTests,
-        'run-pack-fixtures': runTests,
         'run-scheduled-tests': runPushOnly,
         'run-full-matrix': runPushOnly,
         'run-windows-full-suite': runPushOnly,
@@ -57,7 +55,6 @@ describe('Test Suite aggregate outcome', () => {
   test('reads the gated jobs from test.yml; jobs that run for every event are not gated', () => {
     expect(GATED.get('test')).toEqual(['run-workspace-tests']);
     expect(GATED.get('test-scripts')).toEqual(['run-tests']);
-    expect(GATED.get('test-pack')).toEqual(['run-pack-tests', 'run-pack-fixtures']);
     expect(GATED.get('scheduled-tests')).toEqual(['run-scheduled-tests']);
     expect(GATED.has('static')).toBe(false);
     expect(GATED.has('changes')).toBe(false);
@@ -144,7 +141,6 @@ describe('Test Suite aggregate outcome', () => {
     );
     expect(mainOnly.sort()).toEqual([
       'scheduled-tests',
-      'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
       'windows-schedule-tick',
@@ -154,21 +150,17 @@ describe('Test Suite aggregate outcome', () => {
   });
 
   test('a job gated on several decisions may skip only when every one of them is false', () => {
-    const decided = (tests: string, fixtures: string): Record<string, NeedResult> => {
-      const round = needs('true', { ...allSuccess, 'test-pack': 'skipped' });
-      round.changes.outputs = {
-        ...round.changes.outputs,
-        'run-pack-tests': tests,
-        'run-pack-fixtures': fixtures,
-      };
-      return round;
-    };
-    expect(testSuiteFailures(decided('false', 'false'), GATED)).toEqual([]);
-    expect(testSuiteFailures(decided('false', 'true'), GATED)).toEqual([
-      'test-pack finished with skipped',
+    const gated = new Map([['job', ['run-one', 'run-other']]]);
+    const decided = (one: string, other: string): Record<string, NeedResult> => ({
+      changes: { result: 'success', outputs: { 'run-one': one, 'run-other': other } },
+      job: { result: 'skipped' },
+    });
+    expect(testSuiteFailures(decided('false', 'false'), gated)).toEqual([]);
+    expect(testSuiteFailures(decided('false', 'true'), gated)).toEqual([
+      'job finished with skipped',
     ]);
-    expect(testSuiteFailures(decided('true', 'false'), GATED)).toEqual([
-      'test-pack finished with skipped',
+    expect(testSuiteFailures(decided('true', 'false'), gated)).toEqual([
+      'job finished with skipped',
     ]);
   });
 
@@ -208,8 +200,6 @@ describe('Test Suite aggregate outcome', () => {
     );
     expect(testSuiteFailures(needs('', decisionSkips, 'false', 'false'), GATED)).toEqual([
       'changes finished with success and run-tests=',
-      'changes finished with success and run-pack-tests=',
-      'changes finished with success and run-pack-fixtures=',
     ]);
   });
 
@@ -259,7 +249,6 @@ describe('CI wiring', () => {
     expect(offLinux.sort()).toEqual([
       'file-store-primitives-macos',
       'serve-binary',
-      'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
       'windows-schedule-tick',
@@ -267,7 +256,7 @@ describe('CI wiring', () => {
     ]);
     for (const id of ['file-store-primitives-macos', 'windows-set'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-full-matrix'] });
-    for (const id of ['test-pack-windows', 'test-scripts-windows', 'test-windows'])
+    for (const id of ['test-scripts-windows', 'test-windows'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-windows-full-suite'] });
     // A called workflow carries no `runs-on` here; it runs on Windows with the scheduled-only checks.
     expect(GATED.get('windows-schedule-tick')).toEqual(['run-scheduled-tests']);
@@ -277,8 +266,6 @@ describe('CI wiring', () => {
 
   test.each([
     'workspace-tests',
-    'pack-tests',
-    'pack-fixtures',
     'full-matrix',
     'windows-full-suite',
     'scheduled-tests',

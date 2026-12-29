@@ -164,13 +164,12 @@ export function readMemberState(
 
 /**
  * Whether an item has landed, and why, in words with no time in them. `cannot`: it ended without
- * a merge, or a part of it did; an end that opens again takes it back to `open`. `unknown`: a
- * fact it rests on does not read.
+ * a merge, or a part of it did, and `ended` is the one that did; an end that opens again takes it
+ * back to `open`. `unknown`: a fact it rests on does not read.
  */
-export interface Landed {
-  state: 'landed' | 'open' | 'cannot' | 'unknown';
-  why: string;
-}
+export type Landed =
+  | { state: 'landed' | 'open' | 'unknown'; why: string }
+  | { state: 'cannot'; why: string; ended: WorkflowItem };
 
 /**
  * Whether `item` has landed, which is not whether it is closed (`readMemberState`, which counts a
@@ -214,7 +213,7 @@ async function landedOn(
   if (members.length === 0)
     return end === null
       ? { state: 'open', why: `${key} is open` }
-      : { state: 'cannot', why: `${key} ended without a merge` };
+      : { state: 'cannot', why: `${key} ended without a merge`, ended: item };
   walk.walking.add(item.id);
   const parts: Landed[] = [];
   for (const member of members)
@@ -242,7 +241,11 @@ function unreadFact({
 function landedThrough(key: string, parts: readonly Landed[]): Landed {
   const cannot = parts.find(part => part.state === 'cannot');
   if (cannot !== undefined)
-    return { state: 'cannot', why: `${key} cannot land: its part ${cannot.why}` };
+    return {
+      state: 'cannot',
+      why: `${key} cannot land: its part ${cannot.why}`,
+      ended: cannot.ended,
+    };
   const open = parts.filter(part => part.state === 'open');
   const [first] = open;
   if (first !== undefined)

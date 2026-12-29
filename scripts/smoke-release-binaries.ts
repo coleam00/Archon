@@ -187,7 +187,7 @@ const smokes: { name: string; run: () => void | Promise<void> }[] = [
       if (exitCode !== 0) throw new Error('workflow list failed to execute');
       expectText(
         output,
-        'archon-deliver',
+        'sdlc-build',
         'Bundled workflows did not load; the embedded JSON may be missing from the binary'
       );
     },
@@ -223,6 +223,10 @@ const smokes: { name: string; run: () => void | Promise<void> }[] = [
       ] as const) {
         const repo = gitRepo();
         const home = freshHome();
+        await Bun.write(
+          join(repo, '.archon/workflows/hello.yaml'),
+          'name: hello\ndescription: Say hello.\nnodes:\n  - id: hello\n    prompt: Say hello.\n'
+        );
         if (config) await Bun.write(join(home, 'config.yaml'), `${config}\n`);
         const env = childEnv({ ARCHON_HOME: home }, ['DEFAULT_AI_ASSISTANT']);
         const added = capture([cli, 'project', 'add', '--path', repo, '--name', 'smoke'], {
@@ -236,7 +240,7 @@ const smokes: { name: string; run: () => void | Promise<void> }[] = [
             'workflow',
             'run',
             '--workflow',
-            'archon-investigate',
+            'hello',
             '--project',
             'smoke',
             '--message',

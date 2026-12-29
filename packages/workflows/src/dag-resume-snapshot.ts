@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
-import { countedUsage, foldUsageRow, newDagUsageFold, type DagUsageFold } from './dag-usage-fold';
+import {
+  countedUsage,
+  foldUsageRow,
+  newDagUsageFold,
+  unsettledChildNodes,
+  type DagUsageFold,
+} from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
 import {
   decodeEventData,
@@ -416,6 +422,7 @@ export async function foldDagResumeSnapshot(
   return {
     reportedChildUsage: fold.reportedChildUsage,
     unattributedChildUsagePaths: fold.unattributedChildUsagePaths,
+    unsettledChildNodes: unsettledChildNodes(fold),
     unfinishedInvocations: fold.unfinishedInvocations,
     completedNodeOutputs: fold.completedNodeOutputs,
     failedNodes,
