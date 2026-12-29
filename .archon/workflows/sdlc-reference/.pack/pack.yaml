@@ -27,6 +27,7 @@ forge:
     - workitem.close
     - pr.view
     - pr.create
+    - pr.edit-body
     - pr.ready
     - pr.merge
     - pr.merge-state

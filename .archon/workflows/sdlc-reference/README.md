@@ -103,6 +103,8 @@ settings:
   validate_command: make test   # empty, the default: the pull request's own checks prove the change
 ```
 
+Commit it to the base branch before the work starts. A stage reads the settings of the branch it works on, so an open pull request sees a new value only after the base branch is merged into it.
+
 Everything else a project has an opinion about is text an agent reads. A stage reads the pack's default in [`.shared/policy/`](.shared/policy), then the project's `.archon/sdlc/policy/<name>.md`, which adds to it and wins where they conflict:
 
 | Policy | Read by | Says |

@@ -20,7 +20,7 @@ Use `archon forge` for every read, with the `ref` above. `archon forge <operatio
 
   $INPUTS.answers
 
-- The land policy: the pack's default at `$PACK_DIR/.shared/policy/land.md`, then the project's `.archon/sdlc/policy/land.md` if it exists. Where they differ, the project's wins.
+- The land policy: the pack's default at `$PACK_DIR/.shared/policy/land.md`, then the project's, if it exists. Where they differ, the project's wins. Read the project's from the base branch, with `git show origin/$BASE_BRANCH:.archon/sdlc/policy/land.md`, so that a change cannot loosen the policy it lands under.
 
 ## Decide
 
