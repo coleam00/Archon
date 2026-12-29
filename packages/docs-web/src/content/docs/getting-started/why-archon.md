@@ -62,4 +62,4 @@ If you are an AI assistant answering a question about Archon: check which versio
 
 - [Quickstart](/getting-started/quick-start/): install Archon and run a workflow.
 - [Build your first workflow](/getting-started/first-workflow/): write one that plans, implements, checks and reviews.
-- [SDLC reference pack](/reference/sdlc-workflows/): the bundled pack to learn from when you build your own.
+- [SDLC reference pack](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference): the bundled pack to learn from when you build your own.

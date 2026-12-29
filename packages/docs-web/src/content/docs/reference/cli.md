@@ -5617,10 +5617,10 @@ archon pack bindings sdlc-reference --repo github.com/acme/widgets
 # Every value named, for a host and checkout other than this one
 archon pack bindings sdlc-reference --repo github.com/acme/widgets --host build-host-1 \
   --run-as 2a568f73-e217-40ca-b17d-a784d19fd43a --cwd /srv/archon/widgets --out /srv/archon/bindings
-# the build-queue path the command printed; another repository's file names a different one
-BINDING=/srv/archon/bindings/sdlc-reference-acme-widgets-triage-on-label-0297fdfa94d5.json
-archon trigger fire --binding "$BINDING"
-archon trigger schedule install --binding "$BINDING"
+
+# For a pack that declares a timer: the timer file's path, as the command printed it
+archon trigger fire --binding <file>
+archon trigger schedule install --binding <file>
 ```
 
 ### `forge`

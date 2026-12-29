@@ -325,4 +325,4 @@ Use `archon workflow get <run-id> --verbose` to check the run and each node's st
 - **Write script nodes that supply facts:** [Script nodes](/guides/script-nodes/).
 - **Start a workflow from an event, such as a new issue:** [Proactive workflows](/guides/proactive-workflows/).
 - **Write better commands:** [Authoring commands](/guides/authoring-commands/).
-- **Chain several workflows into a pack:** read the bundled [`sdlc-reference` pack](/reference/sdlc-workflows/), which is written for that.
+- **Chain several workflows into a pack:** read the bundled [`sdlc-reference` pack](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference), which is written for that.

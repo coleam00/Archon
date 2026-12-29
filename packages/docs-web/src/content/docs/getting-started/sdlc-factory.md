@@ -19,7 +19,7 @@ archon plugin add dynamous-community/archon-software-factory
 
 ## Learn to build your own
 
-Archon bundles the `sdlc-reference` pack: five stages that work end to end and are written to be read. See [SDLC reference pack](/reference/sdlc-workflows/).
+Archon bundles the `sdlc-reference` pack: five stages, from a labelled issue to a merged pull request, that work end to end and are written to be read. Start with [its README](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference).
 
 ## The old sdlc pack
 
@@ -30,7 +30,3 @@ archon plugin add Wirasm/archon-sdlc-pack
 ```
 
 Its [README](https://github.com/Wirasm/archon-sdlc-pack) says how to move an install from the bundled pack to the copy.
-
-## Write an issue a factory can build
-
-Whichever pack you run, the issue is the contract every stage is measured against. State the problem, why it is worth solving, why now, the desired outcome, the invariants, and acceptance; see [The input is the contract](/getting-started/quick-start/#the-input-is-the-contract).

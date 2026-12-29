@@ -41,7 +41,7 @@ Support varies by provider. See the [provider capability matrix](/reference/prov
 
 ## Bundled Workflows
 
-Archon ships one workflow pack, `sdlc-reference`: five stages from a labelled issue to a merged pull request, written to teach how to build a pack. [SDLC reference pack](/reference/sdlc-workflows/) introduces it. For a factory to run, see [Software factory](/getting-started/sdlc-factory/).
+Archon ships one workflow pack, `sdlc-reference`: five stages from a labelled issue to a merged pull request, written to teach how to build a pack. [SDLC reference pack](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference) introduces it. For a factory to run, see [Software factory](/getting-started/sdlc-factory/).
 
 ## Advanced
 
