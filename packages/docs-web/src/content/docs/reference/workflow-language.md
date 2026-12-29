@@ -77,8 +77,8 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Proj
 | `budget` | Ceiling on the run's total work and spend. See [Run budgets](#run-budgets). |
 | `persist_sessions` | Default for every AI node's `persist_session`. See [Persistent sessions](#persistent-sessions-across-re-runs). |
 | `requires` | `[github]` refuses the run before any work unless the triggering user has connected a GitHub identity. Enforced only when per-user GitHub is enabled (GitHub App mode with `TOKEN_ENCRYPTION_KEY`). `github` is the only value. |
-| `inputs`, `returns` | The workflow's signature, including the outcome a run completes with (`returns: { node, outcome }`), the outcomes that finish the run's item (`returns.ends`) inputs filled from an earlier run's result (`result_of`) and from the item's earlier runs (`history_of`). See [Workflow signature](#workflow-signature-inputs-returns-and-inputs). |
-| `observes` | `true` declares that the workflow's runs act on an item without being steps of it: an advice stage, a shadow judgment, a drain, a check after a merge. An observing run never stops, ends or moves its item. The stop and end rules read past it to the item's last step, so a stopped item stays listed while it runs and after it completes or fails, and an ended item stays ended. An observing run that fails is listed in attention as [`run_failed`](/getting-started/operate/), apart from the item. It can still leave asks and waits on the item. It cannot be combined with `returns.ends`. Default `false`. See [`returns.ends`](#workflow-signature-inputs-returns-and-inputs). |
+| `inputs`, `returns` | The workflow's signature, including the outcome a run completes with (`returns: { node, outcome }`), the outcomes that finish the run's item (`returns.ends`), the outcomes meant to stop it (`returns.stops`), and inputs filled from an earlier run's result (`result_of`) and from the item's earlier runs (`history_of`). See [Workflow signature](#workflow-signature-inputs-returns-and-inputs). |
+| `observes` | `true` declares that the workflow's runs act on an item without being steps of it: an advice stage, a shadow judgment, a drain, a check after a merge. An observing run never stops, ends or moves its item. The stop and end rules read past it to the item's last step, so a stopped item stays listed while it runs and after it completes or fails, and an ended item stays ended. An observing run that fails is listed in attention as [`run_failed`](/getting-started/operate/), apart from the item. It can still leave asks and waits on the item. It cannot be combined with `returns.ends` or `returns.stops`. Default `false`. See [`returns.ends`](#workflow-signature-inputs-returns-and-inputs). |
 | `tags` | Free-form labels carried on the parsed workflow. The engine gives them no meaning. |
 | `deprecated` | `{ message }` announces removal at every run start. See [Deprecating a workflow](#deprecating-a-workflow). |
 | `display` | What a person reads about the workflow, served by the pack graph (`GET /api/packs/{pack}/graph`, `archon pack graph`) and never read by the executor. `label` (required, up to 80 characters), `short` (up to 24), `blurb` (up to 300) and `story` (one sentence of up to 160, or `{ withChange, withoutChange }`, for a run whose outcome tells none). `outcomes` gives each value of the declared outcome (`returns.outcome`) an optional `label` and `story`. An ask option's words are its `label` in `returns.options`, not here. `phases` tells the workflow as numbered phases of cards (`{ title, text, icon, kind, covers }`, `covers` naming the steps by the ids their runs record). `marks` (`{ node, outcome, means }`), `results` (a name to a JSON pointer into the workflow's result) and `replaces` (a retired workflow whose runs a reader counts as this one's, with its own `loops`, `marks` and `results`) tell a reader how to read the workflow's runs. `icon`, `kind` and the names are slugs a reader gives its own meaning; `means` is `returns` (the run sent its item back) or `approves` (it passed it on). Words never stop a run: an unknown key is ignored, a malformed field is dropped, a missing or malformed `label` drops the whole block, and a field naming an outcome the workflow cannot end with or a step it does not have is dropped, each with a load warning; the workflow still loads and runs. `archon validate` warns on an in-flow stage of a pack, one of its steps, outcome values or asks-settled options with no words, and refuses a mark whose `means` is neither `returns` nor `approves` (in `marks` or a `replaces` entry's), a `results` pointer that does not reach a property the returns node's `output_format` declares, a `replaces` naming a workflow the pack still has, and a retired workflow that one stage or two name twice. |
@@ -1149,8 +1149,8 @@ not from the YAML on disk. Start a new run with a higher ceiling to continue.
 **Supported shapes.** A budgeted workflow may not contain `loop:`, `loop_group:`, `workflow:`
 (with or without `fan_out:`), or `include:` with `fan_out:`, including any reached through
 `include:`. The budget does not count their work yet, so the workflow fails to load instead.
-An included workflow's own `budget:` is dropped with the run-owned-field warning; the composing
-run's budget governs every node.
+An included workflow's own `budget:` is dropped, and `archon validate workflows`
+[reports it](#what-travels-and-what-belongs-to-the-run); the composing run's budget governs every node.
 
 **Node-level `maxBudgetUsd`** applies alongside a run budget: it caps one Claude node, while
 `budget:` caps the whole run. On a provider that cannot enforce it, the run is refused before
@@ -2391,9 +2391,15 @@ and then removed from the definition, so nothing can fall back to an outer file'
 | `requires` | **Unions** into the composing workflow, so a missing capability refuses the run at invocation instead of failing mid-block. |
 | `inputs`, `returns` | **Consumed** by composition: `inputs:` validates the caller's `with:`, `returns:` selects `$includeId.output`. |
 | `returns.outcome` | **Owned by the workflow being run.** An included workflow's declaration does not propagate to its composer. A top-level composer may declare its own outcome in its own `returns:`; an include alias is rebound before that contract is validated. |
-| `worktree`, `container`, `budget` | **Run-owned.** Whoever starts the run decides these; a composed file's values are dropped with a load-time warning. Declare them on the top-level workflow. |
-| `mutates_checkout` | **Run-owned.** It is dropped with the same warning, including under `include:` + `fan_out:`, whose instances run inside the composing run. |
+| `worktree`, `container`, `budget` | **Run-owned.** Whoever starts the run decides these; a composed file's values are dropped. Declare them on the top-level workflow. |
+| `mutates_checkout`, `resource`, `observes` | **Run-owned.** Dropped too, including under `include:` + `fan_out:`, whose instances run inside the composing run. |
 | `webSearchMode` | **Dropped, and this one is a real gap.** It is the only workflow-level field with no per-node counterpart, so there is nowhere for it to travel. Set it on the top-level workflow, where it then applies to every node in the run. |
+
+`archon validate workflows` gives the including workflow one `include` warning per included
+workflow, naming each field that is dropped and what applies to a run instead. It leaves out a
+field the including workflow sets itself, even to another value, because that value is the
+run's own decision, and a field the included workflow sets to its default. An included
+workflow's own includes are reported on it. No other command prints anything about it.
 
 Two consequences worth knowing:
 
@@ -2718,7 +2724,7 @@ nodes:
   and still resolve as `$INPUTS.<name>` / `INPUTS_<UPPER_SNAKE>`, they are simply never checked
   against a declaration, because there isn't one.
 - **`returns:`**: the **node id** whose output IS the workflow's result, written
-  `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, options?: [...], waits?: <field>, final?: [<outcome>], summary?: <field> }`. It selects by id, so it works for any node type
+  `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, options?: [...], waits?: <field>, ends?: [<outcome>], stops?: [<outcome>], summary?: <field> }`. It selects by id, so it works for any node type
   and even a **non-sink** node (a node other nodes depend on). For an `include:` block,
   `$blk.output` resolves to the `returns:` node; `depends_on: [blk]` still waits on every
   terminal node. For a `workflow:` sub-run child, the child's terminal output (threaded back as
@@ -2804,11 +2810,18 @@ nodes:
   listing then names the limit or the refusal. `archon validate workflows` warns for each
   outcome of a step workflow that does not end the item and that no binding its pack
   declares starts a step on (a binding that starts only an observing stage counts for none), saying when an ask or wait the workflow can leave would keep
-  the item moving instead.
+  the item moving instead. An outcome listed in `returns.stops` gets no warning.
 
   `returns.final`, which marked an outcome as never stopping its item, was removed. A
   workflow that declares it fails to load with a message naming `returns.ends` and
   `observes`.
+
+- **`returns.stops`**: the outcomes you mean to stop the item, such as
+  `returns: { node: review, outcome: verdict, ends: [close], stops: [rejected] }`. It only keeps
+  `archon validate workflows` from warning about them, so a warning that is left names an outcome
+  you forgot. Nothing changes at run time: the run records the stop and `archon workflow
+  attention` lists the item. It takes the same values as `returns.ends`, under the same
+  conditions, and an outcome listed in both fails the workflow at load.
 
 - **`returns.summary`**: a string property of the `returns:` node's output that the attention
   queue shows, as one line, on a `stopped` item: why the stage stopped. An end the run

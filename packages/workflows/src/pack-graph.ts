@@ -819,11 +819,10 @@ export interface DeclaredStop {
 
 /**
  * The outcomes of `stages` that stop their item when only the bindings declared beside them
- * start stages (`declaredItemFate`): what `archon validate workflows` reports before anything
- * is installed. A declared binding counts when it names stages that loaded and starts a step
- * on the ended run's own item, as the pack graph counts an installed one. With no declaration (a
- * workflow outside a pack) nothing starts. An installed trigger file is `archon trigger
- * check`'s to read.
+ * start stages (`declaredItemFate`), less those stated in `returns.stops`: what `archon validate
+ * workflows` reports before anything is installed. A declared binding counts when its stages
+ * loaded and it starts a step on the ended run's own item, as the pack graph counts an installed
+ * one; a workflow outside a pack declares none. `archon trigger check` reads installed files.
  */
 export function declaredStops(
   packKey: string,
@@ -852,6 +851,7 @@ export function declaredStops(
       ...(stage.result?.waits !== undefined ? (['waits'] as const) : []),
     ];
     return outcomeValues(outcome.form)
+      .filter(value => !stage.result?.stops?.includes(value))
       .filter(value => {
         const starts = bound.has(arrowKey({ stage: stage.name, outcome: value }, ''));
         return declaredItemFate(stage, value, starts) === 'stops';

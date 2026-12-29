@@ -84,6 +84,7 @@ Then read [`builder/sdlc-build.yaml`](builder/sdlc-build.yaml) for a stage that 
 | An earlier stage's result as an input | `result_of` in plan |
 | Every earlier round, since the last plan | `history_of` and `reset_on` in review |
 | Outcomes that finish the item | `returns.ends` in triage and land |
+| Outcomes meant to stop it | `returns.stops` in every stage |
 | Fixed options for every ask | `returns.options` in review and land |
 | One agent session across rounds | `context: same` in build |
 | Parallel nodes and a join | `code`, `tests` and `verdict` in review |
@@ -133,8 +134,6 @@ archon plugin add coleam00/Archon/plugins/forge-github
 ```
 
 **No CI?** The land stage merges what the pull request's checks prove. A project whose checks do not build or test the change sets [`validate_command`](#settings-and-policy) now; otherwise every landing ends in an ask that says so. The setting comes from the base branch, so a change cannot replace the command. It can still change what the command runs, such as a Makefile or the tests, so review looks at those.
-
-`validate workflows` warns `[stops]` on `ask`, `waiting` and `not_triaged`. That is intended: a stage that ends there without leaving an ask or a wait should stop the item and show in attention.
 
 ### 2. Run one issue by hand
 
@@ -224,7 +223,7 @@ description: Fix the broken links the last check found and commit the fix.
 model: small
 inputs:
   check: { result_of: links-check }
-returns: { node: fix, outcome: outcome, ends: [fixed], summary: summary }
+returns: { node: fix, outcome: outcome, ends: [fixed], stops: [stuck], summary: summary }
 nodes:
   - id: fix
     prompt: |
@@ -269,7 +268,7 @@ archon pack bindings links --repo github.com/<owner>/<name> --apply
 Grow it from there. The questions to ask, in order:
 
 1. **What is the item, and what are the outcomes?** Each stage is one job that ends in a named outcome. Add a stage only for a new job.
-2. **What follows each outcome?** Bind it, list it in `ends`, or let it stop and show in attention. Give every way back a `limit`.
+2. **What follows each outcome?** Bind it, list it in `ends`, or list it in `stops` and let it show in attention. Give every way back a `limit`.
 3. **Who decides?** Start with an agent. Use a script where there is one right answer and a mistake is costly. Leave an ask where the decision is the operator's.
 4. **What will each project want different?** Put opinions in policy text, exact values in settings.
 

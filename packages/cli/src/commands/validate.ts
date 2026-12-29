@@ -254,7 +254,8 @@ async function collectWorkflowResults(
 
   const stops = stopIssues(workflowEntries);
   const wakeInputs = wakeInputIssues(workflowEntries);
-  for (const { workflow, source, parseWarnings } of workflowEntries) {
+  for (const entry of workflowEntries) {
+    const { workflow, source, parseWarnings } = entry;
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
       ...config,
       // Undefined without a source: the validator then reads commands and scripts from cwd.
@@ -277,7 +278,11 @@ async function collectWorkflowResults(
       }
     }
 
-    issues.push(...(stops.get(workflow.name) ?? []), ...(wakeInputs.get(workflow.name) ?? []));
+    issues.push(
+      ...includeIssues(entry),
+      ...(stops.get(workflow.name) ?? []),
+      ...(wakeInputs.get(workflow.name) ?? [])
+    );
     results.push(makeWorkflowResult(workflow.name, issues));
   }
 
@@ -322,6 +327,19 @@ function wakeInputIssues(entries: readonly WorkflowWithSource[]): Map<string, Va
   return issues;
 }
 
+/** One warning per included workflow whose run-owned fields this workflow drops and does not set. */
+function includeIssues({
+  workflow,
+  droppedByIncludes = [],
+}: WorkflowWithSource): ValidationIssue[] {
+  return droppedByIncludes.map(({ block, fields }) => ({
+    level: 'warning',
+    field: 'include',
+    message: `includes '${block}' and ignores its ${fields.map(({ field }) => field).join(', ')}, which only the workflow being run can set. In a run of '${workflow.name}', ${fields.map(({ field, unset }) => `${field} ${unset}`).join('; ')}`,
+    hint: `Set ${fields.length === 1 ? 'it' : 'each'} on '${workflow.name}' to what its own runs should use, or start '${block}' from a \`workflow:\` node, which runs it under its own settings.`,
+  }));
+}
+
 /** What a run leaves, named in the singular, for a stop that holds only without it. */
 const LEFT = { asks: 'ask', waits: 'wait' } as const;
 
@@ -329,8 +347,8 @@ const LEFT = { asks: 'ask', waits: 'wait' } as const;
  * Each outcome of a step workflow that stops its item when only the bindings its pack
  * declares start stages, by workflow name: a pack's stages read together with the pack's
  * declarations, a workflow outside a pack on its own, which no declaration starts anything
- * from. A warning: a deliberate stop is legal, and the attention queue lists the item when
- * it happens.
+ * from. A warning, and none for a stop the author stated in `returns.stops`: a deliberate
+ * stop is legal, and the attention queue lists the item when it happens.
  */
 function stopIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {
   const issues = new Map<string, ValidationIssue[]>();
@@ -350,7 +368,7 @@ function stopIssues(entries: readonly WorkflowWithSource[]): Map<string, Validat
             unless.length === 0
               ? `outcome '${outcome}' starts no step on the item, leaves no ask or wait and ends nothing: a run that ends with it stops its item`
               : `outcome '${outcome}' starts no step on the item and ends nothing: a run that ends with it and leaves no ${unless.map(part => LEFT[part]).join(' or ')} stops its item`,
-          hint: 'List it in returns.ends when it finishes the item, bind a step on it (a stage that observes its item does not move it on), or declare observes: true when the workflow is not a step of its item. A stop is listed in `archon workflow attention`.',
+          hint: 'List it in returns.ends when it finishes the item, bind a step on it (a stage that observes its item does not move it on), declare observes: true when the workflow is not a step of its item, or list it in returns.stops when the stop is intended. A stop is listed in `archon workflow attention`.',
         },
       ]);
   }

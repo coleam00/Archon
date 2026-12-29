@@ -969,6 +969,14 @@ nodes:
     expect(workflow?.result).toEqual({ outcome: 'stage', ends: ['landed'], summary: 'why' });
   });
 
+  it('loads stated stops', () => {
+    const { workflow, error } = parse(
+      'returns: { node: result, outcome: stage, ends: [landed], stops: [replan] }'
+    );
+    expect(error).toBeNull();
+    expect(workflow?.result).toEqual({ outcome: 'stage', ends: ['landed'], stops: ['replan'] });
+  });
+
   it('loads observes: true on a workflow', () => {
     const { workflow, error } = parse('observes: true\nreturns: { node: result, outcome: stage }');
     expect(error).toBeNull();
@@ -988,6 +996,10 @@ nodes:
       parse('observes: true\nreturns: { node: result, outcome: stage, ends: [landed] }').error
         ?.error
     ).toContain('both observes: true and returns.ends');
+    expect(
+      parse('observes: true\nreturns: { node: result, outcome: stage, stops: [replan] }').error
+        ?.error
+    ).toContain('both observes: true and returns.stops');
   });
 
   it('takes the boolean form by its outcome names', () => {
@@ -1003,6 +1015,14 @@ nodes:
     ['a value the outcome cannot take', 'outcome: stage, ends: [merged]', "names 'merged'"],
     ['a value named twice', 'outcome: stage, ends: [landed, landed]', "'landed' twice"],
     ['ends without an outcome', 'ends: [landed]', 'needs returns.outcome'],
+    ['a stop the outcome cannot take', 'outcome: stage, stops: [replann]', "names 'replann'"],
+    [
+      'an outcome that both finishes and stops the item',
+      'outcome: stage, ends: [landed], stops: [landed]',
+      'in both returns.ends and returns.stops',
+    ],
+    ['stops without an outcome', 'stops: [replan]', 'needs returns.outcome'],
+    ['an unknown key', 'outcome: stage, stop: [replan]', 'stop'],
     ['an undeclared summary', 'outcome: stage, summary: reason', "returns.summary: 'reason'"],
     [
       'a summary that is not a string',

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { itemFate } from './completed-outcome';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -797,6 +798,21 @@ describe('a pack graph', () => {
       { stage: 'build', outcome: 'done', unless: [] },
       { stage: 'host', outcome: 'open', unless: ['waits'] },
     ]);
+  });
+
+  test('a stated stop is not reported, and still stops the item', () => {
+    const review = wf('review', [decide(['reject', 'forgotten'])], {
+      returns: 'decide',
+      result: { outcome: 'outcome', stops: ['reject'] },
+    });
+    const staged = stages(review);
+    expect(declaredStops('chain', staged, undefined).map(stop => stop.outcome)).toEqual([
+      'forgotten',
+    ]);
+    // The graph and the completing run both read `itemFate`, which the statement does not change.
+    expect(itemFate(review, 'reject', { asks: false, waits: false })).toBe('stops');
+    const graph = graphOf(staged, { declared: undefined, installed: [] });
+    expect(graph.stages[0]?.outcome?.values.map(value => value.stops)).toEqual([true, true]);
   });
 
   test('every discovery error is listed, so a missing stage is visible', () => {

@@ -22,6 +22,10 @@ worktree:
 mutates_checkout: false      # declare when the workflow never touches the working tree
 ```
 
+For a workflow whose runs are steps of an item, `returns.ends` lists the outcomes that
+finish the item and `returns.stops` the ones meant to stop it. `archon validate workflows`
+warns (`stops`) about an outcome in neither that no declared binding follows.
+
 An input default does not fall back to the invocation message automatically.
 When both are valid sources, give the model both values and state the precedence:
 
@@ -329,8 +333,8 @@ static block should run inside the parent run:
 
 This form creates no child runs. It returns an item-ordered JSON array under
 `$review-each.output`. With `join: all_done`, a failed instance contributes an
-`archon_failed` marker; `all_success` fails the node. To run instances
-concurrently, the complete included block must declare `mutates_checkout: false`.
+`archon_failed` marker; `all_success` fails the node. Instances share the run's
+checkout and run concurrently up to `max_parallel`, whatever the block declares.
 Durable waits and other suspension paths are not supported
 inside composed fan-out; put them before or after the fan-out.
 

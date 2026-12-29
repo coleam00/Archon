@@ -278,14 +278,17 @@ describe('validateWorkflowsCommand', () => {
           output_format: {
             type: 'object',
             properties: {
-              outcome: { type: 'string', enum: ['close', 'not_ready', 'again', 'ready'] },
+              outcome: {
+                type: 'string',
+                enum: ['close', 'not_ready', 'again', 'ready', 'rejected'],
+              },
             },
             required: ['outcome'],
           },
         },
       ],
       returns: 'decide',
-      result: { outcome: 'outcome', ends: ['close'] },
+      result: { outcome: 'outcome', ends: ['close'], stops: ['rejected'] },
     });
     entry.workflow.pack = {
       key: 'example',
@@ -311,7 +314,8 @@ describe('validateWorkflowsCommand', () => {
     try {
       expect(await validateWorkflowsCommand(validationCwd, 'review', true)).toBe(0);
       const output = JSON.parse(String(write.mock.calls[0]?.[0]));
-      // One for each quiet outcome; `close` ends the item and `ready` starts `build`.
+      // One for each forgotten outcome; `close` ends the item, `ready` starts `build` and
+      // `rejected` is a stated stop.
       expect(output.results[0].issues).toEqual(
         ['not_ready', 'again'].map(outcome =>
           expect.objectContaining({
@@ -321,6 +325,37 @@ describe('validateWorkflowsCommand', () => {
           })
         )
       );
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  test('warns once per included workflow of the fields an include drops', async () => {
+    const host = {
+      ...makeTestWorkflowWithSource({ name: 'host', nodes: [{ id: 'run', bash: 'true' }] }),
+      droppedByIncludes: [
+        {
+          block: 'block',
+          fields: [
+            { field: 'mutates_checkout', unset: 'is true' },
+            { field: 'resource', unset: 'holds no slot' },
+          ],
+        },
+      ],
+    };
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [host], errors: [] });
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, 'host', true)).toBe(0);
+      const output = JSON.parse(String(write.mock.calls[0]?.[0]));
+      expect(output.results[0].issues).toEqual([
+        expect.objectContaining({
+          level: 'warning',
+          field: 'include',
+          message:
+            "includes 'block' and ignores its mutates_checkout, resource, which only the workflow being run can set. In a run of 'host', mutates_checkout is true; resource holds no slot",
+        }),
+      ]);
     } finally {
       write.mockRestore();
     }

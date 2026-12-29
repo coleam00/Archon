@@ -12034,6 +12034,7 @@ export interface components {
         }[];
         waits?: string;
         ends?: string[];
+        stops?: string[];
         summary?: string;
       };
     };
