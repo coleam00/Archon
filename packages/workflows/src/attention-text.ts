@@ -8,6 +8,7 @@
  * serves them so the Web UI shows the same text and the same next step.
  */
 import { oneLine } from './one-line';
+import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
 import { resumeAfterFixLine, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
@@ -686,6 +687,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return unreadableStartLines(item);
     case 'undrained_start':
       return undrainedStartLines(item);
+    case 'unmet_hold':
+      return unmetHoldLines(item);
     case 'drain_failed':
       return drainFailedLines(item);
     case 'usage_limited_start':

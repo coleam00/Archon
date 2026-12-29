@@ -70,6 +70,7 @@ export function attentionWatchReader(
           case 'preparation_lost':
           case 'unreadable_start':
           case 'undrained_start':
+          case 'unmet_hold':
           case 'drain_failed':
           case 'usage_limited_start':
           case 'no_waker':

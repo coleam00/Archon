@@ -34,13 +34,22 @@ interface Walk {
 }
 
 /** The items `itemId` is the `to` of through an active `part_of`. Mirrors `parentsOf`. */
-function membersOf(links: readonly ItemLinkRead[], itemId: string): WorkflowItem[] {
+export function membersOf(links: readonly ItemLinkRead[], itemId: string): WorkflowItem[] {
   return links
     .filter(
       (link): link is ItemLink =>
         !('type' in link) && link.kind === 'part_of' && link.ended === null && link.to.id === itemId
     )
     .map(link => link.from);
+}
+
+/** The facts an item's own state rests on, each as it reads. */
+async function readOwnFacts(store: WorkOrderStore, itemId: string) {
+  return {
+    links: await store.listItemLinks(itemId, { active: true }),
+    merge: await store.getItemMerge(itemId),
+    end: await readHoldingItemEnd(store, itemId),
+  };
 }
 
 /** A readable open member keeps it open; otherwise anything unread makes it unknown. */
@@ -84,9 +93,7 @@ async function walkWorkOrder(
  * fact of the member that cannot be read is reported, whichever of them decides its state.
  */
 async function memberState(walk: Walk, member: WorkflowItem): Promise<WorkOrderMemberState> {
-  const links = await walk.store.listItemLinks(member.id, { active: true });
-  const merge = await walk.store.getItemMerge(member.id);
-  const end = await readHoldingItemEnd(walk.store, member.id);
+  const { links, merge, end } = await readOwnFacts(walk.store, member.id);
   for (const read of [...links, merge, end])
     if (read !== null && 'type' in read)
       walk.degraded.set(`${member.id}:${JSON.stringify(read)}`, {
@@ -144,10 +151,97 @@ export async function readItemState(
   store: WorkOrderStore,
   item: WorkflowItem
 ): Promise<WorkOrderMemberState> {
-  return (
-    (await readOwnClose(store, item.id)) ??
-    memberState({ store, walking: new Set(), degraded: new Map() }, item)
-  );
+  return (await readOwnClose(store, item.id)) ?? readMemberState(store, item);
+}
+
+/** `item`'s state by the member rule (`memberState`): a work order's own merge or end does not close it. */
+export function readMemberState(
+  store: WorkOrderStore,
+  item: WorkflowItem
+): Promise<WorkOrderMemberState> {
+  return memberState({ store, walking: new Set(), degraded: new Map() }, item);
+}
+
+/**
+ * Whether an item has landed, and why, in words with no time in them. `cannot`: it ended without
+ * a merge, or a part of it did; an end that opens again takes it back to `open`. `unknown`: a
+ * fact it rests on does not read.
+ */
+export interface Landed {
+  state: 'landed' | 'open' | 'cannot' | 'unknown';
+  why: string;
+}
+
+/**
+ * Whether `item` has landed, which is not whether it is closed (`readMemberState`, which counts a
+ * merge and an end alike). A merge on record lands it, a work order's own included. Without one, a
+ * work order lands once every member has, and cannot once one member cannot: an operator's end on
+ * it decides nothing, since its members can still land. Any other item cannot land while an end
+ * holds on it. A member already on the walk closes a cycle of links and reads `open`; whether a
+ * wait can ever be met past a cycle is `readItemCondition`'s.
+ */
+export async function readLanded(store: WorkOrderStore, item: WorkflowItem): Promise<Landed> {
+  return landedOn({ store, walking: new Set() }, item);
+}
+
+async function landedOn(
+  walk: Pick<Walk, 'store' | 'walking'>,
+  item: WorkflowItem
+): Promise<Landed> {
+  const { key } = item;
+  const facts = await readOwnFacts(walk.store, item.id);
+  const { links, merge, end } = facts;
+  if (merge !== null && !('type' in merge)) return { state: 'landed', why: `${key} has landed` };
+  const unread = unreadFact(facts);
+  if (unread !== undefined)
+    return { state: 'unknown', why: `the ${unread} recorded on ${key} could not be read` };
+  const members = membersOf(links, item.id);
+  if (members.length === 0)
+    return end === null
+      ? { state: 'open', why: `${key} is open` }
+      : { state: 'cannot', why: `${key} ended without a merge` };
+  walk.walking.add(item.id);
+  const parts: Landed[] = [];
+  for (const member of members)
+    parts.push(
+      walk.walking.has(member.id)
+        ? { state: 'open', why: `${member.key} is open` }
+        : await landedOn(walk, member)
+    );
+  walk.walking.delete(item.id);
+  return landedThrough(key, parts);
+}
+
+/** What of an item's facts does not read, or undefined when each does. */
+function unreadFact({
+  links,
+  merge,
+  end,
+}: Awaited<ReturnType<typeof readOwnFacts>>): 'merge' | 'link' | 'end' | undefined {
+  if (merge !== null && 'type' in merge) return 'merge';
+  if (links.some(link => 'type' in link)) return 'link';
+  return end !== null && 'type' in end ? 'end' : undefined;
+}
+
+/** Whether the work order `key` has landed, from its parts. */
+function landedThrough(key: string, parts: readonly Landed[]): Landed {
+  const cannot = parts.find(part => part.state === 'cannot');
+  if (cannot !== undefined)
+    return { state: 'cannot', why: `${key} cannot land: its part ${cannot.why}` };
+  const open = parts.filter(part => part.state === 'open');
+  const [first] = open;
+  if (first !== undefined)
+    return {
+      state: 'open',
+      why:
+        open.length === 1
+          ? `${key} is open: its part ${first.why}`
+          : `${key} is open: ${String(open.length)} of its parts are, and ${first.why}`,
+    };
+  const unknown = parts.find(part => part.state === 'unknown');
+  return unknown === undefined
+    ? { state: 'landed', why: `every part of ${key} has landed` }
+    : { state: 'unknown', why: `whether ${key} has landed is unknown: ${unknown.why}` };
 }
 
 /**

@@ -17,6 +17,7 @@ import { captureCli } from '../test-support/command';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import { operatorOperationCommand } from './operator-operations';
 import { holdOperationEntries } from '@archon/core/operations/hold-operations';
+import { projectRefOf } from '@archon/core/operations/attention-queue';
 import { claimQuietHome } from '@archon/core/operations/home-quiet';
 import { invokeOperation, type ResultOf } from '@archon/core/operations/operation';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
@@ -356,35 +357,50 @@ test('a project hold outlives the install withdrawal, which names it as what sti
   });
 });
 
-test('a fire on a held item is not admitted by a drain, and starts once after the withdrawal', async () => {
-  const { host, config } = await firedProject();
-  const dispatched: string[] = [];
-  const dispatch = async (requestId: string): Promise<null> => {
-    dispatched.push(requestId);
-    return null;
-  };
-  const onItem = { project: 'portable', item: 'WO-1' };
-  expect((await holdOp(host, 'holdSet', onItem)).status).toBe(0);
-  const [fired] = await jsonLines(() =>
-    triggerCommand(host, 'fire', [], { binding: config, item: 'WO-1' }, { dispatch })
-  );
-  const receiptId = (fired as { id: string }).id;
+test.each([
+  ['a person’s hold', {}],
+  ['a condition', { 'until-item': 'WO-2' }],
+])(
+  'a fire on an item %s keeps is not admitted by a drain, and starts once after the withdrawal',
+  async (_, until) => {
+    const { host, config } = await firedProject();
+    const site = await projectRefOf(host.records.codebases, 'portable');
+    if (site.kind !== 'found') throw new Error('Expected the project registered');
+    await host.deps.store.recordItemTitle({
+      projectKey: site.project.key,
+      key: 'WO-2',
+      title: 'Awaited',
+    });
+    const dispatched: string[] = [];
+    const dispatch = async (requestId: string): Promise<null> => {
+      dispatched.push(requestId);
+      return null;
+    };
+    const onItem = { project: 'portable', item: 'WO-1' };
+    const set = await holdOp(host, 'holdSet', { ...onItem, ...until });
+    expect(set.status).toBe(0);
+    const { setId } = (set.json as { hold: { setId: string } }).hold;
+    const [fired] = await jsonLines(() =>
+      triggerCommand(host, 'fire', [], { binding: config, item: 'WO-1' }, { dispatch })
+    );
+    const receiptId = (fired as { id: string }).id;
 
-  // The host's own drain reads the hold before preparing, and leaves the start unclaimed.
-  const claim = spyOn(host.deps.store, 'claimStartBindingPreparation');
-  await jsonLines(() => triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch }));
-  expect(claim).not.toHaveBeenCalled();
-  claim.mockRestore();
-  expect(dispatched).toEqual([]);
-  expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
+    // The host's own drain reads the hold before preparing, and leaves the start unclaimed.
+    const claim = spyOn(host.deps.store, 'claimStartBindingPreparation');
+    await jsonLines(() => triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch }));
+    expect(claim).not.toHaveBeenCalled();
+    claim.mockRestore();
+    expect(dispatched).toEqual([]);
+    expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
 
-  expect((await holdOp(host, 'holdWithdraw', onItem)).status).toBe(0);
-  const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
-  if (admitted?.status !== 'admitted')
-    throw new Error('Expected the withdrawal to admit the start');
-  expect(dispatched).toEqual([]);
-  expect(queuedStarts().map(start => start.requestId)).toEqual([admitted.requestId]);
-});
+    expect((await holdOp(host, 'holdWithdraw', { ...onItem, 'set-id': setId })).status).toBe(0);
+    const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
+    if (admitted?.status !== 'admitted')
+      throw new Error('Expected the withdrawal to admit the start');
+    expect(dispatched).toEqual([]);
+    expect(queuedStarts().map(start => start.requestId)).toEqual([admitted.requestId]);
+  }
+);
 
 test('an item hold set while a start is prepared refuses it at admission, under the lock', async () => {
   const { host, config } = await firedProject();

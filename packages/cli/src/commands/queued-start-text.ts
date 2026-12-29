@@ -11,11 +11,10 @@
  * with a paused run that waits for one (`capacity-wait-text`).
  */
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
-import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
+import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
-import { withdrawHoldCommand } from './hold-operation-text';
 import type { ReturnedStart, WaitingTarget } from './run-target';
 
 /** The store reads that find a queued start and what it waits for. */
