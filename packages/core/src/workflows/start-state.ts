@@ -14,6 +14,7 @@ import type {
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import type { BindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import {
   OWED_START_BINDING_STATUSES,
   readResourceStartOrigin,
@@ -111,7 +112,7 @@ export type RequestedStart = {
 } & StartOrigin;
 
 /** The receipt and binding that made a start; both null for one no receipt made. */
-type StartOrigin = ResourceStartRunMetadata | { receiptId: null; bindingId: null };
+export type StartOrigin = ResourceStartRunMetadata | { receiptId: null; bindingId: null };
 
 /**
  * What became of the start `request` recorded. Only `withdrawn` needs the receipt (see the top
@@ -138,6 +139,31 @@ export async function startOfRequest(
     start: startStateOf(receipt, origin.bindingId),
     sentBack: binding === undefined ? null : binding.requestId !== id,
   };
+}
+
+/**
+ * Where a start listed on an item stands now, whichever phase it was listed in. A request that was
+ * sent back keeps its origin, so the start as first listed always answers for the request or run
+ * it has become.
+ */
+export async function startOfItemStart(
+  store: Pick<IWorkflowStore, 'getStartReceipt' | 'getResourceStartRequest'>,
+  listed: ItemStart
+): Promise<{ start: StartState } & StartOrigin> {
+  if (listed.phase === 'unprepared') {
+    const { receiptId, bindingId } = listed;
+    const receipt = await store.getStartReceipt(receiptId);
+    return { receiptId, bindingId, start: startStateOf(receipt, bindingId) };
+  }
+  const request = await store.getResourceStartRequest(listed.requestId);
+  if (request === null)
+    return {
+      receiptId: null,
+      bindingId: null,
+      start: { status: 'unreadable', error: 'its start request is gone' },
+    };
+  const { sentBack: _, ...standing } = await startOfRequest(store.getStartReceipt, request);
+  return standing;
 }
 
 /**

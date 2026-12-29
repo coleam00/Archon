@@ -896,7 +896,7 @@ Commands:
   workflow logs <run-id>     Print or follow a run's JSONL transcript
   workflow wait <run-id> | --item <key>
                              Block until the run ends or needs attention
-                             With --item: until any live run on the item does; names the run
+                             With --item: until a run on the item, live or waiting to start, does; names the run
   workflow attention [<run-id>] List, count or stream the attention queue, wait for it to change, or read the item one
                              run stands for (defaults to the current project)
   workflow pause [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]

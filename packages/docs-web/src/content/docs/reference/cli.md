@@ -1845,20 +1845,28 @@ watches every run on the item that has not ended at call time, plus every run th
 on the item while it waits, and returns when the first of them reports something, as
 `workflow wait <run-id>` would for that run. Runs that had already ended are history and
 do not end the wait, unless one is resumed in place while waiting; it is then watched
-too, and reported even when it has already ended again by the time the wait looks. Each result names its run: one line per run, or
+too, and reported even when it has already ended again by the time the wait looks.
+
+A start on the item that waits for a slot, for a hold or to be prepared has no run yet. The
+command says so on stderr, waits until the start is admitted, and then waits on its run.
+`--timeout` covers that time too. A start that is withdrawn, skipped or refused ends the wait
+only when nothing else on the item is live or waiting, with exit `1`.
+
+Each result names its run: one line per run, or
 under `--json` one `{ "ok", "action": "wait", "item", "results": [...] }` document whose
-`results` hold exactly what `workflow wait <run-id> --json` prints for each run, and whose
-`ok` is false when the exit status is `1`. Runs that reported together are all listed. An
-item with no live run is refused rather than waited on (`reason: "no_run"`, exit `1`,
-listing the item's runs). Exit codes are as above: `0` when a run reported, `3` when the
-timeout passed with every watched run still live.
+`results` hold exactly what `workflow wait <run-id> --json` prints for each run or start, and
+whose `ok` is false when the exit status is `1`. A start that was never queued has no run id: its
+result has `runId: null`, with the `receiptId` and `bindingId` that name it. Runs that reported
+together are all listed. An item with no live run and no waiting start is refused rather than
+waited on (`reason: "no_run"`, exit `1`, listing the item's runs). Exit codes are as below: `0`
+when a run reported, `3` when the timeout passed first.
 
 Exit codes describe the command, not the run:
 
 | Exit | Meaning |
 | --- | --- |
 | `0` | The run reported something: it finished (`completed`, `failed` or `cancelled`), awaits a response, needs attention, has an overdue tool call while still running, or lost its execution owner. The status is data on stdout. |
-| `3` | The timeout passed with the run still live, or its start still queued. The `--json` payload carries `observedStatus`, which is `queued` for such a start, or `pending` for one sent back to be prepared again. |
+| `3` | The timeout passed with the run still live, or its start still queued. The `--json` payload carries `observedStatus`, which is `queued` for such a start, or `pending` for one that waits to be prepared. |
 | `1` | The wait itself failed: unknown run id, a start that was withdrawn, skipped or refused, or does not read (`not_found`, with the `message` and `start` that [`workflow get`](#workflow-get) gives), unreachable database, or output that could not be delivered. |
 
 Owner loss is also exit `0`: the wait obtained a typed answer, but Archon did not

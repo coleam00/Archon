@@ -20,7 +20,11 @@
  */
 import { readItemRuns } from '@archon/workflows/item-read';
 import type { ProjectRef } from '@archon/workflows/project-ref';
-import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import {
+  itemKeySchema,
+  type WorkflowItem,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { z } from 'zod';
@@ -235,7 +239,7 @@ export function unknownItemRefusal(
 }
 
 /**
- * Every run of the item `key` names in `project`, in start order. An unreadable run refuses
+ * The item `key` names in `project` and every run of it, in start order. An unreadable run refuses
  * the whole item: it may be the run the verb applies to, and acting on the readable ones would
  * choose between runs.
  */
@@ -243,7 +247,10 @@ export async function readTargetItem(
   store: Pick<IWorkflowStore, 'getItemRuns'>,
   project: ProjectRef,
   key: string
-): Promise<{ ok: true; runs: WorkflowRun[] } | Refused<'unknown_item' | 'item_unreadable'>> {
+): Promise<
+  | { ok: true; item: WorkflowItem; runs: WorkflowRun[] }
+  | Refused<'unknown_item' | 'item_unreadable'>
+> {
   const found = await readItemRuns(store, project.key, key);
   if (found === null) return { ok: false, refusal: unknownItemRefusal(project, key) };
   if (found.degraded.length > 0) {
@@ -259,7 +266,7 @@ export async function readTargetItem(
       },
     };
   }
-  return { ok: true, runs: found.runs };
+  return { ok: true, item: found.item, runs: found.runs };
 }
 
 /**

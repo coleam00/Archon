@@ -11,6 +11,14 @@ import {
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import {
+  QUEUED_START,
+  queueStart,
+  RETURNED_START,
+  returnStart,
+} from '../test-support/queued-start-fixture';
+import { queuedStartJson } from './queued-start-text';
 import { workflowWaitItemCommand } from './workflow-item-runs';
 
 type ItemRunRow =
@@ -28,7 +36,7 @@ const run = (id: string, status: WorkflowRun['status']): ItemRunRow => ({
   started_at: new Date('2026-11-16T10:00:00.000Z'),
 });
 
-function itemHost(runs: ItemRunRow[]): { host: WorkflowHost } {
+function itemHost(runs: ItemRunRow[], starts: ItemStart[] = []): { host: WorkflowHost } {
   const host = createTestWorkflowHost();
   host.deps.store.getItemRuns = async () =>
     ({
@@ -36,8 +44,25 @@ function itemHost(runs: ItemRunRow[]): { host: WorkflowHost } {
       runs,
       descendantIds: [],
     }) as unknown as Awaited<ReturnType<WorkflowHost['deps']['store']['getItemRuns']>>;
+  host.deps.store.listItemStarts = async () => starts;
   return { host };
 }
+
+const LISTED = { workflow: 'plan', cause: null } as const;
+const QUEUED: ItemStart = {
+  ...LISTED,
+  phase: 'queued',
+  requestId: QUEUED_START.request.id,
+  receivedAt: null,
+  role: 'step',
+};
+const UNPREPARED: ItemStart = {
+  ...LISTED,
+  ...RETURNED_START,
+  phase: 'unprepared',
+  receivedAt: '2026-11-16T10:00:00.000Z',
+  role: 'unprepared',
+};
 
 describe('wait --item', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -122,6 +147,89 @@ describe('wait --item', () => {
       action: 'wait',
       item: 'issue-42',
       reason: 'no_run',
+    });
+  });
+
+  describe('on a start with no run yet', () => {
+    const { id } = QUEUED_START.request;
+
+    it.each([
+      ['alone on the item', []],
+      ['after runs that have all ended', [run('done', 'completed')]],
+    ])('exits 3 as still queued when the deadline passes first, %s', async (_name, runs) => {
+      const { host } = itemHost(runs, [QUEUED]);
+      queueStart(host);
+
+      const options = { json: true, timeoutSeconds: 0.05 };
+      expect(await workflowWaitItemCommand(host, 'issue-42', '/test/path', options)).toBe(3);
+
+      const queued = { ok: true, action: 'wait', runId: id, observedStatus: 'queued' };
+      expect(JSON.parse(String(stderrSpy.mock.calls[0]?.[0]))).toEqual({
+        ...queued,
+        result: 'waiting',
+        start: queuedStartJson(QUEUED_START),
+      });
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+        ok: true,
+        action: 'wait',
+        item: 'issue-42',
+        results: [{ ...queued, result: 'deadline' }],
+      });
+    });
+
+    it('exits 1 and says how the start ended when it is withdrawn', async () => {
+      const { host } = itemHost([], [QUEUED]);
+      queueStart(host, { status: 'withdrawn' });
+
+      expect(await workflowWaitItemCommand(host, 'issue-42', '/test/path', { json: true })).toBe(1);
+
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+        ok: false,
+        results: [
+          {
+            ok: false,
+            runId: id,
+            error: 'not_found',
+            message: 'The start was withdrawn before it ran.',
+            start: { status: 'withdrawn', receiptId: null },
+          },
+        ],
+      });
+    });
+
+    it('names a start that was never queued by its receipt', async () => {
+      const { host } = itemHost([], [UNPREPARED]);
+      returnStart(host);
+      const wait = (json: boolean) =>
+        workflowWaitItemCommand(host, 'issue-42', '/test/path', { json, timeoutSeconds: 0.05 });
+
+      expect(await wait(true)).toBe(3);
+      expect(JSON.parse(String(stderrSpy.mock.calls[0]?.[0]))).toMatchObject({
+        runId: null,
+        observedStatus: 'pending',
+        start: { workflow_name: 'plan', receipt_id: RETURNED_START.receiptId },
+      });
+      expect(JSON.parse(firstJsonPayload(stdoutSpy)).results).toEqual([
+        {
+          ok: true,
+          action: 'wait',
+          runId: null,
+          result: 'deadline',
+          observedStatus: 'pending',
+          ...RETURNED_START,
+        },
+      ]);
+
+      expect(await wait(false)).toBe(3);
+      expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
+        `Timed out waiting on the start of plan (receipt ${RETURNED_START.receiptId}) — still pending.`
+      );
+
+      returnStart(host, { status: 'complete', withdrawn: true });
+      expect(await wait(false)).toBe(1);
+      expect(String(consoleSpy.mock.calls.at(-1)?.[0])).toBe(
+        `No run came of the start of plan (receipt ${RETURNED_START.receiptId}).\nThe start was withdrawn before it ran.`
+      );
     });
   });
 });
