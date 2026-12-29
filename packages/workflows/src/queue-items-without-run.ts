@@ -17,10 +17,7 @@
  * launch stays listed whatever its item's state, except a `checkout_handoff` launch failure
  * whose hand-off source run ended before the item's recorded merge.
  */
-import { readRunStopReason } from './schemas/run-metadata';
-import { launchFailureReason } from './schemas/run-terminal-reason';
 import { readOpenRestarts } from './schemas/start-acceptance';
-import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import {
   askItemRef,
@@ -70,8 +67,7 @@ import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './sche
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import { getTerminalRecord, terminalReason } from './terminal-record';
-import type { TerminalRecord } from './schemas/terminal-record';
+import { runFailureReason } from './run-failure-reason';
 import {
   isOutcomeUnknownRun,
   liveUnknownOutcomes,
@@ -301,13 +297,10 @@ export async function stoppedQueueItem(
 }
 
 /**
- * Why a failed run failed, as `workflow get` says it: the first failed node's error from the
- * terminal record. A run whose record is missing or unreadable falls back to the error the
- * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
- * A launch failure reads as `launchFailureReason` says; `workflow get` keeps the full error. A run
- * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
- * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
- * record cannot be read, that is the error, whatever failed first: the terminal record may
+ * What a failed run's stop says of the failure: its reason (`runFailureReason`), or null when it
+ * recorded none. A run that failed with stop reason `outcome_unknown` also names its live unknown
+ * outcomes (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's
+ * stored record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
  * A run its error says to fix and resume (`resumesAfterFix`) carries `resumeAfterFix`.
  */
@@ -316,27 +309,10 @@ function failedStop(
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
 ): NonNullable<StoppedQueueItem['failed']> {
-  const launch = launchFailureReason(readRunStopReason(run.metadata), run.metadata.error);
-  if (launch !== undefined) return { error: launch };
-  let record: TerminalRecord | null = null;
-  try {
-    record = getTerminalRecord('failed', events);
-  } catch (error) {
-    createLogger('workflow.attention_queue').warn(
-      { err: error as Error, runId: run.id },
-      'workflow.stopped_item_terminal_record_unreadable'
-    );
-  }
-  const reason = terminalReason(record)[0];
-  const recorded = run.metadata.error;
   const { cause, rerun } = describeUnknownOutcomes(unknownOutcomes);
   const error = unknownOutcomes.some(outcome => outcome.recordUnreadable)
     ? `${cause}.${rerun}`
-    : reason !== undefined && reason.trim() !== ''
-      ? reason
-      : typeof recorded === 'string' && recorded.trim() !== ''
-        ? recorded
-        : null;
+    : (runFailureReason(run, events)[0] ?? null);
   if (isOutcomeUnknownRun(run))
     return { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) };
   return resumesAfterFix(run) ? { error, resumeAfterFix: true } : { error };

@@ -15,7 +15,7 @@ import { receiptBindingsSql } from '../start-receipt-reads';
 import { heldStartsQuery, preparingBindingsSql } from '../install-hold';
 import { withdrawnBindingsSql } from '../withdrawn-starts';
 import { refusedStartBindingsSql } from '../refused-starts';
-import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
+import { dashboardRunsCountsSql, dashboardRunsListSql, endedRunsSql } from '../workflow-run-lists';
 import { liveAdmissionRunsSql } from '../live-admission-runs';
 import { countedTrees, liveItemRuns } from '../resource-slots';
 import { checkoutHoldersQuery } from '../isolation-env-users';
@@ -356,6 +356,49 @@ describe('dashboard run list indexes', () => {
     expect(plan(dashboardRunsCountsSql(where)).map(row => row.detail)).toContain(
       'SEARCH r USING COVERING INDEX idx_workflow_runs_codebase_status (codebase_id=?)'
     );
+  });
+});
+
+describe('ended-run list indexes', () => {
+  /**
+   * SQLite uses a partial expression index only when the read spells its expression and its
+   * predicate the same way, so this also holds the migration and the read together.
+   */
+  test('serve the page and the counts, for one project and for all, after an upgrade', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const older = new Database(path);
+    try {
+      for (const index of ['failed', 'named'])
+        older.run(`DROP INDEX idx_workflow_runs_ended_${index}`);
+      older.run('ALTER TABLE remote_agent_workflow_runs DROP COLUMN completed_outcome');
+    } finally {
+      older.close();
+    }
+    await new SqliteAdapter(path).close();
+
+    for (const codebaseId of [undefined, 'a'])
+      for (const [ending, index] of [
+        [{ kind: 'failed' }, 'idx_workflow_runs_ended_failed'],
+        [{ kind: 'named', outcome: 'replan' }, 'idx_workflow_runs_ended_named'],
+      ] as const) {
+        const { page, total, named } = endedRunsSql({
+          since: new Date(),
+          limit: 20,
+          ending,
+          ...(codebaseId === undefined ? {} : { codebaseId }),
+        });
+        for (const [read, by] of [
+          [page, index],
+          [total, index],
+          [named, 'idx_workflow_runs_ended_named'],
+        ] as const) {
+          const plan = raw_query(path, `EXPLAIN QUERY PLAN ${read.sql}`) as { detail: string }[];
+          expect(plan.map(row => row.detail).find(detail => detail.includes(' r '))).toMatch(
+            new RegExp(`^SEARCH r USING (COVERING )?INDEX ${by} \\(<expr>>`)
+          );
+        }
+      }
   });
 });
 

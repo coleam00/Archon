@@ -4572,6 +4572,85 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/list-ended': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List the runs that ended since a time: those that failed, by status or by the boolean outcome they completed with, each with why, or those that completed with one named outcome */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunListEndedInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListEndedResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListEndedRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListEndedRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/delete-old': {
     parameters: {
       query?: never;
@@ -16882,6 +16961,117 @@ export interface components {
     RunReleaseContainerInput: {
       run: string;
     };
+    RunListEndedResult: {
+      /** Format: date-time */
+      since: string;
+      ending:
+        | {
+            /** @enum {string} */
+            kind: 'failed';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'named';
+            outcome: string;
+          };
+      runs: components['schemas']['EndedRun'][];
+      total: number;
+      namedOutcomes: {
+        outcome: string;
+        runs: number;
+      }[];
+      degraded: {
+        /** @enum {string} */
+        type: 'degraded';
+        /** @enum {string} */
+        reason: 'run_unreadable';
+        runId?: string;
+      }[];
+    };
+    EndedRun: {
+      id: string;
+      workflow: string;
+      pack: {
+        key: string;
+        workflow: string;
+      } | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: string | null;
+      /** Format: date-time */
+      startedAt: string;
+      /** Format: date-time */
+      completedAt: string | null;
+      cancelledByNode: {
+        nodeId: string;
+        reason: string;
+      } | null;
+      project: string | null;
+      item: {
+        key: string;
+        title: string | null;
+      } | null;
+      parentRunId: string | null;
+      reason?: string[];
+    };
+    RunListEndedRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunListEndedRefusal'];
+    };
+    RunListEndedRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunListEndedInput:
+      | {
+          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
+          since: string;
+          /** @description One project, by id, name or key; without it, the whole install */
+          project?: string;
+          /**
+           * @description The whole install
+           * @enum {boolean}
+           */
+          all?: true;
+          /** @description How many runs to list, newest end first (default 20); total counts every match */
+          limit?: number;
+          /**
+           * @description The runs that failed: status failed, or completed with the boolean outcome failed
+           * @enum {boolean}
+           */
+          failed: true;
+        }
+      | {
+          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
+          since: string;
+          /** @description One project, by id, name or key; without it, the whole install */
+          project?: string;
+          /**
+           * @description The whole install
+           * @enum {boolean}
+           */
+          all?: true;
+          /** @description How many runs to list, newest end first (default 20); total counts every match */
+          limit?: number;
+          /** @description The runs that completed with this named outcome, one their workflow declares; never the boolean succeeded or failed */
+          outcome: string;
+        };
     RunDeleteOldResult:
       | {
           days: number;

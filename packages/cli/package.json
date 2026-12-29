@@ -219,6 +219,7 @@
       "src/commands/workflow-attention-text.test.ts",
       "src/commands/workflow-item-text.test.ts",
       "src/commands/run-operation-text.test.ts",
+      "src/commands/run-list-ended-text.test.ts",
       "src/commands/run-cleanup-operation-text.test.ts",
       "src/commands/ruling-operation-text.test.ts",
       "src/commands/link-operation-text.test.ts",

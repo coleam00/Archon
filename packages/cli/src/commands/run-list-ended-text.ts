@@ -1,0 +1,70 @@
+/** How the ended-run list (`workflow runs --since`) reads as CLI text. */
+import type { runListEndedOperationEntries } from '@archon/core/operations/run-list-ended-operation';
+import type { EndedRun, EndedRunList } from '@archon/workflows/run-ended-list';
+import type { OperationText } from './operator-operations';
+import { minute } from './workflow-item-text';
+
+/** One run: what it is, how and when it ended, and in the list of failed runs, why it failed. */
+function endedRunLines(run: EndedRun): string[] {
+  const outcome = run.outcome === null ? '' : ` (${run.outcome})`;
+  const title = run.item?.title == null ? '' : `: ${run.item.title}`;
+  return [
+    `${run.id}  ${run.workflow}  ${run.status}${outcome}`,
+    `  ${run.completedAt === null ? `end time not recorded, started ${minute(run.startedAt)}` : `ended ${minute(run.completedAt)}`}`,
+    ...(run.project === null ? [] : [`  project ${run.project}`]),
+    ...(run.item === null ? [] : [`  item ${run.item.key}${title}`]),
+    ...(run.parentRunId === null ? [] : [`  sub-run of ${run.parentRunId}`]),
+    ...(run.reason === undefined
+      ? []
+      : run.reason.length === 0
+        ? ['  no reason recorded']
+        : run.reason.flatMap(line => line.split('\n')).map(line => `  ${line}`)),
+  ];
+}
+
+/** What the list of failed runs leaves out: the runs only their own workflow can judge. */
+function notJudgedLine(named: EndedRunList['namedOutcomes']): string {
+  if (named.length === 0)
+    return 'Not judged: runs that complete with a named outcome; none did in this time.';
+  const count = named.reduce((sum, { runs }) => sum + runs, 0);
+  const each = named.map(({ outcome, runs }) => `${outcome} ${String(runs)}`).join(', ');
+  return `Not judged: ${String(count)} run(s) completed with a named outcome (${each}). List one with --outcome <name> in place of --failed.`;
+}
+
+export const RUN_LIST_ENDED_TEXT: {
+  [Name in keyof typeof runListEndedOperationEntries]: OperationText<
+    (typeof runListEndedOperationEntries)[Name]
+  >;
+} = {
+  runListEnded: {
+    text: async ({ since, ending, runs, total, namedOutcomes, degraded }) => {
+      const listed = runs.length + degraded.length;
+      const which =
+        ending.kind === 'failed'
+          ? 'that failed'
+          : `that completed with outcome '${ending.outcome}'`;
+      const lines = [
+        `Runs ${which}, ended since ${minute(since)}: ${listed === total ? String(total) : `${String(listed)} of ${String(total)}`}`,
+        ...runs.flatMap(run => ['', ...endedRunLines(run)]),
+      ];
+      const after = [
+        ...(degraded.length === 0
+          ? []
+          : [`Could not be read: ${degraded.map(({ runId }) => runId).join(', ')}`]),
+        ...(listed === total
+          ? []
+          : [
+              `${String(total - listed)} more not shown: raise --limit, or give --since a later time.`,
+            ]),
+        ...(ending.kind === 'failed' ? [notJudgedLine(namedOutcomes)] : []),
+        // A name nothing completed with may be a typo of one that something did.
+        ...(ending.kind === 'named' && total === 0 && namedOutcomes.length > 0
+          ? [
+              `Named outcomes in this time: ${namedOutcomes.map(({ outcome, runs: count }) => `${outcome} ${String(count)}`).join(', ')}`,
+            ]
+          : []),
+      ];
+      return [...lines, ...(after.length === 0 ? [] : ['', ...after])].join('\n');
+    },
+  },
+};

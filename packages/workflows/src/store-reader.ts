@@ -41,6 +41,7 @@ export type WorkflowStoreReadMethod =
   | 'listAttentionQueueRows'
   | 'listAttentionWaitStarts'
   | 'listDueWorkflowContinuations'
+  | 'listEndedRuns'
   | 'listEventsForRuns'
   | 'listFailedHostDrains'
   | 'listHeldItemStarts'
