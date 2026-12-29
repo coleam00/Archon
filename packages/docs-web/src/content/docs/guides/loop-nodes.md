@@ -170,7 +170,9 @@ nodes:
 
 ## Resume a failed loop
 
-`archon workflow resume --run <run-id>` continues in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a loop that failed because its rounds ran out fails again at once. Start a new run with a higher limit instead.
+`archon workflow resume --run <run-id>` continues a `loop_group` in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a group that failed because its rounds ran out fails again at once. Raise `max_iterations` in the workflow and use `archon workflow restart` instead.
+
+A `loop` starts over from its first round, with all its rounds.
 
 ## Test a loop
 

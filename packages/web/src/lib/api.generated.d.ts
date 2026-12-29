@@ -13193,6 +13193,8 @@ export interface components {
           | 'no_checkout'
           | 'checkout_released'
           | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
           | null;
       };
       /** @enum {boolean} */
@@ -13305,6 +13307,8 @@ export interface components {
           | 'no_checkout'
           | 'checkout_released'
           | 'checkout_missing'
+          | 'budget_refused'
+          | 'max_iterations'
           | null;
       };
       /** @enum {string} */

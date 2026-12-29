@@ -63,7 +63,7 @@ import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { readFailedResumeRefusal } from './failed-run-resume';
+import { FAILED_RUN_EVENT_TYPES, readFailedResumeRefusal } from './failed-run-resume';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -265,7 +265,7 @@ export async function stoppedQueueItem(
   >,
   run: WorkflowRun,
   codebases: CodebaseCache = new Map(),
-  /** A failed run's `workflow_failed` events, which carry what failed first. */
+  /** A failed run's `FAILED_RUN_EVENT_TYPES`, which say what failed and at which limit. */
   failedEvents: readonly WorkflowEventRow[] = [],
   /** For a failed run, its live unknown outcomes (`liveUnknownOutcomes`). */
   unknownOutcomes: readonly LiveUnknownOutcome[] = []
@@ -317,7 +317,7 @@ async function failedStop(
   const error = unknownOutcomes.some(outcome => outcome.recordUnreadable)
     ? `${cause}.${rerun}`
     : (runFailureReason(run, events)[0] ?? null);
-  const resumeRefusal = await readFailedResumeRefusal(store, run);
+  const resumeRefusal = await readFailedResumeRefusal(store, run, events);
   return isOutcomeUnknownRun(run)
     ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path), resumeRefusal }
     : { error, resumeRefusal };
@@ -343,7 +343,7 @@ export async function stoppedItems(
   const failedEvents =
     failedIds.length === 0
       ? new Map<string, WorkflowEventRow[]>()
-      : await store.listEventsForRuns(failedIds, ['workflow_failed']);
+      : await store.listEventsForRuns(failedIds, FAILED_RUN_EVENT_TYPES);
   const unknownRuns = runs.filter(
     (run): run is WorkflowRun => !isAttentionDegraded(run) && isOutcomeUnknownRun(run)
   );
@@ -451,7 +451,7 @@ export async function runFailedItems(
   const events =
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
-      : await store.listEventsForRuns(ids, ['workflow_failed']);
+      : await store.listEventsForRuns(ids, FAILED_RUN_EVENT_TYPES);
   const restarts = await readOpenRestarts(store, ids);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];

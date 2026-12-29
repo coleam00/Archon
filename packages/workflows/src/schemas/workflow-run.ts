@@ -205,13 +205,16 @@ export function recordedResumeRefusal(
 
 /**
  * Why a failed run cannot be resumed from this host (`readFailedResumeRefusal`): what its
- * record refuses, or its worktree was released (`checkout_released`) or is not on this host
- * (`checkout_missing`).
+ * record refuses, its worktree was released (`checkout_released`) or is not on this host
+ * (`checkout_missing`), or a resume would only fail again, at its run budget
+ * (`budget_refused`) or at a `loop_group`'s used-up `max_iterations`.
  */
 export const failedResumeRefusalSchema = z.enum([
   ...recordedResumeRefusalSchema.options,
   'checkout_released',
   'checkout_missing',
+  'budget_refused',
+  'max_iterations',
 ]);
 export type FailedResumeRefusal = z.infer<typeof failedResumeRefusalSchema>;
 

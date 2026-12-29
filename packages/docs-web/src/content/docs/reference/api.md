@@ -745,8 +745,10 @@ for a run on a pull request's head, which `archon workflow restart` cannot start
 carries too, has the `error` and `resumeRefusal`: null when the run can be resumed, otherwise why not:
 `files_retired` (retention removed its files), `source_unavailable` (its workflow source is gone or
 could not be used), `no_checkout` (it failed before its checkout was prepared), `checkout_released`
-(its worktree was removed or is being removed) or `checkout_missing` (its working directory is not on
-the host that answers). A refusal that clears by itself, such as a hold, is not among them. Outside answerers can submit an
+(its worktree was removed or is being removed), `checkout_missing` (its working directory is not on
+the host that answers), `budget_refused` (its run budget refuses more work) or `max_iterations` (a
+`loop_group` used up its rounds). A resume keeps the last two limits, so raise the limit in the
+workflow and restart the run. A refusal that clears by itself, such as a hold, is not among them. Outside answerers can submit an
 answer through `/api/attention/answer` by the item's `ref`. An answer whose ref names a pause that is over, and a label write that names a stale occurrence, return `409`.
 
 ---

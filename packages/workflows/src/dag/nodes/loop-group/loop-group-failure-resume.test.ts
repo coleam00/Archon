@@ -8,6 +8,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '../../../file-store/store';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { hydrateResumableRun } from '../../../run-resume';
+import { FAILED_RUN_EVENT_TYPES, readFailedResumeRefusal } from '../../../failed-run-resume';
 import { readNodeRecordEvent } from '../../../node-record-reader';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import {
@@ -267,9 +268,23 @@ test('a group stopped after it ran out of rounds keeps its last structured outpu
     expect(result.readerOutput).toEqual(["result='checked-2'"]);
   }));
 
-test('a group that ran out of rounds fails again on resume without a new round', () =>
+/** What attention says of a resume of the run as its first pass left it. */
+function refusalAfterFirstRun() {
+  const read: { refusal?: Awaited<ReturnType<typeof readFailedResumeRefusal>> } = {};
+  const afterFirstRun: Scenario['afterFirstRun'] = async (store, _root, runId) => {
+    const run = await store.getWorkflowRun(runId);
+    if (!run) throw new Error('Missing run');
+    const events = await store.listEventsForRuns([runId], FAILED_RUN_EVENT_TYPES);
+    read.refusal = await readFailedResumeRefusal(store, run, events.get(runId) ?? []);
+  };
+  return { read, afterFirstRun };
+}
+
+test('a group that ran out of rounds fails again on resume without a new round, so attention offers none', () =>
   inTempRoot(async root => {
-    const result = await stopThenResume(root, { group: {}, failOnce: false });
+    const { read, afterFirstRun } = refusalAfterFirstRun();
+    const result = await stopThenResume(root, { group: {}, failOnce: false, afterFirstRun });
+    expect(read.refusal).toBe('max_iterations');
     expect(result.counterAfterFirstRun).toBe('3');
     expect(result.status).toBe('failed');
     expect(result.counter).toBe('3');
@@ -280,9 +295,28 @@ test('a group that ran out of rounds fails again on resume without a new round',
     );
   }));
 
+test('a group inside another that ran out of rounds is refused too: the outer round stops at it again', () =>
+  inTempRoot(async root => {
+    const { read, afterFirstRun } = refusalAfterFirstRun();
+    const inner = roundsGroup({}, false);
+    const outer = { id: 'outer', loop_group: { max_iterations: 2, until_bash: 'exit 1' } };
+    const result = await stopThenResume(root, {
+      group: {},
+      failOnce: false,
+      nodes: [{ ...outer, loop_group: { ...outer.loop_group, nodes: [inner] } }],
+      afterFirstRun,
+    });
+    expect(read.refusal).toBe('max_iterations');
+    expect(result.status).toBe('failed');
+    expect([result.counterAfterFirstRun, result.counter]).toEqual(['3', '3']);
+  }));
+
 test('a group that failed mid-round runs out of rounds at max_iterations across the resume', () =>
   inTempRoot(async root => {
-    const result = await stopThenResume(root, { group: {}, failOnce: true });
+    const { read, afterFirstRun } = refusalAfterFirstRun();
+    const result = await stopThenResume(root, { group: {}, failOnce: true, afterFirstRun });
+    // Its resume has rounds left, so attention offers it.
+    expect(read.refusal).toBeNull();
     expect(result.counterAfterFirstRun).toBe('2');
     expect(result.status).toBe('failed');
     // Rounds 2 and 3 only: round one's use still counts against max_iterations: 3.

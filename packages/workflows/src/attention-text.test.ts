@@ -397,15 +397,26 @@ describe('how a failed run goes on', () => {
   });
 
   test.each([
-    ['files_retired', 'run-file retention removed its files'],
-    ['source_unavailable', 'its workflow source is gone or could not be used'],
-    ['no_checkout', 'it failed before its checkout was prepared'],
-    ['checkout_released', 'its worktree was removed or is being removed'],
+    ['files_retired', 'run-file retention removed its files', ''],
+    ['source_unavailable', 'its workflow source is gone or could not be used', ''],
+    ['no_checkout', 'it failed before its checkout was prepared', ''],
+    ['checkout_released', 'its worktree was removed or is being removed', ''],
     [
       'checkout_missing',
       'its working directory does not exist on this host; if another host has it, resume it there',
+      '',
     ],
-  ] as const)('one refused as %s says why in place of the resume', (resumeRefusal, why) => {
+    [
+      'budget_refused',
+      'its run budget refuses more work, and a resume keeps that budget and what the run used',
+      'raise or change the budget in the workflow, then ',
+    ],
+    [
+      'max_iterations',
+      'a loop_group in it used all its max_iterations, and a resume starts no other round',
+      'raise max_iterations in the workflow, then ',
+    ],
+  ] as const)('one refused as %s says why in place of the resume', (resumeRefusal, why, first) => {
     const failed = { error: 'boom', resumeRefusal };
     for (const [lines, others] of [
       [attentionItemWithoutRunLines(stopped(failed)), otherInputs],
@@ -414,7 +425,7 @@ describe('how a failed run goes on', () => {
       const refused = lines.indexOf(`it cannot be resumed: ${why}`);
       expect(refused).toBeGreaterThan(0);
       expect(lines.slice(refused + 1, refused + 3)).toEqual([
-        `to clear this, ${fromRecord}`,
+        `to clear this, ${first}${fromRecord}`,
         others,
       ]);
       expect(lines.join('\n')).not.toContain('workflow resume');

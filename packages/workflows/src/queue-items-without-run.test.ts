@@ -434,6 +434,8 @@ describe('whether a failed run can be resumed', () => {
     expect(await refusalOf(failedRun({ metadata: badSource }))).toBe('source_unavailable');
     expect(await refusalOf(failedRun({ working_path: null }))).toBe('no_checkout');
     expect(await refusalOf(failedRun({ working_path: '/nowhere/run-9' }))).toBe('checkout_missing');
+    const overBudget = { error: 'boom', stop_reason: { reason: 'budget_refused' } };
+    expect(await refusalOf(failedRun({ metadata: overBudget }))).toBe('budget_refused');
     // A removed worktree is gone everywhere, so it is not reported as only missing here.
     const removed = failedRun({ working_path: '/nowhere/run-9' });
     expect(await refusalOf(removed, async () => released(removed))).toBe('checkout_released');

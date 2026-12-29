@@ -13,14 +13,26 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
 /** What every restart does, said wherever one is offered: it repeats what already acted outside. */
 export const RESTART_REPEATS = 'which runs every step again, the completed ones too';
 
-/** Why a failed run cannot be resumed, in words (`failed.resumeRefusal`). */
-const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, string> = {
-  files_retired: 'run-file retention removed its files',
-  source_unavailable: 'its workflow source is gone or could not be used',
-  no_checkout: 'it failed before its checkout was prepared',
-  checkout_released: 'its worktree was removed or is being removed',
-  checkout_missing:
-    'its working directory does not exist on this host; if another host has it, resume it there',
+/**
+ * Why a failed run cannot be resumed, in words (`failed.resumeRefusal`), and what a restart needs
+ * `first`: it reads the workflow as it is now, so it gets past a limit only once that is raised.
+ */
+const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: string }> = {
+  files_retired: { why: 'run-file retention removed its files' },
+  source_unavailable: { why: 'its workflow source is gone or could not be used' },
+  no_checkout: { why: 'it failed before its checkout was prepared' },
+  checkout_released: { why: 'its worktree was removed or is being removed' },
+  checkout_missing: {
+    why: 'its working directory does not exist on this host; if another host has it, resume it there',
+  },
+  budget_refused: {
+    why: 'its run budget refuses more work, and a resume keeps that budget and what the run used',
+    first: 'raise or change the budget in the workflow, then ',
+  },
+  max_iterations: {
+    why: 'a loop_group in it used all its max_iterations, and a resume starts no other round',
+    first: 'raise max_iterations in the workflow, then ',
+  },
 };
 
 /**
@@ -38,12 +50,13 @@ export function resumeOrRestartLines(
     restart === 'record'
       ? `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
       : `start it again with a new event its binding matches, ${RESTART_REPEATS}: it ran on a pull request's head, which a restart from its record cannot read`;
-  return resumeRefusal === null
-    ? [
-        `to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
-        `or ${again}`,
-      ]
-    : [`it cannot be resumed: ${RESUME_REFUSAL_TEXT[resumeRefusal]}`, `to clear this, ${again}`];
+  if (resumeRefusal === null)
+    return [
+      `to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
+      `or ${again}`,
+    ];
+  const { why, first = '' } = RESUME_REFUSAL_TEXT[resumeRefusal];
+  return [`it cannot be resumed: ${why}`, `to clear this, ${first}${again}`];
 }
 
 /**
