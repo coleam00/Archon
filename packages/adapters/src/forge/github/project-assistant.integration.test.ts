@@ -503,10 +503,11 @@ test('/status and a workflow that does not load name no server path on a thread'
     'name: dupflow\ndescription: d\nnodes:\n  - id: a\n    script: dup\n    runtime: bun\n'
   );
   try {
+    // The engine names the two scripts in the order the file system lists them.
     for (const [command, shown] of [
       ['/status', 'Working Directory: [project]'],
-      ['/workflow list', 'found "[project]/.archon/scripts/dup.py"'],
-      ['/workflow reload', 'found "[project]/.archon/scripts/dup.py"'],
+      ['/workflow list', 'found "[project]/.archon/scripts/dup.'],
+      ['/workflow reload', 'found "[project]/.archon/scripts/dup.'],
       ['/workflow run dupflow', 'Fix the problem and try again.'],
     ]) {
       posted.length = 0;
