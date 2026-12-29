@@ -44,6 +44,7 @@ import { loadRepoConfig } from '../config/config-loader';
 import { ConfigParseError, isConfigRecord } from '../config/config-validation';
 import { oncePerCheckout } from '../services/codebase-checkout-resolver';
 import { selectStartedWorkflow } from './binding-workflow';
+import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
 import type { Codebase } from '../schemas/codebase';
 
 const PROJECT_CONFIG = '.archon/config.yaml';
@@ -69,13 +70,12 @@ export interface LayeredDefinitionsInput {
   /** The registered project this base belongs to, for an actionable default-branch refusal. */
   project?: { id: string; name: string };
   /**
-   * The environment the base's remote reads (default-branch detection and the fetch)
-   * authenticate with; this process's env when unset. A binding start sets it to its
-   * run-as user's GitHub environment, so they never borrow the caller's credential, nor
-   * its scrub. Local reads stay on this process's env. Called only when the remote is read,
-   * since resolving that environment can fail.
+   * Who the base's remote reads (default-branch detection and the fetch) authenticate as;
+   * this process when unset. A binding start sets it to its run-as user's GitHub identity,
+   * so they never borrow the caller's credential, nor its scrub. Local reads stay on this
+   * process's env. Called only when the remote is read, since resolving it can fail.
    */
-  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
+  remoteIdentity?: () => Promise<RemoteReadIdentity>;
 }
 
 export interface ComposedDefinitions {
@@ -208,15 +208,14 @@ export async function resolveDefinitionsBase(
       baseOverride: input.baseOverride ? toBranchName(input.baseOverride) : undefined,
       baseBranch: input.defaultBranch ? toBranchName(input.defaultBranch) : undefined,
     });
-    if (base.remote === undefined) return base;
+    const { remote } = base;
+    if (remote === undefined) return base;
     return {
-      remote: base.remote,
+      remote,
       branch:
         base.branch ??
-        (await getDefaultBranch(
-          toRepoPath(input.checkout),
-          base.remote,
-          await input.remoteEnv?.()
+        (await readRemoteAs(await input.remoteIdentity?.(), env =>
+          getDefaultBranch(toRepoPath(input.checkout), remote, env)
         )),
       ...(base.source === undefined ? {} : { source: base.source }),
     };
@@ -292,10 +291,9 @@ async function fetchBase(
   const ref = baseRefName({ remote, branch });
   try {
     if (remote !== undefined)
-      await fetchBranch(repo, remote, toBranchName(branch), {
-        timeout: FETCH_TIMEOUT_MS,
-        env: await input.remoteEnv?.(),
-      });
+      await readRemoteAs(await input.remoteIdentity?.(), env =>
+        fetchBranch(repo, remote, toBranchName(branch), { timeout: FETCH_TIMEOUT_MS, env })
+      );
     const local = remote === undefined ? `refs/heads/${ref}` : `refs/remotes/${ref}`;
     const commit = (
       await git(input.checkout, ['rev-parse', '--verify', `${local}^{commit}`])

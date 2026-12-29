@@ -8,11 +8,6 @@ import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workfl
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { Codebase } from '../schemas/codebase';
 import { projectKeyForCodebase } from '@archon/paths';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
-import {
-  resolveWorkflowGithubEnvironment,
-  type WorkflowGithubDeps,
-} from '@archon/workflows/run-credential-env';
 import { type LandingCheck, refuseInPlaceLanding, resolveRunLanding } from './item-landing';
 
 /** The branch a launch is cut from, and where it came from for a reader. */
@@ -80,25 +75,4 @@ async function launchItem(
         ?.item ?? null
     );
   return continuedRun?.item_id ? store.getItem(continuedRun.item_id) : null;
-}
-
-/**
- * This process's env with `userId`'s GitHub credential, or its scrub, for reading the
- * remote as the user the run works for rather than as the process that starts it. Marked
- * as carrying the run's identity, so the engine's own App helper (`engineGitEnv`) does
- * not replace it.
- */
-export async function remoteReadEnv(
-  deps: WorkflowGithubDeps,
-  codebase: Pick<Codebase, 'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'>,
-  userId: string | undefined
-): Promise<NodeJS.ProcessEnv> {
-  const { envVars } = await resolveWorkflowGithubEnvironment(
-    deps,
-    codebase,
-    userId,
-    { envVars: {} },
-    { unselectedGitHubGit: 'inherit' }
-  );
-  return { ...process.env, ...envVars, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' };
 }

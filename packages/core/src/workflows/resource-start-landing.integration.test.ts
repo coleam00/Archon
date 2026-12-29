@@ -114,6 +114,12 @@ async function user(name: string, token?: string): Promise<string> {
   return id;
 }
 
+/** A landing branch an unconnected user could not read: refused with the connect step. */
+const connectRefusal = {
+  name: LandingBranchRefusedError.name,
+  message: expect.stringMatching(/could not be read: .*`archon auth github`.*Web UI Settings page/),
+};
+
 const worktree = (landing?: string) =>
   ({ kind: 'worktree', ...(landing ? { landing } : {}) }) as const;
 
@@ -144,7 +150,7 @@ test('with no recorded landing the remote is read as the run user: a connected o
       { item_id: item.id, user_id: unconnected, metadata: {} },
       worktree()
     )
-  ).rejects.toBeInstanceOf(LandingBranchRefusedError);
+  ).rejects.toMatchObject(connectRefusal);
 });
 
 test('a recorded landing the item still records is taken without reading the remote', async () => {
@@ -183,7 +189,7 @@ test('a recorded landing the item no longer records is read again as the run use
       { item_id: item.id, user_id: unconnected, metadata: {} },
       worktree('feat/order')
     )
-  ).rejects.toBeInstanceOf(LandingBranchRefusedError);
+  ).rejects.toMatchObject(connectRefusal);
 });
 
 test("an operator's explicit base outranks the landing branch; a binding's static base does not", async () => {
@@ -204,13 +210,13 @@ test("an operator's explicit base outranks the landing branch; a binding's stati
     lane,
     baseOverride: 'feat/other',
     landing: undefined,
-    remoteEnv: expect.any(Function),
+    remoteIdentity: expect.any(Function),
   });
   expect(await landingLane(createSqlWorkflowHost(), codebase, run('binding-1'), lane)).toEqual({
     lane: { kind: 'worktree', landing: 'feat/order' },
     baseOverride: 'feat/order',
     landing: toBranchName('feat/order'),
-    remoteEnv: expect.any(Function),
+    remoteIdentity: expect.any(Function),
   });
 });
 
@@ -267,18 +273,19 @@ describe('the worktree cut for a start', () => {
   async function layOut(
     itemId: string | null,
     prepared: Parameters<typeof landingLane>[3],
-    metadata: Record<string, unknown> = {}
+    metadata: Record<string, unknown> = {},
+    userId?: string
   ) {
     const host = createSqlWorkflowHost();
     const run = {
       id: crypto.randomUUID(),
       workflow_name: 'build',
       item_id: itemId,
-      user_id: await user('connected', 'user-token'),
+      user_id: userId ?? (await user('connected', 'user-token')),
       files_retired_at: null,
       metadata,
     };
-    const { lane, landing, baseOverride, remoteEnv } = await landingLane(
+    const { lane, landing, baseOverride, remoteIdentity } = await landingLane(
       host,
       managed,
       run,
@@ -288,13 +295,11 @@ describe('the worktree cut for a start', () => {
       run,
       lane,
       landing,
-      remoteEnv,
-      startCommit: await definitionsStartCommit(
-        { ...run, parent_run_id: null },
-        managed,
+      remoteIdentity,
+      startCommit: await definitionsStartCommit({ ...run, parent_run_id: null }, managed, {
         baseOverride,
-        remoteEnv
-      ),
+        remoteIdentity,
+      }),
       codebase: managed,
       cwd: clone,
       platformType: 'cli',
@@ -367,6 +372,22 @@ describe('the worktree cut for a start', () => {
       registerGitHubAppAuthProvider(null);
       await disposeWorkflowSource({ captureRoot: source.anchor.root });
     }
+  }, 30_000);
+
+  test("with no base named, detects it with the run user's credential, not the process's", async () => {
+    managed = { ...managed, default_branch: null };
+    answerOnlyTheRunUser();
+
+    expect(await layOut(null, { kind: 'worktree' })).toMatchObject({ resolvedBaseBranch: 'main' });
+  }, 30_000);
+
+  test('a cut an unconnected user cannot read the remote for names the connect step', async () => {
+    answerOnlyTheRunUser();
+    const unconnected = await user('unconnected');
+
+    await expect(layOut(null, { kind: 'worktree' }, {}, unconnected)).rejects.toThrow(
+      /`archon auth github`.*Web UI Settings page/
+    );
   }, 30_000);
 
   test("fetches a pull request's head with the run user's credential", async () => {

@@ -5,7 +5,7 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HandOffUncertainError, type StartedExecutor } from '@archon/core/workflows/start-executor';
-import { resolveUserGithubIdentityEnv } from '@archon/workflows/run-credential-env';
+import { resolveUserGithubIdentity } from '@archon/workflows/run-credential-env';
 import { detachedChildEnv } from './detached-run-control';
 import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escape';
 
@@ -43,10 +43,10 @@ export async function spawnAdmitted(
 ): Promise<StartedExecutor | null> {
   const request = await host.deps.store.getResourceStartRequest(requestId);
   if (request?.status !== 'admitted') throw new Error('The admitted start request is unavailable.');
-  const identity = await resolveUserGithubIdentityEnv(host.deps, request.launch.run.origin?.userId);
+  const identity = await resolveUserGithubIdentity(host.deps, request.launch.run.origin?.userId);
   const identityHandoff =
-    Object.keys(identity).length > 0
-      ? { ...identity, GITHUB_TOKEN: '', [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }
+    identity.kind !== 'none'
+      ? { ...identity.env, GITHUB_TOKEN: '', [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }
       : {};
   const logDirectory = join(getArchonHome(), 'logs');
   await mkdir(logDirectory, { recursive: true });

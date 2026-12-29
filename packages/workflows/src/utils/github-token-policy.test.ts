@@ -11,18 +11,26 @@ const trackTempRoot = trackTempRoots();
 
 describe('resolveGithubTokenOverrides', () => {
   test('no-op when per-user mode is disabled (solo install)', () => {
-    expect(resolveGithubTokenOverrides(false, 'user-1', 'ghu_x', {})).toEqual({});
+    expect(resolveGithubTokenOverrides(false, 'user-1', 'ghu_x', {})).toEqual({
+      kind: 'none',
+      env: {},
+    });
     // even with no user token and no fallback flag
-    expect(resolveGithubTokenOverrides(false, null, null, {})).toEqual({});
+    expect(resolveGithubTokenOverrides(false, null, null, {})).toEqual({ kind: 'none', env: {} });
   });
 
   test('no-op for server-initiated runs (no originating userId)', () => {
-    expect(resolveGithubTokenOverrides(true, null, null, {})).toEqual({});
-    expect(resolveGithubTokenOverrides(true, undefined, 'ghu_x', {})).toEqual({});
+    expect(resolveGithubTokenOverrides(true, null, null, {})).toEqual({ kind: 'none', env: {} });
+    expect(resolveGithubTokenOverrides(true, undefined, 'ghu_x', {})).toEqual({
+      kind: 'none',
+      env: {},
+    });
   });
 
   test('injects the user token and clears Copilot and the host enterprise tokens', () => {
-    expect(resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {})).toEqual({
+    const { kind, env } = resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {});
+    expect(kind).toBe('connected');
+    expect(env).toEqual({
       GH_TOKEN: 'ghu_user',
       GITHUB_TOKEN: 'ghu_user',
       GH_ENTERPRISE_TOKEN: '',
@@ -33,7 +41,7 @@ describe('resolveGithubTokenOverrides', () => {
   });
 
   test("on an Enterprise Server, a connected user's token goes to the Enterprise keys and that host's helper", () => {
-    const env = resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {
+    const { env } = resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {
       GITHUB_URL: 'https://github.example.com:8443',
     } as NodeJS.ProcessEnv);
     expect(env).toMatchObject({
@@ -50,7 +58,7 @@ describe('resolveGithubTokenOverrides', () => {
   });
 
   test("gives a connected user's git a github.com helper after an inherited scrub, without the token", () => {
-    const env = resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {
+    const { env } = resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {
       GIT_CONFIG_PARAMETERS: "'core.autocrlf=false' 'credential.helper='",
     } as NodeJS.ProcessEnv);
     expect(env.GIT_CONFIG_PARAMETERS).toStartWith(
@@ -62,7 +70,8 @@ describe('resolveGithubTokenOverrides', () => {
   });
 
   test('scrubs every token and hides stored logins when the user is not connected', () => {
-    const env = resolveGithubTokenOverrides(true, 'user-1', null, {});
+    const { kind, env } = resolveGithubTokenOverrides(true, 'user-1', null, {});
+    expect(kind).toBe('scrubbed');
     expect(env).toEqual({
       GH_TOKEN: '',
       GITHUB_TOKEN: '',
@@ -73,13 +82,13 @@ describe('resolveGithubTokenOverrides', () => {
       GIT_CONFIG_PARAMETERS: "'credential.helper='",
     });
     // Unique per resolution: a login written into one run's dir never reaches another.
-    expect(resolveGithubTokenOverrides(true, 'user-1', null, {}).GH_CONFIG_DIR).not.toBe(
+    expect(resolveGithubTokenOverrides(true, 'user-1', null, {}).env.GH_CONFIG_DIR).not.toBe(
       env.GH_CONFIG_DIR
     );
   });
 
   test('appends the helper reset after git settings already in the environment', () => {
-    const env = resolveGithubTokenOverrides(true, 'user-1', null, {
+    const { env } = resolveGithubTokenOverrides(true, 'user-1', null, {
       GIT_CONFIG_PARAMETERS: "'core.autocrlf=false'",
     } as NodeJS.ProcessEnv);
     expect(env.GIT_CONFIG_PARAMETERS).toBe("'core.autocrlf=false' 'credential.helper='");
@@ -87,9 +96,15 @@ describe('resolveGithubTokenOverrides', () => {
 
   test('keeps the org token when fallback is explicitly enabled', () => {
     const env = { ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK: 'true' } as NodeJS.ProcessEnv;
-    expect(resolveGithubTokenOverrides(true, 'user-1', null, env)).toEqual({});
+    expect(resolveGithubTokenOverrides(true, 'user-1', null, env)).toEqual({
+      kind: 'none',
+      env: {},
+    });
     const env1 = { ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK: '1' } as NodeJS.ProcessEnv;
-    expect(resolveGithubTokenOverrides(true, 'user-1', null, env1)).toEqual({});
+    expect(resolveGithubTokenOverrides(true, 'user-1', null, env1)).toEqual({
+      kind: 'none',
+      env: {},
+    });
   });
 });
 
@@ -130,7 +145,7 @@ describe('a scrubbed run against stored logins', () => {
 
   const scrubbed = (host: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
     ...host,
-    ...resolveGithubTokenOverrides(true, 'user-1', null, {}),
+    ...resolveGithubTokenOverrides(true, 'user-1', null, {}).env,
   });
 
   const hasGh = spawnSync('gh', ['--version']).status === 0;
@@ -191,7 +206,7 @@ describe('a scrubbed run against stored logins', () => {
 
   const connected = (host: NodeJS.ProcessEnv, token: string): NodeJS.ProcessEnv => ({
     ...host,
-    ...resolveGithubTokenOverrides(true, 'user-1', token, host),
+    ...resolveGithubTokenOverrides(true, 'user-1', token, host).env,
   });
 
   test("git presents a connected user's token, not the host's or the bot's, even after a scrub", () => {

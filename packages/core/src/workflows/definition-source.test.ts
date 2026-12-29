@@ -831,9 +831,11 @@ describe("a queued start's worktree base", () => {
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 
-    const env = async () => process.env;
+    const host = async () => ({ env: process.env, user: 'none' as const });
     const refusal = async (refused: Parameters<typeof definitionsStartCommit>[0]) =>
-      definitionsStartCommit(refused, codebase, undefined, env).catch((error: unknown) => error);
+      definitionsStartCommit(refused, codebase, { remoteIdentity: host }).catch(
+        (error: unknown) => error
+      );
     const refused = await refusal(run);
     expect(refused).toBeInstanceOf(BaseChangedRefusedError);
     expect(String(refused)).toContain("from origin/release, but its base is now 'dev'");
@@ -846,11 +848,16 @@ describe("a queued start's worktree base", () => {
     expect(onHead).toContain('Start it again from its binding');
     expect(onHead).not.toContain('workflow restart');
     // A named base reads no remote, so an identity that cannot be resolved does not stop it.
-    const unresolvable = async (): Promise<NodeJS.ProcessEnv> => {
+    const unresolvable = async (): Promise<never> => {
       throw new Error('the App is not installed');
     };
-    expect((await definitionsStartCommit(run, codebase, 'release', unresolvable))?.commit).toBe(
-      'c'.repeat(40)
-    );
+    expect(
+      (
+        await definitionsStartCommit(run, codebase, {
+          baseOverride: 'release',
+          remoteIdentity: unresolvable,
+        })
+      )?.commit
+    ).toBe('c'.repeat(40));
   }, 30_000);
 });

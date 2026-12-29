@@ -85,6 +85,7 @@ mock.module('@archon/paths', () => ({
 // --- Mock git (no real repo needed) ---
 export const detectDefaultBranch = mock(async () => 'main');
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),

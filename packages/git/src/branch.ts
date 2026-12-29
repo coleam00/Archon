@@ -1,7 +1,7 @@
 import { lstat } from 'fs/promises';
 import { join } from 'path';
 import { isMissingPathError } from '@archon/paths/missing-path';
-import { GitFailure } from './errors';
+import { GitFailure, RemoteUnreadableError } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
@@ -27,20 +27,29 @@ export function landingBranchRef(remote: string | null, branch: string): string 
   return remote === null ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`;
 }
 
-/** Resolve the advertised remote default; never guess or use a stale cached HEAD. */
+/**
+ * Resolve the advertised remote default; never guess or use a stale cached HEAD. Naming a base
+ * branch helps only when the remote was read and advertises none: a remote that could not be
+ * read (`RemoteUnreadableError`) fails the fetch of a named base too.
+ */
 export async function getDefaultBranch(
   repoPath: RepoPath,
   remote = 'origin',
   env?: NodeJS.ProcessEnv
 ): Promise<BranchName> {
   const result = await inspectRemoteDefaultBranch({ kind: 'local', repoPath, remote, env });
-  if (result.status === 'available' && result.defaultBranch) return result.defaultBranch;
-  const reason = result.status === 'unavailable' ? result.evidence : `${remote}/HEAD is not known`;
+  const problem = `Cannot detect default branch for ${repoPath}`;
+  if (result.status === 'unavailable')
+    throw new RemoteUnreadableError(
+      'unclassified',
+      `${problem}: ${result.evidence}`,
+      result.failure
+    );
+  if (result.defaultBranch) return result.defaultBranch;
   throw new GitFailure(
-    result.status === 'unavailable' ? 'unclassified' : 'default_branch_missing',
-    `Cannot detect default branch for ${repoPath}: ${reason}. ` +
-      'Pass --base, set worktree.baseBranch in .archon/config.yaml, or set the codebase default_branch field.',
-    result.status === 'unavailable' ? result.failure : undefined
+    'default_branch_missing',
+    `${problem}: ${remote}/HEAD is not known. ` +
+      'Pass --base, set worktree.baseBranch in .archon/config.yaml, or set the codebase default_branch field.'
   );
 }
 
