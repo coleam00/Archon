@@ -42,7 +42,7 @@ function triggerAddSteps(files: readonly Generated[], heading: string, starts: s
   if (files.length === 0) return [];
   return [
     '',
-    `${heading}. Add each to the triggers directory, where it is active at once: it starts its workflow ${starts}. Then list and check them with \`archon trigger check\`; \`archon trigger remove <binding id>\` turns one off. \`--apply\` does all of this for the pack's whole set:`,
+    `${heading}. Add each to the triggers directory, where it is active at once: it starts its workflow ${starts}. Then list and check them with \`archon trigger check\`; \`archon trigger remove <binding id>\` turns one off. \`--apply\` does all of this for the pack's whole set, except what you turned off:`,
     ...files.map(
       item =>
         `  archon trigger add ${shellWord(item.path)}${item.outcome !== undefined ? `  # outcome '${item.outcome}'` : item.option !== undefined ? `  # option '${item.option}'` : ''}`
@@ -123,7 +123,7 @@ export function nextSteps(
   } else if (timers.length > 0) {
     lines.push(
       '',
-      'Timer bindings. Fire each once to check it, then schedule it. `schedule install` uses launchd on macOS, a systemd user timer on Linux and Task Scheduler on Windows; on another host it prints the command to schedule by hand. `--apply --schedule` schedules them all:'
+      'Timer bindings. Fire each once to check it, then schedule it. `schedule install` uses launchd on macOS, a systemd user timer on Linux and Task Scheduler on Windows; on another host it prints the command to schedule by hand. `--apply --schedule` schedules them all, except one you unscheduled:'
     );
     for (const timer of timers) {
       lines.push(

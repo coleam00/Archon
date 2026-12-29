@@ -253,7 +253,9 @@ listed path a symlink to the canonical repo, so every worktree shares one
 directory. Shared means concurrent runs write the same data: suggest it only for
 data whose tool tolerates that. Ignore the path without a trailing slash
 (`.serena/cache`, not `.serena/cache/`): git sees a symlink as a file, and Archon
-removes a link git would not ignore. `linkFiles` may also be set in `~/.archon/config.yaml`
+removes a link git would not ignore. The rule must be committed on the branch the
+worktree is cut from, and pushed when there is a remote. The run reports an entry it
+could not link as a notice. `linkFiles` may also be set in `~/.archon/config.yaml`
 for every project; a project's own `linkFiles` replaces that list, and `[]` turns
 it off. Windows refuses `linkFiles` (a junction is a real directory to git, so
 removing the worktree would delete the shared content); use `copyFiles` there.

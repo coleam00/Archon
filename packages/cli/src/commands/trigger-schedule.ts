@@ -24,6 +24,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerProgramArguments } from '../triggers/timer-job';
 import { writeJsonLine } from '../utils/stdout';
+import { recordByHand } from './pack-apply-standing';
 import type { ScheduleOperation } from './schedule-command';
 
 /** A timer binding to install: its file and where the scheduler is. */
@@ -68,10 +69,20 @@ export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
     return writeJsonLine({
       bindingId,
       schedule: operation,
-      removed: await removeNativeSchedule(target, schedules),
+      removed: await turnOffTimer(request),
     });
   await installTimer(request);
   await writeJsonLine({ bindingId, schedule: operation });
+}
+
+/**
+ * Removes the binding's timer and records it on a pack's file (`pack-apply-standing`), so
+ * no `pack bindings --apply` installs it again. Also when no job was there: the operator said so.
+ */
+async function turnOffTimer({ config, configPath, schedules }: ScheduleRequest): Promise<boolean> {
+  const removed = await removeNativeSchedule(timerTarget(config), schedules);
+  if (config.schedule) await recordByHand(configPath);
+  return removed;
 }
 
 /** The job a timer binding is installed as; throws for a fire-only binding, which has none. */
