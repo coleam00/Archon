@@ -244,6 +244,8 @@ archon workflow dry-run links-fix --stubs stubs.yaml
 archon workflow try --workflow links-check --project <project> --item links-1
 ```
 
+In a registered project a run reads the workflows on the remote's base branch, with your uncommitted files on top. A commit you have not pushed there is not seen, so try a pack while it is uncommitted, then land it.
+
 Grow it from there. The questions to ask, in order:
 
 1. **What is the item, and what are the outcomes?** Each stage is one job that ends in a named outcome. Add a stage only for a new job.

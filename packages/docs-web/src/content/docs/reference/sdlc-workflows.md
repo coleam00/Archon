@@ -19,6 +19,6 @@ It is not the factory we recommend running. For that, install the [software fact
 | `archon-review` | Reviews the code and the tests in parallel, then posts one verdict | `approve`, `return`, `replan`, `ask` |
 | `archon-land` | Reads the facts in a script, judges the rest with an agent, and merges in a script | `merged`, `waiting`, `return`, `ask` |
 
-Each stage works on the issue's [item](/reference/cli/#items), `issue-<n>`. The pack's [bindings](/reference/workflow-language/#pack-bindings) start the next stage when a run ends with an outcome, when an operator answers an ask, or when the checks a change waits for finish. `archon pack graph sdlc-reference` draws them.
+Each stage works on the issue's [item](/reference/cli/#workflow-items), `issue-<n>`. The pack's [bindings](/reference/workflow-language/#pack-bindings) start the next stage when a run ends with an outcome, when an operator answers an ask, or when the checks a change waits for finish. `archon pack graph sdlc-reference` draws them.
 
 The [pack README](https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference) says how to run it, reads one stage closely, lists where each engine feature is shown, and has a small second pack to start your own from.
