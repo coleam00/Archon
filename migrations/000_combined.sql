@@ -1301,6 +1301,22 @@ CREATE TABLE IF NOT EXISTS remote_agent_holds (
   CHECK ((scope = 'item') = (item_id IS NOT NULL))
 );
 
+-- A condition (`archon hold set --item --until-item`): the item, and the items `part_of` it, start
+-- nothing until what the row names is so. kind says what it waits for ('item_landed': the item
+-- awaited_item_id has landed); a kind an engine does not know keeps the item held, so kind has no
+-- CHECK. No answer is stored: each read judges it, and the next host pass deletes a row it finds
+-- met. Kept apart from remote_agent_holds, so an item can have that hold and several conditions.
+-- An older binary does not read these rows and starts the item.
+CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
+  id UUID PRIMARY KEY,
+  item_id UUID NOT NULL REFERENCES remote_agent_items(id),
+  kind TEXT NOT NULL,
+  awaited_item_id UUID REFERENCES remote_agent_items(id),
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT
+);
+
 -- An allow (`archon hold allow --project|--item`): an exception to one broader hold for this
 -- project or item. It names the hold it excepts and ends with it: a scoped hold by id (the
 -- cascade), the install hold by the set_at of the hold it excepted, so an install hold set
@@ -1493,12 +1509,16 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_kind TEXT;
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTEGER;
 -- The form of `about`: 'commit', the exact value an event carries (a commit id, which the
 -- name keeps though a wake may compare another field), or 'branch', when `about` is a
--- branch name met the first time its head settles green. Rows written before the column
+-- branch name met the first time the branch settles green. Rows written before the column
 -- read as 'commit', as they always meant. A branch wait, which names no subject, is stored
 -- with subject_kind 'branch': an older binary ignores about_kind and compares `about` as
 -- text, but every match it makes requires subject_kind NULL, 'pr' or 'issue', so it never
 -- meets a branch wait, and it reads the unknown kind as no subject.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
+-- The commit a branch wait counts from: green there or at a newer commit meets it. NULL when
+-- only a green head does, as for a wait that names none and rows written before the column. An
+-- older binary ignores the column and waits for a green head, which is later, never wrong.
+ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS since_commit TEXT;
 
 -- Bells: what a verified delivery says may have changed, for the source's observer, in
 -- whichever process it runs, to read now. One row per thing; ringing it again gives it a new
@@ -1587,6 +1607,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
   ON remote_agent_holds(project_key) WHERE scope = 'project';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
   ON remote_agent_holds(item_id) WHERE scope = 'item';
+-- One condition per item and awaited item.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
+  ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
 -- One credential default per vendor for the install, and per vendor and project
 -- (`remote_agent_credential_defaults`).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install
@@ -1743,6 +1766,18 @@ DROP INDEX IF EXISTS idx_workflow_runs_item;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
   ON remote_agent_workflow_runs(item_id, started_at)
   WHERE item_id IS NOT NULL AND (metadata->>'observes_item') IS NULL;
+-- The ended-run list: the runs that failed, and those that completed with a named outcome, by
+-- when each ended. Expression and predicates are spelled as the read spells them.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    codebase_id)
+  WHERE (status = 'failed' OR (status = 'completed' AND outcome = 'failed'));
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_named
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    completed_outcome, codebase_id)
+  WHERE status = 'completed' AND outcome IS NULL AND completed_outcome IS NOT NULL;
 -- Open-work inbox (#2747): adopter lookup by adopted run.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
   ON remote_agent_workflow_runs(adopted_from_run_id) WHERE adopted_from_run_id IS NOT NULL;

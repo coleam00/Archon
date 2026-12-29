@@ -17,13 +17,18 @@
  */
 import { getDatabase, getDialect, pool } from './connection';
 import { createLogger } from '@archon/paths';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import {
   isLongLivedAccessToken,
   mintOAuthApiKey,
   SubscriptionTokenError,
 } from '../credentials/subscription-oauth';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
-import type { CredentialStatus, StoredCredentialKind } from '@archon/provider-contract';
+import {
+  oauthGrantSecretValues,
+  type CredentialStatus,
+  type StoredCredentialKind,
+} from '@archon/provider-contract';
 import {
   normalizeCredentialVendor,
   type OAuthCredentials,
@@ -297,6 +302,24 @@ export async function readCredential(id: string): Promise<StoredCredential> {
   return promise;
 }
 
+/**
+ * The one way a decrypted credential leaves this store: its secrets are registered first, so
+ * whatever later echoes one (a vendor's error, a log line) is masked.
+ */
+function usable(credential: ResolvedCredential, storedStatus?: StoredStatusWarning) {
+  const secrets =
+    credential.kind === 'api_key'
+      ? [credential.apiKey]
+      : [credential.oauthApiKey, ...oauthGrantSecretValues(credential.rawCreds)];
+  secrets.forEach(registerSecret);
+  return {
+    state: 'usable',
+    source: 'archon',
+    credential,
+    ...(storedStatus && { storedStatus }),
+  } satisfies StoredCredential;
+}
+
 async function readCredentialRow(id: string): Promise<StoredCredential> {
   const row = (
     await pool.query<CredentialRow>('SELECT * FROM remote_agent_credentials WHERE id = $1', [id])
@@ -313,11 +336,7 @@ async function readCredentialRow(id: string): Promise<StoredCredential> {
       return UNREADABLE;
     }
     try {
-      return {
-        state: 'usable',
-        source: 'archon',
-        credential: { kind: 'api_key', apiKey: decryptToken(row.api_key_encrypted, key) },
-      };
+      return usable({ kind: 'api_key', apiKey: decryptToken(row.api_key_encrypted, key) });
     } catch (err) {
       getLog().error({ err: err as Error, ...ref }, 'credential.decrypt_failed');
       return UNREADABLE;
@@ -380,12 +399,7 @@ async function resolveOAuthCredential(
   }
   const rawCreds = result.newCredentials;
   const storedStatus = await saveRotatedOAuthCredentials(ref, creds, rawCreds, key, ciphertext);
-  return {
-    state: 'usable',
-    source: 'archon',
-    credential: { kind: 'oauth', oauthApiKey: result.apiKey, rawCreds },
-    ...(storedStatus && { storedStatus }),
-  };
+  return usable({ kind: 'oauth', oauthApiKey: result.apiKey, rawCreds }, storedStatus);
 }
 
 function readOAuthCredentials(

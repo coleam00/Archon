@@ -5,11 +5,26 @@ import { parseArgs } from 'node:util';
 import { cliForgeJsonSchemas } from '@archon/forge';
 import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
-import { formatSpecLine, helpEntries, helpOptionGroups, renderHelp, renderHelpFor } from './help';
+import { z } from 'zod';
+import {
+  formatSpecLine,
+  helpEntries,
+  helpOperations,
+  helpOptionGroups,
+  renderHelp,
+  renderHelpFor,
+} from './help';
+import { operationFacts, resultOutline } from './help-table/operation-facts';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { kebab } from '@archon/core/operations/operation-names';
 import { cliArgOptions, GLOBAL_FLAGS } from './args';
-import type { OperationDeclaration } from '@archon/core/operations/operation';
+import {
+  type AnyOperation,
+  type OperationDeclaration,
+  operationRefusals,
+  PERMISSION_PHRASES,
+} from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
 import { ACCEPTED_FLAGS, modeOf } from './accepted-flags';
@@ -231,6 +246,13 @@ describe('help shows only flags the command accepts', () => {
     for (const flag of refused) expect(rejectFlags(argv, { ...watch, [flag]: 'x' })).toBeDefined();
     const shown = [...optionBlocks(argv, watch).values()].flat();
     for (const flag of refused) expect(shown).not.toContain(flag);
+  });
+
+  it("a command's own account of a global flag is not shown for the operation beside it", () => {
+    const showing = helpOptionGroups(['workflow', 'runs'])
+      .filter(({ flags }) => flags.some(({ spec }) => flagsIn(spec).includes('verbose')))
+      .map(({ title }) => title);
+    expect(showing).toEqual(['Options:']);
   });
 
   it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
@@ -538,7 +560,7 @@ describe('exit codes in help', () => {
       'the watch of a command',
       ['workflow', 'wake'],
       {},
-      { ...plain, 75: expect.stringContaining('Archon was updated') },
+      { ...plain, 75: expect.stringContaining('Archon changed') },
     ],
     [
       'every code of a command with subcommands',
@@ -606,6 +628,157 @@ describe('exit codes in help', () => {
       expect(exitCodes([command, ...(subcommand?.split(' ') ?? [])]) ?? {}).not.toHaveProperty(
         String(DETACHED_RUN_FAILED_EXIT_CODE)
       );
+  });
+});
+
+describe('what the help of an operator command says from the operator table', () => {
+  /** The titled blocks of the help somebody asks for, by title. */
+  const sections = (
+    argv: readonly string[],
+    values: Record<string, unknown> = {}
+  ): Map<string, string> =>
+    new Map(
+      renderHelpFor(argv, values, operationFacts)
+        .split('\n\n')
+        .map(block => {
+          const [title = '', ...body] = block.trimEnd().split('\n');
+          return [title.replace(/:$/, ''), body.join('\n')];
+        })
+    );
+  const factTitles = (found: Map<string, string>): string[] =>
+    [...found.keys()].filter(title => /^(Who may use it|Deletes|Refusals|Result)\b/.test(title));
+
+  it('gives every operation its permission, losses, refusals and result, under its mode', () => {
+    const operations: AnyOperation[] = Object.values(operatorOperations);
+    for (const operation of operations) {
+      const { name, cli, permission, deletes, result } = operation;
+      const mode = helpOperations(cli.command).find(shown => shown.name === name)?.mode;
+      const suffix = mode === undefined ? '' : ` ${mode}`;
+      const found = sections(cli.command);
+
+      expect(found.get(`Who may use it${suffix}`), name).toStartWith(
+        `  ${PERMISSION_PHRASES[permission]}.`
+      );
+      expect(found.get(`Deletes${suffix}`)?.replace(/^ {2}/gm, ''), name).toBe(
+        deletes ?? undefined
+      );
+      expect(found.get(`Refusals${suffix} (refusal.code)`), name).toBe(
+        operationRefusals(operation)
+          .map(({ code, meaning }) => formatSpecLine(code, meaning))
+          .join('\n')
+      );
+      const fields = resultOutline(result);
+      expect(fields.length, name).toBeGreaterThan(0);
+      expect(found.get(`Result${suffix} (--json prints it whole, beside ok: true)`), name).toBe(
+        fields.map(({ field, holds }) => formatSpecLine(field, holds)).join('\n')
+      );
+    }
+  });
+
+  it('says that workflow abandon deletes uncommitted files in the worktree', () => {
+    expect(sections(['workflow', 'abandon']).get('Deletes')).toContain('Uncommitted files');
+  });
+
+  const modes: [string, Record<string, Record<string, unknown>>][] = [
+    [
+      'isolation cleanup',
+      { 'with --days or --data-file': { days: '3' }, 'with --merged': { merged: true } },
+    ],
+    [
+      'workflow cleanup',
+      {
+        'without --orphans or --retention': { days: '3' },
+        'with --orphans': { orphans: true },
+        'with --retention': { retention: true },
+      },
+    ],
+    [
+      'workflow attention',
+      { 'with --ref or --data-file': { ref: 'r' }, 'with --wait': { wait: true } },
+    ],
+  ];
+  for (const [command, selecting] of modes)
+    it(`names the mode of every section of ${command}, and shows only a selected one`, () => {
+      const argv = command.split(' ');
+      expect(helpOperations(argv).map(({ mode }) => mode)).toEqual(Object.keys(selecting));
+      const all = sections(argv);
+      for (const [mode, values] of Object.entries(selecting)) {
+        const own = factTitles(all).filter(title => title.includes(` ${mode}`));
+        const alone = sections(argv, values);
+        expect(factTitles(alone)).toEqual(own.map(title => title.replace(` ${mode}`, '')));
+        for (const title of own)
+          expect(alone.get(title.replace(` ${mode}`, ''))).toBe(all.get(title));
+      }
+    });
+
+  it('says of workflow try what it says of the start it makes', () => {
+    const facts = (argv: string[]): (string | undefined)[] => {
+      const found = sections(argv);
+      return factTitles(found).map(title => `${title}\n${found.get(title)}`);
+    };
+    expect(facts(['workflow', 'try'])).toEqual(facts(['workflow', 'run']));
+  });
+
+  it('adds nothing to the index, a group, another command, or a usage error', () => {
+    for (const [argv, values] of [
+      [[], {}],
+      [['workflow'], {}],
+      [['isolation'], {}],
+      [['workflow', 'get'], {}],
+      [['workflow', 'attention'], { watch: true }],
+    ] as const) {
+      expect(helpOperations(argv, values)).toEqual([]);
+      expect(renderHelpFor(argv, values, operationFacts)).toBe(renderHelpFor(argv, values));
+    }
+    // A usage error prints the text without the table.
+    expect(renderHelpFor(['workflow', 'abandon'])).not.toContain('Refusals');
+  });
+
+  it('writes no permission by hand', () => {
+    for (const { description } of helpEntries) expect(description).not.toContain('Admin only');
+  });
+
+  it('outlines a result by its fields and the names one level down', () => {
+    const outline = (schema: z.ZodType): Record<string, string> =>
+      Object.fromEntries(resultOutline(schema).map(({ field, holds }) => [field, holds]));
+    expect(
+      outline(
+        z.object({
+          id: z.string(),
+          note: z.string().nullable().optional(),
+          state: z.enum(['on', 'off']),
+          byKey: z.record(z.string(), z.number()),
+          any: z.unknown(),
+          rows: z.array(z.object({ a: z.object({ deep: z.string() }), b: z.string().optional() })),
+        })
+      )
+    ).toEqual({
+      id: 'string',
+      'note?': 'string | null',
+      state: '"on" | "off"',
+      byKey: 'map',
+      any: 'any JSON value',
+      rows: 'list of { a, b? }',
+    });
+    // Only some variants have `path` and, one level down, `size`.
+    expect(
+      outline(
+        z.discriminatedUnion('done', [
+          z.object({ done: z.literal(false), item: z.object({ id: z.string() }) }),
+          z.object({
+            done: z.literal(true),
+            path: z.string(),
+            item: z.object({ id: z.string(), size: z.number() }),
+          }),
+        ])
+      )
+    ).toEqual({ done: 'false | true', item: '{ id, ... }', 'path?': 'string' });
+    expect(
+      outline(z.intersection(z.object({ a: z.string() }), z.object({ b: z.number().optional() })))
+    ).toEqual({ a: 'string', 'b?': 'number' });
+    expect(() =>
+      outline(z.object({ odd: z.record(z.string(), z.string()).and(z.string()) }))
+    ).toThrow('intersects');
   });
 });
 
@@ -1049,7 +1222,9 @@ Commands:
   project config <id|name> [--json] Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
-                             (--folder for a directory to run in place, with or without git)
+                             (--folder for a directory to run in place, with or without git). A taken name or storage folder
+                             is not refused: a new project gets the first free suffix, such as owner/repo-2, _local/<name>-2
+                             for a repository without an owner, or <name>-2 for a folder project
   project rename --project <id|name> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
   project move --project <id|name> --path <path> [--data-file <path|->] [--json]
@@ -1066,9 +1241,9 @@ Commands:
   event list [--project <id|name|key>] [--data-file <path|->] [--json]
                              List each project's event bindings: what each starts, how it is served, its last read and
                              fault; its fire-only bindings with their command; and the watchers
-  hold set [--project <id|name|key>] [--item <key>] [--install] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
+  hold set [--project <id|name|key>] [--item <key>] [--install] [--until-item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Hold new runs on a --project, an --item in it, or the whole --install;
-                             running runs continue
+                             running runs continue. With --until-item, hold the --item only until that item has landed
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
@@ -1118,7 +1293,10 @@ Commands:
                              Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
                              (<dir>/.archon/workflows, default: the current directory) instead of the project's
   workflow status [--json]   Show running/paused workflows for this project
-  workflow runs [--json]     List recent runs (all statuses) for this project
+  workflow runs [--json]     List recent runs (all statuses) for this project; to ask what failed since a time, use --since
+  workflow runs --since <40m|24h|7d|2w|ISO> [--failed] [--outcome <name>] [--project <id|name|key>] [--all] [--limit <n>] [--data-file <path|->] [--json]
+                             List the runs that failed since a time, by status or by the boolean outcome they completed
+                             with, each with why; or, with --outcome, those that completed with that named outcome
   workflow get <run-id> [--json] Show detail for a single run (any status)
   workflow artifacts <run-id> [path] [--json]
                              List a run's artifact files, or print one
@@ -1191,23 +1369,23 @@ Commands:
   ruling record --project <id|name|key> --item <key> --text <text> [--data-file <path|->] [--as <name>] [--json]
                              Record a ruling on an item: a decision made without a question. Every later read of the
                              item shows it with the answers; lists the starts already waiting on the item that will run
-                             without it, with how to stop each. Admin only
+                             without it, with how to stop each
   ruling withdraw --ruling <id> [--data-file <path|->] [--as <name>] [--json]
                              Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
-                             will run with it still standing. Admin only
+                             will run with it still standing
   item order --url <url> [--priority] [--input <name=value>]... [--data-file <path|->] [--json]
                              Order an issue or pull request by its URL: finds the project's registered order binding
                              (archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.
-                             Refused when the item is already in work, naming what it is at. Admin only
+                             Refused when the item is already in work, naming what it is at
   item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
                              End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it; a run that failed with an unknown outcome stays listed and keeps it failed until it is resumed or abandoned
                              Reads show who ended it and why. Refused while anything on the item is active or waiting,
-                             naming it; --as records who ends it. Admin only
+                             naming it; --as records who ends it
   link record --project <id|name|key> --item <key> --kind <depends_on|part_of|duplicate_of> --to <key> [--data-file <path|->] [--as <name>] [--json]
                              Record a link from one item to another of the same project: depends_on, part_of or
-                             duplicate_of, read from --item to --to. Recording it again leaves one link. Admin only
+                             duplicate_of, read from --item to --to. Recording it again leaves one link
   link withdraw --link <id> [--project <id|name|key>] [--data-file <path|->] [--as <name>] [--json]
-                             Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only
+                             Withdraw a link by its id; the record stays and says who withdrew it and when
   item list --project <id|name|key> [--state <state>]... [--data-file <path|->] [--json]
                              A project's items, run or not, by where they stand now, most recently active first;
                              without --state, every item not done or resting, so what is in flight or needs a decision
@@ -1219,28 +1397,28 @@ Commands:
                              --project-of names (archon:script runResult())
   item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--branch <name>] [--data-file <path|->] [--json]
                              Record that an item's change merged, as the forge reported it. Recorded once: a second
-                             report keeps the first; never creates the item. Admin only
+                             report keeps the first; never creates the item
   landing record --project <id|name|key> --item <key> --branch <name> [--from <start-point>] [--data-file <path|->] [--json]
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
-                             Recording again replaces it. With --from, first create the branch on the remote. Admin only
+                             Recording again replaces it. With --from, first create the branch on the remote
   workflow config --project <project> [--item <key>] --config <absolute path> [--data-file <path|->] [--as <name>] [--json]
                              Set the run config an item runs on from its next start; without --item, every open item
-                             of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
+                             of the project. Runs in progress and queued starts keep theirs, and are listed
   item title-set --project <id|name|key> --item <key> --title <title> [--data-file <path|->] [--json]
                              Set what an item is called, writing the item on first use. Every read of the item returns
-                             it beside the key. Setting it again replaces it. Admin only
+                             it beside the key. Setting it again replaces it
   item priority-set --project <id|name|key> --item <key> [--data-file <path|->] [--json]
                              Give an item priority, writing the item on first use. Its queued starts, and those of items
                              part_of it, go ahead of ordinary queued starts on each resource at the next drain; a held
-                             slot is never taken. Admin only
+                             slot is never taken
   item priority-withdraw --project <id|name|key> --item <key> [--data-file <path|->] [--json]
                              Remove an item's own priority; one it has from a work order it is part_of stays until
-                             withdrawn there. Admin only
+                             withdrawn there
   item change-record --project <id|name|key> --item <key> --change <ref> [--data-file <path|->] [--json]
                              Record the change proposed for an item, such as its pull request URL. A run's end on
                              the item records a merge the forge reports for it, however it was merged. Recording
-                             again replaces it. Admin only
+                             again replaces it
   workflow notice <text> [--json] Inside a workflow node: say what the run did, for whoever watches attention
                              with --notices. Never pauses the run and cannot be answered
   workflow event emit --run-id <id> --type <event-type> [--data <json>]
@@ -1278,14 +1456,17 @@ Commands:
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
   plugin search [words] [--json] Find plugins listed on archon.diy/plugins
   plugin check <folder|owner/repo[/path][@tag]> [--json]
-                             For publishers: whether a plugin can be installed, on which platforms, and what to fix
+                             For publishers: whether a plugin can be installed, on which platforms, and what to fix.
+                             It never starts the plugin, so a pass does not prove that it runs
   plugin add <owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
   plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
   plugin remove <id>         Delete the files an installed plugin wrote
-  plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
+  plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
   plugin list [--json]       Show installed plugins with tag and commit
-  doctor                     Verify installed provider diagnostics, DB, and adapters
+  doctor [--json]            Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes
+                             each subscription login stored in Archon that has expired or expires within five minutes and
+                             saves the new grant, and when it checks Pi it runs the key commands Pi is configured with
   update [--json]            Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
                              back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
@@ -1311,6 +1492,8 @@ Commands:
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
+  docs [<page>[#<heading>]]  Read this version's documentation offline: what to read when and the folder holding
+                             every page and example pack, or one page as Markdown
   validate workflows [name] [--json] Validate workflow definitions and their references
   validate commands [name] [--json] Validate one command file, or every command file and script
   version, --version, -V     Show version info (also -v when used alone)
@@ -1343,7 +1526,7 @@ Options:
   --events                   workflow status|get: With --json --verbose: raw event rows instead of node summaries
   --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     workflow status: Only active runs reported unreachable: their recorded owner on this host does not answer
-  --all                      workflow status|runs: All projects, not only the current one
+  --all                      workflow status: All projects, not only the current one
   --status <status>          workflow runs: Only runs in one status (running, completed, failed, ...)
   --item <key>               workflow runs: Read the item's runs, open questions and answers
                              workflow wait: The item to wait on: its live runs, and its starts still waiting to run
@@ -1351,8 +1534,7 @@ Options:
   --no-item                  trigger fire: Start the run on no item instead of inheriting the firing run's item
   --priority                 trigger fire: Give the start's item priority once, when the fire is accepted
   --open                     workflow runs: The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out
-  --limit <n>                workflow runs: Max rows (default 20)
-                             workflow items: Items a page (default 20, at most 100)
+  --limit <n>                workflow items: Items a page (default 20, at most 100)
   --timeout <seconds>        workflow wait: Give up after N seconds (default: wait indefinitely)
   --follow                   workflow logs: Stream appended rows until the run ends
   --format <jsonl|text>      workflow logs: jsonl (default) prints the exact transcript;
@@ -1371,6 +1553,7 @@ Examples:
   archon workflow dry-run archon-investigate --stubs ./stubs.yaml --json
   archon workflow try --workflow my-draft --project my-app --source ../my-app-draft
   archon workflow runs --json
+  archon workflow runs --since 7d --failed
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md
   archon project list --json
@@ -1413,6 +1596,7 @@ Examples:
       ['isolation', 'cleanup'],
       ['workflow', 'logs'],
       ['workflow', 'attention', 'label'],
+      ['workflow', 'abandon'],
     ]) {
       const viaHelp = spawnSync(process.execPath, [CLI_ENTRY, 'help', ...argv], {
         encoding: 'utf8',
@@ -1425,7 +1609,7 @@ Examples:
       expect(viaHelp.status).toBe(0);
       expect(viaFlag.status).toBe(0);
       expect(viaHelp.stdout).toBe(viaFlag.stdout);
-      expect(viaFlag.stdout).toBe(`${renderHelpFor(argv)}\n`);
+      expect(viaFlag.stdout).toBe(`${renderHelpFor(argv, {}, operationFacts)}\n`);
     }
   });
 

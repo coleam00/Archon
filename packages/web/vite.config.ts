@@ -42,8 +42,6 @@ export default defineConfig(({ mode }): UserConfig => {
     },
     plugins: [react(), tailwindcss()],
     define: {
-      // Inject API port so browser code can access it via import.meta.env.VITE_API_PORT
-      'import.meta.env.VITE_API_PORT': JSON.stringify(apiPort),
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
       'import.meta.env.VITE_GIT_COMMIT': JSON.stringify(gitCommit),
     },
@@ -63,7 +61,8 @@ export default defineConfig(({ mode }): UserConfig => {
       proxy: {
         '/api': {
           target: `http://localhost:${apiPort}`,
-          changeOrigin: true,
+          // The server compares the page's origin with the Host it is asked under.
+          changeOrigin: false,
         },
       },
     },

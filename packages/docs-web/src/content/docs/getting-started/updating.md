@@ -116,8 +116,9 @@ what to run in its place.
 
 8. Check the install. `archon doctor` names each check that failed. A failure
    for a provider nothing on this install uses does not mean the update went
-   wrong. `archon trigger check` reports any binding the new version reads
-   differently, including the files a pack apply just wrote.
+   wrong. It also warns about the install hold you set; leave that hold until
+   the next step. `archon trigger check` reports any binding the new version
+   reads differently, including the files a pack apply just wrote.
 
    ```bash
    archon doctor
@@ -391,10 +392,10 @@ above).
      timers and reschedules a timer whose interval changed;
    - does the same for its event bindings, which stay with their
      [event source](/guides/workflow-triggers/#change-event-sources-and-bindings);
-     an install without one gets a GitHub source that polls. An event binding
-     you removed or never registered stays out, and the output prints the
-     command that registers it; one the pack gained is registered and named as
-     new, so read the preview for it;
+     an install without one gets a GitHub source that polls;
+   - leaves out a binding of any kind you turned off, and an event binding you
+     never registered, and prints the command that turns it on; one the pack
+     gained is registered and named as new, so read the preview for it;
    - refuses, and writes nothing, when a file at a path the pack writes
      belongs to another pack or repository, or has no `pack` field, or when it
      cannot tell which event source a new binding belongs to, or when the

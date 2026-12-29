@@ -71,7 +71,8 @@ export const workflowHelp: HelpGroup = {
       command: 'workflow',
       subcommand: 'runs',
       spec: 'workflow runs [--json]',
-      description: 'List recent runs (all statuses) for this project',
+      description:
+        'List recent runs (all statuses) for this project; to ask what failed since a time, use --since',
       prints:
         "one line per run; with --item or --item-of, the item's runs, questions, answers and merge;\nwith --json, { runs, total, scopeFallback, ... }, or the item as one JSON document",
       scopedFlags: [
@@ -89,6 +90,10 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
+    operationEntry(
+      'runListEnded',
+      'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
+    ),
     {
       kind: 'command',
       command: 'workflow',
@@ -211,7 +216,8 @@ export const workflowHelp: HelpGroup = {
           spec: '--watch',
           description:
             'Repeat serial passes every 5 seconds; drain execution on shutdown;\n' +
-            'exit when Archon is updated, for the supervisor to restart',
+            'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
+            'watch you ran by hand stays stopped until you start it',
         },
         {
           spec: '--sources <file>',
@@ -289,28 +295,28 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'rulingRecord',
-      'Record a ruling on an item: a decision made without a question. Every later read of the\nitem shows it with the answers; lists the starts already waiting on the item that will run\nwithout it, with how to stop each. Admin only'
+      'Record a ruling on an item: a decision made without a question. Every later read of the\nitem shows it with the answers; lists the starts already waiting on the item that will run\nwithout it, with how to stop each'
     ),
     operationEntry(
       'rulingWithdraw',
-      'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing. Admin only'
+      'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing'
     ),
     operationEntry(
       'itemOrder',
-      "Order an issue or pull request by its URL: finds the project's registered order binding\n(archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.\nRefused when the item is already in work, naming what it is at. Admin only"
+      "Order an issue or pull request by its URL: finds the project's registered order binding\n(archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.\nRefused when the item is already in work, naming what it is at"
     ),
     operationEntry(
       'itemEnd',
       // The operation's own summary, which says what stays listed after an end.
-      `${operatorDeclarations.itemEnd.http.summary}\nReads show who ended it and why. Refused while anything on the item is active or waiting,\nnaming it; --as records who ends it. Admin only`
+      `${operatorDeclarations.itemEnd.http.summary}\nReads show who ended it and why. Refused while anything on the item is active or waiting,\nnaming it; --as records who ends it`
     ),
     operationEntry(
       'linkRecord',
-      'Record a link from one item to another of the same project: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link. Admin only'
+      'Record a link from one item to another of the same project: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link'
     ),
     operationEntry(
       'linkWithdraw',
-      'Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only'
+      'Withdraw a link by its id; the record stays and says who withdrew it and when'
     ),
     operationEntry(
       'itemList',
@@ -352,31 +358,31 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'itemMergeRecord',
-      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item. Admin only"
+      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item"
     ),
     operationEntry(
       'landingRecord',
-      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote. Admin only"
+      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote"
     ),
     operationEntry(
       'itemConfigSet',
-      'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only'
+      'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed'
     ),
     operationEntry(
       'itemTitleSet',
-      'Set what an item is called, writing the item on first use. Every read of the item returns\nit beside the key. Setting it again replaces it. Admin only'
+      'Set what an item is called, writing the item on first use. Every read of the item returns\nit beside the key. Setting it again replaces it'
     ),
     operationEntry(
       'itemPrioritySet',
-      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken. Admin only'
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken'
     ),
     operationEntry(
       'itemPriorityWithdraw',
-      "Remove an item's own priority; one it has from a work order it is part_of stays until\nwithdrawn there. Admin only"
+      "Remove an item's own priority; one it has from a work order it is part_of stays until\nwithdrawn there"
     ),
     operationEntry(
       'itemChangeRecord',
-      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it. Admin only"
+      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it"
     ),
     {
       kind: 'command',

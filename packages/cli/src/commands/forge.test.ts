@@ -163,6 +163,60 @@ test("a body the forge stored differently is said on the envelope and in the run
   ]);
 });
 
+test.each([
+  { answer: 'applied', ok: true },
+  { answer: 'failed', ok: false },
+])('a write whose text was masked says so on the $answer answer', async ({ ok }) => {
+  const output: unknown[] = [];
+  const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
+  const comment = {
+    ref,
+    id: '1',
+    url: 'https://forge.example/c/1',
+    bodyDigest: contentDigest('x'),
+  };
+  await forgeCommand(
+    'pr.thread.reply',
+    { data: JSON.stringify({ ref, thread: 't', body: 'text' }) },
+    {
+      readConfig: async () => ({}),
+      env: {},
+      dispatch: async request => {
+        const { operationId } = request;
+        const target = ref;
+        const result = dispatched(
+          request,
+          ok
+            ? {
+                operationId,
+                ok,
+                result: {
+                  op: 'pr.thread.reply',
+                  value: { target, outcome: 'applied', changed: true, thread: 't', comment },
+                },
+              }
+            : {
+                operationId,
+                ok,
+                error: { kind: 'forge_error', message: 'read back differently' },
+                mutation: {
+                  op: 'pr.thread.reply',
+                  target,
+                  outcome: 'verification_failed',
+                  leaveBehind: 'a reply',
+                },
+              }
+        );
+        return { ...result, audit: { ...result.audit, textMasked: true } };
+      },
+      write: async value => {
+        output.push(value);
+      },
+    }
+  );
+  expect(output).toMatchObject([{ ok, textMasked: true }]);
+});
+
 test('audit failure retains the known result and returns a distinct nonzero exit', async () => {
   const output: unknown[] = [];
   const code = await forgeCommand(

@@ -123,6 +123,7 @@ async function watching(bindings: ConfiguredBinding[], waits: Partial<StoredItem
           ...{ id: `wait-${String(index)}`, itemId: 'item', runId: 'run', position: index },
           ...{ workflowName: 'host', event: 'checks', about: HEAD, closed: null },
           subject: { kind: 'pr' as const, number: 7 },
+          sinceCommit: null,
           openedAt: new Date(START).toISOString(),
           deadlineAt: new Date(START - 60_000).toISOString(),
           ...wait,

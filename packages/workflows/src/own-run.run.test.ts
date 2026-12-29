@@ -73,6 +73,7 @@ function recordingStore(): { store: InMemoryStore; order: string[]; holds: Hold[
       setAt: new Date().toISOString(),
       reason,
       setId: 'set',
+      until: null,
     };
     holds.push(hold);
     return hold;

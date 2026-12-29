@@ -8,6 +8,7 @@ export const trackerDeclarations = declareOperations({
     // A pass has no starter, and letting go of one lets another process run the project's pass.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         project: {

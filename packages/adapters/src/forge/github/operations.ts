@@ -1,4 +1,5 @@
 import {
+  CHECKS_COMMIT_SINCE,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
   type ForgeError,
@@ -55,6 +56,7 @@ export const githubPluginMetadata = {
     RESOLVE_SUBJECT,
     'checks.state',
     'checks.commit',
+    CHECKS_COMMIT_SINCE,
     'checks.logs',
     'workitem.view',
     'workitem.comments',

@@ -12,7 +12,7 @@
  *  - `os.homedir()` answers from `HOME` (`USERPROFILE` on Windows), as Node's does. Bun reads the
  *    home once at startup, so without this a preload's `HOME` would not reach the process itself.
  *  - The fs removal calls throw for a path {@link refusedRemoval} refuses: one at or under the
- *    real home or the inherited `ARCHON_HOME`, other than under the system temp directory (on
+ *    real home or the operator's Archon home, other than under the system temp directory (on
  *    Windows it is inside the home) and under the repository checkout the tests run from (a
  *    factory checkout lives inside `~/.archon`).
  *
@@ -34,7 +34,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 
 /** The trees the guard protects, and the ones inside them it allows. */
 export interface TestHomeGuard {
-  /** The real home and the inherited `ARCHON_HOME`, captured before the preload changed them. */
+  /** The real home and the operator's Archon home, captured before the preload changed them. */
   protectedRoots: readonly string[];
   /** Trees inside a protected root that tests own: the temp directory and the checkout. */
   allowedRoots: readonly string[];

@@ -4,6 +4,7 @@ import { discoverPlugins } from '@archon/forge/discovery';
 import { checkForgeAccess, dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
+import { cancelledWithFailedJob, pushedBranchGitHub } from './pushed-branch.test-fixture';
 import { readRequiredContexts } from './required-checks';
 import { rateLimitRetryAt, type Fetch } from './api';
 import { pull } from './lifecycle-fixture';
@@ -61,6 +62,7 @@ describe('GitHub outbound producer', () => {
         'resolve:subject',
         'checks.state',
         'checks.commit',
+        'checks.commit:since',
         'checks.logs',
         'workitem.view',
         'workitem.comments',
@@ -694,6 +696,30 @@ test('a branch head counts only the checks pushes to it ran; the same commit rea
       },
     },
   ]);
+  expect(failures).toEqual([]);
+});
+
+test('passes the read conformance kit for a branch head whose run was cancelled', async () => {
+  const { runForgeReadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  const github = pushedBranchGitHub(repo.path, [
+    { commit: 'dev-head', runs: cancelledWithFailedJob },
+  ]);
+  const failures = await runForgeReadConformance(
+    request => handleGithubOperation(request, { token: 'fixture', fetch: github.fetch }),
+    [
+      {
+        name: 'dev head with a cancelled run',
+        request: {
+          operationId: 'conformance',
+          op: 'checks.commit',
+          repo,
+          at: { kind: 'branch', name: 'dev' },
+        },
+        expected: { revision: 'dev-head', state: 'none', units: [], settled: null },
+      },
+    ]
+  );
   expect(failures).toEqual([]);
 });
 

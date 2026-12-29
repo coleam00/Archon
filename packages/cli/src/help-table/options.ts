@@ -162,10 +162,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--all',
     description: 'All projects, not only the current one',
-    owners: [
-      { command: 'workflow', subcommand: 'status' },
-      { command: 'workflow', subcommand: 'runs' },
-    ],
+    owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
     spec: '--status <status>',
@@ -201,11 +198,6 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--open',
     description:
       'The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
-  },
-  {
-    spec: '--limit <n>',
-    description: 'Max rows (default 20)',
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {

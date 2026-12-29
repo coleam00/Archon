@@ -290,7 +290,6 @@ describe('provider cwd resolution', () => {
   describe('chat commands when the directory is gone', () => {
     const track = trackTempRoots();
     const project = makeCodebaseForSync();
-    const publicThread = { messagePersistence: 'adapter', publicThreads: true } as const;
 
     beforeEach(() => {
       mockDiscoverWorkflowsWithConfig.mockClear();
@@ -338,15 +337,6 @@ describe('provider cwd resolution', () => {
       expect(sent).toContain(project.default_cwd);
       expect(sent).toContain('archon project move --project codebase-1');
       expect(mockDiscoverWorkflowsWithConfig).not.toHaveBeenCalled();
-    });
-
-    test.each(commands)('%s shows no server path on a public thread', async command => {
-      const platform = { ...makePlatform(), capabilities: publicThread };
-      const sent = await send(command, { gone: [project.default_cwd] }, platform);
-
-      expect(sent).toContain('project directory no longer exists');
-      expect(sent).toContain('archon project move --project codebase-1');
-      expect(sent).not.toContain(project.default_cwd);
     });
 
     test('/init creates nothing where the project was', async () => {
@@ -437,10 +427,7 @@ describe('provider cwd resolution', () => {
           Promise.resolve(makeConversation({ codebase_id: broken.id, cwd }))
         );
         mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([broken]));
-        const platform = {
-          ...makePlatform(),
-          capabilities: { messagePersistence: 'core', publicThreads: true } as const,
-        };
+        const platform = makePlatform();
         await handleMessage(platform, 'conv-1', 'hello', {
           operatorDeps: unusedOperatorDeps,
           actor: operator,
@@ -449,7 +436,6 @@ describe('provider cwd resolution', () => {
         expect(mockSendQuery).not.toHaveBeenCalled();
         const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
         expect(sent).toContain('archon project move --project broken');
-        expect(sent).not.toContain('code/broken');
         expect(sent).toContain('/setproject');
         expect(mockAddMessage).not.toHaveBeenCalled();
       }
@@ -1184,7 +1170,7 @@ describe("a member's turn credential", () => {
     expect(mockRevokeTurnCredential).toHaveBeenCalledWith('turn-credential-1');
   });
 
-  test('refuses, saying so in public too, when the provider cannot be given it', async () => {
+  test('refuses, saying how to fix it, when the provider cannot be given it', async () => {
     const { getProviderCapabilities } = await import('@archon/providers');
     const caps = getProviderCapabilities as ReturnType<typeof mock>;
     caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, envInjection: false });
@@ -1201,7 +1187,7 @@ describe("a member's turn credential", () => {
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.objectContaining({
         err: expect.objectContaining({
-          publicMessage: expect.stringContaining('Ask an admin to choose an assistant'),
+          message: expect.stringContaining('Ask an admin to choose an assistant'),
         }),
       }),
       'orchestrator_message_failed'

@@ -277,10 +277,33 @@ test('a head selector for any state accepts a closed pull request from a plugin 
     result: { value: { pr: { state: 'closed' } } },
   });
   // A plugin that does not declare it would answer for the open pull request only.
-  expect((await dispatch(anyState, 'no-any-state')).response).toMatchObject({
+  expect((await dispatch(anyState, 'no-field-capabilities')).response).toMatchObject({
     ok: false,
     error: { kind: 'unsupported_op' },
   });
+});
+
+test('checks of a branch since a commit are asked only of a plugin that declares them', async () => {
+  const since = {
+    operationId: 'since',
+    op: 'checks.commit',
+    repo: ref.repo,
+    at: { kind: 'branch', name: 'dev', sinceCommit: 'red' },
+  } satisfies ForgeRequest;
+  expect((await dispatch(since)).response).toMatchObject({ ok: true });
+  // A plugin that does not declare it would answer for the head.
+  expect((await dispatch(since, 'no-field-capabilities')).response).toMatchObject({
+    ok: false,
+    error: { kind: 'unsupported_op' },
+  });
+  const { sinceCommit: _since, ...head } = since.at;
+  expect((await dispatch({ ...since, at: head }, 'no-field-capabilities')).response).toMatchObject({
+    ok: true,
+  });
+  // Names to decide by mean nothing without the commit to look back to.
+  expect(
+    forgeRequestSchema.safeParse({ ...since, at: { ...head, checks: ['test'] } }).success
+  ).toBe(false);
 });
 
 test('a pull request that a head selector did not find audits as an absence', () => {
@@ -557,7 +580,12 @@ test('a plugin without review submission refuses it by name without running', as
       scanPath: false,
     },
   });
-  for (const plugin of discovery.byHost.values()) plugin.command = '/missing-operation-executable';
+  for (const plugin of discovery.byHost.values()) {
+    plugin.metadata.capabilities = plugin.metadata.capabilities.filter(
+      op => op !== 'pr.review.submit'
+    );
+    plugin.command = '/missing-operation-executable';
+  }
   const review = {
     operationId: 'review-1',
     op: 'pr.review.submit',
@@ -858,6 +886,126 @@ describe('a body the forge stored differently', () => {
       expect(result.audit.bodyStored).toBe('as_requested');
     }
   );
+});
+
+describe("a key in a write's text", () => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-masked-'));
+  afterAll(() => removeTempTree(root));
+  // Built from parts, so no scanner takes this file for a leak.
+  const key = `sk-or-v1-${'0a1b2c3d'.repeat(8)}`;
+  const said = `gateway refused ${key} today`;
+  const masked = 'gateway refused [REDACTED] today';
+  const keyMarker = `<!-- ${key} -->`;
+  const maskedMarker = '<!-- [REDACTED] -->';
+  const item = {
+    subject: { kind: 'issue', ref },
+    marker: keyMarker,
+    body: `${keyMarker}\n${said}`,
+  };
+  const maskedItem = { marker: maskedMarker, body: `${maskedMarker}\n${masked}` };
+
+  /** Dispatch `request`, and what the plugin process was sent. */
+  async function received(request: ForgeRequest, credentialEnv?: Record<string, string>) {
+    const calls = join(root, crypto.randomUUID());
+    const args = [fixture, '--mode', 'temporary', '--calls', calls, '--fail', '0'];
+    const discovery = await discoverPlugins({
+      config: {
+        plugins: [
+          {
+            plugin: 'mutator',
+            command: process.execPath,
+            args,
+            ...(credentialEnv ? { token_env: Object.keys(credentialEnv)[0] } : {}),
+          },
+        ],
+        scanPath: false,
+      },
+    });
+    const { response, audit } = await dispatchForge(request, { discovery, credentialEnv });
+    return { response, audit, sent: JSON.parse(readFileSync(calls, 'utf8')) as unknown };
+  }
+
+  const { title: _title, body: _body, ...editBase } = edit;
+  const writes: [ForgeRequest, object][] = [
+    [
+      { ...create, title: said, body: said },
+      { title: masked, body: masked },
+    ],
+    [
+      { ...edit, title: said, body: said },
+      { title: masked, body: masked },
+    ],
+    [{ ...editBase, title: said }, { title: masked }],
+    [{ ...editBase, body: said }, { body: masked }],
+    [{ operationId: 'issue-body', op: 'workitem.edit-body', ref, body: said }, { body: masked }],
+    [
+      { operationId: 'reply', op: 'pr.thread.reply', ref, thread: key, body: said },
+      { body: masked },
+    ],
+    [{ ...upsert, marker: keyMarker, body: item.body }, maskedItem],
+    [{ operationId: 'c', op: 'workitem.comment.upsert', ...item } as ForgeRequest, maskedItem],
+    [
+      {
+        operationId: 'new',
+        op: 'workitem.create',
+        repo: ref.repo,
+        title: said,
+        marker: keyMarker,
+        body: item.body,
+      },
+      { title: masked, ...maskedItem },
+    ],
+    [
+      {
+        operationId: 'review',
+        op: 'pr.review.submit',
+        ref,
+        commit: 'headsha',
+        key: 'run-1',
+        summary: said,
+        comments: [{ path: 'src/a.ts', line: 3, body: said }],
+      },
+      { summary: masked, comments: [{ path: 'src/a.ts', line: 3, body: masked }] },
+    ],
+    [
+      {
+        operationId: 'label',
+        op: 'repo.label.ensure',
+        repo: ref.repo,
+        name: key,
+        color: 'aabbcc',
+        description: said,
+      },
+      { description: masked },
+    ],
+  ];
+
+  test.each(writes.map(([request, text]) => ({ op: request.op, request, text })))(
+    'never reaches the plugin, and the write is accepted and says so: $op',
+    async ({ request, text }) => {
+      const { response, audit, sent } = await received(request);
+      // Only the authored text differs: a thread id or a label name is sent as given.
+      expect(sent).toEqual({ ...request, ...text });
+      expect(response).toMatchObject({ ok: true, result: { value: { outcome: 'applied' } } });
+      expect(audit.textMasked).toBe(true);
+    }
+  );
+
+  test("the write's own token never reaches the text either, whatever its format", async () => {
+    const token = '0a1b2c3d'.repeat(5);
+    const { audit, sent } = await received(
+      { ...edit, body: `push failed with token ${token}` },
+      { FORGE_TEST_TOKEN: token }
+    );
+    expect(sent).toEqual({ ...edit, body: 'push failed with token [REDACTED]' });
+    expect(audit).toMatchObject({ textMasked: true, bodyStored: 'as_requested' });
+  });
+
+  test('a write without one is sent as given and says nothing', async () => {
+    const { audit, sent } = await received(create);
+    expect(sent).toEqual(create);
+    expect(audit.textMasked).toBeUndefined();
+  });
 });
 
 describe('temporary failures at the dispatch boundary', () => {

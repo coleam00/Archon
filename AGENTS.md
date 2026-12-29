@@ -132,7 +132,7 @@ The governing rule is: **YAML coordinates. Code computes. Agents judge.** Read [
 - `main` is the release branch and `dev` is the working base. Never commit directly to either for feature work, and never force-push `main` or `master`.
 - Preserve user changes, including untracked files. Do not use `git clean -fd`, destructive resets, or broad cleanup commands on user-owned workspaces.
 - Let git report conflicts and dirty state. Do not hide or automatically resolve a state the operator owns.
-- Hard reset is allowed only for an explicit reset mode on an Archon-owned checkout.
+- Never hard-reset a managed clone or a checkout registered in place. Bring it up to date by fast-forward.
 - Run artifacts, logs, and state belong outside the repository under the Archon workspace. Do not stage them.
 - When stopping a process, target the recorded PID or exact bound port. Never kill by a broad process-name match.
 - Keep commits and pull requests focused. Do not mix unrelated cleanup into the requested outcome.

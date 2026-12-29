@@ -38,6 +38,7 @@ const OPS = [
   'pr.threads',
   'pr.thread.reply',
   'pr.thread.resolve',
+  'pr.review.submit',
   'workitem.edit-body',
   'workitem.comments',
   'checks.commit',
@@ -54,7 +55,10 @@ if (command === 'metadata') {
       version: '1.0.0',
       forge: 'test',
       hosts: ['forge.example'],
-      capabilities: mode === 'no-any-state' ? OPS : [...OPS, 'pr.view:any-state'],
+      capabilities:
+        mode === 'no-field-capabilities'
+          ? OPS
+          : [...OPS, 'pr.view:any-state', 'checks.commit:since'],
       mutationConditions: mode === 'no-conditions' ? undefined : { 'pr.merge': ['head'] },
       token_env: [],
     })
@@ -82,6 +86,10 @@ else {
     body?: string;
     marker?: string;
     title?: string;
+    commit?: string;
+    key?: string;
+    summary?: string;
+    comments?: { path: string; line: number }[];
     labels?: string[];
     name?: string;
     color?: string;
@@ -414,6 +422,18 @@ else {
     }),
     'pr.thread.reply': () => answer(ref, { thread: input.thread, comment }),
     'pr.thread.resolve': () => answer(ref, { thread: input.thread, resolved: true }),
+    'pr.review.submit': () =>
+      answer(ref, {
+        review: {
+          ref,
+          id: '901',
+          url: `${pr.url}#review-901`,
+          commit: input.commit,
+          key: input.key,
+          bodyDigest: digest(input.summary ?? ''),
+        },
+        comments: input.comments?.map(({ path, line }) => ({ path, line, placed: 'inline' })),
+      }),
     'workitem.edit-body': () =>
       answer(ref, {
         workitem: { ...subject, kind: 'issue' },
