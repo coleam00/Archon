@@ -14840,6 +14840,7 @@ export interface components {
             version?: string;
             digest?: string;
             applied?: boolean;
+            byHand?: boolean;
           } | null;
           observed: boolean | null;
           everySeconds: number | null;
@@ -14869,6 +14870,7 @@ export interface components {
             version?: string;
             digest?: string;
             applied?: boolean;
+            byHand?: boolean;
           } | null;
           command: string;
         }[];
