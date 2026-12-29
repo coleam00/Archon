@@ -220,8 +220,8 @@ describe('validateWorkflowsCommand', () => {
       const [warning, ...rest] = await warnings();
       expect(rest).toEqual([]);
       expect(warning?.field).toBe('pack_settings');
-      expect(warning?.message).toContain(join('.archon', 'packs', 'acme.example.yaml'));
-      expect(warning?.message).toContain(join('.archon', 'packs', 'example.yaml'));
+      expect(warning?.message).toContain('.archon/packs/acme.example.yaml');
+      expect(warning?.message).toContain('.archon/packs/example.yaml');
 
       await writeFile(join(packs, 'acme.example.yaml'), '');
       expect(await warnings()).toEqual([]);

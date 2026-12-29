@@ -172,7 +172,7 @@ describe("an answer to a run's pause", () => {
       store as unknown as OperationTextStore
     );
 
-  test('from a host that wakes no runs names each waker and the resume, not a server that may not run', async () => {
+  test('of a run no waker on the install continues names each waker and the resume', async () => {
     const text = await answered({
       kind: 'not_scheduled',
       wakeWith: ['archon workflow wake schedule install', 'archon serve'],
@@ -181,7 +181,6 @@ describe("an answer to a run's pause", () => {
     expect(text).toContain('archon workflow wake schedule install');
     expect(text).toContain('archon serve');
     expect(text).toContain('archon workflow resume --run run-1');
-    expect(text).not.toContain('while an Archon server is running');
   });
 
   test('of a run no waker continues names only the resume', async () => {

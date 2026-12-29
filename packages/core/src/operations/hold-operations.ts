@@ -1,8 +1,8 @@
 /**
  * The hold operations: set a hold on the install, a project or an item, or a condition on an item
- * that ends by itself (`untilItem`: once that item has landed), allow a project or
- * item through every broader hold that keeps it, withdraw either or the engine's hold on an
- * ended run (`setRunHold`), and list them. Each is the
+ * that ends by itself (`untilItem`: once that item has landed; `untilPullRequest`: once that pull
+ * request has merged), allow a project or item through every broader hold that keeps it, withdraw
+ * either or the engine's hold on an ended run (`setRunHold`), and list them. Each is the
  * implementation of its declaration in `./operator-declarations`; the operator table
  * (`./operator-operations`) holds them, and every surface reaches them through it.
  *
@@ -24,6 +24,8 @@ import {
   type HoldTarget,
   type SetTarget,
 } from '@archon/workflows/schemas/hold';
+import { NOT_A_PULL_REQUEST, type ReadPullRequest } from '@archon/workflows/pull-request-read';
+import type { ConditionInput } from '@archon/workflows/resource-start-store';
 import { shellWord } from '@archon/paths/shell-word';
 import type { RegisteredProject } from '@archon/workflows/schemas/registered-project';
 import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
@@ -65,9 +67,11 @@ export type HoldDeps = QueuedStartDrainDeps & {
   holds: {
     store: Pick<
       IWorkflowStore,
-      'setHold' | 'setItemCondition' | 'allowHold' | 'withdrawHold' | 'listHolds' | 'listHeldStarts'
+      'setHold' | 'setCondition' | 'allowHold' | 'withdrawHold' | 'listHolds' | 'listHeldStarts'
     >;
     codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
+    /** Reads an awaited pull request as the project, before the condition is written. */
+    readPullRequest: ReadPullRequest;
   };
 };
 
@@ -113,7 +117,7 @@ export const holdRefusals = refusalSet({
     conditional: {
       kind: 'conflict',
       meaning:
-        'A hold set with untilItem keeps the project or item from above, and no allow lets work past one. Withdraw that hold by its setId instead.',
+        'A hold set with untilItem or untilPullRequest keeps the project or item from above, and no allow lets work past one. Withdraw that hold by its setId instead.',
     },
     waits_on_itself: {
       kind: 'conflict',
@@ -123,7 +127,7 @@ export const holdRefusals = refusalSet({
     nothing_to_withdraw: {
       kind: 'conflict',
       meaning:
-        'The scope has no hold or allow of its own, or no hold with the setId named. Without setId, a hold set with untilItem is left in place, and the message names it. Nothing was withdrawn.',
+        'The scope has no hold or allow of its own, or no hold with the setId named. Without setId, a hold set with untilItem or untilPullRequest is left in place, and the message names it. Nothing was withdrawn.',
     },
   },
 });
@@ -257,6 +261,12 @@ async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
 }
 
 const reasonField = { reason: z.string().optional() };
+/** A web URL that carries no login: it is stored, and shown wherever the hold is. */
+const pullRequestUrlSchema = z.string().refine(text => {
+  if (!URL.canParse(text)) return false;
+  const { protocol, username, password } = new URL(text);
+  return ['http:', 'https:'].includes(protocol) && username === '' && password === '';
+}, 'must be the http(s) URL of a pull request, with no user name or password in it');
 export const setHoldInputSchema = z.union(
   [
     z.strictObject({ ...projectScope, ...reasonField }),
@@ -269,43 +279,78 @@ export const setHoldInputSchema = z.union(
       ),
       ...reasonField,
     }),
+    z.strictObject({
+      project: projectScope.project,
+      item: heldItem,
+      untilPullRequest: pullRequestUrlSchema.describe(
+        'Hold the item only until the pull request at this URL has merged, whoever merges it. It need not belong to an item'
+      ),
+      ...reasonField,
+    }),
   ],
   {
     error:
-      'Name one scope: project (and item in it), or install: true for the whole install. untilItem needs project and item.',
+      'Name one scope: project (and item in it), or install: true for the whole install. untilItem and untilPullRequest each need project and item, and one hold takes one of them.',
   }
 );
 export const setHoldResultSchema = z.object({ hold: holdSchema, alreadySet: z.boolean() });
 
-/**
- * Hold the item until `untilItem` has landed. Already so, nothing is held: the hold returned reads
- * `met` and is not stored.
- */
-async function setCondition(
+type ConditionalSetInput = Extract<
+  z.output<typeof setHoldInputSchema>,
+  { untilItem: string } | { untilPullRequest: string }
+>;
+
+/** What the input waits for; a pull request is read here, before any lock is taken. */
+async function awaitedIn(
   deps: HoldDeps,
-  input: Extract<z.output<typeof setHoldInputSchema>, { untilItem: string }>,
-  setBy: string
-) {
+  input: ConditionalSetInput,
+  codebaseId: string
+): Promise<{ until: ConditionInput } | { notPullRequest: string }> {
+  if ('untilItem' in input) return { until: { kind: 'item_landed', key: input.untilItem } };
+  const { untilPullRequest: pullRequest } = input;
+  const answer = await deps.holds.readPullRequest(pullRequest, codebaseId);
+  // Any other failure is "not yet": the pass asks the forge again.
+  if ('failure' in answer && answer.failure.kind === NOT_A_PULL_REQUEST)
+    return { notPullRequest: answer.failure.message };
+  return { until: { kind: 'pull_request_merged', pullRequest, answer } };
+}
+
+/**
+ * Hold the item until `untilItem` has landed or `untilPullRequest` has merged. Already so,
+ * nothing is held: the hold returned reads `met` and is not stored.
+ */
+async function setCondition(deps: HoldDeps, input: ConditionalSetInput, setBy: string) {
   const resolved = await resolveTargetProject(deps.holds.codebases, input.project);
   if (!resolved.ok) return refuse(resolved.refusal);
   const { project } = resolved;
+  const awaited = await awaitedIn(deps, input, project.codebaseId);
+  if ('notPullRequest' in awaited)
+    return refuse({
+      code: 'input_invalid',
+      message: `untilPullRequest: ${awaited.notPullRequest}. Nothing was set.`,
+    });
+  const { until } = awaited;
   try {
-    const result = await deps.holds.store.setItemCondition({
+    const result = await deps.holds.store.setCondition({
       target: { scope: 'item', projectKey: project.key, key: input.item },
-      awaitedKey: input.untilItem,
+      until,
       setBy,
       reason: input.reason ?? null,
     });
     return { ok: true as const, result };
   } catch (error) {
-    if (error instanceof HoldRefusedError && error.code === 'unknown_item')
+    if (
+      error instanceof HoldRefusedError &&
+      error.code === 'unknown_item' &&
+      until.kind === 'item_landed'
+    )
       return refuse({
         code: error.code,
         // Not `unknownItemRefusal`: the key can be right, for an item nothing has recorded yet.
         message:
-          `Archon does not know an item '${input.untilItem}' in project ${project.name} yet: it knows an item once something is recorded on it. ` +
+          `Archon does not know an item '${until.key}' in project ${project.name} yet: it knows an item once something is recorded on it. ` +
           'If the key is right, record its title with itemTitleSet ' +
-          `(on the CLI: \`archon ${operatorDeclarations.itemTitleSet.cli.command.join(' ')} --project ${shellWord(project.codebaseId)} --item ${shellWord(input.untilItem)} --title <title>\`), then set the hold again. Nothing was set.`,
+          `(on the CLI: \`archon ${operatorDeclarations.itemTitleSet.cli.command.join(' ')} --project ${shellWord(project.codebaseId)} --item ${shellWord(until.key)} --title <title>\`), then set the hold again. Nothing was set.`,
       });
     if (error instanceof HoldRefusedError && error.code === 'waits_on_itself')
       return refuse({ code: error.code, message: error.message });
@@ -314,18 +359,26 @@ async function setCondition(
 }
 
 /**
- * Hold new runs on the scope, or, with `untilItem`, until that item has landed; a hold already
- * set is kept as it was (`alreadySet`).
+ * Hold new runs on the scope, with `untilItem` or `untilPullRequest` only until that is so; a hold
+ * already set is kept as it was (`alreadySet`).
  */
 const holdSet = operation(operatorDeclarations.holdSet, {
   input: setHoldInputSchema,
   result: setHoldResultSchema,
   refusals: {
     set: holdRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'allowed', 'unknown_item', 'waits_on_itself'],
+    codes: [
+      'unknown_project',
+      'project_ambiguous',
+      'allowed',
+      'unknown_item',
+      'waits_on_itself',
+      'input_invalid',
+    ],
   },
   run: async (deps, input, actor, via) => {
-    if ('untilItem' in input) return setCondition(deps, input, recordedActorName(actor, via));
+    if ('untilItem' in input || 'untilPullRequest' in input)
+      return setCondition(deps, input, recordedActorName(actor, via));
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
     try {
@@ -398,7 +451,7 @@ const setIdField = {
     .min(1)
     .optional()
     .describe(
-      "Withdraw only the scope's hold whose setId is this one; a condition (untilItem) is withdrawn only this way"
+      "Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way"
     ),
 };
 export const withdrawHoldInputSchema = z.union(

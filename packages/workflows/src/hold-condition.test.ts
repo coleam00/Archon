@@ -3,7 +3,7 @@
  * plain store in memory, so each case is only links, merges and ends.
  */
 import { describe, expect, test } from 'bun:test';
-import { readItemCondition } from './hold-condition';
+import { readCondition, type WaitsFor, type PullRequestRead } from './hold-condition';
 import type { ItemLinkRead } from './schemas/item-link';
 import type { WorkflowItem } from './schemas/workflow-run';
 import { readLanded, type WorkOrderStore } from './work-order';
@@ -30,6 +30,10 @@ interface Facts {
   unreadMerge?: string[];
   unreadEnd?: string[];
   unreadLink?: string[];
+  /** `[item, pull request]` */
+  changes?: [string, string][];
+  /** What the reads of a pull request found, by its name. */
+  reads?: Record<string, Partial<PullRequestRead>>;
 }
 
 function storeOf(facts: Facts): WorkOrderStore {
@@ -177,23 +181,44 @@ describe('readLanded', () => {
     });
 });
 
-describe('readItemCondition', () => {
+describe('readCondition', () => {
   /** The one order each part here has; the walk to any depth is the store's. */
   const orderOf = (facts: Facts, id: string) =>
     (facts.parts ?? []).flatMap(([part, order]) => (`id-${part}` === id ? [`id-${order}`] : []))[0];
+  const unreadPullRequest: PullRequestRead = { url: null, state: null, failure: null, at: null };
+  /** `#n` names a pull request, any other name an item. */
+  const awaitedOf = (facts: Facts, name: string): WaitsFor =>
+    name.startsWith('#')
+      ? {
+          kind: 'pull_request_merged',
+          pullRequest: name,
+          last: { ...unreadPullRequest, ...facts.reads?.[name] },
+        }
+      : { kind: 'item_landed', item: item(name) };
   /** Judge `held` waiting for `awaited`, beside `others`, each `[held, awaited]`. */
   const judge = (
     facts: Facts,
     [held, awaited]: [string, string],
     others: [string, string][] = []
   ) =>
-    readItemCondition(
-      storeOf(facts),
-      async id =>
-        [[held, awaited] as const, ...others]
-          .filter(([on]) => id === `id-${on}` || orderOf(facts, id) === `id-${on}`)
-          .map(([on, until]) => ({ held: item(on), awaited: item(until) })),
-      item(awaited)
+    readCondition(
+      {
+        store: storeOf(facts),
+        conditionsOn: async id =>
+          [[held, awaited] as const, ...others]
+            .filter(([on]) => id === `id-${on}` || orderOf(facts, id) === `id-${on}`)
+            .map(([on, until]) => ({ held: item(on), awaited: awaitedOf(facts, until) })),
+        itemsOfChange: async urls =>
+          (facts.changes ?? []).flatMap(([key, url]) => (urls.includes(url) ? [item(key)] : [])),
+        failedChangeReads: async () =>
+          new Map(
+            (facts.changes ?? []).flatMap(([key, change]) => {
+              const failure = facts.reads?.[change]?.failure;
+              return failure ? [[`id-${key}`, { change, failure }] as const] : [];
+            })
+          ),
+      },
+      awaitedOf(facts, awaited)
     );
 
   test('an open item is not yet, a merged one is met, an ended one cannot be', async () => {
@@ -201,6 +226,7 @@ describe('readItemCondition', () => {
       answer: 'not_yet',
       why: 'b is open',
       loop: false,
+      asks: false,
     });
     expect(await judge({ merged: ['b'] }, ['a', 'b'])).toMatchObject({ answer: 'met' });
     expect(await judge({ ended: ['b'] }, ['a', 'b'])).toMatchObject({
@@ -255,10 +281,43 @@ describe('readItemCondition', () => {
       [],
       'o waits for its part q, which waits for its part o',
     ],
+    [
+      'its own pull request',
+      { changes: [['a', '#1']] },
+      ['a', '#1'],
+      [],
+      'a waits for pull request #1, the change of a',
+    ],
+    [
+      'the pull request of an item that waits for it, recorded under the URL the forge gives it',
+      { changes: [['b', '#1']], reads: { '#1/files': { url: '#1', state: 'open' } } },
+      ['a', '#1/files'],
+      [['b', 'a']],
+      'b waits for a, which waits for pull request #1/files, the change of b',
+    ],
+    [
+      'the pull request of a part of the held order',
+      { parts: [['m', 'o']], changes: [['m', '#1']] },
+      ['o', '#1'],
+      [],
+      'm waits, as part of o, for pull request #1, the change of m',
+    ],
+    [
+      'an item that waits for a pull request, whose item waits back',
+      { changes: [['a', '#1']] },
+      ['a', 'b'],
+      [['b', '#1']],
+      'b waits for pull request #1, the change of a, which waits for b',
+    ],
   ];
   for (const [name, facts, condition, others, why] of loops)
     test(`a loop through ${name} can never be met, and names the chain`, async () => {
-      expect(await judge(facts, condition, others)).toEqual({ answer: 'cannot', why, loop: true });
+      expect(await judge(facts, condition, others)).toEqual({
+        answer: 'cannot',
+        why,
+        loop: true,
+        asks: true,
+      });
     });
 
   test('what has landed, or may have, closes no loop', async () => {
@@ -286,5 +345,44 @@ describe('readItemCondition', () => {
         ]
       )
     ).toMatchObject({ answer: 'not_yet' });
+  });
+
+  const down = { kind: 'no_credential', message: 'no token' };
+  const failing = (asks: boolean): Partial<PullRequestRead> => ({ failure: { ...down, asks } });
+  const pullRequests: [string, Partial<PullRequestRead>, Record<string, unknown>][] = [
+    ['not read yet', {}, { answer: 'not_yet', asks: false }],
+    ['open', { state: 'open' }, { answer: 'not_yet', asks: false }],
+    ['merged', { state: 'merged' }, { answer: 'met', asks: false }],
+    ['closed', { state: 'closed' }, { answer: 'cannot', asks: true, loop: false }],
+    ['that never answered', failing(false), { answer: 'not_yet', asks: false }],
+    ['whose reads keep failing', failing(true), { answer: 'not_yet', asks: true }],
+    ['closed, then unreadable', { state: 'closed', ...failing(false) }, { answer: 'cannot' }],
+    ['merged, then unreadable', { state: 'merged', ...failing(true) }, { answer: 'met' }],
+  ];
+  for (const [name, read, expected] of pullRequests)
+    test(`a pull request ${name}`, async () => {
+      const judged = await judge({ reads: { '#1': read } }, ['a', '#1']);
+      expect(judged).toMatchObject(expected);
+      if (read.failure && judged.answer !== 'met') expect(judged.why).toContain('no token');
+    });
+
+  test('a pull request that merged is met, also when its item waits back', async () => {
+    const facts: Facts = { changes: [['a', '#1']], reads: { '#1': { state: 'merged' } } };
+    expect(await judge(facts, ['a', '#1'])).toMatchObject({ answer: 'met' });
+  });
+
+  test('an awaited item, or a part of one, shows the read of its change that failed', async () => {
+    const facts: Facts = { parts: [['q', 'b']], changes: [['q', '#1']] };
+    expect(await judge({ ...facts, reads: { '#1': failing(true) } }, ['a', 'b'])).toEqual({
+      answer: 'not_yet',
+      why: 'b is open: its part q is open; the change of q, #1, could not be read: no token',
+      loop: false,
+      asks: true,
+    });
+    // A change that is no pull request lands by a recorded merge: nothing is there to repair.
+    const failure = { kind: 'not_a_pull_request', message: 'an issue', asks: true };
+    expect(await judge({ ...facts, reads: { '#1': { failure } } }, ['a', 'b'])).toMatchObject({
+      asks: false,
+    });
   });
 });

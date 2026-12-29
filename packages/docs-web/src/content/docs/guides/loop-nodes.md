@@ -696,8 +696,9 @@ nodes:
   interaction, including work inside nested groups. Any failure skips those
   interactions.
 - The body is **sealed**: a body node's `depends_on` may only reference sibling
-  body nodes, not outer-DAG nodes. Outer context is still reachable via `$nodeId.output`
-  refs in body prompts.
+  body nodes, not outer-DAG nodes. A body node can still read `$nodeId.output` of an
+  outer node when the group depends on that node, directly or through other nodes. Without
+  that dependency the workflow does not load: add it to the group's `depends_on`.
 - Loop-control and body lifecycle events use the namespaced step name
   `{groupId}.{nodeId}` in the persisted event log, with the iteration recorded in
   event data. Nested groups compose the prefix.

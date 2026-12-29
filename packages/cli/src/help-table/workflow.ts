@@ -71,7 +71,8 @@ export const workflowHelp: HelpGroup = {
       command: 'workflow',
       subcommand: 'runs',
       spec: 'workflow runs [--json]',
-      description: 'List recent runs (all statuses) for this project',
+      description:
+        'List recent runs (all statuses) for this project; to ask what failed since a time, use --since',
       prints:
         "one line per run; with --item or --item-of, the item's runs, questions, answers and merge;\nwith --json, { runs, total, scopeFallback, ... }, or the item as one JSON document",
       scopedFlags: [
@@ -89,6 +90,10 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
+    operationEntry(
+      'runListEnded',
+      'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
+    ),
     {
       kind: 'command',
       command: 'workflow',
@@ -121,7 +126,7 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow logs <run-id>',
       description: "Print or follow a run's JSONL transcript",
       prints:
-        'the transcript, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr. It refuses --json',
+        'the transcript, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr',
     },
     {
       kind: 'command',
@@ -211,7 +216,8 @@ export const workflowHelp: HelpGroup = {
           spec: '--watch',
           description:
             'Repeat serial passes every 5 seconds; drain execution on shutdown;\n' +
-            'exit when Archon is updated, for the supervisor to restart',
+            'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
+            'watch you ran by hand stays stopped until you start it',
         },
         {
           spec: '--sources <file>',

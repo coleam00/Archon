@@ -14,7 +14,7 @@ Archon substitutes variables in command files, inline prompts, bash scripts, and
 
 These variables are substituted by the workflow executor in all node types (`command:`, `prompt:`, `bash:`, `script:`, `loop:`, `loop_group:`, and a `workflow:` node's `input:` field — which behaves like a `prompt:` body, not a bash-escaped one) — except the user-controlled ones in `bash:` and `script:` nodes, which arrive as environment variables instead (see [Shell quoting in `bash:` vs `script:`](#shell-quoting-in-bash-vs-script)).
 
-They are also substituted in a node's **AI-configuration text** — `systemPrompt:` and each entry's `agents.<id>.prompt` / `agents.<id>.description`. These go straight to the provider, so they resolve exactly as a `prompt:` does: workflow variables and `$nodeId.output` refs. A dangling `$nodeId.output` in any of the three is a load error, exactly as it is in a prompt. A command file's references get the same check when Archon discovers the project's workflows (`archon validate workflows`, a run, the server's catalog). Parsing a single workflow file on its own, and a workflow composed at run time by a fan-out, do not run this reference check.
+They are also substituted in a node's **AI-configuration text** — `systemPrompt:` and each entry's `agents.<id>.prompt` / `agents.<id>.description`. These go straight to the provider, so they resolve exactly as a `prompt:` does: workflow variables and `$nodeId.output` refs. A `$nodeId.output` in any of the three that names an unknown node, or one that is [not upstream](#the-producer-must-be-upstream), is a load error, exactly as it is in a prompt.
 
 | Variable | Resolves to | Notes |
 |----------|-------------|-------|
@@ -190,12 +190,52 @@ prompt body.
 
 ## Node Output References
 
-In DAG workflows, nodes can reference the output of any completed upstream node. They resolve in the same pass as workflow variables (see [Substitution Order](#substitution-order)).
+In DAG workflows, nodes can reference the output of any upstream node. They resolve in the same pass as workflow variables (see [Substitution Order](#substitution-order)).
 
 | Pattern | Resolves to | Notes |
 |---------|-------------|-------|
-| `$nodeId.output` | Full output string of the referenced node | The node must be a declared dependency (in `depends_on`) |
+| `$nodeId.output` | Full output string of the referenced node | The node must be [upstream](#the-producer-must-be-upstream) |
 | `$nodeId.output.field` / `$nodeId.output.a.b` | A specific JSON field from the node's output | Works on any JSON-object output; `output_format` adds stricter validation — see notes below |
+
+### The producer must be upstream
+
+A reference makes nothing wait. A node may read `$nodeId.output` only when that node is
+upstream of it: named in its `depends_on`, or reached through the `depends_on` of the nodes
+in between. A workflow with any other reference does not load, and the error names the
+dependency to add:
+
+```yaml
+nodes:
+  - id: plan
+    bash: ./make-plan.sh
+  - id: review
+    prompt: "Review this plan: $plan.output"   # refused: add depends_on: [plan]
+```
+
+```text
+Node 'review' field 'prompt' references '$plan.output', which is not an upstream dependency — add 'plan' to 'review'.depends_on so its output is produced first
+```
+
+The rule covers every place a reference is read: `when:`, prompts, `systemPrompt`, `agents`
+text, `bash:`, `script:`, `until_bash`, `cancel:`, `wait:` fields, `input:`, `with:` values
+and their `from`, `fan_out.items`, and the bodies of command files. A node inside a
+`loop_group` may read a node outside it when the group is downstream of that node, so the
+dependency goes on the group. The group's own `until_bash` may also read its body nodes. A
+value in an `include:` node's `with:` needs its producer upstream of the include.
+
+`archon validate workflows`, `archon workflow dry-run`, a start and the workflow list all
+apply it. These texts are outside the check:
+
+- A substituted value (a message, an input, an output) is never scanned again, so it adds
+  no references.
+- A command file that is missing or cannot be read has no text to check. Validation and the
+  node report the file itself.
+- A run that started before Archon had this rule continues. There, a whole `$nodeId.output`
+  of a node that has not run still reads as empty text.
+
+An upstream node that was skipped or printed nothing is not affected by this rule.
+
+### Field paths
 
 Dot paths read nested object fields: `$review.output.proposal.action` resolves the
 `action` inside `proposal`. The same paths work in templates, scalar `when:`
@@ -329,14 +369,16 @@ Three value forms, resolved per binding:
 | Value | Resolves to |
 |-------|-------------|
 | A non-string literal (`true`, `42`, `[a, b]`) | The value itself, with its logical type |
-| A string that is **exactly one** whole `$node.output`, `$node.output.field`, or `$INPUTS.<name>` reference | The **logical value** — a boolean field arrives as a boolean, an object as an object (env delivery uses its canonical text: strings raw, everything else JSON) |
-| Any other string | A text template, substituted like `input:` (workflow vars and `$node.output` refs) |
+| A string that is **exactly one** whole `$node.output`, `$node.output.field`, or `$INPUTS.<name>` reference | The **logical value** — a boolean field arrives as a boolean, an object as an object (env delivery uses its canonical text: strings raw, everything else JSON). A `$node.output[.field]` reference to a node that did not run fails the node |
+| Any other string | A text template, substituted like `input:` (workflow vars and `$node.output` refs). The whole output of a skipped node is empty text here |
 
 An object value is reserved for the **binding directive** `{ from, if_skipped }`: `from` is
 one whole `$node.output[.field]` reference, and when that producer was **skipped** (a
 `when:`-false branch reached through `trigger_rule: all_done`) the binding takes `if_skipped`
-instead. A skipped producer with no `if_skipped` fails the node with the fix named — a
-binding never silently resolves to an empty string. `if_skipped` is literal data, so
+instead. A skipped producer with no `if_skipped` fails the node with the fix named, and so
+does the plain form `x: $node.output`, which has no place to declare one: a
+binding never silently resolves to an empty string. A producer that ran and printed nothing
+does give an empty string. `if_skipped` is literal data, so
 reference-looking text there is neither substituted nor validated as an output reference.
 
 ```yaml
@@ -356,8 +398,7 @@ array of every output of that type the run has recorded, oldest first, each
 binding declares `if_unreadable:` as `null` or an array, which it then takes. See
 [Binding every output of a type](/reference/workflow-language/#binding-every-output-of-a-type).
 
-Every referenced producer must be an upstream `depends_on` dependency — the loader rejects
-the workflow otherwise, so a binding can never race its producer. Node-local bindings are
+Every referenced producer [must be upstream](#the-producer-must-be-upstream). Node-local bindings are
 the **nearest** input layer: they win over a composed block's inputs, which win over the
 run's own `$INPUTS`.
 

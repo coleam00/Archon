@@ -28,6 +28,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { whoMayUse } from './route-access';
 import { routeWriters } from '../services/route-writers';
 import { toApiMessage } from './api-serializers';
 import {
@@ -66,6 +67,7 @@ const listMessagesRoute = createRoute({
 const sendMessageRoute = createRoute({
   method: 'post',
   path: '/api/conversations/{id}/message',
+  ...whoMayUse('conversationAccess'),
   tags: ['Conversations'],
   summary: 'Send a message (JSON or multipart with file uploads)',
   description:
@@ -97,6 +99,7 @@ const sendMessageRoute = createRoute({
 const cancelConversationRoute = createRoute({
   method: 'post',
   path: '/api/conversations/{id}/cancel',
+  ...whoMayUse('conversationAccess'),
   tags: ['Conversations'],
   summary: 'Stop the in-flight chat reply',
   description:

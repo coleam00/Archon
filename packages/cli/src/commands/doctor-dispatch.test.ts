@@ -6,6 +6,7 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
+import type { DoctorReport } from './doctor';
 
 mock.module('@archon/core', () => ({
   // No bundled workflows: this test is about dispatch, not workflow selection.
@@ -150,6 +151,18 @@ test('archon doctor --cwd reports what doctor run inside the directory reports',
     expect(inside.report).toContain('✓ Database: reachable (sqlite)');
     expect(inside.report).toContain('✓ Workflow files: 1 workflow(s) load');
     expect(inside.report).toContain('✗ Forge config: ');
+    const document = doctor(shell, '../home', '--cwd', project, '--json');
+    expect(document.exitCode).toBe(inside.exitCode);
+    const { ok, directory, checks } = JSON.parse(document.report) as DoctorReport;
+    expect({ ok, directory }).toEqual({ ok: false, directory: project });
+    for (const { label, message } of checks)
+      expect(inside.report).toContain(`${label}: ${message}`);
+    expect(checks).toContainEqual({
+      check: 'archon-skill',
+      label: 'Archon skill',
+      status: 'skip',
+      message: 'not installed (run `archon skill add .` if you use Claude Code or Codex skills)',
+    });
     // A relative home stays the one the shell named.
     expect(doctor(shell, '../home', '--cwd', project)).toEqual({
       exitCode: inside.exitCode,

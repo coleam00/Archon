@@ -342,36 +342,57 @@ describe('body-write receipts', () => {
     expect(mismatchedResultField(upsert, unproved)).toBe('markerDigest');
   });
 
-  test('a body edit receipt must name the requested target as well as the pull request', () => {
-    const edit = { operationId: 'edit', op: 'pr.edit-body', ref, body } as const;
-    const edited = (target: typeof ref): ForgeResponse => ({
+  test('an edit receipt must name the requested target, pull request, head and title', () => {
+    const edit = {
+      operationId: 'edit',
+      op: 'pr.edit',
+      ref,
+      headRevision: 'headsha',
+      title: 'New title',
+      body,
+    } as const;
+    const edited = (
+      facts: { target?: typeof ref; number?: number; head?: string; title?: string } = {}
+    ): ForgeResponse => ({
       operationId: 'edit',
       ok: true,
       result: {
-        op: 'pr.edit-body',
+        op: 'pr.edit',
         value: {
-          target,
+          target: facts.target ?? ref,
           outcome: 'applied',
           changed: true,
           pr: {
             schemaVersion: 1,
-            ...ref,
+            repo: ref.repo,
+            number: facts.number ?? ref.number,
             url: 'https://forge.example/team/repo/pull/7',
             head: 'feature',
             base: 'dev',
             is_draft: false,
             state: 'open',
             head_repo: ref.repo,
-            head_revision: null,
+            head_revision: facts.head ?? 'headsha',
             base_revision: null,
             maintainer_can_modify: null,
           },
+          titleDigest: contentDigest(facts.title ?? edit.title),
           bodyDigest: contentDigest('stored'),
         },
       },
     });
-    expect(matches(edit, edited(ref))).toBe(true);
-    expect(matches(edit, edited({ ...ref, number: 8 }))).toBe(false);
-    expect(storedBody(edit, edited(ref))).toBe('differently');
+    expect(matches(edit, edited())).toBe(true);
+    expect(matches(edit, edited({ target: { ...ref, number: 8 } }))).toBe(false);
+    expect(matches(edit, edited({ number: 8 }))).toBe(false);
+    expect(matches(edit, edited({ head: 'another' }))).toBe(false);
+    expect(matches(edit, edited({ title: 'Old title' }))).toBe(false);
+    expect(storedBody(edit, edited())).toBe('differently');
+
+    // An edit of one text says nothing about the other.
+    const { title: _title, ...bodyOnly } = edit;
+    expect(matches(bodyOnly, edited({ title: 'Old title' }))).toBe(true);
+    const { body: _body, ...titleOnly } = edit;
+    expect(matches(titleOnly, edited())).toBe(true);
+    expect(storedBody(titleOnly, edited())).toBeUndefined();
   });
 });

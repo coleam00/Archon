@@ -78,7 +78,7 @@ export const githubPluginMetadata = {
     'pr.view',
     PR_VIEW_ANY_STATE,
     'pr.create',
-    'pr.edit-body',
+    'pr.edit',
     'pr.ready',
     'pr.draft',
     'pr.close',
@@ -122,7 +122,7 @@ export interface GitHubOperationOptions {
   readonly fetch?: Fetch;
   /** Where answers to reads are kept to be revalidated; absent, every read is full. */
   readonly cacheDir?: string;
-  /** The wait inside a write's read-back; tests replace it so they do not sleep. */
+  /** The wait between a write's repeated reads; tests replace it so they do not sleep. */
   readonly sleep?: Sleep;
 }
 

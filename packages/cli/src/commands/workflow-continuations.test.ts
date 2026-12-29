@@ -1143,10 +1143,11 @@ test('watch continues after a failed pass and exits 0 when stopped: the failure 
   });
 });
 
-test('watch exits 75 before its next pass when the installed engine changed', async () => {
+/** Runs a watch whose engine changes in its first pass; returns its exit and what text it printed. */
+async function watchedEngineChange(json: boolean, current: string | undefined) {
   fingerprint = 'a';
   scan.mockImplementationOnce(async () => {
-    fingerprint = 'b';
+    fingerprint = current;
     return [];
   });
   // Ends the loop if the check misses the change, so the failure is an assertion, not a hang.
@@ -1154,17 +1155,71 @@ test('watch exits 75 before its next pass when the installed engine changed', as
     process.emit('SIGTERM');
     return [];
   });
-  await withoutSleeps(async () => {
-    expect(await workflowContinuationCommand(host, [], { json: true, watch: true })).toBe(75);
-    expect(scan).toHaveBeenCalledTimes(1);
-    expect(output.at(-1)).toEqual({
-      ok: true,
-      action: 'wake',
-      restart: 'engine_changed',
-      loaded: 'a',
-      current: 'b',
+  const printed: string[] = [];
+  const spies = (['log', 'error'] as const).map(stream =>
+    spyOn(console, stream).mockImplementation((line: string) => {
+      printed.push(`${stream}: ${line}`);
+    })
+  );
+  try {
+    await withoutSleeps(async () => {
+      expect(await workflowContinuationCommand(host, [], { json, watch: true })).toBe(75);
     });
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  // No pass starts on the old engine once the change is there.
+  expect(scan).toHaveBeenCalledTimes(1);
+  return printed.at(-1);
+}
+
+const ENGINE_CHANGED = {
+  ok: true,
+  action: 'wake',
+  restart: 'engine_changed',
+  loaded: 'a',
+  current: 'b',
+};
+
+test('a watch no job follows exits 75 when the engine changed, saying why and what to run', async () => {
+  const text = await watchedEngineChange(false, 'b');
+  expect(text).toStartWith('error: wake: this watch starts no more work');
+  expect(text).toContain('(a -> b)');
+  expect(text).toContain('archon workflow wake --watch again');
+  expect(text).toContain('archon workflow wake schedule install');
+
+  scan.mockReset();
+  scan.mockResolvedValue([]);
+  await watchedEngineChange(true, 'b');
+  expect(output.at(-1)).toEqual({
+    ...ENGINE_CHANGED,
+    message: text?.replace('error: wake: ', ''),
   });
+
+  // An upgrade that deletes the binary leaves no engine to name.
+  scan.mockReset();
+  scan.mockResolvedValue([]);
+  expect(await watchedEngineChange(false, undefined)).toContain('(a is gone)');
+});
+
+test('the watch the installed job started exits 75 when the engine changed, for the job to restart', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'archon-wake-job-'));
+  try {
+    const definition = join(directory, 'job.plist');
+    await writeFile(definition, 'job');
+    startedByJob(definition);
+    await watchedEngineChange(true, 'b');
+    expect(output.at(-1)).toEqual(ENGINE_CHANGED);
+
+    scan.mockReset();
+    scan.mockResolvedValue([]);
+    startedByJob(definition);
+    expect(await watchedEngineChange(false, 'b')).toBe(
+      'log: wake: engine changed (a -> b), exiting to restart'
+    );
+  } finally {
+    await removeTempTree(directory);
+  }
 });
 
 test('SIGTERM wakes installed idle sleep without firing its timer or scanning again', async () => {
@@ -1348,6 +1403,7 @@ function observation(receipts: string[]) {
     faults: [],
   };
   const stop = mock(async () => undefined);
+  const readPullRequests = mock(async () => ({ merged: false, errors: [] }));
   return {
     dispatch,
     pass,
@@ -1363,6 +1419,7 @@ function observation(receipts: string[]) {
       notices: [],
       stop,
       dispatch,
+      readPullRequests,
     },
   };
 }

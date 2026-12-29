@@ -178,19 +178,34 @@ export interface Landed {
  * work order lands once every member has, and cannot once one member cannot: an operator's end on
  * it decides nothing, since its members can still land. Any other item cannot land while an end
  * holds on it. A member already on the walk closes a cycle of links and reads `open`; whether a
- * wait can ever be met past a cycle is `readItemCondition`'s.
+ * wait can ever be met past a cycle is `readCondition`'s.
  */
 export async function readLanded(store: WorkOrderStore, item: WorkflowItem): Promise<Landed> {
   return landedOn({ store, walking: new Set() }, item);
 }
 
+/**
+ * The items `item` has yet to land through: itself and, for a work order, its parts at any
+ * depth, but for those with a merge on record. A merge recorded on one of them can change what
+ * `readLanded` says, because this is the same walk.
+ */
+export async function readUnmerged(
+  store: WorkOrderStore,
+  item: WorkflowItem
+): Promise<WorkflowItem[]> {
+  const unmerged = new Map<string, WorkflowItem>();
+  await landedOn({ store, walking: new Set(), unmerged }, item);
+  return [...unmerged.values()];
+}
+
 async function landedOn(
-  walk: Pick<Walk, 'store' | 'walking'>,
+  walk: Pick<Walk, 'store' | 'walking'> & { unmerged?: Map<string, WorkflowItem> },
   item: WorkflowItem
 ): Promise<Landed> {
   const { key } = item;
   const facts = await readOwnFacts(walk.store, item.id);
   const { links, merge, end } = facts;
+  if (merge === null) walk.unmerged?.set(item.id, item);
   if (merge !== null && !('type' in merge)) return { state: 'landed', why: `${key} has landed` };
   const unread = unreadFact(facts);
   if (unread !== undefined)

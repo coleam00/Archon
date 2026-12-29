@@ -133,7 +133,9 @@ export const COMMAND_EXITS = {
   'workflow wake': {
     engineChanged: {
       code: 75,
-      means: 'With --watch: Archon was updated; its supervisor should start it again',
+      means:
+        'With --watch: Archon changed. The installed wake job starts its watch again; a watch\n' +
+        'you ran by hand stays stopped until you start it',
     },
   },
 } as const satisfies Readonly<Record<string, Exits>>;

@@ -89,7 +89,7 @@ export function undrainedStartRef(requestId: string): string {
 
 const UNMET_HOLD_REF_PREFIX = 'unmet-hold:';
 
-/** The ref of a condition that can no longer be met, by its hold's id; nothing reads it back. */
+/** The ref of a condition that waits for good unless someone acts, by its hold's id; nothing reads it back. */
 export function unmetHoldRef(holdId: string): string {
   return `${UNMET_HOLD_REF_PREFIX}${holdId}`;
 }
@@ -115,7 +115,7 @@ export function containerLeakedRef(envId: string): string {
   return `${CONTAINER_LEAKED_REF_PREFIX}${envId}`;
 }
 
-/** The ref of the install's one item of due continuations no waker resumes. */
+/** The ref of the install's one item of work that waits for a waker while none passes. */
 export const NO_WAKER_REF = 'no-waker';
 
 /** The ref of the install's one item of trigger files that do not read. */

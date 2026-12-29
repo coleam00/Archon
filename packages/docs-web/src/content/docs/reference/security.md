@@ -183,7 +183,7 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 **Stored AI credentials:**
 - AI credentials belong to the install, stored by vendor and name. Runs, chat turns and conversation titles spend their project's default for the vendor, else the install's; the user who starts them does not choose. A default whose credential was removed, or stored credentials with no default, refuse rather than fall back; a title is then skipped. A delivered stored credential takes precedence over installation and project authentication settings; with nothing stored for a vendor, the provider's native precedence applies.
 - Credentials are encrypted at rest with **AES-256-GCM** using an auto-provisioned key (`~/.archon/credential-key`) or an explicit `TOKEN_ENCRYPTION_KEY` on managed installs. They are never logged and **never returned by any endpoint**: responses carry only vendor, name and kind. See [AI Provider Credentials](/reference/api/#ai-provider-credentials).
-- Storing and removing a credential (`/api/auth/providers/*`) and setting a default (`credentialUse`) are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. Reading the catalog (`GET /api/auth/providers`) and the list of credentials and defaults (`credentialList`) is open to anyone who reaches the install. The model-config routes (`/api/config/*`, including `tiers`) carry no secrets and work without an identity on solo installs. They follow the general API authentication gate when it is enabled. Credential routes require identity even when that gate is off.
+- Storing and removing a credential (`/api/auth/providers/*`) and setting a default (`credentialUse`) are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. Reading the catalog (`GET /api/auth/providers`) and the list of credentials and defaults (`credentialList`) is open to anyone who reaches the install. The same rule covers what else applies to everyone: setting and removing a project's variables (`/api/codebases/{id}/env`) and changing the install's model settings (`PATCH /api/config/*`). It holds even when the general API authentication gate is off. A user's own preferences (`/api/auth/me/ai-prefs/*`) stay theirs to change, and an install without distinct users acts as the operator.
 
 ### Target repo `.env` isolation
 
@@ -355,6 +355,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runPause` | `archon workflow pause` | `POST /api/run/pause` | The run's starter or an admin |
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
+| `runListEnded` | `archon workflow runs` | `POST /api/run/list-ended` | Anyone who reaches the install |
 | `runEndTurn` | `archon workflow end-turn` | `POST /api/run/end-turn` | The run's starter or an admin |
 | `runReleaseContainer` | `archon workflow release-container` | `POST /api/run/release-container` | The run's starter or an admin |
 | `nodeSessionReset` | `archon workflow reset-sessions` | `POST /api/node-session/reset` | Whoever may reach the conversation |

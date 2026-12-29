@@ -12,6 +12,7 @@ addressable.
 ## Output contract
 
 - `--json` → one clean JSON object on stdout; logs suppressed. Use when parsing.
+  A command whose usage does not show `[--json]` refuses it.
 - No flag → human-readable text; diagnostics on stderr.
 
 ## Overriding models for one run
@@ -50,6 +51,8 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | List recent runs (this project) | `archon workflow runs --json` |
 | Across all projects | `archon workflow runs --all --json` |
 | Filter by status / cap rows | `archon workflow runs --status running --limit 50 --json` |
+| What failed since a time, by status or by its boolean outcome, and why | `archon workflow runs --since 7d --failed --json` |
+| Runs that completed with a named outcome since a time | `archon workflow runs --since 7d --outcome <name> --json` |
 | One run's status/error | `archon workflow get <run-id> --json` |
 | One run with per-node detail | `archon workflow get <run-id> --verbose --json` |
 | One run with raw event rows | `archon workflow get <run-id> --verbose --events --json` |
@@ -130,9 +133,15 @@ unclear, risky, or outside what they have told you.
 `answer --ref` **records the answer and stops**: it does not execute the run in your
 shell. The answered pause is a due continuation: a running `archon serve`, or
 `archon workflow wake [--watch]`, continues it without anyone resuming by hand. The
-result says so with `continues: true`. When no host continues it, as for a container
-run (including a container write-back), it carries `resumeCommand`: run that
-`archon workflow resume --run <run-id>` yourself.
+result's `continuation.kind` says whether one will:
+
+- `scheduled`: a waker continues the run. Do not resume it.
+- `not_scheduled`: no waker runs on this install. Run its `resumeCommand`, or start a waker
+  with a command from its `wakeWith`.
+- `waker_unknown`: it cannot be known. Read the run with `archon workflow get <run-id>`, and
+  run `resumeCommand` only if it stays paused.
+- `not_continuable`: no waker takes the run up, as for a container run (including a
+  container write-back). Run its `resumeCommand`.
 
 
 

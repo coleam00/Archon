@@ -532,7 +532,7 @@ when: "$LOOP_PREV.run-tests.output.verdict == 'red'"
 previous iteration; it is a condition reference, not text substitution. On iteration 1,
 there is no prior output, so it resolves to `''` and the non-empty equality above is false.
 
-- `$nodeId.output` references the full output string of a completed node
+- `$nodeId.output` references the full output string of an upstream node. A condition that reads a node this one does not wait for is rejected at load (see [The producer must be upstream](/reference/variables/#the-producer-must-be-upstream))
 - `$nodeId.output.field` accesses a JSON field (for `output_format` nodes)
 - `$nodeId.output.a.b` accesses nested object fields, checked against every declared schema
   segment. Paths stop at arrays; indexing, wildcards, and expressions are unsupported.
@@ -603,7 +603,9 @@ output instead.
 
 ### `$node_id.output` Substitution
 
-In node prompts and commands, reference the output of any upstream node:
+In node prompts and commands, reference the output of any upstream node. The node must be in
+`depends_on`, directly or through other nodes, or the workflow does not load: see
+[The producer must be upstream](/reference/variables/#the-producer-must-be-upstream).
 
 ```yaml
 nodes:
@@ -958,7 +960,7 @@ curl -X POST http://localhost:3090/api/wait/signal \
 
 Use a Better Auth session cookie instead of `X-Archon-User` when browser authentication is enabled. The header is only for a trusted reverse proxy or loopback client; an auth-disabled local install can omit it. `data` is optional and becomes the wait's `payload`. The signal and its audit event are committed together. A ref whose wait was already signaled, expired, or ended is refused as `item_closed`, one to an earlier wait of a run now at another as `item_moved`, and one to a pause that is not an event wait as `not_event_wait`; nothing is written.
 
-The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself, and notices a signal, while it is alive. A run `archon workflow run` started and still follows needs no server either: at the wait's deadline the follower starts a detached pass of `archon workflow wake`, which continues the run, and another after the engine's retry time if that pass is refused, for example for a full resource. A run started with `--no-follow` on a CLI-only install continues through a wake job or `archon serve`. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due and signaled waits without a server; a running `archon serve` performs the same scan automatically unless started with `--no-wake`. The signal records the event; `archon workflow signal` then tries to continue the run at once in its own process. A signal sent over HTTP is continued by the server's scan, or, on a server started with `--no-wake`, only recorded: its response then reports `not_scheduled`, and `archon workflow wake`, a watch, the wake job or another server continues the run ([API reference](/reference/api/#attention-queue)). The same scan continues an attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume --run <run-id>`. An event wait an older version recorded without a `pauseId` cannot be signaled and is not continued on its deadline: attention lists it as needing the operator, who abandons it. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
+The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself, and notices a signal, while it is alive. A run `archon workflow run` started and still follows needs no server either: at the wait's deadline the follower starts a detached pass of `archon workflow wake`, which continues the run, and another after the engine's retry time if that pass is refused, for example for a full resource. A run started with `--no-follow` on a CLI-only install continues through a wake job or `archon serve`. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due and signaled waits without a server; a running `archon serve` performs the same scan automatically unless started with `--no-wake`. The signal records the event; `archon workflow signal` then tries to continue the run at once in its own process. A signal sent over HTTP is continued by the server's scan, or, on a server started with `--no-wake`, only recorded: `archon workflow wake`, a watch, the wake job or another server then continues the run, and the response's `continuation` says whether one is known to run ([API reference](/reference/api/#attention-queue)). The same scan continues an attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume --run <run-id>`. An event wait an older version recorded without a `pauseId` cannot be signaled and is not continued on its deadline: attention lists it as needing the operator, who abandons it. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
 
 A wait may be the sole terminal sink in a `loop_group` body. Archon then escalates the persisted cursor to the group and rechecks the group's completion condition after the wait completes. `max_iterations` still bounds uninterrupted autonomous iterations, but continuing past a terminal `attention` wait (an answer) permits one fresh iteration even after that bound; each further probe needs another answer. The next iteration reads the answer as `$LOOP_PREV.<wait-id>.output`. A non-terminal body wait is rejected because resuming a partial iteration would otherwise require replaying already-completed sibling work. A terminal `attention` wait is read past for the group's output, so `$group.output` is the work the wait depends on; see [Pausing to ask inside the body](/guides/loop-nodes/#pausing-to-ask-inside-the-body). Waits below more than one nested `loop_group` boundary are not supported.
 
@@ -1421,11 +1423,16 @@ value from a producer that was **skipped**. Declare that case per binding with t
 coalescing decision ("ready if either branch said so") stays in the consuming script, which
 is the YAML-coordinates / code-computes split. A skipped producer with **no**
 `if_skipped` fails the node with the
-binding, producer, and fix named: a binding never silently resolves to `''`.
+binding, producer, and fix named: a binding never silently resolves to `''`. The plain form
+`initial: $initial-ready.output` is the same read with no `if_skipped`, so it fails too. An
+empty output of a producer that did run stays an empty text. A value that mixes a reference
+with other text, such as `"Plan: $plan.output"`, is a template and not a binding to one
+output: there the whole output of a skipped node is empty text.
 `if_skipped` is literal data, so reference-looking text there is neither substituted nor
 validated as an output reference.
-The same directive works in an include's or a `workflow:` node's `with:` (see
-[Passing values into an included block](#passing-values-into-an-included-block)).
+The same rule and directive hold in an include's or a `workflow:` node's `with:` (see
+[Passing values into an included block](#passing-values-into-an-included-block)). A
+`workflow:` or `fan_out:` node fails before any child starts.
 
 `if_skipped` covers a producer that completed as **skipped**, including an exec node that
 ran until an opted-in timeout. A producer that **failed** always fails the binding too,
@@ -1437,8 +1444,8 @@ failure, and neither `when:` nor an inline `$node.output` reference in a prompt/
 body can substitute for it: every one of them fails the same way against a failed producer,
 whether the reference is fielded or whole-text.
 
-Two guarantees the loader enforces: every bound producer must be reachable through
-`depends_on` (a binding can never race its producer; a
+Two guarantees the loader enforces: every bound producer
+[must be upstream](/reference/variables/#the-producer-must-be-upstream) (a
 [typed-outputs binding](#binding-every-output-of-a-type) holds every
 producer of its type to the same rule), and two binding names may not fold to
 the same `INPUTS_*` env key. At runtime, node-local bindings are the **nearest** input
@@ -2521,6 +2528,15 @@ value can go: a `command:` or `script:` node's `with:` value that is exactly
 `loop:` prompt, or an attention message, is substituted at load, so it is a load error that
 names the node and field.
 
+A plain value that is exactly one `$node.output[.field]` reference follows the same rule
+wherever the block reads the input as a value: a `with:` value that is exactly
+`$INPUTS.<name>`, or an `INPUTS_<UPPER_SNAKE>` variable. When the producer did not run, the
+reading node fails. Every `bash:` and `script:` node of the block, and every `until_bash:`
+check, receives all of the block's inputs, so each of them fails, also one that never reads
+that input. Where `$INPUTS.<name>` stands in a prompt or other text, the reference itself is
+inserted there at load, and the whole output of a skipped node is empty text. Pass
+`{ from: $node.output }` to make an AI node's prompt fail instead.
+
 The second exception is `{ outputs }` with an optional `if_unreadable`: only a script
 node's own `with:` reads it (see
 [Binding every output of a type](#binding-every-output-of-a-type)), so here it is a load
@@ -3351,14 +3367,44 @@ pack's file. When that file is missing and one under another key for a pack of t
 exists, such as `review-kit.yaml` beside a run that reads `acme.review-kit.yaml`,
 `archon validate workflows` warns, and a fresh run names both files in its startup message
 and in a `workflow_notice`. The run still starts without the project's values, unless a
-`required` setting is left unset; then the refusal names both files too. The file is read from the run's own checkout
-(its worktree, for an isolated run) when the run starts. An isolated run sees the file only if
-it is committed or listed under
-[`worktree.copyFiles`](/reference/configuration/#worktree-file-copying-worktreecopyfiles).
+`required` setting is left unset; then the refusal names both files too.
+
 An unknown key, a value of the wrong type, or any top-level key other than `settings:` refuses
-the run at that point, before any node runs, naming the file and the key; for an isolated run
-that is after its worktree was created. A `required` setting must be set there, given a default
+the run when it starts, before any node runs, naming the file, the side it was read from and the
+key; for an isolated run that is after its worktree was created. A `required` setting must be set there, given a default
 by a workflow `inputs:` entry of the same name, or passed with `--input`.
+
+**Where settings are read.** A run that gets a worktree reads `.archon/packs/` from the
+project's **base branch as fetched when the start is prepared, with the files uncommitted in the
+launch checkout on top**, as it reads its [other
+definitions](/reference/configuration/#where-a-run-reads-archonconfigyaml). It never reads them
+from the change it works on:
+
+- A setting that lands on the base branch is used by the next run on any open change, without
+  merging it into the change or pulling it into your checkout. For an item with a landing branch,
+  that branch is the base.
+- A change that edits the settings file runs under the base branch's values until it has landed.
+- An uncommitted, untracked or gitignored settings file in the launch checkout counts, so you can
+  try a value before you commit it. A settings file that is uncommitted there and also changed on
+  the base branch refuses the start until you settle it.
+- This holds also when the workflows come from an explicit source (`workflow try --source`, a
+  binding's `launch.discoveryCwd`): settings belong to the project, not to the source. Such a start
+  needs a base branch it can read, too.
+- A `workflow:` child of such a run takes the settings its parent started with. A run that edits
+  the settings file does not change the rules its children run under. A child of an in-place run
+  reads the settings file in its own working directory instead: with `isolation: worktree`, that is
+  the committed file in the child's worktree.
+
+An in-place run and a folder project read the settings file in their working directory. The run
+records the commit and the uncommitted files its settings came from in
+`metadata.workflow_source.pack_settings`, and `archon workflow get` prints them.
+
+**A file a setting names does not follow this rule.** A `file: true` value is kept as written, and
+the run opens the path in its own checkout, so a change can edit the text of a file its settings
+name. A pack that gates on such text must read it from the base branch itself, for example with
+`git show`. When a setting on the base branch names a file the change's checkout lacks, the run is
+refused, naming the setting, the side it came from and the path: merge the base branch into the
+change, or name the file by an absolute path.
 
 Run [`archon validate workflows`](/reference/cli/#validate-workflows-name) to check project
 pack settings before starting a run. It reports invalid values, undeclared names and missing
@@ -3698,18 +3744,16 @@ run's GitHub credential, about the repository the run acts on:
 
 - When the run's inputs, with its pack settings and input defaults merged in as the run
   starts with them, set both inputs `repository` names, the check judges that repository
-  alone. The settings are read where the run reads its other configuration at start: an
-  adopted run's worktree or branch, a sub-run's parent checkout, or else the project's
-  checkout. The run then starts with both inputs set to the values judged, so a worktree
-  created after the check whose settings name another repository does not move the run. The
+  alone. The settings are [the ones the run starts with](#pack-settings). The run then starts
+  with both inputs set to the values judged. The
   checkout's remotes are not read, so a capable mirror cannot start a run whose repository
   fails.
 - When they set neither, or the pack declares no `repository`, the check asks for each remote
   of the project's checkout, and the run starts when one remote passes. A mirror no plugin
   claims, or one the credential cannot read, does not refuse a run its canonical remote serves.
-  The check does not prove the run acts on a checked remote: when a worktree created after the
-  check names a repository in its own pack settings, the run reads that repository there,
-  unchecked.
+  The check does not prove the run acts on a checked remote: a sub-run that gets its own worktree
+  from a parent that runs in place reads its settings again there, and a repository they name is
+  not checked.
 - When they set only one, the run is refused with `no_forge_repository`.
 
 A repository passes when its plugin advertises every listed capability, its credential
@@ -3820,7 +3864,9 @@ A `workflow:` node has **one** input channel per invocation: either the untyped 
 Setting both on one node is a load error. Values follow the same rule as an include's `with:`:
 JSON literals, except that `{ from, if_skipped }` is the binding directive, resolved before the
 child starts (see
-[Passing values into an included block](#passing-values-into-an-included-block)). Use `with:`
+[Passing values into an included block](#passing-values-into-an-included-block)). A plain
+`$node.output` value whose node did not run fails the node, and no child starts. `input:` is a
+text template, where the whole output of a skipped node is empty text. Use `with:`
 when the child declares named `inputs:` or when its `command:` bodies need named values:
 
 ```yaml
@@ -4076,9 +4122,8 @@ can line results up against the input list positionally.
 | `max_parallel` | `5` | Positive integer limiting unfinished children, or `all` to open every resolved item together. `all` is supported on `workflow:` nodes only. |
 | `join` | `all_done` | How N child outcomes reduce to one node outcome (below). |
 
-The `items` producer must be an upstream dependency: the loader rejects a reference to a
-node this one doesn't transitively depend on, so the array can never be read before it is
-written.
+Every node `items` reads [must be upstream](/reference/variables/#the-producer-must-be-upstream) of the
+fan-out, so the array can never be read before it is written.
 
 #### `max_parallel` bounds concurrency, not count
 

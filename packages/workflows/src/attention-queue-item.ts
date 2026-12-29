@@ -509,22 +509,23 @@ const unmetHoldItemSchema = z
     /** The held item. */
     item: workflowItemSchema,
     /**
-     * The condition on it, what it waits for, and why that can no longer be: the awaited item
-     * ended without a merge, or items wait on each other. `pausedAt` is when it was set.
+     * The condition on it, what it waits for, and why that needs someone: the awaited item ended
+     * without a merge, the awaited pull request was closed without merging or cannot be read, or
+     * items wait on each other. `pausedAt` is when it was set.
      */
     ...unmetHoldSchema.shape,
   })
   .meta({
     id: 'AttentionQueueUnmetHoldItem',
     description:
-      'A hold on an item until another item has landed, which can no longer be met: the awaited item ended without a merge, or items wait on each other. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the awaited item can land again or has landed, or the held item is closed.',
+      'A hold on an item until another item has landed or a pull request has merged, which would wait for good unless someone acts: the awaited item ended without a merge, the pull request was closed without merging, reads of a pull request keep failing, or items wait on each other. `why` says which. What it keeps starts once it is withdrawn (`holdWithdraw` with its `setId`). It takes no answer, and closes by itself when the wait can end again or has ended, or the held item is closed.',
   });
 
 /**
- * A start waiting on a host: a binding start not yet prepared, a queued request, or a file-store
- * receipt document that does not read.
+ * A start waiting for a drain of its host: a binding start not yet prepared, a queued request, or
+ * a file-store receipt document that does not read.
  */
-const drainFailedStartSchema = z.discriminatedUnion('kind', [
+const waitingStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
     receiptId: z.string(),
@@ -552,7 +553,7 @@ const drainFailedItemSchema = z
      * host again once the cause is fixed. `pausedAt` is when the host started failing.
      */
     host: z.object({ hostId: z.string(), cause: z.string(), failedAt: z.string().datetime() }),
-    starts: z.array(drainFailedStartSchema).min(1),
+    starts: z.array(waitingStartSchema).min(1),
     drainWith: z.string(),
   })
   .meta({
@@ -588,11 +589,24 @@ const noWakerItemSchema = z
     kind: z.literal('no_waker'),
     ...itemBase,
     /** Every due continuation a wake pass would take, in the order it takes them. */
-    continuations: z
-      .array(
-        z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
-      )
-      .min(1),
+    continuations: z.array(
+      z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
+    ),
+    /**
+     * Every event binding a watcher would read: one without a fault, of a source with
+     * `observe`. Empty while a process that watches events runs, such as `archon serve --no-wake`.
+     */
+    rules: z.array(
+      z.object({ sourceInstanceId: z.string(), bindingId: z.string(), file: z.string() })
+    ),
+    /**
+     * The starts waiting on the hosts this install drains, at most 100 binding starts of each
+     * host. Empty while a process that watches events runs, since it drains them, or while a run is
+     * live, since its end does. A queued start is listed only when a drain would admit it now
+     * (`listDrainableStarts`). A binding start a hold keeps is left out, and so is any start on a
+     * host whose last drain failed (`drain_failed`).
+     */
+    starts: z.array(waitingStartSchema),
     /** When the gone watch or server last recorded a pass; null when none is recorded. */
     lastPass: z.string().nullable(),
     /** The commands that start a waker on this install's store. */
@@ -601,7 +615,7 @@ const noWakerItemSchema = z
   .meta({
     id: 'AttentionQueueNoWakerItem',
     description:
-      'Continuations that are due while no waker runs on this install. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
+      'Work only a waker moves, while none runs on this install: `continuations` that are due, event `rules` nothing reads and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
   });
 
 const unreadTriggerFilesItemSchema = z

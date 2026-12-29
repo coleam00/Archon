@@ -36,7 +36,7 @@ import * as refusedStartsDb from '../db/refused-starts';
 import { createStartWithdrawals } from '../db/withdrawn-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
-import * as holdsDb from '../db/holds';
+import { sqlHoldStore } from '../db/hold-store';
 import * as itemLinksDb from '../db/item-links';
 import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
@@ -55,8 +55,11 @@ import {
   deleteRunEventsPastRetention,
   listOldWorkflowRuns,
   listRunFilesRetention,
+  recordPendingRunConversation,
   retireRunFiles,
+  updateWorkflowRunMetadataIfPending,
 } from '../db/workflow-run-writes';
+import { listEndedRuns } from '../db/workflow-run-lists';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
@@ -67,10 +70,6 @@ import {
 } from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
-import {
-  recordPendingRunConversation,
-  updateWorkflowRunMetadataIfPending,
-} from '../db/workflow-run-writes';
 import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
 import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
@@ -442,14 +441,7 @@ export function createWorkflowStore(): IWorkflowStore {
     ...createSqlStateDocumentStore(() => connection.getDatabase()),
     subscribeAttention,
     setToolCallAttention: workflowDb.setToolCallAttention,
-    listHolds: holdsDb.listHolds,
-    setHold: holdsDb.setHold,
-    setItemCondition: holdsDb.setItemCondition,
-    liftMetHolds: holdsDb.liftMetHolds,
-    setRunHold: holdsDb.setRunHold,
-    allowHold: holdsDb.allowHold,
-    withdrawHold: holdsDb.withdrawHold,
-    holdsKeeping: holdsDb.holdsKeeping,
+    ...sqlHoldStore,
     listHeldStarts: () => listHeldStarts(),
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
@@ -457,8 +449,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listPreparingStarts,
     listRefusedStarts,
     listCheckoutPaths,
-    getRunLimit: installHold.getRunLimit,
-    listUsageLimitedStarts: installHold.listUsageLimitedStarts,
+    ...installHold.admissionReports,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
     pendingRunSlotFull,
@@ -498,6 +489,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listResumableRunsForConversation: workflowDb.listResumableRunsForConversation,
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
+    listEndedRuns,
     findOpenWorkRuns: workflowDb.findOpenWorkRuns,
     getItemRuns: itemsDb.getItemRuns,
     getItem: itemsDb.getItem,

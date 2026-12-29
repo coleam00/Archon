@@ -68,11 +68,7 @@ import {
 } from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 import { DEFAULT_ATTENTION_POLL_INTERVAL_MS } from '../services/run-attention-watch';
-import {
-  answerContinuation,
-  answerContinuationSchema,
-  type AnswerDeps,
-} from './answer-continuation';
+import { runContinuation, runContinuationSchema, type AnswerDeps } from './answer-continuation';
 
 const refSchema = z.string().min(1);
 // Every input schema is strict: a key an operation does not take is refused as
@@ -368,7 +364,7 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     action: z.literal('answer'),
     item: attentionQueueItemVariants.ask,
     runId: z.string(),
-    continuation: answerContinuationSchema,
+    continuation: runContinuationSchema,
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -422,7 +418,7 @@ async function answerOutcome(
           answered: 'run',
           item: result.item,
           runId: result.item.run.id,
-          continuation: await answerContinuation(deps, result.item.run.id, result.continues),
+          continuation: await runContinuation(deps, result.item.run.id, result.continues),
         },
       };
     case 'unknown':

@@ -5,7 +5,13 @@
  */
 import { basename, dirname, join, resolve } from 'node:path';
 import type { JsonValue } from '@archon/workflows/output-ref';
-import { resolveRunStartValues } from '@archon/workflows/pack-settings';
+import {
+  assertReadFileSettings,
+  resolveRunStartValues,
+  type PackSettingsSource,
+} from '@archon/workflows/pack-settings';
+import { preparedPackSettings } from '@archon/workflows/workflow-source';
+import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { unsuppliedItemInputs } from '@archon/workflows/run-result';
 import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
@@ -17,6 +23,8 @@ import {
   type WorkflowLoadResult,
 } from '@archon/workflows/schemas/workflow';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
+
+import { worktreeSettingFiles } from './run-pack-settings';
 
 export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
 
@@ -111,17 +119,39 @@ export class BindingNeedsItemError extends Error {
  * skips preparation; its claim decides it. Pack settings are read only when an item input is
  * still unsupplied, so a missing `required` setting keeps failing where the run starts.
  */
-export async function assertItemNotNeeded(
-  cwd: string,
+async function assertItemNotNeeded(
+  settings: PackSettingsSource,
   workflow: ResolvedWorkflow,
   supplied: Record<string, JsonValue> | undefined
 ): Promise<void> {
   const startInputs =
     unsuppliedItemInputs(workflow, supplied).size === 0
       ? supplied
-      : (await resolveRunStartValues(cwd, workflow, supplied)).inputs;
+      : (await resolveRunStartValues(settings, workflow, supplied)).inputs;
   const refused = itemlessStartRefusal(workflow, { child: false, hasItem: false }, startInputs);
   if (refused) throw new BindingNeedsItemError(refused.text);
+}
+
+/**
+ * The settings a start would read, checked before it takes a slot, so a refusal lands on the
+ * item's stop: the values an item-less start needs, then the files its settings name. The
+ * run's worktree is cut from the base, so a file only the base holds counts too. A start on
+ * another run's checkout opens its files there, not in `cwd`: its run's own start checks them.
+ */
+export async function assertStartSettings(
+  source: PreparedWorkflowSource,
+  cwd: string,
+  workflow: ResolvedWorkflow,
+  supplied: Record<string, JsonValue>,
+  { itemKey, checkoutFrom }: Pick<ResourceStartBindingIntent, 'itemKey' | 'checkoutFrom'>
+): Promise<void> {
+  const settings = preparedPackSettings(source, cwd);
+  if (itemKey === undefined) await assertItemNotNeeded(settings, workflow, supplied);
+  if (checkoutFrom) return;
+  const files = source.packSettings
+    ? worktreeSettingFiles(cwd, source.packSettings)
+    : { root: cwd };
+  await assertReadFileSettings(settings, files, workflow, supplied);
 }
 
 /**

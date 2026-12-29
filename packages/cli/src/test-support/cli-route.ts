@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { clearConfigCache } from '@archon/core/config/config-loader';
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
-import { runAi, runPack, runTrigger } from '../routes/commands';
+import { runAi, runPack, runTrigger, runValidate } from '../routes/commands';
 import type { CliRouteContext } from '../routes/context';
 import {
   prepareWorkflowRoute,
@@ -42,6 +42,7 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
 export const route = {
   trigger: runTrigger,
   pack: runPack,
+  validate: runValidate,
   ai: runAi,
   // `workflow run` is the runStart operation; dispatch always selects it.
   run: workflowRoute(runUnknownWorkflowSubcommand),

@@ -15,6 +15,7 @@ A change that our checks approved and the host cleared lands without an ask when
   - the forge or provider contract a plugin implements;
   - how providers authenticate, or how credentials and environment reach a run;
   - isolation and worktree ownership, and how processes are stopped;
+  - the rules the factory works by here: its settings (`.archon/packs/`) and its policy (`.archon/factory/`). A run reads a policy file from the change it works on, so a change to one is judged by its own text;
   - release and CI workflows.
 - **It can be undone.** Reverting the merge puts things back.
 - **Nothing is open.** Deliver ended with no ask, no disputed finding, and nothing the checks marked as not checked that the item's acceptance depends on.

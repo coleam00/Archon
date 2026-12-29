@@ -377,7 +377,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_refused_start_runs`** - The runs a refused binding start saw on the items with its key and below their steps, copied in the transaction that records the refusal, as an end's are
   - One row per run: `receipt_id` and `binding_id` (the refused binding row, deleted with it), `run_id` (no foreign key) and `execution_claim`
   - The refusal still stops its item while every step there, and every run below one, is one it saw and not resumed since; a step started by the same receipt, or by the same engine event (the same `source_actor` and `delivery_id` on a run-ended, run-failed or asks-settled receipt; each failure of a run is its own delivery), is left out of that comparison. `runs_seen_recorded` on the binding row marks the copy made, since an empty copy is valid. NULL means an older binary recorded the refusal, before the table or after it beside a newer binary; such a refusal is read by the rule that binary listed it by, a step started on the item after its row was last written
-- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon item merge-record`, a run's `pr.merge`, or a run's end that reads the forge for the item's change, `via` `engine`)
+- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon item merge-record`, a run's `pr.merge`, or, `via` `engine`, a run's end or the server's and `workflow wake`'s read of a pull request a hold waits for)
   - Append-only, one row per item: `item_id` is the primary key, so the fact is recorded once and a second report keeps the first
   - `change` (the forge's identity of the merged change, never parsed), `merge_commit` (nullable), `merged_at` (the forge's merge time), `via`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
 - **`remote_agent_item_landings`** - The branch an item's change lands on (`archon landing record`)
@@ -448,7 +448,9 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `scope` is `project` or `item`; `project_key` names the project, and `item_id` the item for an item hold, which also covers every item `part_of` it through active links. One row per project and per item (partial unique indexes), with `set_by`, `set_at` and `reason`
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
 
-- **`remote_agent_until_holds`** - Holds on one item until another item has landed (`archon hold set --until-item`)
+- **`remote_agent_until_holds`** - Holds on one item until another item has landed or a pull request has merged (`archon hold set --until-item`, `--until-pull-request`)
+
+- **`remote_agent_pull_request_reads`** - What the forge last said of each pull request such a hold waits for, and when it may be asked again
 
 - **`remote_agent_run_holds`** - Run holds the engine sets on an ended run whose host commands it could not confirm stopped ([run holds](/reference/cli/#run-holds))
   - One row per held run (`run_id`, deleted with the run), with `set_id`, `set_by` (`engine`), `set_at` and a `reason` naming what was not confirmed. `archon hold withdraw --run` deletes it

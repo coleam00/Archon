@@ -13,7 +13,11 @@ import { providerConflictMessage } from './node-model-resolution';
 import { isFolderCodebase } from './run-paths';
 import { resolveRunRemote } from './run-remote';
 import { prepareRunAiConfiguration, type PreparedRunAiConfiguration } from './run-preflight';
-import { runProjectConfigRoot } from './workflow-source/load';
+import {
+  preparedPackSettings,
+  runPackSettings,
+  runProjectConfigRoot,
+} from './workflow-source/load';
 import type { DagNode, ResolvedWorkflow, WorkflowExecutionResult, WorkflowSource } from './schemas';
 import {
   CONTINUATION_MODES,
@@ -169,8 +173,9 @@ export async function resolveRunDispatch(
 }
 
 /**
- * The run's pack and its inputs. A fresh run resolves them now, from its
- * working directory's `.archon/packs/` file, before its row exists or any node spends.
+ * The run's pack and its inputs. A fresh run resolves them now, before its row exists or any
+ * node spends, from the `.archon/packs/` file its capture holds, else its working
+ * directory's. A file a setting names is always looked for in the working directory.
  * A continuation keeps what its record says, exactly as it keeps `source`: a record
  * without a pack is a run that had none, and a project file edited since the start
  * reaches no resumed run.
@@ -204,7 +209,17 @@ async function resolveRunPacks(
   const supplied =
     (opts.preCreatedRun ? readSubrunMetadata(opts.preCreatedRun.metadata).inputs : undefined) ??
     opts.inputs;
-  const { inputs, settingsMismatch } = await resolveRunStartInputs(cwd, workflow, supplied);
+  // A row accepted before launch records its capture; a run handed one (a `workflow:` child)
+  // records it only once it is adopted, after this.
+  const settings = opts.preparedSource
+    ? preparedPackSettings(opts.preparedSource, cwd)
+    : runPackSettings(opts.preCreatedRun?.metadata, cwd);
+  const { inputs, settingsMismatch } = await resolveRunStartInputs(
+    settings,
+    { root: cwd },
+    workflow,
+    supplied
+  );
   return {
     metadata: {
       ...(workflow.pack !== undefined

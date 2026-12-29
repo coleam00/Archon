@@ -82,7 +82,7 @@ export async function discoverWorkflows(
      * config.
      */
     envVarNames?: readonly string[];
-    /** Continuing a run already admitted; see `DiscoveryContext.admittedRun`. */
+    /** Continuing a run already admitted; see `ParseContext.admittedRun`. */
     admittedRun?: boolean;
   }
 ): Promise<WorkflowLoadResult> {

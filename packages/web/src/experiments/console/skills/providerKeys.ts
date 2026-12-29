@@ -52,7 +52,7 @@ export function pollProviderOAuth(
   });
 }
 
-/** GET /api/auth/providers: whether the caller may manage credentials, and the agent matrix. */
+/** GET /api/auth/providers: the connectable vendors and the agent matrix. */
 export function listProviderKeys(): Promise<ProviderKeyList> {
   return requestJson('/api/auth/providers', 'get');
 }

@@ -32,7 +32,7 @@ const stateCommands: CommandHelp[] = [
     kind: 'command',
     command: 'state',
     subcommand: 'get',
-    spec: 'state get <name> [--raw]',
+    spec: 'state get <name> [--raw | --json]',
     description: 'Read the latest value and revision',
     prints: `always one JSON document, { scope, name, revision, value, lease }; with --raw the\ntext alone; ${FAILURE}`,
     scopedFlags: [
@@ -44,7 +44,7 @@ const stateCommands: CommandHelp[] = [
     kind: 'command',
     command: 'state',
     subcommand: 'put',
-    spec: 'state put <name> --if-revision <n> [--raw] [--lease|--release-lease] [--held]',
+    spec: 'state put <name> --if-revision <n> [--raw] [--lease|--release-lease] [--held] [--json]',
     description: 'Replace the value with JSON (or --raw text) from stdin',
     prints: `always one JSON document, the scope and the revision written; ${FAILURE}`,
     scopedFlags: [
@@ -61,7 +61,7 @@ const stateCommands: CommandHelp[] = [
     kind: 'command',
     command: 'state',
     subcommand: 'patch',
-    spec: 'state patch <name> [--if-revision <n>] [--lease|--release-lease] [--held]',
+    spec: 'state patch <name> [--if-revision <n>] [--lease|--release-lease] [--held] [--json]',
     description: 'Apply {ops:[...]} from stdin to the latest value',
     prints: `always one JSON document, the scope and the revision written; ${FAILURE}`,
     scopedFlags: [ifRevisionFlag, ...leaseFlags, ...scopeFlags],
@@ -70,7 +70,7 @@ const stateCommands: CommandHelp[] = [
     kind: 'command',
     command: 'state',
     subcommand: 'delete',
-    spec: 'state delete <name> [--if-revision <n>] [--held]',
+    spec: 'state delete <name> [--if-revision <n>] [--held] [--json]',
     description: 'Mark a document deleted; a later put can create it again',
     prints: `always one JSON document, the scope and the tombstone's revision; ${FAILURE}`,
     deletes:
@@ -81,7 +81,7 @@ const stateCommands: CommandHelp[] = [
     kind: 'command',
     command: 'state',
     subcommand: 'log',
-    spec: 'state log <name> [--limit <n>]',
+    spec: 'state log <name> [--limit <n>] [--json]',
     description: 'Read revisions newest first, including writers and operations',
     prints: `always one JSON document, { scope, name, revisions }; ${FAILURE}`,
     scopedFlags: [{ spec: '--limit <n>', description: 'At most n revisions' }, ...scopeFlags],
@@ -90,7 +90,7 @@ const stateCommands: CommandHelp[] = [
     kind: 'command',
     command: 'state',
     subcommand: 'list',
-    spec: 'state list [--prefix <p>] [--values]',
+    spec: 'state list [--prefix <p>] [--values] [--json]',
     description: 'List document names with their latest revision and writer',
     prints: `always one JSON document, { scope, documents }; ${FAILURE}`,
     scopedFlags: [
@@ -103,7 +103,7 @@ const stateCommands: CommandHelp[] = [
     kind: 'command',
     command: 'state',
     subcommand: 'claim',
-    spec: 'state claim',
+    spec: 'state claim [--json]',
     description:
       'In a run: take the lease of the first document in [{name, ifRevision}, ...] from stdin that is still at that revision and not leased by a live run',
     prints: `always one JSON document, { scope, claimed, skipped }; claimed is null when none could be\ntaken; ${FAILURE}`,

@@ -382,7 +382,16 @@ test.each([false, true])(
           mode: { type: 'enum', values: ['a', 'b'], default: 'a', section: 'Gates' },
           policy: { type: 'string', file: true, section: 'Docs' },
         });
-        expect((await resolveRunStartInputs(project, shipped.workflow, undefined)).inputs).toEqual({
+        expect(
+          (
+            await resolveRunStartInputs(
+              { root: project },
+              { root: project },
+              shipped.workflow,
+              undefined
+            )
+          ).inputs
+        ).toEqual({
           mode: 'b',
         });
       }

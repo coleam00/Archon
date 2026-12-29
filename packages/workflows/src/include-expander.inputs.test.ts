@@ -919,7 +919,7 @@ describe('expandWorkflowIncludes — a binding directive in with: (#5760)', () =
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
     expect(workflows.has('parent')).toBe(false);
     expect(errors.find(e => e.filename === 'parent')?.error).toContain(
-      "binding 'with.x' references '$a.output', which is not an upstream dependency"
+      "Node 'n' inside included workflow 'blk' field 'inputs.x.from' references '$a.output', which is not an upstream dependency — add 'a' to 'use'.depends_on"
     );
   });
 });
@@ -1049,7 +1049,10 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     expect(host?.pack?.fileSettingReads).toEqual(expected);
     // The start refuses the missing pack default only when the run would read it.
     const cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-fan-out-reads-')));
-    const start = host === undefined ? undefined : resolveRunStartInputs(cwd, host, undefined);
+    const start =
+      host === undefined
+        ? undefined
+        : resolveRunStartInputs({ root: cwd }, { root: cwd }, host, undefined);
     if (expected.length === 0) await expect(start).resolves.toBeDefined();
     else await expect(start).rejects.toBeInstanceOf(FileSettingError);
   });

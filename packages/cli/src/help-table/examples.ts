@@ -29,6 +29,10 @@ export const orderedExamples: ExampleHelp[] = [
   },
   { text: 'archon workflow runs --json', owner: { command: 'workflow', subcommand: 'runs' } },
   {
+    text: 'archon workflow runs --since 7d --failed',
+    owner: { command: 'workflow', subcommand: 'runs' },
+  },
+  {
     text: 'archon workflow get <run-id> --json',
     owner: { command: 'workflow', subcommand: 'get' },
   },
