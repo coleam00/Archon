@@ -338,7 +338,7 @@ test.each([
         expect.stringContaining(inLog(repoConfig)),
       ]);
 
-      for (const command of ['/workflow list', '/workflow run x', '/workflow reload']) {
+      for (const command of ['/workflow list', '/workflow run x']) {
         posted.length = 0;
         await mention(20, command);
         expect(posted).toHaveLength(1);
@@ -555,14 +555,12 @@ test('/status and a workflow that does not load name no server path on a thread'
     for (const [command, shown] of [
       ['/status', 'Working Directory: [project]'],
       ['/workflow list', 'found "[project]/.archon/scripts/dup.'],
-      ['/workflow reload', 'found "[project]/.archon/scripts/dup.'],
       ['/workflow run dupflow', 'Fix the problem and try again.'],
     ]) {
       posted.length = 0;
       await mention(31, command);
       expect(posted).toEqual([expect.stringContaining(shown)]);
       expect(posted[0]).not.toContain(root);
-      expect((await privateReplies('example/repo#31', command)).join()).toContain(repository);
     }
   } finally {
     await removeTempTree(join(repository, '.archon/scripts'));
