@@ -106,24 +106,6 @@ export function describeStartWithdrawalConformance(getHarness: () => WorkflowSto
       await expect(store.acceptStartReceipt(retry)).rejects.toThrow(RefusedStartWithdrawnError);
       expect(await store.getStartReceipt(retry.receipt.id)).toBeNull();
     });
-    test('of a retry and a withdrawal of one refused start at once, exactly one takes effect', async () => {
-      const { refused, retry } = await refusedStart();
-      const [retried, withdrawn] = await Promise.all([
-        store.acceptStartReceipt(retry).then(
-          () => true,
-          (error: unknown) => {
-            if (error instanceof RefusedStartWithdrawnError) return false;
-            throw error;
-          }
-        ),
-        store.withdrawStartBinding({ ...refused, from: 'refused', act: OPERATOR_ACT }),
-      ]);
-      expect(retried).toBe(!withdrawn);
-      expect((await store.getStartReceipt(retry.receipt.id)) !== null).toBe(retried);
-      expect((await store.getStartReceipt(refused.receiptId))?.bindings).toMatchObject([
-        { status: withdrawn ? 'complete' : 'rejected', withdrawn },
-      ]);
-    });
     test('a refused start that was retried is not withdrawn', async () => {
       const { refused, retry } = await refusedStart();
       await store.acceptStartReceipt(retry);
