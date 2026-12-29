@@ -17,7 +17,7 @@ A security fix for servers with web login. Nothing else changes.
 
 ### Changed
 
-- If a proxy of yours signs people in and sends `X-Archon-User`, set `ARCHON_WEB_AUTH_HEADER=X-Archon-User` before you update, and make the proxy remove that header from what clients send. Without the setting, Archon no longer knows who they are.
+- **If a proxy of yours signs people in and sends `X-Archon-User`, set `ARCHON_WEB_AUTH_HEADER=X-Archon-User` before you update,** and make the proxy remove that header from what clients send. Without the setting Archon ignores the header: with web login on, people have to sign in, and without it, everyone your proxy lets through acts as the operator, with full rights. The setting keeps the same users.
 - The README recommends keeping an install off the public internet.
 
 ## [0.21.0] - 2026-12-28
