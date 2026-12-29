@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { BASELINE_PATH } from './check-mock-modules';
 import type { PackageManifest } from './check-package-edges';
 import { LINT_CHECKS, type LintStep, lintSteps } from './lint';
+import { withScratchArchonHome } from './scratch-home';
 import {
   namedFiles,
   packRunnerInputs,
@@ -373,14 +374,15 @@ function printScope(scope: ChangeScope, graph: WorkspaceGraph, lint: LintPlan): 
   printLint(lint);
 }
 
-type Step = { label: string; run: () => Promise<number> };
+type Step = { label: string; run: (env: NodeJS.ProcessEnv) => Promise<number> };
 
 function command(label: string, args: readonly string[], cwd = REPO_ROOT): Step {
   return {
     label,
-    run: async () => {
+    run: async env => {
       console.log(`\n=== ${label} ===\n$ ${args.join(' ')}`);
-      return await Bun.spawn([...args], { cwd, stdio: ['inherit', 'inherit', 'inherit'] }).exited;
+      return await Bun.spawn([...args], { cwd, env, stdio: ['inherit', 'inherit', 'inherit'] })
+        .exited;
     },
   };
 }
@@ -404,9 +406,9 @@ export function scopedTypeChecks(
 function typeCheckStep(tasks: TypeCheckTask[]): Step {
   return {
     label: 'type-check',
-    run: async () => {
+    run: async env => {
       console.log('\n=== type-check ===');
-      return reportTypeChecks(await runTypeChecks(tasks), tasks.length);
+      return reportTypeChecks(await runTypeChecks(tasks, env), tasks.length);
     },
   };
 }
@@ -449,6 +451,18 @@ function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
   return [...(tasks.length > 0 ? [typeCheckStep(tasks)] : []), ...tests, ...tail];
 }
 
+/** Runs the steps in order up to the first that fails, and returns its exit code. */
+async function runSteps(steps: readonly Step[], env: NodeJS.ProcessEnv): Promise<number> {
+  for (const step of steps) {
+    const code = await step.run(env);
+    if (code !== 0) {
+      console.error(`\ncheck:changed failed at: ${step.label} (exit ${String(code)})`);
+      return code;
+    }
+  }
+  return 0;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const { base, list } = parseArguments(argv);
   const { mergeBase, files } = changedFiles(base);
@@ -470,13 +484,8 @@ async function main(argv: readonly string[]): Promise<number> {
   console.log(LEFT_TO_CI);
   if (list) return 0;
 
-  for (const step of steps(scope, lint, base)) {
-    const code = await step.run();
-    if (code !== 0) {
-      console.error(`\ncheck:changed failed at: ${step.label} (exit ${String(code)})`);
-      return code;
-    }
-  }
+  const code = await withScratchArchonHome(env => runSteps(steps(scope, lint, base), env));
+  if (code !== 0) return code;
   const checked =
     scope.kind === 'everything'
       ? 'every package and root project'

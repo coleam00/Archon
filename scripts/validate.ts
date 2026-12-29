@@ -1,8 +1,6 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 import { formatDuration } from '@archon/paths/duration';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { resolve } from 'node:path';
+import { withScratchArchonHome } from './scratch-home';
 
 type Command = readonly [string, ...string[]];
 export type CheckCommands = readonly [Command, ...Command[]];
@@ -12,8 +10,6 @@ export interface ValidateCheck {
   label: string;
   commands: CheckCommands;
   explicitOnly?: boolean;
-  /** Runs the CLI, which opens the database of its Archon home, so it gets an empty one. */
-  scratchHome?: boolean;
   skipOnWindows?: string;
 }
 
@@ -39,6 +35,7 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
       ['bun', 'run', 'check:provider-contract-schema'],
       ['bun', 'run', 'check:chat-contract-schema'],
       ['bun', 'run', 'check:api-types'],
+      ['bun', 'run', 'check:workflow-output-types'],
       ['bun', 'run', 'check:script-api-types'],
     ],
   },
@@ -117,7 +114,6 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     id: 'workflow-fixtures',
     label: 'Workflow fixtures reach their expected dry-run outcomes',
     commands: [['bun', 'run', 'cli', 'workflow', 'test']],
-    scratchHome: true,
   },
 ];
 
@@ -168,7 +164,7 @@ interface CheckResult {
 export async function runCheckCommands(
   commands: CheckCommands,
   cwd: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv
 ): Promise<number> {
   for (const command of commands) {
     console.log(`$ ${command.join(' ')}\n`);
@@ -188,21 +184,10 @@ export async function runCheckCommands(
   return 0;
 }
 
-async function runCheck(check: ValidateCheck): Promise<number> {
-  if (!check.scratchHome) return runCheckCommands(check.commands, REPO_ROOT);
-  const home = mkdtempSync(join(tmpdir(), 'archon-validate-'));
-  try {
-    return await runCheckCommands(check.commands, REPO_ROOT, {
-      ...process.env,
-      ARCHON_HOME: home,
-    });
-  } finally {
-    await removeTempTree(home);
-  }
-}
-
-async function main(): Promise<number> {
-  const checks = selectChecks(parseOnly(Bun.argv.slice(2)));
+async function runChecks(
+  checks: readonly ValidateCheck[],
+  env: NodeJS.ProcessEnv
+): Promise<number> {
   const onWindows = process.platform === 'win32';
   const results: CheckResult[] = [];
   const startedAt = Date.now();
@@ -216,7 +201,7 @@ async function main(): Promise<number> {
 
     console.log(`\n=== ${check.id} — ${check.label} ===`);
     const checkStartedAt = Date.now();
-    const exitCode = await runCheck(check);
+    const exitCode = await runCheckCommands(check.commands, REPO_ROOT, env);
     const milliseconds = Date.now() - checkStartedAt;
 
     if (exitCode !== 0) {
@@ -243,7 +228,8 @@ async function main(): Promise<number> {
 
 if (import.meta.main) {
   try {
-    process.exit(await main());
+    const checks = selectChecks(parseOnly(Bun.argv.slice(2)));
+    process.exit(await withScratchArchonHome(env => runChecks(checks, env)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

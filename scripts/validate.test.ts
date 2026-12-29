@@ -210,12 +210,19 @@ describe('grouped check execution', () => {
       '-e',
       `require('node:fs').appendFileSync('order', '${value}');`,
     ];
-    expect(await runCheckCommands([append('a'), append('b')], root)).toBe(0);
+    const appendMark: readonly [string, ...string[]] = [
+      process.execPath,
+      '-e',
+      "require('node:fs').appendFileSync('order', process.env.CHECK_MARK ?? 'missing');",
+    ];
+    const env = { ...process.env, CHECK_MARK: 'b' };
+    expect(await runCheckCommands([append('a'), appendMark], root, env)).toBe(0);
     expect(readFileSync(join(root, 'order'), 'utf8')).toBe('ab');
     expect(
       await runCheckCommands(
         [append('c'), [process.execPath, '-e', 'process.exit(23)'], append('d')],
-        root
+        root,
+        env
       )
     ).toBe(23);
     expect(readFileSync(join(root, 'order'), 'utf8')).toBe('abc');
