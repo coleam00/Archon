@@ -5,7 +5,6 @@ import type { CommandReply, Conversation } from '../../types';
 import { loadConfig } from '../../config/config-loader';
 import { workingDirectoryRefusal } from '../../utils/conversation-directory';
 import { toError } from '../../utils/error';
-import { failureReply } from '../../utils/public-message';
 import { getLog } from './log';
 import {
   WORKFLOW_COMMAND,
@@ -145,13 +144,16 @@ export async function listProjectCommands(
       surface,
       workingDirectoryRefusal
     );
-    if (refusal) return { success: false, ...refusal };
+    if (refusal !== undefined) return { success: false, message: refusal };
     const { commands: configured } = await loadConfig(root);
     listing = await listCommands(liveSourceRoots(root), { commandFolder: configured.folder });
   } catch (error) {
     const err = toError(error);
     getLog().error({ err, codebaseId: conversation.codebase_id }, 'cmd.commands_list_failed');
-    return { success: false, ...failureReply(err, "Failed to read this project's commands") };
+    return {
+      success: false,
+      message: `Failed to read this project's commands: ${err.message}`,
+    };
   }
 
   const { commands, unreadable } = listing;
@@ -164,12 +166,10 @@ export async function listProjectCommands(
       { err, codebaseId: conversation.codebase_id, folder: unreadable.folder },
       'cmd.commands_folder_unreadable'
     );
-    const failure = failureReply(err, `Cannot read the command folder ${unreadable.folder}`);
     const before = found && `${found}\n`;
     return {
       success: false,
-      message: `${before}${failure.message}`,
-      publicMessage: `${before}${failure.publicMessage}`,
+      message: `${before}Cannot read the command folder ${unreadable.folder}: ${err.message}`,
     };
   }
   return {

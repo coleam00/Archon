@@ -37,6 +37,7 @@ import { describe, test, expect, beforeEach, afterEach, spyOn, mock, type Mock }
 import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
 import * as worktreeCopy from '../worktree-copy';
+import * as worktreeLink from '../worktree-link';
 import type {
   IsolationRequest,
   TaskBranchSelection,
@@ -424,7 +425,10 @@ describe('task branches', () => {
 describe('adopting an existing checkout', () => {
   test('adopts the worktree at the expected path without syncing, setting up or refreshing it', async () => {
     worktreeExistsSpy.mockResolvedValue(true);
-    const copy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue([]);
+    const copy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue({
+      copied: [],
+      problems: [],
+    });
     try {
       const env = await withConfig({ copyFiles: ['.env'] }).create(issueRequest);
 
@@ -927,7 +931,7 @@ describe('base branch and remote', () => {
   });
 
   test.each([
-    ['resets a managed clone', '/test/.archon/workspaces/owner/repo/source', 'reset'],
+    ['fast-forwards a managed clone', '/test/.archon/workspaces/owner/repo/source', 'fast-forward'],
     [
       'only fetches a checkout that only shares the workspaces prefix',
       '/test/.archon/workspaces-old/owner/repo/source',
@@ -1299,7 +1303,7 @@ describe('setup order and the setup lock', () => {
     const steps: string[] = [];
     const copy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockImplementation(async () => {
       steps.push('copy');
-      return [{ source: '.seed', destination: '.seed' }];
+      return { copied: [{ source: '.seed', destination: '.seed' }], problems: [] };
     });
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args[2] === 'worktree' && args[3] === 'add') steps.push('add');
@@ -1358,7 +1362,10 @@ describe('setup order and the setup lock', () => {
 describe('file copying', () => {
   let copyWorktreeFilesSpy: Mock<typeof worktreeCopy.copyWorktreeFiles>;
   beforeEach(() => {
-    copyWorktreeFilesSpy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue([]);
+    copyWorktreeFilesSpy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockResolvedValue({
+      copied: [],
+      problems: [],
+    });
   });
   afterEach(() => {
     copyWorktreeFilesSpy.mockRestore();
@@ -1396,12 +1403,88 @@ describe('file copying', () => {
     expect(copyWorktreeFilesSpy).not.toHaveBeenCalled();
   });
 
-  test('does not fail worktree creation if file copying fails', async () => {
-    copyWorktreeFilesSpy.mockRejectedValue(new Error('Copy failed'));
+  test('a failed or refused copy is a warning on a usable environment', async () => {
+    copyWorktreeFilesSpy.mockResolvedValue({
+      copied: [],
+      problems: [
+        { entry: '.env', kind: 'copy_failed', code: 'EACCES' },
+        { entry: '../secret', kind: 'outside_root' },
+      ],
+    });
 
-    const env = await withConfig({ copyFiles: ['.env'] }).create(issueRequest);
+    const env = await withConfig({ copyFiles: ['.env', '../secret'] }).create(issueRequest);
 
-    expect(env.workingPath).toContain('issue-42');
+    expect(env.status).toBe('active');
+    expect(env.warnings).toEqual([
+      "`.env` from worktree.copyFiles was not copied into this run's worktree: the copy failed (EACCES).",
+      "worktree.copyFiles.1 was not copied into this run's worktree: it must be a path that stays inside the repository.",
+    ]);
+  });
+});
+
+// Creation refuses `linkFiles` on Windows. Real links are tested in worktree-link.test.ts.
+describe.skipIf(process.platform === 'win32')('file linking', () => {
+  const notIgnored = { entry: '.cache', kind: 'not_ignored', linkRemains: false } as const;
+  let linkWorktreeFilesSpy: Mock<typeof worktreeLink.linkWorktreeFiles>;
+  beforeEach(() => {
+    linkWorktreeFilesSpy = spyOn(worktreeLink, 'linkWorktreeFiles').mockResolvedValue([]);
+  });
+  afterEach(() => {
+    linkWorktreeFilesSpy.mockRestore();
+  });
+
+  test('carries no warnings when every entry is linked', async () => {
+    const env = await withConfig({ linkFiles: ['.cache'] }).create(issueRequest);
+
+    expect(linkWorktreeFilesSpy).toHaveBeenCalledTimes(1);
+    expect(env).not.toHaveProperty('warnings');
+  });
+
+  test.each<[string, IsolationRequest]>([
+    ['a new branch', issueRequest],
+    [
+      'an existing branch',
+      {
+        ...issueRequest,
+        workflowType: 'task',
+        taskBranch: { kind: 'existing', branch: git.toBranchName('feature/live-pr') },
+      },
+    ],
+  ])(
+    'warns on %s about an entry git does not ignore, before the lock warning',
+    async (_, request) => {
+      linkWorktreeFilesSpy.mockResolvedValue([notIgnored]);
+      unlockWorktreeSpy.mockRejectedValue(new Error('fatal: unable to write lock file'));
+
+      const env = await withConfig({ linkFiles: ['.cache'] }).create(request);
+
+      expect(env.status).toBe('active');
+      expect(env.warnings).toEqual([
+        expect.stringMatching(
+          /^`\.cache` from worktree\.linkFiles was not linked .*git does not ignore it/
+        ),
+        expect.stringContaining('still locked'),
+      ]);
+    }
+  );
+
+  test('names an absolute entry by its configured position, never its value', async () => {
+    linkWorktreeFilesSpy.mockResolvedValue([{ entry: '/srv/cache', kind: 'outside_root' }]);
+
+    const env = await withConfig({ linkFiles: ['.cache', '.cache', '/srv/cache'] }).create(
+      issueRequest
+    );
+
+    expect(env.warnings).toEqual([expect.stringMatching(/^worktree\.linkFiles\.2 was not linked/)]);
+    expect(env.warnings?.join()).not.toContain('/srv');
+  });
+
+  test('says so when a link that should be gone could not be removed', async () => {
+    linkWorktreeFilesSpy.mockResolvedValue([{ ...notIgnored, linkRemains: true }]);
+
+    const env = await withConfig({ linkFiles: ['.cache'] }).create(issueRequest);
+
+    expect(env.warnings).toEqual([expect.stringContaining('is still linked')]);
   });
 });
 

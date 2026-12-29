@@ -33,6 +33,7 @@ Route by intent:
 | Set up Archon or change config | `setup/setup-and-config.md` |
 | Update Archon to a new release | `setup/setup-and-config.md`, "Update Archon" |
 | Author or change a workflow | `authoring/authoring-workflows.md` (then `node-reference.md` and `variables.md` in the same folder) |
+| Know something about Archon these files do not cover | `archon docs`: this version's documentation and example packs, offline |
 | Improve a node prompt or a run message | `authoring/prompting-mistakes.md` |
 
 - When the intent is clear ("build me a workflow for X", "run archon-ship on issue
@@ -96,7 +97,8 @@ Route by intent:
   it (last line `Ended by the workflow at node '<id>': <reason>`), or it waits for an
   operator; 1 when it failed or was cancelled any other way; and 2 when the start was
   refused. Ctrl-C stops
-  following and leaves the run running. With `--no-follow`, follow it later with
+  following, leaves the run or queued start as it is, and prints how to end it. With
+  `--no-follow`, follow it later with
   `archon workflow logs <run-id> --follow` or `archon workflow wait <run-id>`;
   `resume` returns the same way, once a background process has claimed the run. A
   start needs a CLI identity: `ARCHON_USER_ID`, or `USER`.

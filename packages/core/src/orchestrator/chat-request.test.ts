@@ -18,6 +18,7 @@ import {
   mockChatVendor,
   mockDiscoverWorkflowsWithConfig,
   mockGenerateAndSetTitle,
+  mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
   mockGetRecentWorkflowResultMessages,
   mockRequireUserAiPrefs,
@@ -415,6 +416,39 @@ describe('chat turn credential delivery', () => {
 
   const sentText = (platform: ReturnType<typeof makePlatform>): string =>
     platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
+
+  // The project variable's name does not say it is secret, and `DEBUG` is too short to mask.
+  test.each(['reported', 'thrown'] as const)(
+    'a %s provider error shows the values only this turn knows masked',
+    async kind => {
+      const text = 'HTTP 401: refused project-db-value and archon_turn_test';
+      mockGetOrCreateConversation.mockResolvedValue(
+        makeConversation({ user_id: 'u-test', codebase_id: 'codebase-1' })
+      );
+      mockGetCodebaseEnvVars.mockResolvedValueOnce({ UPSTREAM: 'project-db-value', DEBUG: '1' });
+      mockSendQuery.mockImplementation(async function* () {
+        if (kind === 'thrown') throw new Error(text);
+        yield { type: 'result', isError: true, failure: { class: 'unknown', evidence: text } };
+      });
+      const platform = makePlatform();
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: operatorDepsWith({
+          nodeSessions: {
+            distinctUsers: () => true,
+            store: { deleteWorkflowNodeSessions: mock() },
+            getConversation: mock(),
+          },
+          userOf: async () => ({ role: 'member', display_name: null, email: null }),
+        }),
+        actor: { kind: 'user', userId: 'member-1' },
+      });
+      expect(turnOptions()?.env).toMatchObject({
+        UPSTREAM: 'project-db-value',
+        ARCHON_TURN_CREDENTIAL: 'archon_turn_test',
+      });
+      expect(sentText(platform)).toContain('HTTP 401: refused [REDACTED] and [REDACTED]');
+    }
+  );
 
   test('refuses a Codex turn whose chosen subscription cannot be delivered (#4245)', async () => {
     mockChatVendor.mockReturnValue('openai');

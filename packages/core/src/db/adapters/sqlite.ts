@@ -804,7 +804,8 @@ export class SqliteAdapter implements IDatabase {
         replaced_by_run_id TEXT,
         subject_kind TEXT,
         subject_number INTEGER,
-        about_kind TEXT NOT NULL DEFAULT 'commit'
+        about_kind TEXT NOT NULL DEFAULT 'commit',
+        since_commit TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);
@@ -939,6 +940,18 @@ export class SqliteAdapter implements IDatabase {
         ON remote_agent_holds(project_key) WHERE scope = 'project';
       CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
         ON remote_agent_holds(item_id) WHERE scope = 'item';
+      -- A condition on an item; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES remote_agent_items(id),
+        kind TEXT NOT NULL,
+        awaited_item_id TEXT REFERENCES remote_agent_items(id),
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
+        ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
         id TEXT PRIMARY KEY,
         scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),

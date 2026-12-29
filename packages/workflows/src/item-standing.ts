@@ -72,7 +72,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `stopped`: the queue holds any other stop for it: a run completed and the engine recorded
  *   the stop, the asks or waits its last step left all closed and nothing followed, or its
  *   last step was cancelled or abandoned; or a start no run caused was refused on it and
- *   nothing started since (`refused_start`).
+ *   nothing started since (`refused_start`); or a condition on it can no longer be met
+ *   (`unmet_hold`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
  *   completed with no stop recorded and left no ask or wait (a run from before stops were
  *   recorded), or failed with no stop listed, or it has no run; or the stop list holds its
@@ -135,13 +136,14 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
-  // A stop, a refused start, a start queued on a host nothing here drains and work nothing
-  // moves take no answer: they need a decision, so they do not make the item wait. Every other
-  // question, but for the two kinds below, is one the item waits on.
+  // A stop, a refused start, a start queued on a host nothing here drains, a condition that can
+  // no longer be met and work nothing moves take no answer: they need a decision, so they do not
+  // make the item wait. Every other question, but for the two kinds below, is one the item waits on.
   const needsDecision = (question: StandingQuestion): boolean =>
     question.kind === 'stopped' ||
     question.kind === 'refused_start' ||
     question.kind === 'undrained_start' ||
+    question.kind === 'unmet_hold' ||
     nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
   // A stalled run, or one being stopped, is still running, and a failed run no stop shows did not move the item:

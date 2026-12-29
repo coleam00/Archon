@@ -1,6 +1,7 @@
-/** `archon plugin remove | copy | list`: operations on plugins already installed. */
-import { cp, mkdir, rm } from 'node:fs/promises';
+/** `archon plugin remove | copy | list`: operations on plugins already installed, and copies of bundled packs. */
+import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import { isBinaryReceipt } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
 import {
@@ -16,6 +17,7 @@ import {
   pathExists,
   type PluginCommandEnvironment,
   type PluginEnvironment,
+  stagingName,
 } from './plugin-common';
 
 export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Promise<void> {
@@ -52,18 +54,66 @@ export async function copyPlugin(ref: PluginRef, env: PluginEnvironment): Promis
   if (receipt.manifest.kind !== 'workflow-pack') {
     throw new Error(`${ref.id} is a ${receipt.manifest.kind} plugin; only workflow packs copy`);
   }
-  const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
-  const project = await resolveDiscoveryCwd(env.projectDir);
-  const target = join(project, '.archon', 'workflows', receipt.manifest.name);
-  if (await pathExists(target)) {
-    throw new Error(`${target} already exists. Move or delete it, then retry.`);
-  }
-  await mkdir(dirname(target), { recursive: true });
-  await cp(packTreePath(env.pluginsDir, receipt.id, receipt.commit), target, { recursive: true });
+  const target = await copyPackIntoProject(receipt.manifest.name, env, staging =>
+    cp(packTreePath(env.pluginsDir, receipt.id, receipt.commit), staging, { recursive: true })
+  );
   console.log(`Copied ${ref.id} (commit ${receipt.commit}) to ${target}`);
   console.log(
     '  Its workflows are now project workflows under their own names. `archon plugin update` does not change this copy.'
   );
+}
+
+/** Makes an ordinary project copy of a pack this build bundles. */
+export async function copyBundledPack(name: string, env: PluginEnvironment): Promise<void> {
+  const { readBundledPacks } = await import('@archon/workflows/bundled-scope');
+  const packs = await readBundledPacks();
+  const files = packs.get(name);
+  if (files === undefined) {
+    throw new Error(
+      `${name} is not a bundled pack (bundled: ${[...packs.keys()].join(', ') || 'none'}). An installed plugin is named by its id, owner/repo[/path].`
+    );
+  }
+  const target = await copyPackIntoProject(name, env, async staging => {
+    for (const [path, content] of files) {
+      await mkdir(dirname(join(staging, path)), { recursive: true });
+      await writeFile(join(staging, path), content);
+    }
+  });
+  console.log(`Copied the bundled ${name} pack (Archon ${env.archonVersion}) to ${target}`);
+  console.log(
+    '  Its workflows are now project workflows under their own names. An Archon update does not change this copy.'
+  );
+}
+
+/**
+ * Puts what `write` leaves in the folder it is given at the project's `.archon/workflows/<name>`
+ * and returns that path. An existing folder is never overwritten. The copy is written in
+ * `.archon/` and renamed when it is complete; one that fails part way is removed. It is not
+ * written in `workflows/`, where discovery would report what a killed copy leaves as an invalid
+ * pack.
+ */
+export async function copyPackIntoProject(
+  name: string,
+  env: PluginEnvironment,
+  write: (staging: string) => Promise<void>
+): Promise<string> {
+  const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
+  const workflows = join(await resolveDiscoveryCwd(env.projectDir), '.archon', 'workflows');
+  const target = join(workflows, name);
+  if (await pathExists(target)) {
+    throw new Error(`${target} already exists. Move or delete it, then retry.`);
+  }
+  await mkdir(workflows, { recursive: true });
+  const staging = join(dirname(workflows), stagingName(name));
+  try {
+    await mkdir(staging);
+    await write(staging);
+    await retryWindowsHandles('rename', target, () => rename(staging, target));
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+  return target;
 }
 
 /** A plugin the config runs from a command, or why it cannot be used. */

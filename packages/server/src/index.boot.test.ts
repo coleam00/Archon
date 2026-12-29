@@ -346,6 +346,8 @@ const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
   warmPackDiscovery: mockWarmPackDiscovery,
 }));
+// Its own suite and the attention route suite cover it; it reaches the mocked core's stores.
+mock.module('./request-origin', () => ({ guardRequestOrigin: (): void => undefined }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
 const mockRegisterGithubWebhookRoute = mock(
   (_app: unknown, _github: MockGitHubAdapter): void => undefined
@@ -725,6 +727,32 @@ describe('server deployment-shape telemetry', () => {
       }
     }
   );
+});
+
+describe('server proxy identity header warning', () => {
+  const login = {
+    DATABASE_URL: 'postgres://scratch.invalid/archon',
+    BETTER_AUTH_SECRET: 's'.repeat(40),
+  };
+  test.each([
+    ['web login and no header', '0.0.0.0', login, false],
+    ['a header', '0.0.0.0', { ARCHON_WEB_AUTH_HEADER: 'X-Forwarded-User' }, true],
+    ['a header on loopback', '127.0.0.1', { ARCHON_WEB_AUTH_HEADER: 'X-Forwarded-User' }, false],
+  ] as const)('with %s on %s', async (_case, host, env: Record<string, string>, warns) => {
+    Object.assign(process.env, env, { HOST: host });
+    const logOutput = captureStubLogOutput(logger);
+    const serveSpy = stubServe();
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345, skipPlatformAdapters: true });
+      expect(logOutput.output().includes('web_auth.header_trust_on_public_bind')).toBe(warns);
+    } finally {
+      serveSpy.mockRestore();
+      logOutput.restore();
+      for (const key of Object.keys(env)) delete process.env[key];
+      process.env.HOST = '127.0.0.1';
+    }
+  });
 });
 
 describe('server ARCHON_BASE_PATH', () => {

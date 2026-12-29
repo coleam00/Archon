@@ -1,6 +1,6 @@
 {
   "name": "@archon/cli",
-  "version": "0.21.0",
+  "version": "0.21.2",
   "type": "module",
   "main": "./src/cli.ts",
   "bin": {
@@ -25,6 +25,7 @@
     "dotenv": "^17.2.3",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
+    "github-slugger": "^2.0.0",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
@@ -75,6 +76,7 @@
       "src/commands/doctor-connected-providers.test.ts",
       "src/commands/doctor-model-efforts.test.ts",
       "src/commands/doctor-database.test.ts",
+      "src/commands/doctor-holds.test.ts",
       "src/commands/doctor-folder-project.test.ts",
       "src/commands/doctor-install.test.ts",
       "src/commands/doctor-platforms.test.ts",
@@ -219,6 +221,7 @@
       "src/commands/workflow-attention-text.test.ts",
       "src/commands/workflow-item-text.test.ts",
       "src/commands/run-operation-text.test.ts",
+      "src/commands/run-list-ended-text.test.ts",
       "src/commands/run-cleanup-operation-text.test.ts",
       "src/commands/ruling-operation-text.test.ts",
       "src/commands/link-operation-text.test.ts",
@@ -235,12 +238,14 @@
       "src/adapters/cli-adapter.test.ts"
     ],
     [
+      "src/commands/docs.test.ts",
       "src/commands/forge.test.ts",
       "src/commands/script-types.test.ts"
     ],
     [
       "src/commands/plugin.test.ts",
       "src/commands/plugin-pack.test.ts",
+      "src/commands/plugin-bundled-copy.test.ts",
       "src/commands/plugin-search.test.ts"
     ],
     [

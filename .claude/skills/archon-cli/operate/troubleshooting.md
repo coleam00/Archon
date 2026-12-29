@@ -26,7 +26,7 @@ the `type` field:
 
 > **Loop iteration lifecycle events are NOT in the JSONL file.** `loop_iteration_started` / `loop_iteration_completed` are run events, not transcript rows: read them with `archon workflow get <run-id> --verbose --events --json` or in the Web UI. Per-iteration rows that DO reach the JSONL are keyed `<node-id>-iteration-<n>`: a loop's `node_complete` row, its `watchdog_reset` rows, and the `exec_output` row for each `until_bash` probe.
 
-Find the run ID from `archon workflow runs --status failed` (or `archon workflow runs` for the most recent run of any status; `workflow status` only shows active runs). Then:
+Find the run ID, and why it failed, with `archon workflow runs --since 7d --failed` (or `archon workflow runs` for the most recent run of any status; `workflow status` only shows active runs). Then:
 
 ```bash
 # Last assistant message (what the AI said before failure)
@@ -188,8 +188,8 @@ archon workflow get <run-id> --verbose --events --json | jq '.events[]'
 # Recent runs for this project, all statuses ("did the review pass?")
 archon workflow runs --json | jq '.runs[]'
 
-# Recent runs of any status (find a failed run's ID)
-archon workflow runs --status failed --limit 10
+# What failed since a time, and why (find a failed run's ID)
+archon workflow runs --since 24h --failed
 
 # Active runs for this project (running or paused only; finished runs never appear here)
 archon workflow status --json | jq '.runs[]'

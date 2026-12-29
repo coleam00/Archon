@@ -20,7 +20,7 @@ import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry
 import { leavesHomeUntouched } from './utils/home-untouched';
 import { resolve } from 'path';
 import { existsSync } from 'fs';
-import { type CliRouteContext, fail, getLog, printUsageFor } from './routes/context';
+import { type CliRouteContext, fail, getLog, printHelpFor, printUsageFor } from './routes/context';
 import {
   closeDb,
   markDatabaseRouteLoaded,
@@ -240,7 +240,7 @@ async function runParsedCommand(
   // parsed positionals so `archon <command> [--subcommand] --help` shows only
   // the matching slice instead of the full index.
   if (values.help) {
-    await printUsageFor(positionals, values);
+    await printHelpFor(positionals, values);
     await shutdownTelemetry();
     return 0;
   }
@@ -472,6 +472,8 @@ const NO_GIT_COMMANDS = [
   'hold',
   // The update acts on the checkout this CLI runs from, never the working directory.
   'update',
+  // The documentation is this build's.
+  'docs',
   'version',
   'help',
   'setup',
@@ -626,6 +628,10 @@ async function dispatchGatedCommand(
       return await routes.runEvent(ctx);
     case 'update':
       return await routes.runUpdate(ctx);
+    case 'docs': {
+      const { runDocs } = await import('./routes/docs');
+      return await runDocs(ctx);
+    }
     case 'version':
       return await routes.runVersion();
     case 'help':

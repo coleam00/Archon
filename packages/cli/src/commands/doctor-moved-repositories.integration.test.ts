@@ -152,7 +152,7 @@ function world({ github = named(NEW), token = TOKEN, ...options }: World) {
 /** What `archon doctor` prints for this check, which never changes its exit code here. */
 async function doctor(options: World = {}): Promise<string> {
   const { status: code, output } = await captureCommand({}, () =>
-    doctorCommand([() => checkMovedRepositories(world(options))])
+    doctorCommand({ checks: { projects: () => checkMovedRepositories(world(options)) } })
   );
   expect(code).toBe(0);
   return output;

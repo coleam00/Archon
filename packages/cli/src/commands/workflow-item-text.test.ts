@@ -661,6 +661,7 @@ test('an unprepared start names what prepares it: the install hold, or its host'
     setAt: '2026-11-01T09:30:00.000Z',
     reason: 'deploy',
     setId: 'hold-1',
+    until: null,
   } as const;
   const held = itemReadLines({ ...read, queued: [], held: [start], holds: [hold] }, SERVED).join(
     '\n'

@@ -66,6 +66,7 @@ if (command === 'forge') {
     if (request.reason) process.stderr.write(request.reason);
     const itemRecord = request.unrecorded ? { itemRecord: { recorded: false, reason: 'no_merge_time' } } : {};
     const bodyStored = request.rewritten ? { bodyStored: 'differently' } : {};
+    const textMasked = request.masked ? { textMasked: true } : {};
     if (request.fail)
       answer({ operationId: 'x', ok: false, error: request.retryAt
           ? { kind: 'rate_limited', message: 'limited', retryAt: request.retryAt }
@@ -73,8 +74,8 @@ if (command === 'forge') {
             ? { kind: 'no_credential', message: 'no token' }
             : { kind: 'conflict', message: 'head moved' },
         ...(request.remedy ? { remedy: request.remedy } : {}),
-        mutation: { op: sub, target: request.ref, outcome: 'refused' }, ...itemRecord }, request.exit ?? 1);
-    else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord, ...bodyStored }, request.exit ?? 0);
+        mutation: { op: sub, target: request.ref, outcome: 'refused' }, ...itemRecord, ...textMasked }, request.exit ?? 1);
+    else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord, ...bodyStored, ...textMasked }, request.exit ?? 0);
   }
 } else if (command === 'state' && args.includes('--held')) {
   answer({ ok: false, error: 'not held', code: 3, reason: 'lease_not_held' }, 3);
@@ -176,6 +177,21 @@ test('a body the forge stored differently returns the result and says so on stde
         "forge pr.edit-body applied; the forge stored the body differently than requested, and bodyDigest is the stored body's.",
       ],
     ]);
+  } finally {
+    stderr.mockRestore();
+  }
+});
+
+test('a write whose text was masked says so on stderr, also when it failed', () => {
+  const stderr = spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    const request = { ref, body: 'text', masked: true };
+    expect(forge('pr.edit-body', request as never)).toEqual({ echoed: request } as never);
+    const failing = { ...request, fail: true };
+    expect(thrownBy(() => forge('pr.edit-body', failing as never))).toBeInstanceOf(ForgeError);
+    const said =
+      'forge pr.edit-body: a known secret, or text in the format of a key, was replaced with [REDACTED] in the text of this write.';
+    expect(stderr.mock.calls).toEqual([[said], [said]]);
   } finally {
     stderr.mockRestore();
   }

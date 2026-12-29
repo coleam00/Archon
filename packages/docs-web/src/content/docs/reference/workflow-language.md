@@ -195,8 +195,8 @@ When a run ends, whether it completes, fails or is cancelled, its executor ends 
 host nodes left running. A node whose process exited while its group still had members (a
 background job, a detached command) keeps that group until the run ends; the executor then
 sends it `SIGKILL` and waits up to five seconds for it to be gone. On Windows such leftovers
-cannot be stopped, and the executor looks them up in the process table instead. A tree it cannot
-confirm gone, and a process outside the group that still holds a node's output, hold the run: the
+cannot be stopped, so the executor waits up to five seconds for them to leave the process
+table. A tree it cannot confirm gone, and a process outside the group that still holds a node's output, hold the run: the
 engine sets a
 [run hold](/reference/cli/#run-holds) before it records the run's end, and the run keeps its
 resource slots and checkout until an operator stops those processes and runs
@@ -1791,9 +1791,9 @@ Three properties worth knowing:
   `…[truncated to last 2000 chars]`. The cap applies only to this evidence copy: a node's output
   still reaches its consumers whole.
 - **Credentials are removed on write.** Values the engine put in the subprocess environment
-  (keys ending in `TOKEN`/`KEY`/`SECRET`/`PASSWORD`, `DATABASE_URL`, and credentials Archon
-  injected), the same secret-named values of Archon's own environment, and every GitHub token
-  Archon minted or selected are replaced with `[REDACTED]` before the row is written. The key-name
+  ([keys named like a secret](/reference/cli/#logs), and credentials Archon injected), the same
+  secret-named values of Archon's own environment, every GitHub token Archon minted or selected,
+  and every stored AI credential Archon has read are replaced with `[REDACTED]` before the row is written. The key-name
   rule does not apply to workflow inputs (`INPUTS_*`): they
   [are not for secrets](#running-a-workflow-that-declares-inputs) and stay readable. This protects
   the transcript, not the `node_output` preview above. The "never print secrets" rule still stands.
@@ -3037,8 +3037,8 @@ out of `output_format`. An empty list means the item waits for nothing. A wait h
   lowercase letters, digits and hyphens. Each name appears once in a set.
 - `about`: the exact value the event will carry, such as the full commit id of the change's
   head. Only an event with this value meets the wait. Or a branch, `{ branch: dev }`: the wait
-  is then met the first time that branch's head has settled green, whatever commit the head is
-  then, through a `branch.checks.settled` wake (see [wait until a branch is
+  is then met the first time that branch has settled green, at its head or, with `since_commit`,
+  at the newest commit since that one whose checks have finished, through a `branch.checks.settled` wake (see [wait until a branch is
   green](/guides/workflow-triggers/#wait-until-a-branch-is-green)). A wait about a branch
   names no `subject`; one that does is refused at the run's end, naming the path.
 - `subject`: the issue or pull request the event will be about, as `{ kind: pr, number: 34 }`
@@ -3047,17 +3047,22 @@ out of `output_format`. An empty list means the item waits for nothing. A wait h
   keyed by its issue. The stage states it; the engine does not default it from the item's
   links. A model is given it as required. A bash or script returns node may leave it out,
   and an omitted subject reads as `null`.
+- `since_commit`: for a wait about a branch, the full commit id the branch was red at, so that
+  green at that commit or a newer one meets the wait also while the head still runs; `null` when
+  only a green head may, and on every other wait. Like `subject`, a model is given it as
+  required, and a bash or script returns node may leave it out.
 - `within_minutes`: how long after the run completes the event is expected.
 
 The property's description, which the model reads with the schema, reads:
 
-> What the item now waits for outside Archon, such as checks finishing or a review arriving on a change. What happens after: this run ends, and nothing of it keeps running. Each wait opens on the item the run is for. When an event a binding maps to one of them arrives with exactly the `about` value you named, the set is met and the next stage starts on the item. An event about any other value (an older commit, say) starts nothing. A wait about a branch, `{ branch: <name> }`, is met instead the first time that branch's head has settled green, whatever commit the head is then. Name the issue or pull request the event will be about as `subject` when the event names one: a review names its pull request, while checks name only a commit. The waits are alternatives: the first one met closes them all. When the set is still open past the time of any of them, the item is listed for an operator as overdue, naming what it waits for. A later completed run of this workflow on the same item replaces the waits still open. Leave the list empty when the item waits for nothing.
+> What the item now waits for outside Archon, such as checks finishing or a review arriving on a change. What happens after: this run ends, and nothing of it keeps running. Each wait opens on the item the run is for. When an event a binding maps to one of them arrives with exactly the `about` value you named, the set is met and the next stage starts on the item. An event about any other value (an older commit, say) starts nothing. A wait about a branch, `{ branch: <name> }`, is met instead the first time that branch has settled green: at its head, or, when you name the commit it was red at as `since_commit`, at the newest commit since that one whose checks have finished. Name the issue or pull request the event will be about as `subject` when the event names one: a review names its pull request, while checks name only a commit. The waits are alternatives: the first one met closes them all. When the set is still open past the time of any of them, the item is listed for an operator as overdue, naming what it waits for. A later completed run of this workflow on the same item replaces the waits still open. Leave the list empty when the item waits for nothing.
 
 The workflow fails to load, naming `returns.waits`, for the same reasons as `returns.asks`:
 no returns node, a returns node with no object `output_format` the engine enforces, a
 `loop_group` or fan-out returns node, `waits` naming the same property as `outcome` or
 `asks`, or an `output_format` that declares the property itself. A value whose waits name one
-event twice, or whose wait about a branch names a subject, fails the run at its end, naming the
+event twice, whose wait about a branch names a subject, or whose wait about anything else names
+a `since_commit`, fails the run at its end, naming the
 path.
 
 What the engine does with them:
@@ -3253,8 +3258,8 @@ Archon masks instead:
   project row in the web console), masked by value whatever its name;
 - a credential Archon delivers itself, such as a [stored AI credential](/reference/security/#secrets-handling)
   or the run's GitHub token;
-- a key in `~/.archon/.env` whose name ends in `TOKEN`, `KEY`, `SECRET` or `PASSWORD`, or
-  `DATABASE_URL`. These are masked by that name only, and do not reach a container run.
+- a key in `~/.archon/.env` [named like a secret](/reference/cli/#logs), such as one ending in
+  `TOKEN` or `CREDENTIAL`. These are masked by that name only, and do not reach a container run.
 :::
 
 One consequence worth knowing in **chat**, which reuses a conversation: invoking a workflow there

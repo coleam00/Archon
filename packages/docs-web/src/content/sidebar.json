@@ -1,0 +1,9 @@
+[
+  { "label": "Getting Started", "directory": "getting-started" },
+  { "label": "Upgrading", "directory": "upgrading" },
+  { "label": "Guides", "directory": "guides" },
+  { "label": "Adapters", "directory": "adapters" },
+  { "label": "Deployment", "directory": "deployment" },
+  { "label": "Reference", "directory": "reference" },
+  { "label": "Contributing", "directory": "contributing" }
+]

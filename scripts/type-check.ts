@@ -120,7 +120,10 @@ export function typeCheckTasks(
  * output is printed when it exits; a failure does not stop the others, so one pass reports every
  * type error. One at a time keeps the peak at the largest task instead of a sum.
  */
-export async function runTypeChecks(tasks: readonly TypeCheckTask[]): Promise<string[]> {
+export async function runTypeChecks(
+  tasks: readonly TypeCheckTask[],
+  env: NodeJS.ProcessEnv = process.env
+): Promise<string[]> {
   const failed: string[] = [];
   for (const task of tasks) {
     const startedAt = Date.now();
@@ -131,7 +134,7 @@ export async function runTypeChecks(tasks: readonly TypeCheckTask[]): Promise<st
     const cwd = realpathSync(task.cwd);
     const child = Bun.spawn(task.command, {
       cwd,
-      env: { ...process.env, PWD: cwd },
+      env: { ...env, PWD: cwd },
       stdout: 'pipe',
       stderr: 'pipe',
     });

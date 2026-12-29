@@ -11,7 +11,7 @@ import {
   type OPERATION_FLAGS,
   operationSpec,
 } from '../routes/operator-operations';
-import type { FlagHelp, FlagOwner, HelpEntry } from './types';
+import type { FlagHelp, FlagOwner, GroupHelp, HelpEntry, OperationHelp } from './types';
 
 /**
  * The commands that read `flag` themselves, as help owners, from the flag declaration. An
@@ -41,12 +41,15 @@ export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[numbe
   },
 };
 
-/** Every flag in global --help order; owners select a scoped help's slice. */
+/**
+ * The rows the global index shows, in its order; owners select the rows of a command's own help.
+ * A flag its commands describe differently has a row for each description, and no description
+ * names its command: the owners do.
+ */
 export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
-    description:
-      'Confine chat workflow commands to a registered project ID; an operator operation refuses it,\nsince its scope is its input',
+    description: 'Confine the command to one registered project, by id, as chat does',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -57,7 +60,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. It must exist on the selected remote, or as a local branch when the\nrepository has no remote. Use --base for a run's override.",
+      "The branch the project's worktrees start from; omit at registration to follow the remote\ndefault. It must exist on the selected remote, or as a local branch when the\nrepository has no remote. Use --base for a run's override.",
     owners: [
       { command: 'project', subcommand: 'add' },
       { command: 'project', subcommand: 'set' },
@@ -65,14 +68,12 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--folder',
-    description:
-      'Register the directory (for project add, its --path), with or without git, as a folder project',
+    description: 'Register the directory --path names, with or without git, as a folder project',
     owners: [{ command: 'project', subcommand: 'add' }],
   },
   {
     spec: '--input <name>=<value>',
-    description:
-      "Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input",
+    description: 'Supply a declared workflow input; repeat per input',
     owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
@@ -124,7 +125,7 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--spawn',
-    description: 'Open setup wizard in a new terminal window (for setup command)',
+    description: 'Open the setup wizard in a new terminal window',
     owners: [{ command: 'setup' }],
   },
   {
@@ -139,13 +140,12 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--json',
-    description:
-      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)',
+    description: 'Print JSON, on a command whose usage shows [--json]',
     owners: [],
   },
   {
     spec: '--events',
-    description: 'For verbose JSON status/get: output raw event rows instead of node summaries',
+    description: 'With --json --verbose: raw event rows instead of node summaries',
     owners: [
       { command: 'workflow', subcommand: 'status' },
       { command: 'workflow', subcommand: 'get' },
@@ -156,78 +156,74 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--lost',
     description:
-      "For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer",
+      'Only active runs reported unreachable: their recorded owner on this host does not answer',
     owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
     spec: '--all',
-    description: "For 'workflow status/runs': list across all projects (ignore cwd scope)",
-    owners: [
-      { command: 'workflow', subcommand: 'status' },
-      { command: 'workflow', subcommand: 'runs' },
-    ],
+    description: 'All projects, not only the current one',
+    owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
     spec: '--status <status>',
-    description: "For 'workflow runs': filter to one status (running, completed, failed, ...)",
+    description: 'Only runs in one status (running, completed, failed, ...)',
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--item <key>',
-    description:
-      "The item a 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on",
-    owners: [
-      { command: 'workflow', subcommand: 'runs' },
-      { command: 'workflow', subcommand: 'wait' },
-      { command: 'trigger', subcommand: 'fire' },
-    ],
+    description: "Read the item's runs, open questions and answers",
+    owners: [{ command: 'workflow', subcommand: 'runs' }],
+  },
+  {
+    spec: '--item <key>',
+    description: 'The item to wait on: its live runs, and its starts still waiting to run',
+    owners: [{ command: 'workflow', subcommand: 'wait' }],
+  },
+  {
+    spec: '--item <key>',
+    description: 'The item the start belongs to',
+    owners: [{ command: 'trigger', subcommand: 'fire' }],
   },
   {
     spec: '--no-item',
-    description:
-      "For 'trigger fire': start the run on no item instead of inheriting the firing run's item",
+    description: "Start the run on no item instead of inheriting the firing run's item",
     owners: [{ command: 'trigger', subcommand: 'fire' }],
   },
   {
     spec: '--priority',
-    description:
-      "For 'trigger fire': give the start's item priority once, when the fire is accepted",
+    description: "Give the start's item priority once, when the fire is accepted",
     owners: [{ command: 'trigger', subcommand: 'fire' }],
   },
   {
     spec: '--open',
     description:
-      "For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out",
+      'The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out',
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--limit <n>',
-    description:
-      "For 'workflow runs': max rows (default 20); for 'workflow items': items a page (default 20, at most 100)",
-    owners: [
-      { command: 'workflow', subcommand: 'runs' },
-      { command: 'workflow', subcommand: 'items' },
-    ],
+    description: 'Items a page (default 20, at most 100)',
+    owners: [{ command: 'workflow', subcommand: 'items' }],
   },
   {
     spec: '--timeout <seconds>',
-    description: "For 'workflow wait': give up after N seconds (default: wait indefinitely)",
+    description: 'Give up after N seconds (default: wait indefinitely)',
     owners: [{ command: 'workflow', subcommand: 'wait' }],
   },
   {
     spec: '--follow',
-    description: "For 'workflow logs': stream appended rows until the run ends",
+    description: 'Stream appended rows until the run ends',
     owners: [{ command: 'workflow', subcommand: 'logs' }],
   },
   {
     spec: '--format <jsonl|text>',
     description:
-      "For 'workflow logs': jsonl (default) prints the exact transcript;\ntext renders it as progress lines for a human",
+      'jsonl (default) prints the exact transcript;\ntext renders it as progress lines for a human',
     owners: [{ command: 'workflow', subcommand: 'logs' }],
   },
   {
     spec: '--port <port>',
-    description: "Override server port for 'serve' (default: 3090)",
+    description: 'Override the server port (default: 3090)',
     owners: [{ command: 'serve' }],
   },
   {
@@ -237,13 +233,12 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--no-wake',
-    description:
-      "For 'serve': continue no paused runs and record no waker pass; another waker continues them",
+    description: 'Continue no paused runs and record no waker pass; another waker continues them',
     owners: [{ command: 'serve' }],
   },
   {
     spec: '--force',
-    description: "For 'setup': overwrite existing values instead of merging",
+    description: 'Overwrite existing values instead of merging',
     owners: [{ command: 'setup' }],
   },
 ];
@@ -282,10 +277,26 @@ export function inputFlagRows(cli: CliAddress): FlagHelp[] {
  * The help entry of an operator operation's command, whose command, subcommand and spec come
  * from its declaration (`operationSpec`); only the description is written here.
  */
-export function operationEntry(name: OperatorOperationName, description: string): HelpEntry {
+export function operationEntry(name: OperatorOperationName, description: string): OperationHelp {
   const { cli } = operatorDeclarations[name];
   const [command, ...rest] = cli.command;
-  return { command, subcommand: rest.join(' '), spec: operationSpec(cli), description };
+  return {
+    kind: 'operation',
+    command,
+    subcommand: rest.join(' '),
+    spec: operationSpec(cli),
+    description,
+  };
+}
+
+/** The entry of a command that only has subcommands, whose usage names those of `subcommands`. */
+export function groupEntry(
+  command: string,
+  description: string,
+  subcommands: readonly HelpEntry[]
+): GroupHelp {
+  const words = new Set(subcommands.flatMap(({ subcommand }) => subcommand?.split(' ')[0] ?? []));
+  return { kind: 'group', command, spec: `${command} <${[...words].join('|')}>`, description };
 }
 
 /**

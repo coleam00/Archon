@@ -111,6 +111,7 @@ mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
   createManagedCodebase: mockCreateCodebase,
   updateCodebase: mock(async () => {}),
+  listCodebaseRegistrations: mock(async () => []),
 }));
 
 // handleWebhook step 5b resolves the commenting GitHub login to an Archon user.

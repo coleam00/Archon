@@ -36,16 +36,24 @@ function capitalize<S extends string>(word: S): Capitalize<S> {
   return `${word.charAt(0).toUpperCase()}${word.slice(1)}` as Capitalize<S>;
 }
 
-/** An operation as its declaration is written: everything but the names derived from it. */
-export interface DeclaredOperation {
+/**
+ * An operation as its declaration is written: everything but the names derived from it.
+ *
+ * One that is not read-only must say what it `deletes`: the files, commits, records or credentials
+ * that are gone afterwards and that Archon cannot bring back, with what an option adds. `null`
+ * means it was checked and deletes nothing. Count what the operation does, the start it makes
+ * (sub-runs included) and what an answer decides, not what a run it only lets through or
+ * continues does. A setting the caller can set again is not a loss. Write plain text for every
+ * surface, one fact per line, the user's own work first, and input names bare (`with force`).
+ */
+export type DeclaredOperation = {
   resource: string;
   action: string;
   permission: OperationPermission;
   answersWithSecret?: true;
-  readOnly: boolean;
   cli: Omit<CliAddress, 'command'> & { command?: CliAddress['command'] };
   http: Omit<OperationHttp, 'path' | 'names'>;
-}
+} & ({ readOnly: true; deletes?: never } | { readOnly: false; deletes: string | null });
 
 /** The name of the operation declared as `D`: `resource + Capitalize(action)`. */
 type NameOf<D extends DeclaredOperation> = `${D['resource']}${Capitalize<D['action']>}`;

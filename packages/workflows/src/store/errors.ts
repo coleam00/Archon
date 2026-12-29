@@ -365,11 +365,19 @@ export function assertResumeCheckoutExists(
 /**
  * A hold or allow write refused before anything was written, with the code a caller acts on:
  * `allowed` (a hold on a scope an allow opens), `held` (an allow on a scope that is held itself)
- * or `not_held` (an allow on a scope no broader hold keeps).
+ * `not_held` (an allow on a scope no broader hold keeps), `conditional` (an allow past a condition,
+ * which no allow excepts), `unknown_item` (a condition on an awaited item that does not exist) or
+ * `waits_on_itself` (a condition that would make items wait on each other).
  */
 export class HoldRefusedError extends Error {
   constructor(
-    readonly code: 'allowed' | 'held' | 'not_held',
+    readonly code:
+      | 'allowed'
+      | 'held'
+      | 'not_held'
+      | 'conditional'
+      | 'unknown_item'
+      | 'waits_on_itself',
     message: string
   ) {
     super(message);

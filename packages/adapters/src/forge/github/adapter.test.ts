@@ -121,6 +121,7 @@ mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
   createManagedCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
+  listCodebaseRegistrations: mock(async () => []),
 }));
 
 // Mock the users module so adapter.handleWebhook's user-id resolution can be
@@ -850,64 +851,25 @@ describe('GitHubAdapter', () => {
         const posted = await mention();
         expect(posted).toHaveLength(1);
         expect(posted[0]).toContain(
-          'Authentication failed for testuser/testrepo. Check GH_TOKEN permissions. The server log has the details.'
+          'Authentication failed for testuser/testrepo. Check GH_TOKEN permissions.'
         );
         expect(posted[0]).not.toContain(GIT_TOKEN);
         expect(posted[0]).not.toContain(checkout);
         expectLogged(expect.objectContaining({ cause: denied }));
       });
 
-      test.each([
-        {
-          publicReason: 'git timed out',
-          shown: 'Failed to sync testuser/testrepo: git timed out.',
-        },
-        { publicReason: undefined, shown: 'Failed to sync testuser/testrepo.' },
-      ])('is answered with "$shown" when the first sync fails', async ({ publicReason, shown }) => {
+      test('is answered with the error when the first sync fails', async () => {
         await mkdir(join(checkout, '.git'), { recursive: true });
-        const message = `Fetch failed: git -C ${checkout} fetch origin`;
         mockSyncRepository.mockResolvedValueOnce({
           ok: false,
-          error: { code: 'unknown', message, publicReason },
+          error: { code: 'unknown', message: 'Fetch failed: git timed out' },
         });
         const posted = await mention();
         expect(posted).toHaveLength(1);
-        expect(posted[0]).toContain(`${shown} The server log has the details.`);
-        expect(posted[0]).not.toContain(checkout);
-        expect(posted[0]).not.toContain('/reset');
-        expectLogged(
-          expect.objectContaining({ message: `Failed to sync testuser/testrepo: ${message}` })
-        );
-      });
-
-      test('is answered with the public text of a refusal before the clone', async () => {
-        // The real refusal: the saved path is not a managed source/.
-        cloneMissingCheckoutSpy.mockRestore();
-        try {
-          const posted = await mention();
-          expect(posted).toHaveLength(1);
-          expect(posted[0]).toContain(
-            "This project's checkout is missing, and Archon does not manage it, so it was not cloned again."
-          );
-          expect(posted[0]).not.toContain(checkout);
-          expectLogged(
-            expect.objectContaining({ message: expect.stringContaining(checkout) as string })
-          );
-        } finally {
-          cloneMissingCheckoutSpy = stubCloneMissingCheckout();
-        }
-      });
-
-      test('is answered with a plain line when the error says nothing public', async () => {
-        const error = new Error(`EACCES: permission denied, open '${checkout}'`);
-        cloneMissingCheckoutSpy.mockRejectedValueOnce(error);
-        const posted = await mention();
-        expect(posted).toHaveLength(1);
         expect(posted[0]).toContain(
-          'Archon could not prepare this repository. The server log has the details.'
+          'Archon could not prepare this repository. Failed to sync testuser/testrepo: Fetch failed: git timed out'
         );
-        expect(posted[0]).not.toContain(checkout);
-        expectLogged(error);
+        expect(posted[0]).not.toContain('/reset');
       });
 
       test('is not answered for a sender outside the allowlist', async () => {
@@ -1486,7 +1448,7 @@ describe('GitHubAdapter', () => {
       const { createComment } = (await provider.getOctokit('acme', 'api')).rest.issues;
       expect(createComment).toHaveBeenCalledTimes(1);
       const body = createComment.mock.calls[0]?.[0].body;
-      expect(body).toContain('Contents:Read permission. The server log has the details.');
+      expect(body).toContain('Contents:Read permission.');
       expect(body).not.toContain('ghs_');
       expect(body).not.toContain(checkout);
     });

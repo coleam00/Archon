@@ -22,13 +22,14 @@ import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
+  notPermittedRefusals,
   RunActionForbiddenError,
 } from './run-authorization';
 import {
   resolveRunTarget,
   runTargetByItemSchema,
   runTargetByRunSchema,
-  runTargetRefusalKinds,
+  runTargetRefusals,
   runTargetRefusalSchemas,
   type RunTargetDeps,
 } from './run-target';
@@ -113,13 +114,9 @@ export type RunEndTurnRequested = z.infer<typeof runEndTurnResultSchema>['runs']
 export const runEndTurnRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   notPermittedRefusalSchema,
-  /** The run is not running, or stopped before the request was written. */
   z.object({ code: z.literal('not_running'), message: z.string() }),
-  /** The run has no stalled tool or background work to end. */
   z.object({ code: z.literal('nothing_stalled'), message: z.string() }),
-  /** The run's record of its stalls cannot be read. */
   z.object({ code: z.literal('unreadable_attention'), message: z.string() }),
-  /** The request confirmed stalls the run no longer has exactly. */
   z.object({ code: z.literal('stalls_changed'), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
@@ -128,21 +125,28 @@ export type RunEndTurnRefusal = z.infer<typeof runEndTurnRefusalSchema>;
 export const runEndTurnRefusals = refusalSet({
   name: 'RunEndTurnRefusal',
   schema: runEndTurnRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_running: 'conflict',
-    nothing_stalled: 'conflict',
-    unreadable_attention: 'conflict',
-    stalls_changed: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: "The caller may not end the run's stalled turns",
-    conflict:
-      'The run is not running, has nothing stalled, its stalls cannot be read or changed since they were confirmed, or the item names no one such run',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_running: {
+      kind: 'conflict',
+      meaning:
+        'The run is not running, or it stopped before the request was recorded, so it has no turn to end.',
+    },
+    nothing_stalled: {
+      kind: 'conflict',
+      meaning: 'The run has no stalled tool call or background work to end.',
+    },
+    unreadable_attention: {
+      kind: 'conflict',
+      meaning:
+        "The run's record of its stalls cannot be read, so no request was recorded. Inspect the run.",
+    },
+    stalls_changed: {
+      kind: 'conflict',
+      meaning:
+        "The run's stalls are no longer the ones the request named, so no request was recorded. Read them again, then confirm them.",
+    },
   },
 });
 

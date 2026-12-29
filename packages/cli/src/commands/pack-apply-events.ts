@@ -3,10 +3,8 @@
  * event files (`event-files`), by the rule every other set of files follows (`planApply`).
  *
  * A binding is matched by its id. It stays with the source that has it and keeps its settings.
- * Which of the pack's bindings run is the user's choice too (`standingOf`): the first apply
- * registers all of them, a later one only those the pack has gained, and one the user removed
- * or never registered stays out and is named. Only a binding being added needs a source
- * chosen, and the install's first one gets the default source.
+ * Which of the pack's bindings run is the user's choice too (`pack-apply-standing`). Only a
+ * binding being added needs a source chosen, and the install's first one gets the default source.
  * No apply widens who may start work: a new label binding takes the labellers the pack's
  * others have.
  */
@@ -49,19 +47,9 @@ import {
   withEdits,
   writes,
 } from './pack-apply-plan';
+import { type LeftOut, type Standing, withMark } from './pack-apply-standing';
 import { eventBindingId, generatedPart, isLabelBinding, sortedJson } from './pack-generated';
 import type { Generated } from './pack-next-steps';
-
-/** One of the pack's bindings the install does not run, which the apply does not add. */
-export interface LeftOut {
-  name: string;
-  /** Its copy in `--out`, which is there once the apply has run. */
-  file: string;
-  /** Registers `file`, with `labellers` whatever the file has. */
-  register: string;
-  /** Of a label binding: who alone may start it once registered; null for anyone. */
-  labellers?: string[] | null;
-}
 
 /** A binding the pack dropped whose registered file, written by hand, differs from its copy. */
 interface LeftRegistered {
@@ -86,8 +74,8 @@ export interface EventsPlan {
 
 export interface EventsRequest {
   generated: readonly Generated[];
-  /** `--out` before the apply writes there: what the last one registered. */
-  outBefore: readonly PackFile[];
+  /** The pack's files for the repository in `--out`, before the apply writes there. */
+  copies: readonly RegisteredFile[];
   scope: ApplyScope;
   force: boolean;
   /** `--labellers`: set on every label binding the pack has. */
@@ -197,7 +185,7 @@ async function sourceProblems(
 }
 
 /** What the plan is made from: the install's event files, and the pack's bindings by id. */
-interface EventsRead {
+export interface EventsRead {
   files: EventFiles;
   held: HeldEvent[];
   copies: Copies;
@@ -206,11 +194,15 @@ interface EventsRead {
   siblings: HeldEvent[];
 }
 
-async function readEvents({ generated, outBefore, scope }: EventsRequest): Promise<EventsRead> {
+export async function readEvents({
+  generated,
+  copies: owned,
+  scope,
+}: Pick<EventsRequest, 'generated' | 'copies' | 'scope'>): Promise<EventsRead> {
   const files = await editableFiles();
   const copies = new Map(
-    withEdits(outBefore).flatMap(file => {
-      const id = ownedBy(file, scope) ? eventBindingId(file.value) : undefined;
+    owned.flatMap(file => {
+      const id = eventBindingId(file.value);
       return id === undefined ? [] : [[id, file] as const];
     })
   );
@@ -226,28 +218,6 @@ async function readEvents({ generated, outBefore, scope }: EventsRequest): Promi
     file => ownedBy(file, scope) || wanted.has(file.name) || copies.has(file.name)
   );
   return { files, held, copies, wanted, siblings };
-}
-
-/**
- * How one of the pack's bindings stands on this install: `registered`; or, when it is not,
- * `left` when an apply offered it before, `new` when an apply offered only others, and, when none
- * has offered any, `add` on an install that has none of them. One that then has some may have
- * left out the rest, so nothing is added.
- *
- * An apply offered the binding whose own `--out` copy it marked (`pack.applied`). A copy without
- * the mark was written without `--apply`, unless it was edited: an apply keeps such a copy as it
- * is, unmarked, so it counts as offered.
- */
-function standingOf(
-  id: string,
-  { copies, siblings }: EventsRead
-): 'registered' | 'add' | 'new' | 'left' {
-  if (siblings.some(({ name }) => name === id)) return 'registered';
-  const applied = ({ pack }: PackFile) => pack?.applied === true;
-  const copy = copies.get(id);
-  if (copy !== undefined && (applied(copy) || copy.edited)) return 'left';
-  if ([...copies.values()].some(applied)) return 'new';
-  return siblings.length === 0 ? 'add' : 'left';
 }
 
 /**
@@ -328,7 +298,12 @@ function desiredEvent(
     name: id,
     file: before?.file ?? newPath({ sourceInstanceId: source.id, bindingId: id }),
     kind: 'event',
-    document: registeredDocument(before?.value, item.document, source.id, settings),
+    document: registeredDocument(
+      before?.value,
+      withMark(item.document, 'applied'),
+      source.id,
+      settings
+    ),
     ...(isLabelBinding(item.document.binding) && {
       beforeForce: `--force replaces its binding and keeps its settings, so first set a label or labellers you wrote into the binding: archon event set ${shellWord(id)} --source ${shellWord(source.id)} --label <name> --labellers <login,...>.`,
     }),
@@ -338,7 +313,8 @@ function desiredEvent(
 /** What the apply does with each of the pack's bindings: write it, leave it out, or refuse. */
 function desiredEvents(
   read: EventsRead,
-  request: EventsRequest
+  request: EventsRequest,
+  standingOf: (item: Generated) => Standing
 ): { desired: DesiredFile[]; left: (LeftOut & { settings?: Document })[]; refused: string[] } {
   const { files, held, wanted } = read;
   const left: (LeftOut & { settings?: Document })[] = [];
@@ -357,7 +333,7 @@ function desiredEvents(
       continue;
     }
     const chosen = settingsFor(id, item, before);
-    const standing = standingOf(id, read);
+    const standing = standingOf(item);
     if (standing === 'left') {
       left.push(leftOut(id, item, chosen, forNew));
       continue;
@@ -407,12 +383,13 @@ function planRefusals(
 
 /** Everything the apply changes in the owned event files, and why it cannot run. */
 export async function planEvents(
+  read: EventsRead,
   request: EventsRequest,
+  standingOf: (item: Generated) => Standing,
   schedules: NativeScheduleOptions
 ): Promise<{ events: EventsPlan; refused: string[] }> {
-  const read = await readEvents(request);
   const { files, held, copies, wanted } = read;
-  const { desired, left, refused } = desiredEvents(read, request);
+  const { desired, left, refused } = desiredEvents(read, request, standingOf);
   if (wanted.size > 0 || copies.size > 0)
     for (const file of await unmovedFiles(schedules))
       refused.push(

@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { useProxyHeader } from '../test-support/proxy-identity';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, DroppedUserAiPrefs } from '@archon/core';
@@ -263,6 +264,8 @@ function makeApp(): OpenAPIHono {
 
 const ALICE = { 'X-Archon-User': 'alice' };
 const JSON_HEADERS = { ...ALICE, 'Content-Type': 'application/json' };
+
+useProxyHeader();
 
 beforeEach(() => {
   prefsByUser = {};

@@ -21,7 +21,7 @@ import { registerOperationRoutes } from '../routes/api.operator-operations';
 import { registerApiGate } from '../routes/api-gate';
 import { operatorRoutes } from '../services/operator-routes';
 import { MCP_OPERATION_TOOLS } from '../mcp/mcp-tools';
-import { webAuthHeaderName } from '../auth/config';
+import { asProxyUser } from './proxy-identity';
 import { validationErrorHook } from '../routes/openapi-defaults';
 
 /** An app serving `table`, built as the server builds it, so its default validation answer is in play. */
@@ -45,17 +45,17 @@ export function operatorApp(deps: OperatorDeps): OpenAPIHono {
 /**
  * `table`'s operations through the HTTP API `app` serves. `status` is the status the caller
  * expects for each refusal code, stated by the test rather than read from the server's own
- * map, so a status that moves fails here. `headers` go on every request, such as the
- * trusted-proxy identity header that makes the caller a user rather than the operator. The
- * operator names itself as a client does, with an operator token created under that name.
+ * map, so a status that moves fails here. Every call is the operator's on a solo install,
+ * except `callAs`, which a configured proxy identity header signs in. The operator names
+ * itself as a client does, with an operator token created under that name.
  */
 export function httpSurface<T extends OperationTable>(
   table: T,
   app: OpenAPIHono,
-  status: Readonly<Record<string, number>>,
-  headers: Readonly<Record<string, string>> = {}
-): OperationSurface<keyof T & string> {
-  /** `identity` names the caller in place of any identity `headers` carries. */
+  status: Readonly<Record<string, number>>
+): OperationSurface<keyof T & string> &
+  Required<Pick<OperationSurface<keyof T & string>, 'callAs'>> {
+  /** `identity` is the headers that name the caller; none is the operator. */
   const send = async (
     name: keyof T & string,
     input: Record<string, unknown>,
@@ -67,11 +67,11 @@ export function httpSurface<T extends OperationTable>(
       method === 'get'
         ? await app.request(
             `${path}?${new URLSearchParams(Object.entries(input).map(([key, value]): [string, string] => [key, String(value)]))}`,
-            { headers: { ...headers, ...identity } }
+            { headers: identity }
           )
         : await app.request(path, {
             method: 'POST',
-            headers: { ...headers, ...identity, 'content-type': 'application/json' },
+            headers: { ...identity, 'content-type': 'application/json' },
             body: JSON.stringify(input),
           });
     const body = (await response.json()) as Record<string, unknown>;
@@ -84,8 +84,9 @@ export function httpSurface<T extends OperationTable>(
   };
   return {
     call: (name, input) => send(name, input),
-    // A `web` platform identity signs the request in through the trusted proxy header.
-    callAs: (webIdentity, name, input) => send(name, input, { [webAuthHeaderName()]: webIdentity }),
+    // A `web` platform identity signs the request in through the configured proxy header.
+    callAs: (webIdentity, name, input) =>
+      asProxyUser(webIdentity, identity => send(name, input, identity)),
     callNamed: async (declared, name, input) => {
       const { token } = await createOperatorToken(declared);
       return send(name, input, { authorization: `Bearer ${token}` });

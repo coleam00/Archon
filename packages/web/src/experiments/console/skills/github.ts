@@ -5,7 +5,7 @@ import { requestJson } from '../lib/http';
 
 /**
  * Per-user GitHub identity (device flow). `getConnection` 401s when there's no web
- * identity (no Better Auth session and no X-Archon-User) — the solo-PAT state, and
+ * identity (no Better Auth session and no proxy identity) — the solo-PAT state, and
  * also a logged-out user on a web-auth install — which the panel reads as "hide".
  */
 

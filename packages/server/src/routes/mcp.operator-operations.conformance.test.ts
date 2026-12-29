@@ -18,7 +18,6 @@ import { modelMayCall } from '@archon/core/operations/model-surfaces';
 import { operationNames } from '@archon/core/operations/operation';
 import { modelOperationNames } from '@archon/core/orchestrator/operation-tools';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
-import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
 import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
@@ -33,6 +32,7 @@ import {
   OPERATE_TOOLS,
 } from '../mcp/mcp-tools';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
+import { asProxyUser } from '../test-support/proxy-identity';
 
 /** Who may call `/mcp`: only a live named token. */
 function mcpCallers(host: ConformanceHost): void {
@@ -57,7 +57,7 @@ function mcpCallers(host: ConformanceHost): void {
   });
 
   test('a signed-in user without a token is refused 401 with a Bearer challenge', async () => {
-    const response = await list({ [DEFAULT_WEB_AUTH_HEADER]: 'signed-in-user' });
+    const response = await asProxyUser('signed-in-user', list);
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toBe('Bearer');
   });

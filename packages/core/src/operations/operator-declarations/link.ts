@@ -13,6 +13,7 @@ export const linkDeclarations = declareOperations({
     // from-item its landing branch, and a `linked` trigger starts stages across links.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {
@@ -44,6 +45,7 @@ export const linkDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       takesAs: true,
       input: {

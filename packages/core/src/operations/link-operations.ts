@@ -25,11 +25,11 @@ import { z } from 'zod';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
@@ -45,21 +45,16 @@ export const linkRecordRefusals = refusalSet({
     notPermittedRefusalSchema,
     unknownProjectRefusalSchema,
     projectAmbiguousRefusalSchema,
-    /** Both keys name one item; a link joins two different items. */
     z.object({ code: z.literal('self_link'), message: z.string() }),
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    self_link: 'invalid',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may record a link',
-    unknown: 'No project matches the target',
-    invalid:
-      'The project name is shared by several projects, the link is from an item to itself, or the input is not a project, two item keys and a link kind',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    self_link: {
+      kind: 'invalid',
+      meaning: 'Both keys name the same item. A link joins two different items.',
+    },
   },
 });
 
@@ -69,27 +64,26 @@ export const linkWithdrawRefusals = refusalSet({
     notPermittedRefusalSchema,
     unknownProjectRefusalSchema,
     projectAmbiguousRefusalSchema,
-    /** No link has the id. */
     z.object({ code: z.literal('unknown_link'), message: z.string() }),
-    /** The link is from an item outside the named project; from its side there is no such link. */
     z.object({ code: z.literal('outside_project'), message: z.string() }),
-    /** The link was already ended; a link ends once. */
     z.object({ code: z.literal('already_ended'), message: z.string() }),
     inputInvalidRefusalSchema,
   ]),
-  kinds: {
-    not_permitted: 'forbidden',
-    ...projectTargetRefusalKinds,
-    unknown_link: 'unknown',
-    outside_project: 'unknown',
-    already_ended: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may withdraw a link',
-    unknown: 'No project matches the target, or no link has the id in it',
-    conflict: 'The link was already ended',
-    invalid: 'The project name is shared by several projects, or the input is not a link id',
+  byCode: {
+    ...notPermittedRefusals,
+    ...projectTargetRefusals,
+    unknown_link: {
+      kind: 'unknown',
+      meaning: 'No link has this id.',
+    },
+    outside_project: {
+      kind: 'unknown',
+      meaning: 'The link is from an item outside the named project, so it was not ended.',
+    },
+    already_ended: {
+      kind: 'conflict',
+      meaning: 'The link was already ended.',
+    },
   },
 });
 

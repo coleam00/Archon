@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { writeEventFiles } from './event-files.test-fixture';
 import {
@@ -168,6 +168,14 @@ describe('the hosts the bindings of an observing event source name', () => {
     expect((await installHosts(none)).hostIds).toEqual(install.hostIds);
     writeFileSync(path(), JSON.stringify({ ...written(), fileHostIds: [] }));
     expect((await installHosts(none)).hostIds).not.toContain('build-host');
+  });
+
+  test('a binding with a fault still names its host', async () => {
+    const files = await eventBindings('forge', true, ['build-host']);
+    const file = files['forge-0'] ?? '';
+    // Two files with one id: which was meant cannot be known, so both have a fault.
+    writeFileSync(join(dirname(file), 'twin.json'), readFileSync(file, 'utf8'));
+    expect((await installHosts(none)).hostIds).toContain('build-host');
   });
 
   test('a host that is blank or no text is skipped, and the file still reads', async () => {

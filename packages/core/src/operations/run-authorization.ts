@@ -6,7 +6,6 @@ import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
 import { userRoleSchema, type User, type UserRole } from '../schemas/user';
 import { toError } from '../utils/error';
-import { PublicMessageError } from '../utils/public-message';
 import { installOperatorName } from './operator-identity';
 
 /**
@@ -53,8 +52,8 @@ export const userLookupBatchOutcomeSchema = z.discriminatedUnion('outcome', [
 ]);
 export type UserLookupBatchOutcome = z.infer<typeof userLookupBatchOutcomeSchema>;
 
-/** An unavailable identity or role lookup. The message is shown as is, also in public. */
-export class UserLookupFailedError extends PublicMessageError {
+/** An unavailable identity or role lookup. The message is shown as is. */
+export class UserLookupFailedError extends Error {
   constructor(
     cause: Error,
     message = 'Archon could not identify the user this would run as, so nothing was started. ' +
@@ -62,7 +61,7 @@ export class UserLookupFailedError extends PublicMessageError {
     /** For a batch that stopped partway: one outcome per target run, in start order. */
     readonly outcomes?: readonly UserLookupBatchOutcome[]
   ) {
-    super(message, { cause, publicMessage: message });
+    super(message, { cause });
     this.name = 'UserLookupFailedError';
   }
 }
@@ -252,6 +251,15 @@ export const notPermittedRefusalSchema = z.object({
   message: z.string(),
 });
 export type NotPermittedRefusal = z.infer<typeof notPermittedRefusalSchema>;
+
+/** What every set that carries {@link notPermittedRefusalSchema} declares for it. */
+export const notPermittedRefusals = {
+  not_permitted: {
+    kind: 'forbidden',
+    meaning:
+      'The caller may not do this, and nothing was done. The message says who may, or what to ask for instead.',
+  },
+} as const;
 
 export function notPermittedRefusal(error: RunActionForbiddenError): NotPermittedRefusal {
   return { code: 'not_permitted', message: error.message };
