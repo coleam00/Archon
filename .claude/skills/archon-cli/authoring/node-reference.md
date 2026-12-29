@@ -122,7 +122,11 @@ operation, typed per operation. `archon script types --out <file>` writes the mo
 TypeScript declaration for an editor or `tsc`, and `--check` exits 1 when that file is
 missing or stale.
 
-A script that works a shared state document claims it first. In a run,
+A Bun script changes a shared state document with `state.update(name, change)` from
+`archon:script`: `change` maps the current value (`null` when there is none) to the next,
+and may run more than once, so it must not act outside.
+
+A script that works through a shared state document claims it first. In a run,
 `archon state claim` reads `[{name, ifRevision}, ...]` on stdin and takes the lease of
 the first document still at that revision and not leased by a live run; it exits 2
 when none is. `archon state put`, `patch` and `delete` accept `--held`, which refuses

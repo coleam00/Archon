@@ -2221,6 +2221,24 @@ file area for caches and non-JSON data, with its existing concurrency limitation
 State documents use the selected store: files, SQLite or PostgreSQL. Container runs are
 not supported because the CLI and store are not delivered there.
 
+To change a document from a Bun script, call `state.update` with its name and a function from
+the current value to the next. It returns the revision it wrote:
+
+```typescript
+import { runId, state } from 'archon:script';
+
+state.update('review/runs', (runs: string[] | null) => [...(runs ?? []), runId()]);
+```
+
+- Runs that change one document at once all take effect: when another write lands first, the
+  function runs again on the new value. So it must not act outside: no forge call, message or
+  file.
+- A document that does not exist, or was deleted, reaches the function as `null`.
+- The function is synchronous. When it throws, nothing is written.
+- When another write lands first in every one of a bounded number of tries, the call throws and
+  has written nothing.
+- `{ install: true }` as the third argument changes the install's document.
+
 A document belongs to a project, shared by all its workflows, or to install scope
 (`--install`), shared across projects. A node reaches only its run's project and install
 scope. Choose names such as `review/acme/123` with slash-separated lowercase letters,
@@ -2235,16 +2253,13 @@ or the surface (`cli`) for any other write. It never records who made the change
 document needs to say where an entry came from (a person, an agent, a tool result), keep
 that inside the document's own entries.
 
-`put --if-revision 0` creates a document; subsequent whole-document changes must name the
-revision read. Concurrent replacements have one winner; losers exit `3`. `patch` applies
-JSON Pointer `set`, `remove`, or `append` operations to the latest revision; concurrent
-patches serialize instead of racing, though an earlier write can make a later patch invalid.
-When a patch was computed from what you read, such as setting a field to a value you
-derived from its old one, pass `patch --if-revision <n>` so a concurrent change makes it
-exit `3` instead of being silently replaced. Appending an item, or setting a key only you
-write, can patch the latest revision without it.
-An absent document starts as `{}`; appending to `/seen` creates the array. Invalid patches
-or oversized values exit `4` and write nothing. Exit `5` means the CLI opened a different
+From bash, Python or an agent's shell, `archon state patch` applies JSON Pointer `set`,
+`remove` or `append` operations to the latest revision. Concurrent patches serialize, though an
+earlier write can make a later patch invalid. When a patch was computed from what you read, pass
+`--if-revision <n>` with the revision you read. `put` replaces the whole document and requires
+it; `0` creates one. A write at another revision exits `3` and changes nothing.
+For `patch`, an absent document starts as `{}`; appending to `/seen` creates the array. Invalid
+patches or oversized values exit `4` and write nothing. Exit `5` means the CLI opened a different
 store than the run's. Exit `2` means `claim` found nothing claimable. Exit `1` means usage
 or storage failure.
 The [CLI reference](/reference/cli/#state) describes pointer and tombstone semantics.
@@ -2285,15 +2300,10 @@ nodes:
     with:
       completed_pr: $review.output.completed_pr
     script: |
-      const command: string[] = JSON.parse(process.env.ARCHON_CLI_COMMAND!);
-      const child = Bun.spawn([...command, 'state', 'patch', 'review/ledger'], {
-        stdin: 'pipe', stdout: 'inherit', stderr: 'inherit',
-      });
-      child.stdin.write(JSON.stringify({ops: [
-        {op: 'append', path: '/seen', value: process.env.INPUTS_COMPLETED_PR},
-      ]}));
-      child.stdin.end();
-      if (await child.exited !== 0) throw new Error('State commit failed');
+      import { input, state } from 'archon:script';
+      state.update('review/ledger', (ledger: { seen: string[] } | null) => ({
+        seen: [...(ledger?.seen ?? []), input('completed_pr')],
+      }));
 ```
 
 This recipe runs on the host. Container-isolated nodes cannot use `archon state` in

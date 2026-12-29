@@ -758,6 +758,11 @@ jobs:
           ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun test packages/core/src/db/state-documents.postgres.integration.test.ts
 
+      - name: Run Postgres state.update race
+        env:
+          ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: bun run --cwd packages/cli test src/commands/state-update-race.postgres.integration.spec.ts
+
       - name: Run Postgres codebase rename test
         env:
           ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres

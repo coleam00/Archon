@@ -5098,7 +5098,8 @@ Exit `1` is a [usage error](#operator-operation-input) (`{ ok: false, error }`),
 
 Durable, audited JSON documents. A document lives in a project or in install scope.
 The command uses the selected store: files, SQLite or PostgreSQL. Values are read on demand;
-the engine never injects them into prompts.
+the engine never injects them into prompts. A Bun script changes a document in one call with
+[`state.update`](/reference/workflow-language/#durable-state-documents).
 
 ```bash
 archon state get review/123

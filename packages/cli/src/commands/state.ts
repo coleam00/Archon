@@ -243,13 +243,15 @@ function stateDocuments({ deps: { store }, writers }: StateHost): StateDocuments
 }
 
 async function getStateDocument(store: StateDocuments, scope: StateScope, name: string) {
-  const row = await store.getStateDocument(scope, name);
-  if (row) return { scope, name, revision: row.revision, value: row.value, lease: row.lease };
+  // One read: between two, another run could create or delete the document, and the answer
+  // would pair one moment's value with another's revision.
+  const [latest] = await store.listStateRevisions(scope, name, { limit: 1 });
+  if (!latest) return { scope, name, revision: 0, value: null, lease: null };
+  const { revision, value, lease } = latest;
   // A deleted document's tombstone is the revision a recreating put must name.
-  const [tombstone] = await store.listStateRevisions(scope, name, { limit: 1 });
-  return tombstone
-    ? { scope, name, revision: tombstone.revision, value: null, lease: null, deleted: true }
-    : { scope, name, revision: 0, value: null, lease: null };
+  return value === null
+    ? { scope, name, revision, value, lease: null, deleted: true }
+    : { scope, name, revision, value, lease };
 }
 
 async function putStateDocument(

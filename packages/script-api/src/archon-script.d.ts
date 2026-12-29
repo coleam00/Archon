@@ -6068,11 +6068,30 @@ declare module 'archon:script' {
       /** Refuse the write unless this run holds the document's live lease. */
       readonly held?: boolean;
   }
-  /** The project's state documents (`archon state`), written as this run and node. */
+  export interface StateScopeOptions {
+      /** Address the install's documents, shared across projects, instead of the project's. */
+      readonly install?: boolean;
+  }
+  /**
+   * The project's state documents (`archon state`), written as this run and node. `update`,
+   * `get` and `put` address the install's documents instead with `{ install: true }`.
+   */
   export const state: {
-      get(name: string): StateDocument;
+      /**
+       * Change a document: `change` gets its current value, null when the document does not exist
+       * or was deleted, and returns the next one. Returns the revision written. Runs that change
+       * one document at once all take effect: when another write lands first, `change` runs again
+       * on the new value. So it must not act outside, such as a forge call, a message or a file.
+       *
+       * `change` is synchronous; when it throws, nothing is written and the error passes through.
+       * `T` is the caller's claim about the stored value, which is not checked. Throws after a
+       * bounded number of tries, with nothing written, and {@link HostCommandError} when the host
+       * gives no answer, in which case the change may or may not have been written.
+       */
+      update<T>(name: string, change: (current: T | null) => T, options?: StateScopeOptions): StateRevision;
+      get(name: string, options?: StateScopeOptions): StateDocument;
       /** Replace the document. `ifRevision` is required: 0 creates it. */
-      put(name: string, value: unknown, options: StateWriteOptions & {
+      put(name: string, value: unknown, options: StateWriteOptions & StateScopeOptions & {
           readonly ifRevision: number;
       }): StateWrite;
       /** Apply `set`, `remove` and `append` operations; without `ifRevision`, to the latest revision. */
