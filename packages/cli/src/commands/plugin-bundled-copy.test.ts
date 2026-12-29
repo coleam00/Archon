@@ -9,6 +9,13 @@ import { copyPackIntoProject } from './plugin-installed';
 
 const track = trackTempRoots();
 
+/** A project one level down, so the plugins folder beside it is this test's own. */
+async function projectFolder(): Promise<string> {
+  const project = join(track(await mkdtemp(join(tmpdir(), 'archon-bundled-copy-'))), 'project');
+  await mkdir(project);
+  return project;
+}
+
 async function copy(name: string, projectDir: string): Promise<{ code: number; err: string }> {
   const log = spyOn(console, 'log').mockImplementation(() => undefined);
   const error = spyOn(console, 'error').mockImplementation(() => undefined);
@@ -30,7 +37,7 @@ test('copy writes a bundled pack into the project exactly as the build bundles i
   const packs = await readBundledPacks();
   const [name, files] = [...packs][0] ?? [];
   if (name === undefined || files === undefined) throw new Error('This build bundles no pack.');
-  const project = track(await mkdtemp(join(tmpdir(), 'archon-bundled-copy-')));
+  const project = await projectFolder();
 
   expect(await copy(name, project)).toEqual({ code: 0, err: '' });
   const target = join(project, '.archon', 'workflows', name);
@@ -52,14 +59,14 @@ test('copy writes a bundled pack into the project exactly as the build bundles i
 });
 
 test('copy of a name no bundled pack has fails and names the bundled packs', async () => {
-  const project = track(await mkdtemp(join(tmpdir(), 'archon-bundled-copy-')));
+  const project = await projectFolder();
   const result = await copy('no-such-pack', project);
   expect(result.code).toBe(1);
   expect(result.err).toContain('no-such-pack is not a bundled pack');
 });
 
 test('copy of a bundled pack refuses while another plugin command holds the lock', async () => {
-  const project = join(track(await mkdtemp(join(tmpdir(), 'archon-bundled-copy-'))), 'project');
+  const project = await projectFolder();
   await mkdir(join(project, '..', 'plugins', '.mutation-lock'), { recursive: true });
   const [name = ''] = [...(await readBundledPacks()).keys()];
   const result = await copy(name, project);
@@ -71,14 +78,16 @@ test('a copy that fails part way leaves nothing behind and can be retried', asyn
   const projectDir = track(await mkdtemp(join(tmpdir(), 'archon-partial-copy-')));
   const env = { pluginsDir: join(projectDir, 'plugins'), archonVersion: '0.0.0-test', projectDir };
   const write = (staging: string) => writeFile(join(staging, 'pack.yaml'), 'name: kit\n');
-  const workflows = join(projectDir, '.archon', 'workflows');
+  const archon = join(projectDir, '.archon');
   await expect(
     copyPackIntoProject('kit', env, async staging => {
       await write(staging);
+      // What a killed copy leaves is where discovery does not look.
+      expect(await readdir(join(archon, 'workflows'))).toEqual([]);
       throw new Error('disk full');
     })
   ).rejects.toThrow('disk full');
-  expect(await readdir(workflows)).toEqual([]);
+  expect(await readdir(archon)).toEqual(['workflows']);
   await copyPackIntoProject('kit', env, write);
-  expect(await readdir(workflows)).toEqual(['kit']);
+  expect(await readdir(join(archon, 'workflows'))).toEqual(['kit']);
 });

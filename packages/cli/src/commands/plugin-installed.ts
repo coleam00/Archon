@@ -87,9 +87,10 @@ export async function copyBundledPack(name: string, env: PluginEnvironment): Pro
 
 /**
  * Puts what `write` leaves in the folder it is given at the project's `.archon/workflows/<name>`
- * and returns that path. An existing folder is never overwritten. The copy is written beside its
- * place, under a dot name that workflow discovery skips, and renamed when it is complete: one
- * that fails part way leaves nothing that blocks a retry.
+ * and returns that path. An existing folder is never overwritten. The copy is written in
+ * `.archon/` and renamed when it is complete; one that fails part way is removed. It is not
+ * written in `workflows/`, where discovery would report what a killed copy leaves as an invalid
+ * pack.
  */
 export async function copyPackIntoProject(
   name: string,
@@ -102,9 +103,10 @@ export async function copyPackIntoProject(
   if (await pathExists(target)) {
     throw new Error(`${target} already exists. Move or delete it, then retry.`);
   }
-  const staging = join(workflows, stagingName(name));
+  await mkdir(workflows, { recursive: true });
+  const staging = join(dirname(workflows), stagingName(name));
   try {
-    await mkdir(staging, { recursive: true });
+    await mkdir(staging);
     await write(staging);
     await retryWindowsHandles('rename', target, () => rename(staging, target));
   } catch (error) {
