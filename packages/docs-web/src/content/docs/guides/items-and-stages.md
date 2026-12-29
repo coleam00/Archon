@@ -267,7 +267,7 @@ nodes:
       emit({ route: route?.option?.id ?? null });
 ```
 
-`{ item: answers }`, `history_of` and `item()` carry the name too. Commands, the console and comments show the question, not the name.
+`{ item: answers }`, `history_of` and `item()` carry the name too. The text that commands print, the console and comments show the question, not the name.
 
 ### Ask in the middle of a run
 
