@@ -242,8 +242,10 @@ function indexColumns(list: string): string[] {
   return splitTopLevelCommas(list).map(part => {
     const tokens = topLevelTokens(part);
     const descending = tokens.some(token => token.toUpperCase() === 'DESC');
-    const identifier = /^(?:"[^"]+"|[a-z_][a-z0-9_]*)$/i.test(tokens[0] ?? '');
-    return `${identifier ? unquote(tokens[0]) : '<expression>'}${descending ? ' desc' : ''}`;
+    // A name followed by a parenthesised group is a function call, not a column.
+    const column =
+      /^(?:"[^"]+"|[a-z_][a-z0-9_]*)$/i.test(tokens[0] ?? '') && !tokens[1]?.startsWith('(');
+    return `${column ? unquote(tokens[0]) : '<expression>'}${descending ? ' desc' : ''}`;
   });
 }
 
