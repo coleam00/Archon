@@ -19,6 +19,7 @@ import { readTriggerJson } from '@archon/core/workflows/trigger-files';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   discoverBindingWorkflows,
+  type BindingCheck,
   type BindingDefinitionsDeps,
 } from '@archon/core/workflows/definition-source';
 import {
@@ -43,7 +44,8 @@ export interface CheckedFireBinding {
   /**
    * With problems, what fixes this file: for a file in the triggers directory the command a
    * binding with `on` gets, for a readable timer config elsewhere fixing it or removing its
-   * timer. A config that is gone or does not read names its fix in its problem.
+   * timer, and for a base whose remote could not be read what restores the read. A config
+   * that is gone or does not read names its fix in its problem.
    */
   fix?: string;
 }
@@ -138,24 +140,28 @@ async function readFireBindingFiles(schedules: NativeScheduleOptions): Promise<F
   return files;
 }
 
-async function fireBindingProblems(
+async function fireBindingCheck(
   deps: BindingDefinitionsDeps,
   config: TriggerConfig,
   supplied: SuppliedAtStart
-): Promise<string[]> {
+): Promise<BindingCheck> {
   const { launch } = config.binding;
   if (!existsSync(launch.cwd))
-    return [
-      `binding.launch.cwd '${launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
-    ];
+    return {
+      problems: [
+        `binding.launch.cwd '${launch.cwd}' does not exist, so this binding never starts; fix the path or remove the file`,
+      ],
+    };
   // The definitions a start would read, as the run-ended and asks-settled checks judge them.
-  const read = await discoverBindingWorkflows(launch, deps);
-  if ('refused' in read) return [read.refused];
-  return startedWorkflowInputProblems(
-    selectStartedWorkflow(launch, read.discovered),
-    launch.inputs,
-    supplied
-  );
+  const read = await discoverBindingWorkflows(config.binding, deps);
+  if ('refused' in read) return read.refused;
+  return {
+    problems: startedWorkflowInputProblems(
+      selectStartedWorkflow(launch, read.discovered),
+      launch.inputs,
+      supplied
+    ),
+  };
 }
 
 /**
@@ -172,8 +178,8 @@ export async function checkFireBindings(
   const readable: OnBindingFile[] = [];
   for (const entry of await readFireBindingFiles(schedules)) {
     const base = { file: entry.file, timer: entry.timer };
-    const fixed = (problems: string[]) =>
-      problems.length > 0 && entry.fix !== undefined ? { problems, fix: entry.fix } : { problems };
+    const fixed = ({ problems, fix = entry.fix }: BindingCheck): BindingCheck =>
+      problems.length > 0 && fix !== undefined ? { problems, fix } : { problems };
     if ('problem' in entry) {
       checked.push({
         ...base,
@@ -183,7 +189,7 @@ export async function checkFireBindings(
         workflowName: null,
         cwd: null,
         schedule: null,
-        ...fixed([entry.problem]),
+        ...fixed({ problems: [entry.problem] }),
       });
       continue;
     }
@@ -203,7 +209,7 @@ export async function checkFireBindings(
       workflowName: launch.workflowName,
       cwd: launch.cwd,
       schedule: config.schedule ?? null,
-      ...fixed(await fireBindingProblems(deps, config, timer ? { mapped: [] } : 'at-fire')),
+      ...fixed(await fireBindingCheck(deps, config, timer ? { mapped: [] } : 'at-fire')),
     });
   }
   return { checked, readable };

@@ -1086,6 +1086,7 @@ describe('the outcomes after which an item stops', () => {
           commands: {},
         }),
         projectOf: async () => null,
+        githubDeps: () => ({ store: { getCodebase: async () => null } }),
         projectKeyOf: async () => 'acme/widgets',
       }
     );
@@ -1124,6 +1125,7 @@ test('each binding of a project reads the workflows of its own definition source
       commands: {},
     }),
     projectOf: async () => null,
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
     projectKeyOf: async () => 'acme/widgets',
   };
   const fireOnly = async (name: string) => {
