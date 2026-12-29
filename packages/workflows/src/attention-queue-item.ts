@@ -92,8 +92,8 @@ const failedRunSchema = z.object({
   error: z.string().nullable(),
   outcomeUnknown: z.array(z.string()).optional(),
   /**
-   * Null when the run can be resumed (`runResume`), which keeps its completed steps and is
-   * the first advice; otherwise why it cannot (`readFailedResumeRefusal`).
+   * Null when the run can be resumed (`runResume`), which is then the first advice; otherwise
+   * why it cannot (`readFailedResumeRefusal`).
    */
   resumeRefusal: failedResumeRefusalSchema.nullable(),
 });

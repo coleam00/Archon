@@ -25,7 +25,7 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, string> = {
 
 /**
  * How a failed run goes on, the same on an item's stop and on a run's own entry. The resume
- * leads, since it keeps the completed steps; a run it refuses (`resumeRefusal`) says why
+ * leads, since it repeats the least; a run it refuses (`resumeRefusal`) says why
  * instead. The restart follows, from its record, or for a run on a pull request's head from
  * its binding (`restartFrom`).
  */
@@ -40,7 +40,7 @@ export function resumeOrRestartLines(
       : `start it again with a new event its binding matches, ${RESTART_REPEATS}: it ran on a pull request's head, which a restart from its record cannot read`;
   return resumeRefusal === null
     ? [
-        `to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step or one whose input changed: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
+        `to clear this, fix what its error names, then resume it; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
         `or ${again}`,
       ]
     : [`it cannot be resumed: ${RESUME_REFUSAL_TEXT[resumeRefusal]}`, `to clear this, ${again}`];
