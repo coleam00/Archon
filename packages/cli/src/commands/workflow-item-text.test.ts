@@ -121,6 +121,18 @@ const read: ItemRead = {
       fromRun: null,
     },
     {
+      kind: 'attention',
+      runId: 'run-ask-1',
+      node: 'remind',
+      occurrence: 'pause-2',
+      at: '2026-11-01T09:35:00.000Z',
+      via: 'engine',
+      answer: { decision: 'expired', text: '' },
+      by: null,
+      byProof: null,
+      fromRun: null,
+    },
+    {
       kind: 'gate',
       runId: 'run-done-1',
       node: 'review',
@@ -329,6 +341,8 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(answerLine).toContain('rejected');
   expect(answerLine).toContain('api');
   expect(text).toContain('answered accept: scope ok by operator triage-agent (declared)');
+  expect(text).toContain('expired, nobody answered in time');
+  expect(text).not.toContain('answered expired');
   // Answers print oldest first.
   const rejected = lines.findIndex(line => line.includes('needs tests'));
   const answered = lines.findIndex(line => line.includes('scope ok'));

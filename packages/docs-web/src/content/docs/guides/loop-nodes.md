@@ -717,7 +717,8 @@ nodes:
 
 To ask for an answer after each pass, end the body in a
 [`wait: attention`](/reference/workflow-language/#attention-waits) node. The run pauses
-there until someone answers. On resume with the first answer, the engine compares the
+there until someone answers, or until the wait's
+[deadline](/guides/approval-nodes/#when-nobody-answers-in-time) passes. On resume with the first answer, the engine compares the
 current message, form, and options against the paused question. If they changed, it
 discards the stale answer and asks again in the same iteration. This re-ask happens
 at most once per occurrence chain: the next answer is accepted even if the question
@@ -756,7 +757,7 @@ the next iteration runs with the answer available as `$LOOP_PREV.<wait-id>.outpu
   produces only `{ text }`, so with it decide completion from the work instead of the answer.
 - `max_iterations` bounds autonomous iterations. Each accepted answer to the terminal
   attention wait permits one more iteration even past that bound, so this loop runs
-  until someone approves.
+  until someone approves. A question that expired permits none.
 - The loader warns when the terminal attention wait has no `when:` and `until_bash`
   does not reference its `$<wait-id>.output`: the answers would be recorded but never
   end the loop.

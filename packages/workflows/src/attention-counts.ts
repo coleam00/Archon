@@ -12,7 +12,11 @@ import {
 } from './attention-query';
 import { projectRefSchema } from './project-ref';
 import { attentionLabelsSchema } from './schemas/wait-node';
-import { storedAttentionAnswererSchema, type AttentionAnswerer } from './schemas/workflow-run';
+import {
+  isAttentionExpiry,
+  storedAttentionAnswererSchema,
+  type AttentionAnswerer,
+} from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { IWorkflowStore } from './store';
 import { attentionAnswerRecordSchema, attentionAskRecordSchema } from './store/attention-writes';
@@ -21,7 +25,7 @@ import { attentionAnswerRecordSchema, attentionAskRecordSchema } from './store/a
 interface AskOutcome {
   /** Null while the wait is unanswered, and for an answer that recorded nobody. */
   answeredBy: AttentionAnswerer | null;
-  /** Absent when the wait recorded no recommendation. */
+  /** Absent when the wait recorded no recommendation. A question that expired was not answered. */
   recommendation?: { answered: boolean; followed: boolean };
 }
 
@@ -213,7 +217,12 @@ function askOutcome(
   let answer: z.infer<typeof attentionAnswerRecordSchema> | undefined;
   for (const row of answered) {
     const record = attentionAnswerRecordSchema.safeParse(row.data);
-    if (record.success && record.data.occurrence === ask.data.occurrence) answer = record.data;
+    if (
+      record.success &&
+      record.data.occurrence === ask.data.occurrence &&
+      !isAttentionExpiry({ answer: record.data.answer, answeredVia: record.data.via })
+    )
+      answer = record.data;
   }
   const recommended = ask.data.recommendation?.option;
   return {

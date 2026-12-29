@@ -290,7 +290,8 @@ tax on non-enforcing providers. Provider-agnostic YAML always: tiers
   leaves the choice to the caller. On a `workflow:` child node,
   `isolation: worktree` explicitly gives the child its own worktree. A worktree
   bounds git files; it does NOT isolate `~/.archon`, env, database, or sessions.
-- A `wait: attention` node pauses the run in the attention queue until it is answered. It
+- A `wait: attention` node pauses the run in the attention queue until it is answered,
+  or until its `deadline_ms` passes. It
   needs no workflow-level declaration and does not stop an unfollowed or triggered launch.
 - Composition (`include:`) runs inside the parent's single run/isolation/audit
   trail. Use `workflow:` sub-runs only when a separately governed launch is the

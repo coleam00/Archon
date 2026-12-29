@@ -314,6 +314,39 @@ describe('dry-run waits', () => {
     expect(invalid.outcome).toBe('failed');
   });
 
+  test("a stub takes the 'expired' route only of a question with a deadline, and without text", async () => {
+    const outcome = async (wait: Record<string, unknown>, text = '') => {
+      const { outcome, trace } = await dryRunWorkflow({
+        workflow: makeTestWorkflow({
+          name: 'attention-deadline',
+          nodes: [
+            { id: 'ask', wait: { attention: 'Ship it?', ...wait } },
+            {
+              id: 'remind',
+              bash: 'echo reminded',
+              depends_on: ['ask'],
+              when: "$ask.output.decision == 'expired'",
+            },
+          ],
+        }),
+        stubs: { ask: { decision: 'expired', text }, remind: 'reminded' },
+      });
+      return { outcome, reason: trace[0]?.reason, remind: trace[1]?.state };
+    };
+    const select = { form: 'select', options: [{ id: 'ship' }] };
+    for (const form of [{ form: 'approval' }, select]) {
+      expect(await outcome({ ...form, deadline_ms: 1000 })).toMatchObject({
+        outcome: 'completed',
+        remind: 'stubbed',
+      });
+      expect(await outcome({ ...form, deadline_ms: 1000 }, 'too late')).toMatchObject({
+        outcome: 'failed',
+        reason: expect.stringContaining('the engine records that answer without any'),
+      });
+      expect((await outcome(form)).outcome).toBe('failed');
+    }
+  });
+
   test('a stub answer chooses only the options its wait declares', async () => {
     const options = [{ id: 'use-main' }, { id: 'use-dev' }];
     const outcome = async (form: 'select' | 'multi_select', answer: DryRunStubValue) => {

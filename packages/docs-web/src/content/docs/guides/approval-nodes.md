@@ -54,7 +54,8 @@ nodes:
 
 When execution reaches `review`, the run pauses and the question is sent to the
 conversation that started it. The pause is durable: it waits in the attention
-queue until it is answered, whether the CLI followed the run, it started with
+queue until it is answered or its [deadline](#when-nobody-answers-in-time) passes,
+whether the CLI followed the run, it started with
 `--no-follow`, from the web console, or from a trigger. If the notice cannot be
 delivered, the run still waits; the failed delivery is logged and recorded on
 the run as a `pause_notice_undelivered` event. When web push is configured, the
@@ -147,6 +148,57 @@ Route on the decision with `when:`:
   when: "$review.output.decision == 'approve'"
   prompt: "Implement the plan. Notes: $review.output.text"
 ```
+
+## When nobody answers in time
+
+An `approval` or `select` question may set `deadline_ms`. When it passes, the engine
+answers `expired` and the run goes on along that route. A reminder, a next question and
+a fallback are ordinary steps after it:
+
+```yaml
+name: ask-about-rollback
+description: Ask whether to roll back, remind once, and roll back when nobody answers
+
+nodes:
+  - id: first
+    wait:
+      attention: "Checkout errors are rising. Roll back the release?"
+      form: approval
+      deadline_ms: 3600000          # one hour
+
+  - id: remind
+    depends_on: [first]
+    when: "$first.output.decision == 'expired'"
+    bash: echo "Nobody has answered about the rollback yet"   # send your reminder here
+
+  - id: second
+    depends_on: [remind]
+    wait:
+      attention: "Second request: roll back the release? It rolls back by itself in 30 minutes."
+      form: approval
+      deadline_ms: 1800000          # 30 minutes more
+
+  - id: roll-back
+    depends_on: [first, second]
+    trigger_rule: none_failed_min_one_success
+    when: "$first.output.decision == 'approve' || $second.output.decision == 'approve' || $second.output.decision == 'expired'"
+    bash: echo "Rolling back"
+```
+
+- A deadline passes only while something continues waiting runs: `archon serve`, or
+  `archon workflow wake` with `--watch` or on a schedule. Without one the question stays
+  open, and attention lists the run under
+  [`no_waker`](/getting-started/operate/#find-the-runs-that-need-you) once it is overdue.
+- The first of an answer and the expiry counts. An answer just after the deadline still
+  counts when no expiry is recorded yet.
+- Claiming the question does not stop its deadline.
+- Nobody can choose `expired`, and an option cannot take that id on a question with a
+  deadline. The record says that the engine answered: `via` is `engine`.
+- In a [`loop_group`](#rework-until-approved), an answer allows one more round past
+  `max_iterations`, but an expiry does not. Let `until_bash` accept `expired` where the
+  loop should end on it.
+- An Archon older than this feature that shares the database drops the deadline when it
+  changes a label on the open question. Update every binary first.
 
 ## Rework until approved
 
@@ -266,4 +318,6 @@ wait:
 
 `archon workflow dry-run` pauses the simulation at an attention wait, unless
 the stubs give the wait node a value: that stub stands in for the answer and must
-match the form's output, for example `review: { decision: approve, text: "" }`.
+match the form's output, for example `review: { decision: approve, text: "" }`. On a
+question with a deadline, `{ decision: expired, text: "" }` takes the route of a
+question nobody answered.

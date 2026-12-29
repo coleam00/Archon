@@ -22,6 +22,7 @@ import {
 } from '@archon/workflows/schemas/item-end';
 import { askItemRef } from '@archon/workflows/attention-item-refs';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { getDatabase, pool } from './connection';
 import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
@@ -158,7 +159,7 @@ export async function recordCompletedRunEnd(
     {
       itemId,
       reason: end.reason,
-      via: 'engine',
+      via: ENGINE_RECORD_SURFACE,
       by: null,
       byProof: null,
       fromRun: { runId, nodePath: end.node },

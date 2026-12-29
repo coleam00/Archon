@@ -72,6 +72,7 @@ import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
 import { readCheckoutRefusal } from '../db/workflow-run-resume';
+import { expireAttentionWait } from '../db/workflow-run-waits';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
@@ -582,6 +583,7 @@ export function createWorkflowStore(): IWorkflowStore {
     requestOperatorPause: workflowDb.requestOperatorPause,
     requestRunStop: workflowDb.requestRunStop,
     answerAttentionWait: workflowDb.answerAttentionWait,
+    expireAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
     listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),
     listAttentionWaitStarts,

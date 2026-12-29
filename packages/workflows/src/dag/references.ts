@@ -714,6 +714,7 @@ export function resolveAttentionDeclaration(
     ...(declared !== undefined ? { options: declared } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
     ...(condition.other === true ? { other: true } : {}),
+    ...(condition.deadlineMs !== undefined ? { deadline: true } : {}),
   });
   if (problem !== undefined) throw new Error(`Wait node '${nodeId}': ${problem}`);
   const options =

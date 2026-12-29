@@ -4024,7 +4024,7 @@ cancel or isolation cleanup made that decision when it first tried.
 
 ### `workflow wake`
 
-Without running a server, wake due durable time waits, event deadlines, signaled events, scheduled quota resumes, answered attention waits, and runs released because their host could not read their frozen source, and meet open item waits that a source observes:
+Without running a server, wake due durable time waits, event deadlines, signaled events, scheduled quota resumes, attention waits that are answered or past their deadline, and runs released because their host could not read their frozen source, and meet open item waits that a source observes:
 
 ```bash
 archon workflow wake --json

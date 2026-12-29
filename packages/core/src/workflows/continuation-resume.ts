@@ -56,6 +56,7 @@ import {
   continuableSourceRelease,
   isContainerRun,
   isScheduledWorkflowResume,
+  overduePause,
   pendingWorkflowWaitDeadline,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -351,6 +352,7 @@ type ContinuationStore = Pick<
   IWorkflowStore,
   | 'listDueWorkflowContinuations'
   | 'deferWorkflowContinuation'
+  | 'expireAttentionWait'
   | 'updateWorkflowRun'
   | 'failWorkflowRun'
 >;
@@ -364,7 +366,14 @@ export async function wakeDueWorkflowContinuations(
   const due = await eligibleDueContinuations(store, now, CONTINUATION_PASS_SIZE);
   return Promise.all(
     due.map(async (run): Promise<ContinuationWakeOutcome> => {
-      const cursor = continuationCursor(run);
+      let cursor: WorkflowResumeCursor | undefined;
+      try {
+        cursor = await dueCursor(store, run, now);
+      } catch (error) {
+        // Not deferred: the question is still open and overdue, so the next pass tries again.
+        log.error({ err: error, runId: run.id }, 'workflow_continuation_expiry_failed');
+        return { runId: run.id, kind: 'failed', error };
+      }
       if (!cursor) {
         log.warn({ runId: run.id }, 'workflow_continuation_due_cursor_missing');
         return {
@@ -373,44 +382,70 @@ export async function wakeDueWorkflowContinuations(
           reason: 'due continuation has no wake cursor',
         };
       }
-      let outcome: ContinuationWakeOutcome;
-      let admission: ContinuationAdmission | undefined;
-      try {
-        admission = await resume(run, cursor);
-        outcome = { runId: run.id, ...wakeAdmission(admission) };
-        if (outcome.kind === 'failed')
-          log.warn({ err: outcome.error, runId: run.id }, 'workflow_continuation_resume_failed');
-      } catch (error) {
-        if (!(error instanceof runSource.WorkflowSourceIntegrityError))
-          log.warn({ err: error, runId: run.id }, 'workflow_continuation_resume_failed');
-        outcome = { runId: run.id, kind: 'failed', error };
-      }
-      if (outcome.kind === 'waiting_for_capacity' || outcome.kind === 'resource_busy')
-        log.info(
-          { runId: run.id, kind: outcome.kind, blocker: outcome.blocker },
-          'workflow_continuation_capacity_refused'
-        );
-      if (outcome.kind === 'run_limit_full')
-        log.info({ runId: run.id, kind: outcome.kind }, 'workflow_continuation_capacity_refused');
-      if (admission !== undefined && (await endsWithoutRetry(store, run, cursor, admission)))
-        return outcome;
-      if (await sourceFailureLimitReached(store, outcome, cursor)) return outcome;
-      if (outcome.kind === 'accepted') forgetSourceFailures(run.id);
-      if (outcome.kind !== 'accepted') {
-        try {
-          await store.deferWorkflowContinuation(
-            run.id,
-            new Date(now.getTime() + CONTINUATION_RETRY_MS).toISOString(),
-            cursor
-          );
-        } catch (error) {
-          log.error({ err: error, runId: run.id }, 'workflow_continuation_defer_failed');
-          outcome.deferError = error;
-        }
-      }
-      return outcome;
+      return wakeAt(store, run, cursor, now, resume);
     })
   );
+}
+
+/**
+ * The cursor `run` continues from. A question past its deadline is expired first: whether that
+ * write or an operator's answer landed, it is answered then, and the run continues from it.
+ */
+async function dueCursor(
+  store: Pick<ContinuationStore, 'expireAttentionWait'>,
+  run: WorkflowRun,
+  now: Date
+): Promise<WorkflowResumeCursor | undefined> {
+  const overdue = overduePause(run, now);
+  if (!overdue) return continuationCursor(run);
+  await store.expireAttentionWait(run.id, overdue.pauseId, now);
+  return { kind: 'answered', ...overdue };
+}
+
+/** Resume `run` at `cursor`, and settle or defer a resume that was not accepted. */
+async function wakeAt(
+  store: ContinuationStore,
+  run: WorkflowRun,
+  cursor: WorkflowResumeCursor,
+  now: Date,
+  resume: (run: WorkflowRun, cursor: WorkflowResumeCursor) => Promise<ContinuationAdmission>
+): Promise<ContinuationWakeOutcome> {
+  let outcome: ContinuationWakeOutcome;
+  let admission: ContinuationAdmission | undefined;
+  try {
+    admission = await resume(run, cursor);
+    outcome = { runId: run.id, ...wakeAdmission(admission) };
+    if (outcome.kind === 'failed')
+      log.warn({ err: outcome.error, runId: run.id }, 'workflow_continuation_resume_failed');
+  } catch (error) {
+    if (!(error instanceof runSource.WorkflowSourceIntegrityError))
+      log.warn({ err: error, runId: run.id }, 'workflow_continuation_resume_failed');
+    outcome = { runId: run.id, kind: 'failed', error };
+  }
+  if (outcome.kind === 'waiting_for_capacity' || outcome.kind === 'resource_busy')
+    log.info(
+      { runId: run.id, kind: outcome.kind, blocker: outcome.blocker },
+      'workflow_continuation_capacity_refused'
+    );
+  if (outcome.kind === 'run_limit_full')
+    log.info({ runId: run.id, kind: outcome.kind }, 'workflow_continuation_capacity_refused');
+  if (admission !== undefined && (await endsWithoutRetry(store, run, cursor, admission)))
+    return outcome;
+  if (await sourceFailureLimitReached(store, outcome, cursor)) return outcome;
+  if (outcome.kind === 'accepted') forgetSourceFailures(run.id);
+  if (outcome.kind !== 'accepted') {
+    try {
+      await store.deferWorkflowContinuation(
+        run.id,
+        new Date(now.getTime() + CONTINUATION_RETRY_MS).toISOString(),
+        cursor
+      );
+    } catch (error) {
+      log.error({ err: error, runId: run.id }, 'workflow_continuation_defer_failed');
+      outcome.deferError = error;
+    }
+  }
+  return outcome;
 }
 
 /**

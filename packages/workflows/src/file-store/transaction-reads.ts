@@ -1,5 +1,7 @@
 import {
   answeredPauseContinuation,
+  continuablePause,
+  overduePause,
   isAttentionQueueRow,
   continuableSourceRelease,
   isResumableRunStatus,
@@ -89,18 +91,22 @@ export const isConversationResetTarget = (run: WorkflowRun, conversationId: stri
   isResumableRunStatus(run.status);
 
 // An answered attention wait has no time of its own; it sorts after every timed continuation.
+// An unanswered one is timed by its deadline.
 function continuationTime(run: WorkflowRun): number {
   const retry = readContinuationRetryAt(run.metadata);
   const wait = pendingWorkflowWaitDeadline(run);
+  const pause = continuablePause(run);
   const schedule = run.metadata.scheduled_resume;
   const at =
     retry !== undefined
       ? retry
       : wait
         ? wait.resumeAt
-        : run.status === 'failed' && isScheduledWorkflowResume(schedule)
-          ? schedule.resumeAt
-          : undefined;
+        : pause?.answered === false
+          ? pause.deadlineAt
+          : run.status === 'failed' && isScheduledWorkflowResume(schedule)
+            ? schedule.resumeAt
+            : undefined;
   return at === undefined ? Number.POSITIVE_INFINITY : Date.parse(at);
 }
 
@@ -156,7 +162,12 @@ export function createTransactionReads(
             if (readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone') return false;
             const wait = pendingWorkflowWaitDeadline(run);
             if (wait) return workflowWaitDue(wait, now.getTime());
-            if (answeredPauseContinuation(run) || continuableSourceRelease(run)) return true;
+            if (
+              answeredPauseContinuation(run) ||
+              overduePause(run, now) ||
+              continuableSourceRelease(run)
+            )
+              return true;
             const scheduled = pendingScheduledResume(run);
             return scheduled !== undefined && Date.parse(scheduled.resumeAt) <= now.getTime();
           })

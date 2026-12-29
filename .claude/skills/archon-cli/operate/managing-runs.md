@@ -146,7 +146,8 @@ result's `continuation.kind` says whether one will:
 
 
 A `wait: attention` pause (an `ask` item in `workflow attention`, `attention.kind: "attention"` on the run) is answered in the `form` it reports,
-with the `options` ids it lists:
+with the `options` ids it lists. One with a `deadline` goes on as `expired` when nobody
+answers by then:
 
 ```bash
 archon workflow answer --ref <ref> --text "done" --json                  # message

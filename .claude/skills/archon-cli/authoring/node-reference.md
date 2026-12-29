@@ -360,6 +360,7 @@ and `payload`.
       - { id: use-main, label: "Base on main", does: "Rebases onto main.", value: { base: main } }
       - { id: use-dev }
     recommendation: { option: use-main, why: "Main has the fix.", confidence: high }  # select and approval
+    deadline_ms: 14400000     # select and approval; unanswered by then, the decision is `expired`
     labels:                   # optional; plain strings, runtime refs resolved at pause
       about: "$plan.output.topic"
 ```
@@ -391,8 +392,14 @@ the declared ones, for "none of these; here is what to do instead". An answer th
 chooses it must carry text, and the next node reads `{ decision: "other", text }` with
 no `value`.
 
+With `deadline_ms`, the engine answers `{ decision: "expired", text: "" }` when nobody has
+in time. Route it with `when:` to a reminder, a second question or a fallback; do not start
+a second run that sleeps beside this one. The id `expired` is reserved on such a wait. A
+deadline passes only while `archon serve` or `archon workflow wake` runs, and an expiry
+allows no `loop_group` round past `max_iterations`.
+
 Pause only for an interactive session or a super load-bearing action. The run pauses
-in the attention queue until answered, however it was started. To ask after each pass
+in the attention queue until answered or past its deadline, however it was started. To ask after each pass
 of a repeated body, end a `loop_group` body in the wait (it must be the body's sole
 terminal sink) and read the answer next iteration as `$LOOP_PREV.<wait-id>.output.text`.
 
@@ -488,7 +495,8 @@ archon workflow test my-workflow        # one workflow's fixtures
 
 A reachable attention wait pauses the simulation unless the fixture stubs it; the stub
 stands in for the answer and must match the form's output, e.g.
-`review: { decision: approve, text: "" }`. 
+`review: { decision: approve, text: "" }`. On a wait with `deadline_ms`,
+`{ decision: expired, text: "" }` takes the route of a question nobody answered.
 
 For a multi-round route, put sequences in fixture metadata, never reinterpret an ordinary array output:
 
