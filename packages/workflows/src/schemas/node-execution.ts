@@ -18,7 +18,11 @@ import { composeFanOutNodeSchema } from './include-node';
 import { effortLevelSchema } from './effort';
 import { tierNameSchema } from './model-binding';
 import { nodeSkipReasonSchema, skipCauseSchema, suspendReasonSchema } from './node-state';
-import { bodySessionCursorsSchema, namedSessionRecordSchema } from './run-wait';
+import {
+  bodySessionCursorsSchema,
+  namedSessionRecordSchema,
+  sessionCursorSchema,
+} from './run-wait';
 import { checkoutObservationSchema } from './checkout-observation';
 
 export const unavailableMeasurementSchema = z.object({
@@ -344,6 +348,14 @@ export const nodeExecutionMetadataPayloadSchema = nodeExecutionMetadataSchema.om
 export const nodeCostScopeSchema = z.enum(['own', 'total']);
 export type NodeCostScope = z.infer<typeof nodeCostScopeSchema>;
 
+/** Where a loop an operator paused between two rounds goes on. */
+export const loopCheckpointSchema = z.object({
+  nextIteration: z.number().int().positive(),
+  /** The conversation the finished rounds left for the next one, when there is one. */
+  session: sessionCursorSchema.optional(),
+});
+export type LoopCheckpoint = z.infer<typeof loopCheckpointSchema>;
+
 export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
   output: executionOutputSchema.optional(),
   diagnostics: executionDiagnosticsSchema.optional(),
@@ -364,6 +376,11 @@ export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
    * exports it added to that body's owner cursors, possibly none. Durable row only.
    */
   sessionExports: bodySessionCursorsSchema.optional(),
+  /**
+   * For a loop suspended at `iteration`: where its resume goes on. It names a full session
+   * id, so like `sessionId` only the durable row stores it.
+   */
+  loopCheckpoint: loopCheckpointSchema.optional(),
 });
 export type NodeExecutionRecord = z.infer<typeof nodeExecutionRecordSchema>;
 

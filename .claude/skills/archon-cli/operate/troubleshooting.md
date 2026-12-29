@@ -14,7 +14,7 @@ the `type` field:
 | `workflow_start` / `workflow_complete` / `workflow_error` | Run lifecycle |
 | `workflow_resume` | A resumed execution picked the run back up here. The first execution writes `workflow_start`; every resume writes one `workflow_resume` instead, so the rows after the n-th one belong to the run's (n+1)-th segment. Transcripts written before this row existed repeat `workflow_start` on resume |
 | `node_start` / `node_complete` / `node_error` / `node_skipped` | Node lifecycle |
-| `node_suspended` | A node paused the run; `content` names why: `wait`, or `child_workflow` / `fan_out` for a node waiting on sub-runs (a run from before 0.20 may also show `approval`, `interactive_loop` or `writeback`) |
+| `node_suspended` | A node paused the run; `content` names why: `wait`; `child_workflow` / `fan_out` for a node waiting on sub-runs; `iteration` for a loop an operator paused between two rounds, and `fan_out` for a list paused between two items (a run from before 0.20 may also show `approval`, `interactive_loop` or `writeback`) |
 | `gate_decision` | Written only by versions before 0.20, at the approval gate 0.20 removed. How that gate was resolved: `step` (the gate node), `decision` (`approved`, `rejected`, or an author-declared decision), and `content` (the operator's comment or rejection reason, as the run's `approval_received` event stores it: an approve without a comment records `Approved`, and the field is absent when the event stores neither). No actor is recorded. Written by the process that approved or rejected, which is often not the one running the workflow |
 | `assistant` | AI assistant message; has `content` field with the full AI output |
 | `tool` | SDK tool invocation; has `tool_name` and `tool_input` |

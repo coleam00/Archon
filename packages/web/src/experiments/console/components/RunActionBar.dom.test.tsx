@@ -261,7 +261,7 @@ test('a running run offers Pause, which asks for the pause of that run and says 
   expect(posted?.init?.method?.toUpperCase()).toBe('POST');
   expect(JSON.parse(String(posted?.init?.body))).toEqual({ run: 'running-run' });
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    'Pause requested; the run pauses when its running nodes finish.'
+    'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.'
   );
 });
 

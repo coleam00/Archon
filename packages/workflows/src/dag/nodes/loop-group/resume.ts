@@ -102,11 +102,12 @@ export function readLoopGroupResume(
 
 /**
  * The iteration a group starts at, and the iteration it resumes from. Every pause shape
- * keeps its own start; only a failure or kill outside a pause continues from the round it
- * stopped in.
+ * keeps its own start; a failure or kill outside a pause, and an operator's pause between
+ * rounds, continue from the round the group stopped in. A wait of another group, which can
+ * pause the run while this one stops beside it, says nothing about this one.
  */
 function startOf(
-  shape: Pick<ResumeShape, 'restoredAncestry' | 'isEscalatedWaitResume'> & {
+  shape: Pick<ResumeShape, 'isEscalatedWaitResume'> & {
     resumeIteration: number;
     enclosingPauseFrame: { iteration: number } | undefined;
     interrupted: InterruptedIteration | undefined;
@@ -120,35 +121,30 @@ function startOf(
   const { isEscalatedWaitResume, resumeIteration, enclosingPauseFrame, interrupted } = shape;
   const paused = { restoredIteration: resumeIteration, interruptedRound: undefined };
   if (isEscalatedWaitResume) return { ...paused, startIteration: resumeIteration + 1 };
-  if (shape.restoredAncestry !== undefined || enclosingPauseFrame !== undefined) {
-    return {
-      ...paused,
-      startIteration:
-        shape.restoredAncestry !== undefined ? (enclosingPauseFrame?.iteration ?? 1) : 1,
-    };
-  }
+  if (enclosingPauseFrame !== undefined)
+    return { ...paused, startIteration: enclosingPauseFrame.iteration };
   if (interrupted === undefined) return { ...paused, startIteration: 1 };
   progress.lastStartedIteration = interrupted.iteration;
-  const { iteration, finished, exhausted } = interrupted;
-  const done = exhausted || finished;
+  const { iteration, finished, checked, session } = interrupted;
+  const done = checked || finished;
   return {
     startIteration: done ? iteration + 1 : iteration,
     restoredIteration: iteration,
-    interruptedRound: { iteration, finished, exhausted, done },
+    interruptedRound: { iteration, finished, checked, session, done },
   };
 }
 
 /**
  * Finish the round a kill or failure interrupted after its body finished: re-run its
  * completion check against its restored outputs. Undefined when the group goes on to the
- * next round. A group that ran out of rounds already failed this check and is not rechecked.
+ * next round. A round whose check already ran (`checked`) is not checked again.
  */
 export async function completeInterruptedRound(
   run: LoopGroupRun,
   roundOutputs: Map<string, NodeOutput>
 ): Promise<LoopGroupBodyResult | undefined> {
   const round = run.resume.interruptedRound;
-  if (round?.done !== true || round.exhausted) return undefined;
+  if (round?.done !== true || round.checked) return undefined;
   const roundResult = loopGroupIterationOutput(run.bodyNodes, roundOutputs);
   const rawIterationOutput = roundResult?.output ?? '';
   const completed = await resumedCompletion(run, roundOutputs);
@@ -522,8 +518,8 @@ export function initialLoopGroupState(
   return {
     loopPrevOutputs,
     lastOutput: prevResult?.output ?? '',
-    // A failure or kill restores the round's payload with its text, so a group that then
-    // completes on exhaustion keeps the finished round's structured output. Pause shapes
+    // An interrupted round restores its payload with its text, so a group that then
+    // completes on exhaustion keeps the finished round's structured output. Wait shapes
     // keep their existing state.
     lastStructuredOutput:
       resume.interruptedRound !== undefined &&
@@ -536,12 +532,13 @@ export function initialLoopGroupState(
 }
 
 /**
- * On a wait resume, restore the cursor persisted at pause time so fresh_context: false
- * continues the pre-pause conversation. The provider tag must be restored WITH the
- * session id (#1992) — a pause that lacks it restores fresh, so an untagged cursor is
- * never threaded into a different provider.
+ * After a wait or an operator's pause, restore the cursor persisted at pause time so
+ * fresh_context: false continues the pre-pause conversation. The provider tag must be
+ * restored WITH the session id (#1992) — a pause that lacks it restores fresh, so an
+ * untagged cursor is never threaded into a different provider.
  */
 function resumedSequentialSession(resume: LoopGroupResume): SequentialSessionCursor | undefined {
+  if (resume.interruptedRound !== undefined) return resume.interruptedRound.session;
   const { loopOwnedWaitMeta } = resume;
   const resumedLoopSessionId = loopOwnedWaitMeta?.sessionId;
   const resumedLoopSessionProvider = loopOwnedWaitMeta?.sessionProvider;

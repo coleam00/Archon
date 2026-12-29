@@ -1325,7 +1325,9 @@ Commands:
                              List, count or stream the attention queue, wait for it to change, or read the item one
                              run stands for (defaults to the current project)
   workflow pause [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
-                             Request a pause before a running run's next node; a run with no node left completes
+                             Request a pause before a running run's next node, loop round or list item
+                             What is running finishes first, a loop or list inside a round or an item and a
+                             sub-run included; a run with nothing left to start completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
                              With --item: the item's running run; refuses when several are
   workflow resume [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]

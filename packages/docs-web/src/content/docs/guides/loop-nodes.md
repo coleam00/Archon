@@ -168,9 +168,15 @@ nodes:
 - An answer always allows one more round, even past `max_iterations`.
 - To ask only when needed, give the question a `when:` and let `until_bash` test a field of the work. An `until_bash` that reads a skipped question fails the loop.
 
+## Pause a loop
+
+`archon workflow pause --run <run-id>` takes effect between two rounds. The running round finishes, its completion check included, and the next one starts only after `archon workflow resume`. The loop then goes on as if it had not been paused: with the output and, unless each round starts fresh, the conversation of the finished rounds.
+
+A loop inside a round of another loop, or inside an item of a list, does not stop by itself. It finishes with that round or item.
+
 ## Resume a failed loop
 
-`archon workflow resume --run <run-id>` continues in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a loop that failed because its rounds ran out fails again at once. Start a new run with a higher limit instead.
+`archon workflow resume --run <run-id>` continues a `loop_group` in the round that stopped. Finished rounds stay done, and the unfinished one starts over. A `loop:` that failed or whose process died starts again at round one. Used rounds still count, so a loop that failed because its rounds ran out fails again at once. Start a new run with a higher limit instead.
 
 ## Test a loop
 

@@ -1,8 +1,11 @@
 import type { FanOutConfig, WorkflowNode } from '../../schemas';
-import type { NodeFailureKind } from '../../schemas/node-execution';
+import { finishNodeExecution, type ExecutionObservations } from '../../node-execution';
+import type { NodeExecutionRecord, NodeFailureKind } from '../../schemas/node-execution';
 import type { JsonValue } from '../../output-ref';
 import { substituteWorkflowVariables } from '../../workflow-variables';
+import { nodeInvocationKey } from '../../node-record-reader';
 import type { ChildWorkflowOutcome } from '../child-run';
+import type { RunLayersContext } from '../run-context';
 import {
   resolveRunInputs,
   nodeTemplateReferences,
@@ -27,6 +30,37 @@ export function resolveChildRunInputs(
     resolved[name] = resolveWorkflowValue(consumerId, name, rawValue, ctx, runInputs, false);
   }
   return resolved;
+}
+
+/**
+ * Whether this pass of a fan-out CONTINUES it, rather than recovers it. The node's own latest
+ * lifecycle record tells: it suspended at `fan_out` because a child waits or an operator paused
+ * the run, so every settled item, a failed one included, is kept as it is. Anything else (a
+ * resume of a failed node, a crash, a first run) is a recovery, which runs failed items again.
+ */
+export function continuesFanOut(
+  ctx: Pick<RunLayersContext, 'unfinishedInvocations' | 'loopGroupPath'>,
+  stepName: string
+): boolean {
+  const prior = ctx.unfinishedInvocations?.get(
+    nodeInvocationKey(stepName, ctx.loopGroupPath)
+  )?.lifecycle;
+  return prior?.status === 'suspended' && prior.point === 'fan_out';
+}
+
+/**
+ * The record of a fan-out that stops with work left: a child waits, or an operator paused the
+ * run. {@link continuesFanOut} reads it back on re-entry.
+ */
+export function suspendedFanOut(
+  execution: NodeExecutionRecord,
+  usage: ExecutionObservations = {}
+): NodeExecutionRecord {
+  return finishNodeExecution(
+    execution,
+    { status: 'suspended', point: 'fan_out' },
+    { ...usage, output: { text: '' }, diagnostics: { fanOut: true } }
+  );
 }
 
 export function resolveFanOutItems(

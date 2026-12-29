@@ -234,7 +234,8 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Request a pause of a running run at its next node boundary, by run id or by item',
+      summary:
+        'Request a pause of a running run before its next node, loop round or list item, by run id or by item',
       failure: 'Failed to pause the run',
     },
   },

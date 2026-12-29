@@ -1,0 +1,247 @@
+// @archon-test-isolated
+import { makeDeps, makePlatform } from './child-runs/test-utils';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdir, mkdtemp, readFile, writeFile } from 'fs/promises';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { executeWorkflow } from './executor';
+import { createFileWorkflowStore } from './file-store/store';
+import { hydrateResumableRun } from './run-resume';
+import { splitAttentionRead } from './schemas/attention-degraded';
+import { operatorPause, type OperatorPauseRecord } from './schemas/operator-pause';
+import { isWorkflowWaitContext } from './schemas/workflow-run';
+import type { ResolvedWorkflow } from './schemas/workflow';
+import { discoverWorkflows } from './workflow-discovery';
+
+// An operator's pause of a run inside a fan-out, through the real executor and a file store.
+// Every resume opens the store again, as a restarted server would.
+
+const request: OperatorPauseRecord = {
+  requested: {
+    at: new Date().toISOString(),
+    via: 'cli',
+    by: { declared: 'ops' },
+    byProof: 'declared',
+    fromRun: null,
+  },
+};
+
+type FileStore = Awaited<ReturnType<typeof createFileWorkflowStore>>;
+
+describe('an operator pause inside a fan-out', () => {
+  let cwd: string;
+  let store: FileStore;
+  const originalArchonHome = process.env.ARCHON_HOME;
+
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'fan-operator-pause-'));
+    await mkdir(join(cwd, '.archon', 'workflows'), { recursive: true });
+    process.env.ARCHON_HOME = join(cwd, 'home');
+    store = await openStore();
+  });
+
+  afterEach(async () => {
+    await removeTempTree(cwd);
+    if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = originalArchonHome;
+  });
+
+  /** A store over this test's files that asks for the pause once `pauseAfter` items started. */
+  async function openStore(pauseAfter?: number): Promise<FileStore> {
+    const opened = await createFileWorkflowStore({ root: join(cwd, 'store') });
+    let started = 0;
+    const count = async (event: {
+      workflow_run_id: string;
+      event_type: string;
+      step_name?: string;
+    }) => {
+      if (event.event_type !== 'node_started' || !event.step_name?.endsWith('item')) return;
+      if (++started !== pauseAfter) return;
+      const { parent_run_id: parent } = (await opened.getWorkflowRun(event.workflow_run_id)) ?? {};
+      await opened.updateWorkflowRunMetadataIfRunning(parent ?? event.workflow_run_id, {
+        operator_pause: request,
+      });
+    };
+    const persist = opened.persistWorkflowEvent.bind(opened);
+    opened.persistWorkflowEvent = async event => {
+      await persist(event);
+      await count(event);
+    };
+    return opened;
+  }
+
+  async function writeWorkflow(name: string, body: string): Promise<void> {
+    await writeFile(
+      join(cwd, '.archon', 'workflows', `${name}.yaml`),
+      `name: ${name}\ndescription: ${name}\nmutates_checkout: false\n${body}`
+    );
+  }
+
+  async function discover(name: string): Promise<ResolvedWorkflow> {
+    const { workflows, errors } = await discoverWorkflows(cwd, { loadDefaults: false });
+    const found = workflows.find(w => w.workflow.name === name);
+    if (!found) throw new Error(`workflow ${name} not found: ${JSON.stringify(errors)}`);
+    return found.workflow;
+  }
+
+  const launch = async () =>
+    executeWorkflow(makeDeps(store), makePlatform(), 'c', cwd, await discover('list'), 'goal', {
+      conversationId: 'conv-db',
+    });
+
+  async function resume(runId: string, workflow: string, pauseAfter?: number): Promise<void> {
+    store = await openStore(pauseAfter);
+    const candidate = await store.getWorkflowRun(runId);
+    if (!candidate) throw new Error('Missing run');
+    const deps = makeDeps(store);
+    const hydrated = await hydrateResumableRun(deps, candidate);
+    await executeWorkflow(
+      deps,
+      makePlatform(),
+      'c',
+      cwd,
+      await discover(workflow),
+      candidate.user_message,
+      { conversationId: 'conv-db' },
+      { ...hydrated }
+    );
+  }
+
+  /** The items that ran, in start order: each item's script notes itself. */
+  const ran = async (): Promise<string[]> =>
+    (await readFile(join(cwd, 'ran'), 'utf8')).trim().split('\n');
+
+  const unfinishedRun = async (workflow: string) => {
+    const run = splitAttentionRead(await store.listUnfinishedRuns()).values.find(
+      r => r.workflow_name === workflow
+    );
+    if (!run) throw new Error(`Missing unfinished run of ${workflow}`);
+    return run;
+  };
+
+  /** The list's result: the aggregate the next node reads. */
+  const aggregate = async (runId: string): Promise<unknown> => {
+    const completed = (await store.listWorkflowEvents(runId)).find(
+      e => e.step_name === 'work' && e.event_type === 'node_completed'
+    );
+    return completed && JSON.parse(String(completed.data.node_output));
+  };
+
+  /** A list over `items` whose item `boom` fails, as sub-runs or inside the parent run. */
+  async function writeList(kind: 'workflow' | 'include', items: string[], maxParallel: number) {
+    const value = kind === 'workflow' ? '"$ARGUMENTS"' : '$INPUTS.item';
+    await writeWorkflow(
+      'one',
+      `${kind === 'include' ? 'inputs:\n  item:\n    type: string\n    required: true\n' : ''}nodes:
+  - id: item
+    bash: |
+      item=${value}
+      echo "$item" >> ${join(cwd, 'ran')}
+      if [ "$item" = boom ]; then exit 3; fi
+      printf 'did:%s' "$item"
+`
+    );
+    await writeWorkflow(
+      'list',
+      `nodes:
+  - id: work
+    ${kind}: one
+    fan_out:
+      items: '${JSON.stringify(items)}'
+      ${kind === 'include' ? 'as: item\n      ' : ''}max_parallel: ${String(maxParallel)}
+      join: all_done
+`
+    );
+  }
+
+  for (const kind of ['workflow', 'include'] as const) {
+    it(`${kind}: one at a time, item two starts only after the resume`, async () => {
+      await writeList(kind, ['a', 'b', 'c', 'd'], 1);
+      store = await openStore(1);
+      await launch();
+      const paused = await unfinishedRun('list');
+      expect(operatorPause(paused)?.state).toBe('paused');
+      expect(await ran()).toEqual(['a']);
+
+      await resume(paused.id, 'list');
+      expect((await store.getWorkflowRun(paused.id))?.status).toBe('completed');
+      expect(await ran()).toEqual(['a', 'b', 'c', 'd']);
+      expect(await aggregate(paused.id)).toEqual(['did:a', 'did:b', 'did:c', 'did:d']);
+    });
+
+    it(`${kind}: in parallel, the running items finish and no other starts`, async () => {
+      await writeList(kind, ['a', 'b', 'c', 'd'], 2);
+      store = await openStore(2);
+      await launch();
+      const paused = await unfinishedRun('list');
+      expect(operatorPause(paused)?.state).toBe('paused');
+      expect((await ran()).sort()).toEqual(['a', 'b']);
+
+      await resume(paused.id, 'list');
+      expect((await ran()).sort()).toEqual(['a', 'b', 'c', 'd']);
+      expect(await aggregate(paused.id)).toEqual(['did:a', 'did:b', 'did:c', 'did:d']);
+    });
+
+    it(`${kind}: an item that failed before the pause stays failed`, async () => {
+      await writeList(kind, ['boom', 'b'], 1);
+      store = await openStore(1);
+      await launch();
+      const paused = await unfinishedRun('list');
+      expect(await ran()).toEqual(['boom']);
+
+      await resume(paused.id, 'list');
+      expect(await ran()).toEqual(['boom', 'b']);
+      expect(await aggregate(paused.id)).toEqual([
+        expect.objectContaining({ archon_failed: true, status: 'failed' }),
+        'did:b',
+      ]);
+    });
+
+    it(`${kind}: a request during the last item lets the list and the run complete`, async () => {
+      await writeList(kind, ['a', 'b'], 1);
+      store = await openStore(2);
+      await launch();
+      expect(await store.listUnfinishedRuns()).toEqual([]);
+      expect(await ran()).toEqual(['a', 'b']);
+    });
+  }
+
+  it('answering a waiting child does not continue a run its operator paused with items left', async () => {
+    await writeList('workflow', ['a', 'b'], 1);
+    await writeWorkflow(
+      'one',
+      `nodes:
+  - id: item
+    bash: |
+      echo "$ARGUMENTS" >> ${join(cwd, 'ran')}
+  - id: ask
+    depends_on: [item]
+    wait:
+      attention: Go on?
+`
+    );
+    store = await openStore(1);
+    await launch();
+    const paused = await unfinishedRun('list');
+    expect(operatorPause(paused)?.state).toBe('paused');
+    const child = await unfinishedRun('one');
+    const wait = child.metadata.wait;
+    if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || !wait.pauseId)
+      throw new Error('Missing attention wait');
+    await store.answerAttentionWait(child.id, {
+      pauseId: wait.pauseId,
+      answer: { text: 'yes' },
+      answeredVia: 'web',
+      answeredAt: new Date().toISOString(),
+    });
+
+    await resume(child.id, 'one');
+    expect((await store.getWorkflowRun(child.id))?.status).toBe('completed');
+    expect((await store.getWorkflowRun(paused.id))?.status).toBe('paused');
+    expect(await ran()).toEqual(['a']);
+
+    await resume(paused.id, 'list');
+    expect(await ran()).toEqual(['a', 'b']);
+  });
+});

@@ -79,7 +79,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn --run <run-id>` (or `--project <p> --item <key>`) |
 | Remove a container an ended run left behind (`container_leaked` in attention) | `archon workflow release-container --run <run-id>` |
-| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
+| Pause a running run before its next node, loop round or list item (it keeps its slot and item). What is running finishes first; a loop or list inside a round or an item, and a sub-run, runs to its end | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
 | Stop a running run (its live owner first), or a `pending` one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Drop a start still `queued` for its resource, which has no run yet (its request id is the `runId` that `workflow run --no-follow --json` prints) | `archon trigger withdraw --request <request-id>` |
 | Take a refused start on no item that nobody wants off attention, without starting it | `archon trigger withdraw --request <receipt-id> --binding <binding-id>` |

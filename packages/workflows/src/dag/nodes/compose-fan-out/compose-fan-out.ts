@@ -21,7 +21,7 @@ import { type ProviderFailure } from '@archon/provider-contract';
 import type { ComposeFanOutNode, ResolvedWorkflow } from '../../../schemas';
 import type { DagResumeSnapshot } from '../../../store';
 import { type IncludeCommandContent, isIncludeCommandReadError } from '../../../compiled-command';
-import { mapWithLimit } from '../../../utils/map-with-limit';
+import { mapWithHeldSlots } from '../../../utils/map-with-limit';
 import { collectComposedSuspensionPaths } from '../../../include/suspension';
 import { composeFanOutScopeSegment } from '../../../fan-out-identity';
 import { safeSendMessage } from '../../../platform-messages';
@@ -30,7 +30,12 @@ import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from '../../run-control';
-import { resolveFanOutItems, unfinishedFanOutNotice } from '../fan-out-shared';
+import {
+  continuesFanOut,
+  resolveFanOutItems,
+  suspendedFanOut,
+  unfinishedFanOutNotice,
+} from '../fan-out-shared';
 import { planComposeInstances, type ComposeFanOutFailure } from './compose-fan-out-expansion';
 import { runComposeInstance } from './compose-fan-out-instance';
 import { joinComposeOutcomes } from './compose-fan-out-join';
@@ -219,7 +224,8 @@ async function readParentStatus(
  * run rows are created; cancellation propagates through the parent's own lifecycle.
  *
  * Resume keys on CONTENT-hash identity (`fan-out-identity.ts`) from the first durable
- * ordered snapshot. Completed instance outcomes and completed inner nodes are threaded;
+ * ordered snapshot. Completed instance outcomes and completed inner nodes are threaded, and
+ * after an operator's pause (`continuesFanOut`) failed instance outcomes too;
  * a started instance with no terminal row is ambiguous and never replayed automatically.
  */
 export async function executeComposeFanOutNode(
@@ -374,17 +380,41 @@ export async function executeComposeFanOutNode(
   }
 
   // Execute incomplete identities through a bounded sliding window.
-  const scope = { ctx, node, fanOutScopeName, resumeSnapshot, unknownOutcomes, ...body };
-  const settled = await mapWithLimit(snapshots, fanOut.max_parallel, snapshot =>
-    runComposeInstance(scope, snapshot)
+  const scope = {
+    ctx,
+    node,
+    fanOutScopeName,
+    resumeSnapshot,
+    unknownOutcomes,
+    continuing: continuesFanOut(ctx, ctx.stepNamePrefix + node.id),
+    ...body,
+  };
+  const settled = await mapWithHeldSlots(
+    snapshots,
+    fanOut.max_parallel,
+    snapshot => runComposeInstance(scope, snapshot),
+    { stop: async () => ctx.operatorPause?.stopsHere() }
   );
-
-  const outcomes = settledValuesOrThrow(settled, parentRun.id);
+  const claimed = settled.filter(result => result !== undefined);
+  const outcomes = settledValuesOrThrow(claimed, parentRun.id);
 
   const totalCostUsd = sumReportedCost(outcomes);
   const totalTokens = sumFanOutTokens(outcomes);
   costPartial = outcomes.some(outcome => outcome.costPartial === true);
   tokensUnknown = outcomes.some(outcome => outcome.tokensUnknown === true);
+
+  // An operator paused the run with items left: only that leaves an item unclaimed.
+  if (claimed.length < snapshots.length) {
+    return recordNodeState(
+      { store: deps.store, logDir: ctx.logDir },
+      suspendedFanOut(execution, {
+        costUsd: totalCostUsd,
+        costPartial,
+        tokens: totalTokens,
+        tokensUnknown,
+      })
+    );
+  }
 
   const parent = await readParentStatus(ctx, node);
   if (parent === 'stopped') {

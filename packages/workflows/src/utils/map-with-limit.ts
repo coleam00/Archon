@@ -24,15 +24,23 @@ export async function mapWithLimit<T, R>(
   // `limit` is coerced to serial rather than throwing — a bad cap must not crash a run.
   const workerCount = Math.max(1, Math.min(Math.floor(limit) || 1, items.length));
 
-  await runPool(items, workerCount, fn, results, () => false);
+  await runPool(items, workerCount, fn, results, {});
   return results;
 }
 
+/** What ends a worker of {@link mapWithHeldSlots} before the items run out. */
+interface SlotRules<R> {
+  /** A worker whose fulfilled value satisfies this keeps its slot and claims no further item. */
+  holdsSlot?: (value: R) => boolean;
+  /** Asked before each item is claimed, while one is left; true claims no further item. */
+  stop?: () => Promise<boolean | undefined>;
+}
+
 /**
- * Like {@link mapWithLimit}, but a worker whose fulfilled value satisfies `holdsSlot`
- * keeps its slot and claims no further item. The fan-out executor uses it so a paused
- * child keeps its `max_parallel` slot (#4044): a paused child is unfinished work that
- * may hold edits in a shared checkout, so the next item must not start beside it.
+ * Like {@link mapWithLimit}, but a worker can end while items are left. Both fan-out
+ * executors use it: `holdsSlot` so a paused child keeps its `max_parallel` slot (#4044): it is
+ * unfinished work that may hold edits in a shared checkout, so the next item must not start
+ * beside it; `stop` so an operator's pause starts no further item.
  *
  * Indices no worker claimed stay `undefined`. `slots <= 0` starts no worker.
  */
@@ -40,11 +48,11 @@ export async function mapWithHeldSlots<T, R>(
   items: readonly T[],
   slots: number,
   fn: (item: T, index: number) => Promise<R>,
-  holdsSlot: (value: R) => boolean
+  rules: SlotRules<R>
 ): Promise<(PromiseSettledResult<R> | undefined)[]> {
   const results = new Array<PromiseSettledResult<R> | undefined>(items.length).fill(undefined);
   const workerCount = Math.max(0, Math.min(Math.floor(slots) || 0, items.length));
-  await runPool(items, workerCount, fn, results, holdsSlot);
+  await runPool(items, workerCount, fn, results, rules);
   return results;
 }
 
@@ -53,20 +61,26 @@ async function runPool<T, R>(
   workerCount: number,
   fn: (item: T, index: number) => Promise<R>,
   results: (PromiseSettledResult<R> | undefined)[],
-  holdsSlot: (value: R) => boolean
+  { holdsSlot, stop }: SlotRules<R>
 ): Promise<void> {
-  // Shared cursor. `cursor++` is atomic in JS's single-threaded model (no await
-  // between the read and the increment), so no two workers ever claim the same index.
+  // Shared cursor. Claims run one after another, because `stop` is awaited between the check
+  // that an item is left and taking it: no two workers claim one index, and none asks `stop`
+  // about an item another worker is taking.
   let cursor = 0;
+  let lastClaim: Promise<number | undefined> = Promise.resolve(undefined);
+  const claim = (): Promise<number | undefined> => {
+    lastClaim = lastClaim.then(async () =>
+      cursor >= items.length || (await stop?.()) ? undefined : cursor++
+    );
+    return lastClaim;
+  };
 
   const worker = async (): Promise<void> => {
-    for (;;) {
-      const index = cursor++;
-      if (index >= items.length) return;
+    for (let index = await claim(); index !== undefined; index = await claim()) {
       try {
         const value = await fn(items[index], index);
         results[index] = { status: 'fulfilled', value };
-        if (holdsSlot(value)) return;
+        if (holdsSlot?.(value)) return;
       } catch (reason) {
         results[index] = { status: 'rejected', reason };
       }

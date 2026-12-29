@@ -142,8 +142,8 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    */
   heldBehind: itemHeldBehindSchema.nullable(),
   /**
-   * An operator's pause: requested on a running run, which pauses once its running nodes
-   * finish, or the pause a paused run is in. Null otherwise.
+   * An operator's pause: requested on a running run, which pauses once what it runs now
+   * finishes, or the pause a paused run is in. Null otherwise.
    */
   operatorPause: operatorPauseSchema.nullable(),
   /**

@@ -5,8 +5,8 @@
  * contexts (`approval`, `wait`, `source_release`) can outlive the pause they belonged to,
  * so they cannot answer that question. Failing a run removes the key.
  *
- * `operator` is an operator's pause (`archon workflow pause`), taken at a node boundary.
- * It asks nothing and continues only on an explicit resume.
+ * `operator` is an operator's pause (`archon workflow pause`), taken before the
+ * next node, loop round or list item. It asks nothing and continues only on an explicit resume.
  */
 import { z } from 'zod';
 import { readSourceRelease } from './run-metadata';

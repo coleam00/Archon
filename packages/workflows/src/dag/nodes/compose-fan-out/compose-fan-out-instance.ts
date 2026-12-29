@@ -62,6 +62,8 @@ export interface ComposeInstanceScope {
   resumeSnapshot: DagResumeSnapshot;
   /** The run's unknown outcomes, read once for the pass (`readUnknownOutcomes`). */
   unknownOutcomes: readonly UnknownOutcome[];
+  /** The pass goes on after a pause, so an instance that failed before it stays failed. */
+  continuing: boolean;
   definition: ResolvedWorkflow;
   commandContents: ReadonlyMap<string, IncludeCommandContent>;
 }
@@ -512,10 +514,31 @@ function absorbedUnknownOutcome(
 }
 
 /**
- * Execute one composed fan-out instance: thread it whole when it already completed,
- * otherwise run the composed body via runLayers in its own context, threading inner
- * nodes that already completed. The authored node ids remain ordinary DAG ids inside
- * that isolated execution context.
+ * The recorded failure of an instance that failed before the pause this pass continues from.
+ * Its spend is already in the run's rows, so the outcome carries none.
+ */
+function failedBeforePause(
+  scope: ComposeInstanceScope,
+  scopeName: string
+): ComposeInstanceOutcome | undefined {
+  const lifecycle = scope.resumeSnapshot.unfinishedInvocations?.get(
+    nodeInvocationKey(scopeName, scope.ctx.loopGroupPath)
+  )?.lifecycle;
+  if (!scope.continuing || lifecycle?.status !== 'failed') return undefined;
+  const { error, providerFailure } = lifecycle;
+  return {
+    status: 'failed',
+    output: '',
+    error,
+    ...(providerFailure !== undefined ? { providerFailure } : {}),
+  };
+}
+
+/**
+ * Execute one composed fan-out instance: thread it whole when it already completed, or
+ * failed before a pause this pass continues from, otherwise run the composed body via
+ * runLayers in its own context, threading inner nodes that already completed. The authored
+ * node ids remain ordinary DAG ids inside that isolated execution context.
  */
 export async function runComposeInstance(
   scope: ComposeInstanceScope,
@@ -557,8 +580,10 @@ export async function runComposeInstance(
   if (prior !== undefined) return threadedOutcome(prior);
 
   const stepNamePrefix = `${scopeName}__`;
-  const absorbed = absorbedUnknownOutcome(scope, snapshot.identity, scopeName);
-  if (absorbed !== undefined) return absorbed;
+  const settled =
+    failedBeforePause(scope, scopeName) ??
+    absorbedUnknownOutcome(scope, snapshot.identity, scopeName);
+  if (settled !== undefined) return settled;
   const threaded = threadCompletedInnerNodes(expanded.nodes, priorOutputs, stepNamePrefix);
   let priorUsage: InstanceRun['priorUsage'];
   try {

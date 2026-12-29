@@ -13,6 +13,7 @@ import { bodySessionCursorsSchema, namedSessionRecordSchema } from './schemas/ru
 import {
   childUsageSchema,
   executionBindingSchema,
+  loopCheckpointSchema,
   nodeCredentialSchema,
   executionSpendSchema,
   nodeExecutionMetadataSchema,
@@ -115,6 +116,8 @@ export const serializedNodeDataSchema = z.object({
   session_record: namedSessionRecordSchema.optional(),
   /** `NodeExecutionRecord.sessionExports`, keyed as the enclosing body's owner cursors are. */
   session_exports: bodySessionCursorsSchema.optional(),
+  /** `NodeExecutionRecord.loopCheckpoint`; only this durable row carries it. */
+  loop_checkpoint: loopCheckpointSchema.optional(),
 });
 export type SerializedNodeData = z.infer<typeof serializedNodeDataSchema>;
 
@@ -338,6 +341,7 @@ function serializeExecutionData(record: NodeExecutionRecord): SerializedNodeData
     ...(record.sessionId !== undefined ? { session_id: record.sessionId } : {}),
     ...(record.sessionRecord !== undefined ? { session_record: record.sessionRecord } : {}),
     ...(record.sessionExports !== undefined ? { session_exports: record.sessionExports } : {}),
+    ...(record.loopCheckpoint !== undefined ? { loop_checkpoint: record.loopCheckpoint } : {}),
   };
 }
 

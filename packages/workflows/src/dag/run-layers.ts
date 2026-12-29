@@ -29,7 +29,6 @@ import { reportedCostUsd } from '@archon/provider-contract';
 import { getLog } from './log';
 import { sumTokenUsage } from './usage';
 import { RunSourceUnreadableError, settleSequentially, settledValuesOrThrow } from './node-source';
-import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import { reachedUnknownOutcome } from './unknown-outcome';
 import {
   beginExecution,
@@ -54,35 +53,32 @@ import { priorSuccessFate, replayedFailureOutput } from './replay-plan';
  * concurrently within each admission phase, aggregating results into `ctx.nodeOutputs` and usage into
  * `ctx`. Stops early (returns) on a non-running run state (paused/cancelled/deleted) or once a
  * node failed over an unknown outcome — the caller always proceeds to its own terminal tally.
- * The top-level walk also stops at `pause`: before each layer dispatches, or before the
- * next node of a layer it runs one node at a time.
+ * The top-level walk also stops at `ctx.operatorPause`: before each layer dispatches, before
+ * the next node of a layer it runs one node at a time, or once a loop or list in the layer
+ * stopped there.
  *
  * Shared by the top-level DAG, `executeLoopGroupNode`'s per-iteration body and each
  * composed fan-out instance; `ctx.stepNamePrefix` is empty for the top-level DAG.
  */
-export async function runLayers(
-  ctx: RunLayersContext,
-  pause?: OperatorPauseBoundary
-): Promise<void> {
+export async function runLayers(ctx: RunLayersContext): Promise<void> {
   // nodeOutputs + accumulators + lastSequentialSession are mutated in place on `ctx`.
 
   for (let layerIdx = 0; layerIdx < ctx.layers.length; layerIdx++) {
     if (ctx.containerPause?.publish && ctx.claimedWorkPausePolicy !== 'finish_through_parent_pause')
       break;
     await ctx.toolAttention.refresh();
-    if (await pause?.stopsHere()) break;
+    if (await ctx.operatorPause?.stopsHere()) break;
     const layer = ctx.layers[layerIdx];
-    const stopped = await runLayer(ctx, layer, layerIdx, pause);
+    const stopped = await runLayer(ctx, layer, layerIdx);
 
-    if (stopped || pause?.reached || (await stopsBetweenLayers(ctx, layerIdx))) break;
+    if (stopped || ctx.operatorPause?.reached || (await stopsBetweenLayers(ctx, layerIdx))) break;
   }
 }
 
 async function runLayer(
   ctx: RunLayersContext,
   layer: readonly DagNode[],
-  layerIdx: number,
-  pause: OperatorPauseBoundary | undefined
+  layerIdx: number
 ): Promise<boolean> {
   const isParallelLayer = layer.length > 1;
 
@@ -110,14 +106,13 @@ async function runLayer(
   for (const phase of phases) {
     if (ctx.containerPause?.publish && ctx.claimedWorkPausePolicy !== 'finish_through_parent_pause')
       break;
-    if (pause?.reached) break;
+    if (ctx.operatorPause?.reached) break;
     const { failed, stopped } = await runLayerPhase(
       ctx,
       phase,
       isParallelLayer,
       serializeLayer,
-      guardedLayerSnapshots,
-      pause
+      guardedLayerSnapshots
     );
 
     if (failed) getLog().warn({ layerIdx, nodeCount: layer.length }, 'dag_layer_had_failures');
@@ -131,8 +126,7 @@ async function runLayerPhase(
   layer: readonly DagNode[],
   isParallelLayer: boolean,
   serializeLayer: boolean,
-  guardedLayerSnapshots: Set<string> | undefined,
-  pause: OperatorPauseBoundary | undefined
+  guardedLayerSnapshots: Set<string> | undefined
 ): Promise<{ failed: boolean; stopped: boolean }> {
   const peers =
     ctx.interactionAdmission && layer.some(canSuspend)
@@ -200,7 +194,7 @@ async function runLayerPhase(
         return settled;
       }
   );
-  const stopBefore = async () => stopped || (pause !== undefined && (await pause.stopsHere()));
+  const stopBefore = async () => stopped || (await ctx.operatorPause?.stopsHere()) === true;
   const layerResults = sequential
     ? await settleSequentially(nodeThunks, stopBefore)
     : await Promise.allSettled(nodeThunks.map(thunk => thunk()));

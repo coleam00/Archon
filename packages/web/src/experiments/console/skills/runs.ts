@@ -135,7 +135,7 @@ export async function cancelRun(id: string): Promise<string | null> {
   return said.length === 0 ? null : said.join(' ');
 }
 
-/** Requests a pause at the run's next node boundary; says whether one was already requested. */
+/** Requests a pause before the run's next node, loop round or list item; says whether one was already requested. */
 export async function pauseRun(id: string): Promise<{ alreadyRequested: boolean }> {
   const res = await requestJson('/api/run/pause', 'post', { body: { run: id } });
   return res.runs[0];

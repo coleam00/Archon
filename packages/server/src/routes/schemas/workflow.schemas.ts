@@ -158,7 +158,7 @@ const eventWaitRefFieldSchema = z.string().nullable().openapi({
 
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
   description:
-    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
+    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
 });
 
 const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({

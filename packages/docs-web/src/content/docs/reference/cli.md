@@ -3331,7 +3331,7 @@ the same JSON this command prints with `--json`:
 
 ### `workflow pause`
 
-Request a pause of a running run before its next node. The nodes running now finish and the run starts no node after them: it waits paused until you resume it, or completes when no node is left to start.
+Request a pause of a running run before its next node, loop round or list item. What is running now finishes and the run starts nothing after it: it waits paused until you resume it, or completes when nothing is left to start.
 
 ```bash
 archon workflow pause --run <run-id> [--json]
@@ -3349,11 +3349,16 @@ names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
 [item's](#items) running run, chosen as [`workflow cancel`](#workflow-cancel) chooses: when
 several are running it refuses and lists them, and `--all` pauses each in start order.
 
-The command records the request and returns at once. The process that executes the run honours it: before the next layer of the graph starts, or before the next node of a layer it runs one node at a time, it moves the run to `paused`. Until then the run reads `pause requested` in `workflow status`, `workflow get` and `workflow runs`. A pause never interrupts an agent mid-turn or a command mid-execution. A `loop`, `loop_group` or `workflow:` node counts as one node: the pause waits for the whole node to end. A request that arrives when no node is left to start lets the run complete.
+The command records the request and returns at once. The process that executes the run honours it: before the next layer of the graph starts, before the next node of a layer it runs one node at a time, before the next round of a `loop` or `loop_group`, or before the next item of a `fan_out`, it starts nothing more, lets what is running finish and moves the run to `paused`. Until then the run reads `pause requested` in `workflow status`, `workflow get` and `workflow runs`. A pause never interrupts an agent mid-turn or a command mid-execution. A request that arrives when nothing is left to start lets the run complete.
+
+A round or an item that has started finishes whole, so a run cannot pause inside one:
+
+- A loop or list nested in a loop round or a list item runs all its rounds or items first.
+- A sub-run runs to its own end or its own wait first. The pause waits for the whole sub-run of a `workflow:` node, and for the sub-runs of a `fan_out` that are running.
 
 A paused run keeps its checkout and worktree, the results of the nodes it finished, its resource slot and its hold on its item, so no other run of its workflow starts on that item meanwhile. It asks nothing, appears in no attention queue, and nothing continues it on its own, also after a restart. `workflow get` and the item read show who paused it, through which surface, and when.
 
-End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). [`workflow cancel`](#workflow-cancel) refuses a paused run only when no process answers for it.
+End the pause with [`workflow resume`](#workflow-resume), which goes on with the next node, round or item: finished ones do not run again, a list item that failed stays failed, and a loop keeps its last output and its conversation. Or end it with [`workflow abandon`](#workflow-abandon). [`workflow cancel`](#workflow-cancel) refuses a paused run only when no process answers for it.
 
 A second pause of a run that already has one pending changes nothing and reports the first request, provided its owner still answers; otherwise it is refused like the first. A request that a wait overtakes ends when that pause is resumed; pause the run again if you still want it paused.
 
@@ -3375,8 +3380,8 @@ message:
 | `no_run`, `several_runs` | The item has no running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may pause it. |
 | `not_running` | The run is not running: paused at a gate or a wait, already paused by an operator, pending, completed, failed or cancelled. The message says which. |
-| `sub_run` | The run runs inside a node of its root run; pause the root, which pauses when that node ends. The message names the root. |
-| `no_owner_answered` | No live owner answers for the run on this host, at its own endpoint or at the endpoint of the run its process was started for, so nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it. |
+| `sub_run` | The run runs inside a node of its root run; pause the root, which pauses once its running sub-runs end. The message names the root. |
+| `no_owner_answered` | No live owner answers for the run on this host, at its own endpoint or at the endpoint of the run its process was started for, so nothing would honour the pause. If its process is gone, `workflow resume` or `workflow abandon` it. |
 | `owner_unreachable` | The recorded owner runs on another host or as another user; pause it from there. |
 | `some_refused` | With `--all`: `requested` lists the runs whose pause was requested, `refused` each other with its refusal. |
 | `input_invalid` | The input names both a run and an item, or a value is malformed. |
