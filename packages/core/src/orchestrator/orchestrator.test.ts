@@ -328,7 +328,7 @@ const baseConfig: Awaited<ReturnType<typeof ConfigLoader.loadConfig>> = {
   workflows: {
     autoResumeOnQuotaReset: false,
   },
-  commands: { autoLoad: true },
+  commands: {},
   defaults: { loadDefaultCommands: true, loadDefaultWorkflows: true },
 };
 const mockLoadConfig = mock<typeof ConfigLoader.loadConfig>(() => Promise.resolve(baseConfig));

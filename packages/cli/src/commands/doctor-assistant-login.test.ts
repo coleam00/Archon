@@ -81,7 +81,7 @@ describe('checkAssistantLogin', () => {
     attentionNotices: [],
     concurrency: { maxConversations: 1 },
     workflows: { autoResumeOnQuotaReset: false },
-    commands: { autoLoad: false },
+    commands: {},
     defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
   };
 

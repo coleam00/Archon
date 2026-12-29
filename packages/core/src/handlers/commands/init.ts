@@ -64,7 +64,6 @@ export async function handleInitCommand(
 # Commands configuration (optional)
 # commands:
 #   folder: .archon/commands
-#   autoLoad: true
 `;
     await writeFile(configPath, defaultConfig);
 

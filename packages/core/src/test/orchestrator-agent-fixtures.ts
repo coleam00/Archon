@@ -106,7 +106,7 @@ export function makeConfig(overrides: Partial<MergedConfig> = {}): MergedConfig 
     workflows: {
       autoResumeOnQuotaReset: false,
     },
-    commands: { autoLoad: true },
+    commands: {},
     defaults: { loadDefaultCommands: true, loadDefaultWorkflows: true },
     envVars: {},
     ...overrides,
