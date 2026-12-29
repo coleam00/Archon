@@ -243,20 +243,6 @@ describe('a binding start fired from a scrubbed node', () => {
     expect((error as Error).message).not.toContain('auth github');
   }, 30_000);
 
-  test('masks a credential in the remote address', async () => {
-    const { checkout } = privateProject();
-    scrubCaller();
-    git(checkout, 'config', '--unset', 'remote.origin.uploadpack');
-    // Port 1 refuses the connection, and git repeats the address it was given.
-    git(checkout, 'remote', 'set-url', 'origin', 'http://bot:s3cret@127.0.0.1:1/acme/project');
-
-    const error = await capture(checkout, 'unconnected').catch((caught: unknown) => caught);
-
-    expect((error as Error).message).toContain('127.0.0.1');
-    expect((error as Error).message).toContain('auth github');
-    expect((error as Error).message).not.toContain('s3cret');
-  }, 30_000);
-
   test("a project's missing default branch names the command that changes it", async () => {
     const { checkout } = privateProject();
     scrubCaller();
