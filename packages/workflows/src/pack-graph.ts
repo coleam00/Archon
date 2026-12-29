@@ -693,7 +693,7 @@ function graphStage(
     observes: observesItem(stage),
     asks: stage.result?.asks !== undefined,
     waits: stage.result?.waits !== undefined,
-    options: stageAskOptions(stage.result?.options),
+    options: stageAskOptions(stage.result),
     nodes: stageNodes(stage),
     ...stageDisplay(stage.display),
   };

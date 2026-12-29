@@ -2126,7 +2126,7 @@ Each entry is one completed run:
 | `run_id` | The run's id. |
 | `completed_at` | When it completed, as an ISO timestamp. |
 | `result` | What a `result_of` input reading that run gets: its `returns:` value, or `null`. |
-| `asks` | The [asks](#asks-decisions-a-run-leaves-on-its-item) it left, in the order it wrote them. Each has `question`; `recommendation`, `{ option, why }` or `null`; `answer`, `{ option, text }` once an operator answered it, else `null`, where `option` is the chosen option's id (`other` for an answer in the operator's own words) or `null` for an answer that chose none of its options; and `closed`, how it closed (`answered`, `withdrawn`, `replaced`), or `null` while it is open. |
+| `asks` | The [asks](#asks-decisions-a-run-leaves-on-its-item) it left, in the order it wrote them. Each has `name`, only when the ask has [one](#named-asks-find-an-answer-by-its-name); `question`; `recommendation`, `{ option, why }` or `null`; `answer`, `{ option, text }` once an operator answered it, else `null`, where `option` is the chosen option's id (`other` for an answer in the operator's own words) or `null` for an answer that chose none of its options; and `closed`, how it closed (`answered`, `withdrawn`, `replaced`), or `null` while it is open. |
 
 - Only **completed** runs count, as with `result_of`: a failed, cancelled, paused or running
   run is not in the list. An item with no such run gives `[]`.
@@ -2718,7 +2718,7 @@ nodes:
   and still resolve as `$INPUTS.<name>` / `INPUTS_<UPPER_SNAKE>`, they are simply never checked
   against a declaration, because there isn't one.
 - **`returns:`**: the **node id** whose output IS the workflow's result, written
-  `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, options?: [...], waits?: <field>, final?: [<outcome>], summary?: <field> }`. It selects by id, so it works for any node type
+  `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, options?: [...], names?: [<name>], other?: <boolean>, waits?: <field>, ends?: [<outcome>], summary?: <field> }`. It selects by id, so it works for any node type
   and even a **non-sink** node (a node other nodes depend on). For an `include:` block,
   `$blk.output` resolves to the `returns:` node; `depends_on: [blk]` still waits on every
   terminal node. For a `workflow:` sub-run child, the child's terminal output (threaded back as
@@ -2759,6 +2759,13 @@ nodes:
 - **`returns.options`**: with `asks`, the one set of options every ask of the workflow offers,
   each with an `id`, what it `does`, what it `cost`s and an optional `label`. See [Declared
   options](#declared-options-one-set-for-every-ask).
+
+- **`returns.other`**: with `options`, whether every ask also offers `other`, an answer in the
+  operator's own words. `false` makes the declared options the only answers. See [Close
+  `other`](#close-other-the-declared-options-are-the-only-answers).
+
+- **`returns.names`**: with `asks`, the names an ask of the workflow may carry, so the stage that
+  reads an answer finds it by name. See [Named asks](#named-asks-find-an-answer-by-its-name).
 
 - **`returns.waits`**: a property of the `returns:` node's output, defined and required by the engine, that holds what
   the run's item now waits for outside Archon. See [Waits](#waits-what-an-item-waits-for-outside-archon).
@@ -2873,13 +2880,16 @@ none. An ask holds:
 - `question`: one sentence that can be answered by picking an option.
 - `context`: what is at stake and why it came up.
 - `options`: at least two, each with a kebab-case `id`, what it `does` and what it `cost`s.
-  The id `other` is reserved: every ask also offers it, answered with text.
+  The id `other` is reserved: an ask also offers it, answered with text, unless its workflow
+  [closed it](#close-other-the-declared-options-are-the-only-answers).
 - `recommendation`: `{ option, why }`, where `option` names one of the ask's options. When the
   stage has no basis to choose between them, `option` is `null` and `why` says why it
   recommends none. A whole `null` recommendation, with no reason, is still accepted. The key is
   required either way, so a `bash:` or `script:` node writes it rather than leaving it out.
 - `artifacts`: [artifact pointers](#a-small-result-that-points-at-a-large-file) the operator
   should read to decide; empty when there are none.
+- `name`, only when the workflow declares [`returns.names`](#named-asks-find-an-answer-by-its-name):
+  one of the declared names, or `null`.
 
 The schema's descriptions are how a node learns what an ask is, with no line in its prompt:
 providers receive the output schema whole (`json_schema` on Claude, `outputSchema` on Codex).
@@ -2918,8 +2928,8 @@ returns:
   the option is shown or was chosen: the attention queue, the console and the pack graph's
   `stage.options`. A surface shows the id where there is none. The label is the author's,
   never the model's: the node's ask schema does not carry it.
-- The set holds at least two options, no id twice, and not the reserved `other`, which every
-  ask offers anyway. `options` without `asks` fails to load.
+- The set holds at least two options, no id twice, and not the reserved `other`, which only the
+  engine offers. `options` without `asks` fails to load.
 - The node writes no options. Its ask schema has no `options` field, and
   `recommendation.option` is limited to the declared ids (an `enum`), with each option's
   `does` and `cost` in its description. The recommendation's `option` may still be `null`,
@@ -2936,11 +2946,72 @@ returns:
   `cost` as the YAML wrote them, so `archon workflow attention`, the console and the item's tracker
   comment show them like any ask's options.
 - `archon trigger check`, `archon pack bindings` and the check a bound start gets report an
-  asks-settled binding whose `option` is not a declared id (or `other`): no answer could start
-  it.
+  asks-settled binding whose `option` the workflow's asks do not offer (a declared id, or `other`
+  unless it is closed): no answer could start it.
 
 A workflow that declares no options works as before: each ask carries the options its node
 wrote.
+
+##### Close `other`: the declared options are the only answers
+
+Every ask also offers `other`, an answer in the operator's own words. Where each declared option
+starts a stage, no binding may handle that answer. `other: false` beside `options` closes it:
+
+```yaml
+returns:
+  node: decide
+  asks: asks
+  options:
+    - { id: send-back, does: The builder continues with the answer., cost: Another round. }
+    - { id: take-as-is, does: The change goes on as it is., cost: Nothing more is built. }
+  other: false
+```
+
+- No surface offers `other` on these asks, and an answer that chooses it is refused, naming the
+  declared options. The operator may still add text to a declared option, or withdraw the ask.
+- The node's ask schema says that the declared options are the only answers.
+- `other` without `options` fails to load. Left out, or `true`, every ask offers `other`.
+- An Archon binary from before `returns.other` refuses to load the workflow. It reads an ask that
+  a newer binary stored, but still offers and accepts `other` on it.
+
+#### Named asks: find an answer by its name
+
+A stage that acts on one particular answer should not look for it by the question's text, which
+the agent words anew on each run. `returns.names` declares the names the workflow's asks may
+carry:
+
+```yaml
+returns: { node: decide, asks: asks, names: [route, scope] }
+```
+
+- Each ask then has a required `name`: one of the declared names, or `null` for a decision none
+  of them covers. The node's ask schema limits it to those, so an agent picks a name and never
+  invents one. A `bash:` or `script:` node writes the key too.
+- A name is used once in a run. Two asks with the same name fail the run at its end, such as
+  `[1].name 'route' is already the name of another ask; each name is used once`.
+- Names are kebab-case, at least one, none twice. `names` without `asks` fails to load. It works
+  with or without `options`.
+- The name is for the code that reads the answer. The CLI's text, the console and the tracker
+  comment show the question, not the name.
+
+The name is on the ask's entry wherever its answer is read: a binding's `{ answers: true }` and
+`{ item: answers }` lists, a [`history_of`](#reading-an-items-earlier-runs) input, and the
+`answers` and open `questions` of [`item()`](#reading-the-item-a-run-belongs-to) and
+`archon workflow runs --item <key> --json`. An ask without a name has no `name` key there. A stage
+started by the settled answers, whose binding maps its input `decisions` to `{ answers: true }`,
+finds one like this:
+
+```yaml
+inputs:
+  decisions: { required: true }
+nodes:
+  - id: route
+    runtime: bun
+    script: |
+      import { emit, input } from 'archon:script';
+      const route = JSON.parse(input('decisions')).find(answer => answer.name === 'route');
+      emit({ route: route?.option?.id ?? null });
+```
 
 #### Asks written before the returns node
 
@@ -2964,9 +3035,10 @@ nodes:
   `output_format` and to its `required`, with the schema the returns node gets: limited to
   `returns.options` when the workflow declares them, the free-options form when it does not.
   The node's output is validated against it, so a recommendation that names no declared option,
-  or an ask that writes its own options, fails that node's output validation.
-- The options are those of the workflow that runs the node. A node inlined by `include:` takes
-  the including workflow's options; a `workflow:` child runs its own nodes with its own.
+  or an ask that writes its own options, fails that node's output validation. `returns.names` and
+  `returns.other` shape the schema the same way.
+- The options and names are those of the workflow that runs the node. A node inlined by `include:`
+  takes the including workflow's; a `workflow:` child runs its own nodes with its own.
   `asks: true` on the `include:` node itself is ignored with a load warning, like the other
   fields an include does not read: declare it on the included node that judges.
 - A `loop_group` body node may declare it too.

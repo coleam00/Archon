@@ -19,6 +19,13 @@ import type { RefusedStart } from './resource-start-store';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 describe('an ask as a queue item', () => {
+  const store = {
+    getItem: async () => null,
+    getItemPriority: async () => null,
+    getWorkflowRun: async () => null,
+    getProjectIdentity: async () => null,
+    getProjectByKey: async () => null,
+  };
   test("carries each declared option's label, so Needs you shows the option's words", async () => {
     const stored: StoredItemAsk = {
       id: 'a1',
@@ -39,21 +46,23 @@ describe('an ask as a queue item', () => {
       openedAt: '2026-06-03T10:00:00.000Z',
       closed: null,
     };
-    const item = await askQueueItem(
-      {
-        getItem: async () => null,
-        getItemPriority: async () => null,
-        getWorkflowRun: async () => null,
-        getProjectIdentity: async () => null,
-        getProjectByKey: async () => null,
-      },
-      stored
-    );
+    const item = await askQueueItem(store, stored);
     expect(item.options.map(option => [option.id, option.label])).toEqual([
       ['land', 'merge it'],
       ['drop', undefined],
       ['other', 'Other'],
     ]);
+    expect(item.other).toBe(true);
+    expect(item).not.toHaveProperty('name');
+
+    // An ask whose workflow closed `other` offers its own options only; a name is passed on.
+    const closed = await askQueueItem(store, {
+      ...stored,
+      ask: { ...stored.ask, name: 'route', other: false },
+    });
+    expect(closed.options.map(option => option.id)).toEqual(['land', 'drop']);
+    expect(closed).not.toHaveProperty('other');
+    expect(closed).toMatchObject({ name: 'route', message: 'Merge it?' });
   });
 });
 

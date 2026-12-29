@@ -3130,7 +3130,8 @@ Either way an answer names its ref: one without a ref, as a flag or in the JSON,
 before anything is read or recorded. `--as` stays a flag: it names who answers, not what the
 answer is.
 
-An ask is a `select` question that also offers `other`, answered with text. `--recommended` is refused
+An ask is a `select` question that also offers `other`, answered with text, unless its workflow
+[closed it](/reference/workflow-language/#close-other-the-declared-options-are-the-only-answers). `--recommended` is refused
 on an ask that has no recommendation, and the ask stays open: choose one of its options. Who may answer or
 withdraw it is the rule of the run that left it: its starter, or an admin; the operator always.
 `--as` and `fromRun` are recorded as for any answer. The same answer to an answered ask, or a

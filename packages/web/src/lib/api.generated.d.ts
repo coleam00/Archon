@@ -12032,6 +12032,8 @@ export interface components {
           cost: string;
           label?: string;
         }[];
+        names?: string[];
+        other?: boolean;
         waits?: string;
         ends?: string[];
         summary?: string;
@@ -12718,6 +12720,7 @@ export interface components {
         occurrence: string;
       };
       message: string;
+      name?: string;
       /** @enum {string} */
       form: 'message' | 'approval' | 'select' | 'multi_select';
       options: {
@@ -22581,6 +22584,7 @@ export interface components {
             via: string | null;
             ref: string;
             question: string;
+            name?: string;
             answer:
               | {
                   decisions: string[];
@@ -23556,6 +23560,7 @@ export interface components {
             via: string | null;
             ref: string;
             question: string;
+            name?: string;
             answer:
               | {
                   decisions: string[];
