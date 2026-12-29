@@ -13,7 +13,13 @@ import {
   isResumableRunStatus,
   workflowRunStatusSchema,
 } from '@archon/workflows/schemas/run-status';
+import {
+  readOpenRestarts,
+  reportedOpenRestartSchema,
+  type ReportedOpenRestart,
+} from '@archon/workflows/schemas/start-acceptance';
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { toError } from '../utils/error';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -61,6 +67,8 @@ export type RunCancelDeps = RunTargetDeps & {
 };
 
 export type RunOperationDeps = RunTargetDeps & {
+  /** What abandon reads to name a restart it leaves alone. */
+  runTargets: { store: Pick<IWorkflowStore, 'openRestarts'> };
   operations: Pick<
     WorkflowOperations,
     'cancelWorkflow' | 'abandonWorkflow' | 'pauseWorkflow' | 'resumeWorkflow'
@@ -369,7 +377,12 @@ export const runAbandonedSchema = z.object({
   cascadeFailures: z.number().optional(),
   /** The paused parent run that was blocked on this sub-run; it stays paused. */
   blockedParentRunId: z.string().optional(),
-  /** The command that starts the run again from its record, without its completed nodes. */
+  /** The run's restart that waits or runs now; abandon left it alone. */
+  openRestart: reportedOpenRestartSchema.optional(),
+  /**
+   * The command that starts the run again from its record, without its completed nodes. Absent
+   * while `openRestart` is set: restarting would only answer with that one.
+   */
   restartCommand: z.string().optional(),
 });
 export type RunAbandoned = z.infer<typeof runAbandonedSchema>;
@@ -410,9 +423,10 @@ export const runAbandonRefusals = refusalSet({
 
 function abandoned(
   run: WorkflowRun,
-  result: Awaited<ReturnType<WorkflowOperations['abandonWorkflow']>>
+  result: Awaited<ReturnType<WorkflowOperations['abandonWorkflow']>>,
+  openRestart: ReportedOpenRestart | undefined
 ): RunAbandoned {
-  const restartCommand = restartCommandFor(run);
+  const restartCommand = openRestart === undefined ? restartCommandFor(run) : undefined;
   return {
     runId: run.id,
     workflowName: run.workflow_name,
@@ -422,6 +436,7 @@ function abandoned(
     cleanupWarnings: result.cleanupWarnings ?? [],
     ...(result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {}),
     ...(result.blockedParentRunId ? { blockedParentRunId: result.blockedParentRunId } : {}),
+    ...(openRestart ? { openRestart } : {}),
     ...(restartCommand ? { restartCommand } : {}),
   };
 }
@@ -430,10 +445,12 @@ function abandoned(
 async function abandonOne(
   deps: RunOperationDeps,
   run: WorkflowRun,
-  actor: RunActor
+  actor: RunActor,
+  openRestart: ReportedOpenRestart | undefined
 ): Promise<RunOutcome<RunAbandoned, RunAbandonRunRefusal>> {
   try {
-    return { ok: true, run: abandoned(run, await deps.operations.abandonWorkflow(run.id, actor)) };
+    const result = await deps.operations.abandonWorkflow(run.id, actor);
+    return { ok: true, run: abandoned(run, result, openRestart) };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)
       return { ok: false, refusal: notPermittedRefusal(error) };
@@ -481,7 +498,13 @@ const runAbandon = operation(operatorDeclarations.runAbandon, {
       takesAll: true,
     });
     if (!target.ok) return runAbandonRefusals.refuse(target.refusal);
-    const acted = await actOnEach(target.runs, run => abandonOne(deps, run, actor));
+    // Read before anything is abandoned, so a failed read leaves every run as it was. A queued
+    // restart can start in between; its withdraw is then refused with that reason.
+    const runIds = target.runs.map(({ id }) => id);
+    const restarts = await readOpenRestarts(deps.runTargets.store, runIds);
+    const acted = await actOnEach(target.runs, run =>
+      abandonOne(deps, run, actor, restarts.get(run.id))
+    );
     if (acted.refused.length === 0) return { ok: true, result: { runs: acted.done } };
     if (!('all' in input && input.all === true))
       return runAbandonRefusals.refuse(acted.refused[0].refusal);

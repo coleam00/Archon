@@ -126,7 +126,7 @@ if [ -z "${CLAUDE_BIN_PATH:-}" ]; then
   unset _CLAUDE_BIN_CANDIDATE
 fi
 
-# exec ensures bun is PID 1 and receives SIGTERM for graceful shutdown
 $RUNNER bun run provision:docker
 $RUNNER bun run setup-auth
+# tini is PID 1 (Dockerfile ENTRYPOINT), and exec makes this its one child, so SIGTERM reaches it.
 exec $RUNNER bun run start

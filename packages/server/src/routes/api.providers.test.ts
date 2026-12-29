@@ -113,6 +113,7 @@ mock.module('@archon/workflows/defaults', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
@@ -174,9 +175,6 @@ mock.module('@archon/core/db/env-vars', () => ({
   getEnvVarKeys: mock(async () => []),
   setEnvVar: mock(async () => {}),
   deleteEnvVar: mock(async () => {}),
-}));
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
 }));
 // Read before mocking: a mock factory that spread the module would read the mock itself.
 const realProviderModels = await import('@archon/core/services/provider-models');

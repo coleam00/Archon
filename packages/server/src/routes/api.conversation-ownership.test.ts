@@ -212,6 +212,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
@@ -246,10 +247,6 @@ mock.module('@archon/core/db/workflow-events', () => ({
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
   createWorkflowEvent: mock(async () => {}),
-}));
-
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
 }));
 
 // The heartbeat loop would otherwise hold an opened stream for 30 seconds.

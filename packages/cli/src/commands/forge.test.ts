@@ -19,6 +19,7 @@ import {
   type ForgeRequest,
   type ForgeResponse,
 } from '@archon/forge/operations';
+import { cliForgeResponseSchema, type CliForgeResponse } from '@archon/forge';
 
 /** What a dispatch of `request` returns when the plugin answered `response`. */
 function dispatched(
@@ -1100,25 +1101,42 @@ test.skipIf(process.platform === 'win32')(
   }
 );
 
-test('forge check carries the GitHub plugin remedy for a missing credential', async () => {
+test('forge check and a refused operation carry the same GitHub remedy for a missing credential', async () => {
   const home = homeWithUnusableInstalledGithubPlugin();
-  const output: unknown[] = [];
-  await forgeCommand(
-    'check',
-    { data: JSON.stringify({ remote: 'git@github.com:o/r.git', operations: ['pr.view'] }) },
-    {
-      env: { HOME: home, ARCHON_HOME: home, PATH: '', GH_TOKEN: '' },
-      readConfig: async () => ({ scanPath: false }),
-      write: async value => {
-        output.push(value);
-      },
-    }
-  );
-  expect(output[0]).toMatchObject({
-    ok: false,
-    error: { kind: 'no_credential' },
-    remedy: expect.stringContaining('archon auth github'),
-  });
+  const repo = { host: 'github.com', path: 'o/r' };
+  const output: CliForgeResponse[] = [];
+  const env = { HOME: home, ARCHON_HOME: home, PATH: '', GH_TOKEN: '' };
+  const call = (op: string, data: object, runEnv: NodeJS.ProcessEnv = env): Promise<number> =>
+    forgeCommand(
+      op,
+      { data: JSON.stringify(data) },
+      {
+        env: runEnv,
+        readConfig: async () => ({ scanPath: false }),
+        audit: async () => {
+          throw new Error('the run store refused the write');
+        },
+        write: async value => {
+          output.push(cliForgeResponseSchema.parse(value));
+        },
+      }
+    );
+  const view = { selector: { kind: 'number', ref: { repo, number: 7 } } };
+  expect(await call('check', { repo, operations: ['pr.view'] })).toBe(1);
+  expect(await call('pr.view', view)).toBe(1);
+  // An answer whose audit could not be stored is still the whole answer.
+  expect(await call('pr.view', view, { ...env, WORKFLOW_ID: 'run' })).toBe(2);
+  const [check] = output;
+  if (!check || check.ok) throw new Error('Expected a refusal');
+  expect(check.remedy).toContain('archon auth github');
+  expect(output).toHaveLength(3);
+  for (const response of output) {
+    expect(response).toMatchObject({
+      ok: false,
+      error: { kind: 'no_credential' },
+      remedy: check.remedy,
+    });
+  }
 });
 
 /** `forge check` for an operation the GitHub plugin does not list, as one JSON response. */

@@ -212,8 +212,13 @@ export interface PromptAudience {
    * operator, so it is not told to run commands the CLI refuses it.
    */
   readonly member: boolean;
-  /** Whether the user the turn acts as may use `admin` operations (`adminMay`). */
+  /** Whether the message's sender may use `admin` operations (`adminMay`). */
   readonly mayAdmin: boolean;
+  /**
+   * The surface's `IWorkflowPlatform.projectChoice`: how the user chooses the project where no
+   * choice outlives the message. Project Selection states it; the other sections refer there.
+   */
+  readonly projectChoice?: string;
 }
 
 /** The project operations the prompt teaches, by how a withheld one is named to the user. */
@@ -224,16 +229,25 @@ const PROJECT_OPERATIONS = {
 } as const satisfies Partial<Record<keyof typeof operatorDeclarations, string>>;
 type ProjectOperation = keyof typeof PROJECT_OPERATIONS;
 
-/** Which project operations the prompt teaches: those whose declared permission admits the user. */
+/** Which project operations the prompt teaches: those the actor each one runs as may use. */
 type TaughtOperations = { readonly [N in ProjectOperation]: boolean };
 
-function taughtProjectOperations(mayAdmin: boolean): TaughtOperations {
-  const teaches = (name: ProjectOperation): boolean =>
-    roleAdmits(operatorDeclarations[name].permission, mayAdmin);
+/**
+ * `projectAdd` and `projectMove` run as the message's sender when they are tools, and as the
+ * shell's actor when they are `archon` commands: the operator, unless the shell acts as the
+ * member. `/remove-project` is a chat command, which checks the sender on both channels.
+ */
+function taughtProjectOperations(
+  channel: LaunchChannel,
+  { member, mayAdmin }: PromptAudience
+): TaughtOperations {
+  const teaches = (name: ProjectOperation, actorMayAdmin: boolean): boolean =>
+    roleAdmits(operatorDeclarations[name].permission, actorMayAdmin);
+  const toolOrCommandMayAdmin = mayAdmin || (channel === 'cli' && !member);
   return {
-    projectAdd: teaches('projectAdd'),
-    projectMove: teaches('projectMove'),
-    projectRemove: teaches('projectRemove'),
+    projectAdd: teaches('projectAdd', toolOrCommandMayAdmin),
+    projectMove: teaches('projectMove', toolOrCommandMayAdmin),
+    projectRemove: teaches('projectRemove', mayAdmin),
   };
 }
 
@@ -304,7 +318,11 @@ ${projectMaintenance(taught, workspaces)}`;
 }
 
 /** Project Setup for a provider that reaches Archon through its shell: the user runs the commands. */
-function cliProjectSetup(taught: TaughtOperations, workspaces: string): string {
+function cliProjectSetup(
+  taught: TaughtOperations,
+  workspaces: string,
+  projectChoice: string | undefined
+): string {
   const withheld = withheldLine(taught);
   const addCommand = operatorDeclarations.projectAdd.cli.command.join(' ');
   return `${withheld}${
@@ -314,7 +332,11 @@ function cliProjectSetup(taught: TaughtOperations, workspaces: string): string {
 For in-place execution without Archon-managed git:
    archon ${addCommand} --path "{absolute-path}" --name "{project-name}" --folder
 A folder project may itself be a git repository. Without --folder, a path registers its git repository's root, and a path in no git repository is refused; it needs --folder.
-Displaying a command does not execute it. After registration, ask the user to submit /setproject <name> in this conversation.
+Displaying a command does not execute it. ${
+          projectChoice === undefined
+            ? 'After registration, ask the user to submit /setproject <name> in this conversation.'
+            : 'After registration, tell the user to choose the project as Project Selection says.'
+        }
 `
       : ''
   }${
@@ -336,20 +358,43 @@ ${
 ${projectMaintenance(taught, workspaces)}`;
 }
 
+/** How the user chooses the project, and what needs one. */
+function projectSelectionSection(
+  channel: LaunchChannel,
+  projectChoice: string | undefined,
+  projectName: string | undefined
+): string {
+  const needsProject = !projectName && channel === 'cli';
+  const ambiguous = 'If a requested project is ambiguous, ask which project the user means.';
+  if (projectChoice !== undefined) {
+    return `## Project Selection
+
+This conversation ends with your reply, so no project chosen in it lasts. General questions work without a project. When the user has to choose or change the project, tell them:
+
+> ${projectChoice}
+
+${needsProject ? 'Before launching or managing runs, tell the user to choose a registered project that way.' : ambiguous}`;
+  }
+  return `## Project Selection
+
+Ask the user to submit \`/setproject <name>\` in this conversation or thread to persist its active project and enable project run management. Registration alone does not bind the conversation. General questions work without a project.
+${needsProject ? 'Before launching or managing runs, ask the user to select a registered project with /setproject <name>.' : ambiguous}`;
+}
+
 /**
  * Build the routing rules section, optionally scoped to a specific project.
  * When projectName is provided, rule #4 defaults to that project instead of asking.
  * A `member`'s shell acts as that member (its turn credential), so it is not told to run
  * commands the CLI refuses it, nor that its launches use the CLI's identity. A project
- * operation is taught only when its declared permission admits the audience (`roleAdmits`).
+ * operation is taught only when the actor it runs as may use it (`taughtProjectOperations`).
  */
 export function buildRoutingRulesWithProject(
   channel: LaunchChannel,
   audience: PromptAudience,
   projectName?: string
 ): string {
-  const { member } = audience;
-  const taught = taughtProjectOperations(audience.mayAdmin);
+  const { member, projectChoice } = audience;
+  const taught = taughtProjectOperations(channel, audience);
   const rule4 = projectName
     ? `4. If ambiguous which project → use **${projectName}** (the active project)`
     : '4. If ambiguous which project → ask the user';
@@ -375,10 +420,7 @@ In the examples below, {workflow-name} is an illustrative placeholder: replace i
   const exampleTask =
     'Fix GitHub issue #42: the login form rejects valid email addresses. Check the issue against the current code, fix the root cause, and open a reviewed pull request.';
 
-  const projectSelection = `## Project Selection
-
-Ask the user to submit \`/setproject <name>\` in this conversation or thread to persist its active project and enable project run management. Registration alone does not bind the conversation. General questions work without a project.
-${!projectName && channel === 'cli' ? 'Before launching or managing runs, ask the user to select a registered project with /setproject <name>.' : 'If a requested project is ambiguous, ask which project the user means.'}`;
+  const projectSelection = projectSelectionSection(channel, projectChoice, projectName);
 
   if (channel === 'tools') {
     const invokeExample = {
@@ -432,13 +474,13 @@ ${projectName ? 'Launch only when the user clearly requests work and a listed wo
 ${promptRules('message')}
 - Pass declared workflow inputs with \`--input name=value\` for each value. Ask for missing required inputs before launching.
 - Quote every shell argument safely, including paths, task text and inputs. Preserve embedded quotes and apostrophes; never interpolate user text as shell code.
-- Use the selected project's listed directory. To change projects, ask the user to submit /setproject <name> first.
+- Use the selected project's listed directory. ${projectChoice === undefined ? 'To change projects, ask the user to submit /setproject <name> first.' : 'To change projects, tell the user how, as Project Selection says.'}
 - Launch at most once per reply. For questions or unclear intent, answer directly without launching.
 - Detached launches are headless: they ${member ? 'run as the user you are chatting with' : 'use CLI identity'}, have no originating-chat progress or result delivery, and return a run ID. Inspect that ID with the CLI; never claim the run has finished just because launch returned.
 
 ## Project Setup
 
-${cliProjectSetup(taught, workspaces)}`;
+${cliProjectSetup(taught, workspaces, projectChoice)}`;
 }
 
 /**
@@ -462,7 +504,7 @@ You can answer questions directly or invoke workflows for structured development
 `;
 
   if (codebases.length === 0) {
-    prompt += taughtProjectOperations(audience.mayAdmin).projectAdd
+    prompt += taughtProjectOperations(channel, audience).projectAdd
       ? 'No projects registered yet. Ask the user to add a project or clone a repository.\n\n'
       : 'No projects registered yet. Registering one needs an admin.\n\n';
   } else {
@@ -523,13 +565,16 @@ ${formatProjectSection(scopedCodebase, await resolveProjectAssistant(scopedCodeb
   return prompt;
 }
 
-/** CLI transport for inspecting and controlling runs in a registered project. */
-export function buildRunManagementSection(codebaseId?: string): string {
+/**
+ * CLI transport for inspecting and controlling runs in a registered project. `projectChoice`
+ * is `PromptAudience`'s.
+ */
+export function buildRunManagementSection(codebaseId?: string, projectChoice?: string): string {
   return `## Managing Workflow Runs
 
 You can inspect and control this project's workflow runs directly via the \`archon\` CLI (bash) — you do NOT need to invoke a workflow for run management. Add \`--json\` to any command for a single clean, machine-readable line.
 
-${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to every command below so the CLI keeps queries and by-ID operations within the selected project. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\` or select another project with \`--project\`. Ask the user to switch projects with /setproject <name> when needed.
+${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to every command below so the CLI keeps queries and by-ID operations within the selected project. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\` or select another project with \`--project\`. ${projectChoice === undefined ? 'Ask the user to switch projects with /setproject <name> when needed.' : 'When the user needs another project, tell them how to choose it, as Project Selection says.'}
 
 - \`archon workflow runs [--json]\` — recent runs of ALL statuses for this project
 - \`archon workflow get <run-id> [--json]\` — one run's status/error (add \`--verbose\` for per-node detail)
@@ -578,6 +623,6 @@ export async function buildOrchestratorSystemAppend(
     : buildOrchestratorPrompt(codebases, workflows, channel, audience));
   const conversationSection = formatConversationSection(conversation.id, audience.member);
   return scopedCodebase && channel === 'cli'
-    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}\n\n${conversationSection}`
+    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id, audience.projectChoice)}\n\n${conversationSection}`
     : `${prompt}\n\n${conversationSection}`;
 }

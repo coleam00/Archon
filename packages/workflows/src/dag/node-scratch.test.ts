@@ -316,10 +316,20 @@ describe('executeDagWorkflow -- node scratch', () => {
 
   it('deregisters only the ending node worktrees, not a running sibling', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
-    // `slow` waits for two states, not for time: `fast` has added its worktree, and
-    // `fast`'s release has ended, which its final removal of fast's scratch directory
-    // marks. Only then does it check the registrations and its own worktree. The test's
-    // own timeout bounds the waits.
+    // `slow` adds its worktree before `fast` does, so the two nodes never run Git at the
+    // same time: one `git worktree add` can fail on another's half-written entry. `slow`
+    // checks the registrations once `fast`'s release has ended, which the removal of
+    // `fast`'s scratch directory marks.
+    // A node that fails cannot be relied on to signal it, so the store does: its
+    // `node-failed` file ends the other node's wait.
+    const store = createMockDeps().store;
+    store.createWorkflowEvent.mockImplementation(async event => {
+      if (event.event_type === 'node_failed') {
+        await writeFile(join(artifactsDir, 'node-failed'), '');
+      }
+    });
+    const waitUntil = (condition: string): string =>
+      `until ${condition}; do [ ! -e "$ARTIFACTS_DIR/node-failed" ] || { echo "stopped: the other node failed" >&2; exit 1; }; sleep 0.05; done`;
     // Release only warns on a failed deregistration; the spy shows Git's error.
     const warn = mock((_data: unknown, _message?: string): void => undefined);
     const sharedWarn = mockLogger.warn;
@@ -327,7 +337,7 @@ describe('executeDagWorkflow -- node scratch', () => {
     try {
       await executeDagWorkflow(
         dagOptions({
-          deps: createMockDeps(),
+          deps: createMockDeps(store),
           cwd: repo,
           artifactsDir,
           workflow: {
@@ -335,15 +345,22 @@ describe('executeDagWorkflow -- node scratch', () => {
             nodes: [
               exec(
                 'fast',
-                'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD && printf %s "$NODE_SCRATCH_DIR" > "$ARTIFACTS_DIR/fast-added"'
+                [
+                  'set -e',
+                  waitUntil('[ -e "$ARTIFACTS_DIR/slow-added" ]'),
+                  'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
+                  'printf %s "$NODE_SCRATCH_DIR" > "$ARTIFACTS_DIR/fast-added"',
+                ].join('\n')
               ),
               exec(
                 'slow',
                 [
+                  'set -e',
                   'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
-                  'until [ -s "$ARTIFACTS_DIR/fast-added" ]; do sleep 0.05; done',
+                  ': > "$ARTIFACTS_DIR/slow-added"',
+                  waitUntil('[ -s "$ARTIFACTS_DIR/fast-added" ]'),
                   'fast=$(cat "$ARTIFACTS_DIR/fast-added")',
-                  'until [ ! -e "$fast" ]; do sleep 0.05; done',
+                  waitUntil('[ ! -e "$fast" ]'),
                   'n=$(git worktree list --porcelain | grep -c "^worktree ")',
                   '[ -e "$NODE_SCRATCH_DIR/wt/.git" ] && f=present || f=missing',
                   'echo "$n $f" > "$ARTIFACTS_DIR/slow.txt"',
@@ -357,6 +374,10 @@ describe('executeDagWorkflow -- node scratch', () => {
     } finally {
       mockLogger.warn = sharedWarn;
     }
+    const failures = persistedEvents(store)
+      .filter(event => event.event_type === 'node_failed')
+      .map(event => ({ node: event.step_name, error: event.data?.error }));
+    expect(failures).toEqual([]);
     expect(warn.mock.calls).toEqual([]);
     expect((await readFile(join(artifactsDir, 'slow.txt'), 'utf8')).trim()).toBe('2 present');
     expect(worktreePaths(repo)).toHaveLength(1);

@@ -416,12 +416,7 @@ const ALL_FORMS = ['GH_TOKEN', 'GITHUB_TOKEN', 'app'] as const;
 function cloneStore(): Parameters<typeof clone.cloneRepository>[0] {
   const store: Pick<
     Parameters<typeof clone.cloneRepository>[0],
-    | 'listCodebaseClaims'
-    | 'findCodebaseByRepoUrl'
-    | 'findCodebaseByDefaultCwd'
-    | 'createCodebase'
-    | 'getCodebaseCommands'
-    | 'updateCodebaseCommands'
+    'listCodebaseClaims' | 'findCodebaseByRepoUrl' | 'findCodebaseByDefaultCwd' | 'createCodebase'
   > = {
     listCodebaseClaims: async () => [],
     findCodebaseByRepoUrl: async () => null,
@@ -439,8 +434,6 @@ function cloneStore(): Parameters<typeof clone.cloneRepository>[0] {
       created_at: new Date(),
       updated_at: new Date(),
     }),
-    getCodebaseCommands: async () => ({}),
-    updateCodebaseCommands: async () => undefined,
   };
   return store as Parameters<typeof clone.cloneRepository>[0];
 }

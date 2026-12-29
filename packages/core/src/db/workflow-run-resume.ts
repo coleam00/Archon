@@ -3,13 +3,11 @@
  * fan-out child recovery and paused-run slot release. Re-exported from the
  * `./workflows` entry.
  */
-import { STOP_REQUEST_METADATA_KEY } from '@archon/workflows/schemas/run-stop-request';
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
 import { toHydratedTimestamp } from './timestamps';
 import {
   RunFilesRetiredError,
-  assertRunFilesNotRetired,
   RESUMABLE_WORKFLOW_STATUSES,
   isResumableRunStatus,
   isTerminalRunStatus,
@@ -18,7 +16,6 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import {
   CAPACITY_WAIT_METADATA_KEY,
-  TOOL_CALL_ATTENTION_METADATA_KEY,
   readCapacityWait,
   workflowRunStatusSchema,
 } from '@archon/workflows/schemas/workflow-run';
@@ -27,7 +24,6 @@ import { decideStart, type ResumeFacts } from '@archon/workflows/start-admission
 import type { Hold } from '@archon/workflows/schemas/hold';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
-  currentExecutionOwner,
   FAN_OUT_CANCEL_REASONS,
   StartHeldError,
   WorkflowNotResumableError,
@@ -47,7 +43,6 @@ import {
   type CheckoutUse,
   type ResumeClaimCursor,
 } from '@archon/workflows/store';
-import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { claimCheckout } from './checkout-claim';
 import { readHoldCover } from './holds';
 import { recordedText } from './item-step';
@@ -159,6 +154,15 @@ async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorR
     [id]
   );
   return priorRows.rows[0];
+}
+
+/** Why the pinned run cannot go on at all: its files were retired. */
+function priorRetiredMessage(id: string, prior: PriorRunRow): string | undefined {
+  return runFilesRetiredMessage({
+    id,
+    files_retired_at:
+      prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
+  });
 }
 
 function priorMatchesCursor(
@@ -304,9 +308,11 @@ async function admitResume(
 /**
  * Start a new active phase without changing the run's creation time: listings order by it.
  *
- * Compare-and-swap guard: flip to 'running' only if the row is STILL resumable. A
- * failed or paused run is. A 'running' run is only with an `ownerless` cursor, and only
- * while its execution claim is still the one the caller read. Every resume mints a new
+ * Compare-and-swap guard: flip to 'running' only if the row is STILL resumable. `from`
+ * names the state it must be in. A failed or paused run is resumable. A 'running' run is
+ * only with an `ownerless` cursor, and only while its execution claim is still the one the
+ * caller read. A 'cancelled' run is only with `fan_out_cancel`, and only while it holds a
+ * fan-out cancel reason and its files are not retired. Every resume mints a new
  * claim (`resumeTransition`), so of two concurrent resumers the second misses and gets
  * rowCount 0. Without it two callers (web Resume + a chat re-dispatch, or two CLI
  * resumes of a killed run) could both start an executor for the same run and
@@ -331,7 +337,7 @@ async function casResumeRun(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow,
-  cursor: ResumeClaimCursor | undefined,
+  from: ResumeClaimCursor | 'fan_out_cancel' | undefined,
   workingPath: string | null = null
 ): Promise<WorkflowRun | undefined> {
   const dialect = getDialect();
@@ -345,14 +351,19 @@ async function casResumeRun(
   // The status the resume sets, and the one an ownerless resume claims the run in.
   const running = `$${String(params.push(workflowRunStatusSchema.enum.running))}`;
   let resumable: string;
-  if (cursor?.kind !== 'ownerless') {
+  if (from === 'fan_out_cancel') {
+    const cancelled = `$${String(params.push(workflowRunStatusSchema.enum.cancelled))}`;
+    const reason = recordedText('metadata', CANCELLED_REASON_METADATA_KEY);
+    resumable = `status = ${cancelled} AND files_retired_at IS NULL
+       AND ${reason} IN (${sqlInList(params, FAN_OUT_CANCEL_REASONS)})`;
+  } else if (from?.kind !== 'ownerless') {
     resumable = `status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})`;
   } else {
     const claim = recordedText('metadata', EXECUTION_CLAIM_METADATA_KEY);
     resumable =
-      cursor.executionClaim === null
+      from.executionClaim === null
         ? `status = ${running} AND ${claim} IS NULL`
-        : `status = ${running} AND ${claim} = $${String(params.push(cursor.executionClaim))}`;
+        : `status = ${running} AND ${claim} = $${String(params.push(from.executionClaim))}`;
     resumable += ` AND (
          NOT EXISTS (
            SELECT 1 FROM remote_agent_resource_start_requests q
@@ -447,11 +458,7 @@ export async function resumeWorkflowRun(
       if (!prior) return { rowCount: 0 };
       // Refused before any admission write: its frozen source is gone. The row lock holds
       // the marker still against a retention claim racing this resume.
-      const retired = runFilesRetiredMessage({
-        id,
-        files_retired_at:
-          prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
-      });
+      const retired = priorRetiredMessage(id, prior);
       if (retired) return { retired };
       if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
       const status = workflowRunStatusSchema.parse(prior.status);
@@ -516,17 +523,12 @@ export async function recoverCancelledFanOutRun(
   id: string,
   use?: CheckoutUse
 ): Promise<CheckoutClaimedRun> {
-  const dialect = getDialect();
-  const cancelledReason = recordedText('metadata', CANCELLED_REASON_METADATA_KEY);
-  const metadataWithoutCancelledReason = dialect.jsonRemove(
-    'metadata',
-    CANCELLED_REASON_METADATA_KEY
-  );
-  const eventReason = dialect.jsonText('data', 'reason');
+  const eventReason = getDialect().jsonText('data', 'reason');
 
   try {
     return await getDatabase().withTransaction(async query => {
       nameTransaction(query, 'admission.fan_out_recovery');
+      const prior = await lockPriorRun(query, id);
       const released = await runCheckoutReleased(query, id);
       if (released) throw released;
       // Decided before the write (`decideStart`): a child recovered after its whole tree ended
@@ -540,38 +542,10 @@ export async function recoverCancelledFanOutRun(
         runLimit: await runLimitFact(query, config, id),
       });
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
-      // The reasons are bound from their list, so a new fan-out cancel reason needs no SQL edit.
-      const recoverParams: unknown[] = [
-        id,
-        JSON.stringify({
-          [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
-          [STOP_REQUEST_METADATA_KEY]: null,
-          [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
-          [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
-        }),
-      ];
-      const result = await mergeMetadata(
-        { table: 'remote_agent_workflow_runs', id },
-        `UPDATE remote_agent_workflow_runs
-         SET status = 'running',
-             completed_at = NULL,
-             active_phase_started_at = ${dialect.now()},
-             last_activity_at = ${dialect.now()},
-             metadata = ${dialect.jsonMerge(metadataWithoutCancelledReason, 2)}
-         WHERE id = $1
-           AND status = 'cancelled'
-           AND files_retired_at IS NULL
-           AND ${cancelledReason} IN (${sqlInList(recoverParams, FAN_OUT_CANCEL_REASONS)})`,
-        recoverParams,
-        { query }
-      );
-      if ((result.rowCount ?? 0) === 0) {
-        const current = await query<WorkflowRunRow>(
-          'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
-          [id]
-        );
-        const row = current.rows[0];
-        if (row) assertRunFilesNotRetired(normalizeWorkflowRun(row));
+      const recovered = prior && (await casResumeRun(query, id, prior, 'fan_out_cancel'));
+      if (!recovered) {
+        const retired = prior && priorRetiredMessage(id, prior);
+        if (retired) throw new RunFilesRetiredError(retired);
         throw new Error(`Workflow run is not an engine-cancelled fan-out child (id: ${id})`);
       }
       // A refusal rolls the write back.
@@ -584,14 +558,7 @@ export async function recoverCancelledFanOutRun(
            AND ${eventReason} IN (${sqlInList(deleteParams, FAN_OUT_CANCEL_REASONS)})`,
         deleteParams
       );
-      await insertWorkflowEvent(query, { workflow_run_id: id, event_type: 'workflow_resumed' });
-      const recovered = await query<WorkflowRunRow>(
-        'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
-        [id]
-      );
-      const row = recovered.rows[0];
-      if (!row) throw new Error(`Workflow run not found after fan-out recovery (id: ${id})`);
-      return { ...normalizeWorkflowRun(row), ...checkout };
+      return { ...recovered, ...checkout };
     });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Workflow run ')) throw error;

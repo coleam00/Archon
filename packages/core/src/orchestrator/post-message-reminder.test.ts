@@ -8,6 +8,7 @@ const mockCountCommitsAhead = mock(() => Promise.resolve(0));
 const mockHasUncommittedChanges = mock(() => Promise.resolve(false));
 
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),

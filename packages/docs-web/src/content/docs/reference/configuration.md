@@ -1033,16 +1033,16 @@ Environment variables still work and override defaults.
 
 ## Command Folder Detection
 
-When cloning or switching repositories, Archon looks for commands in this priority order:
+When a workflow names a command, or `/commands` lists them, Archon looks for command files in this order. The first folder that holds a name wins:
 
 1. `.archon/commands/` - Always searched first
 2. Configured folder from `commands.folder` in `.archon/config.yaml` (if specified)
+3. `~/.archon/commands/` - Shared by all projects
 
 Example `.archon/config.yaml`:
 ```yaml
 commands:
   folder: .claude/commands/archon  # Additional folder to search
-  autoLoad: true
 ```
 
 ## Examples

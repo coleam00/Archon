@@ -1,6 +1,7 @@
 /**
  * Where a start stands, read from its receipt's binding: the one place that decides it, for the
- * follow of `archon workflow run`, the by-id reads, `trigger inspect` and `trigger withdraw`.
+ * follow of `archon workflow run`, the by-id reads, the run verbs (`resolveRunTarget`),
+ * `trigger inspect` and `trigger withdraw`.
  *
  * A request's own `withdrawn` does not say. An operator's withdrawal leaves it, and so does a
  * drain that sends a queued start back to preparation (`returnQueuedStartToPreparation`): that
@@ -21,6 +22,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { isPreparationStageFailure } from './preparation-refusal';
+import { isFullRunId } from './run-id';
 
 /** Why a written start was refused: its recorded refusal, in words and as data. */
 export interface RefusedStart {
@@ -162,4 +164,20 @@ export async function startOfItemStart(
     };
   const { sentBack: _, ...standing } = await startOfRequest(store.getStartReceipt, request);
   return standing;
+}
+
+/**
+ * The start `id` names, with its request, or null. A start's id is its run's id before the run
+ * exists. Only a full id is looked up: a request is never found by a prefix, and PostgreSQL
+ * refuses an id that is not a UUID. Look the run up first: this parses the start's stored launch,
+ * and a run whose old launch no longer reads must still be found.
+ */
+export async function readStartById(
+  store: Pick<IWorkflowStore, 'getResourceStartRequest' | 'getStartReceipt'>,
+  id: string
+): Promise<({ request: ResourceStartRequestInspection } & RequestedStart) | null> {
+  if (!isFullRunId(id)) return null;
+  const request = await store.getResourceStartRequest(id);
+  if (request === null) return null;
+  return { request, ...(await startOfRequest(store.getStartReceipt, request)) };
 }

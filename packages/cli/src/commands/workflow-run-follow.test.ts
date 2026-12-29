@@ -34,6 +34,7 @@ mock.module('../utils/run-job-escape', () => ({
 const { followStartedRun } = await import('./workflow-run-follow');
 const { workflowLogsCommand } = await import('./workflow-query');
 const { followOwner } = await import('./workflow-follow-owner');
+const { pendingDurableWait } = await import('./workflow-wait-continuation');
 
 const track = trackTempRoots();
 const previousHome = process.env.ARCHON_HOME;
@@ -685,11 +686,23 @@ async function onPollClock<T>(body: () => Promise<T>): Promise<T> {
 const useDefault = (name: string) =>
   setDefault({ vendor: 'anthropic', projectKey: null, name, setBy: 'test' });
 
+interface StoredFollow {
+  kind: 'quota' | 'time';
+  /** How far off the wait's deadline is. */
+  inMs: number;
+  /** How long the run is followed before it reads as completed. */
+  forMs: number;
+  /** Happens a second in. */
+  change?: () => Promise<unknown>;
+  /** Called at each poll, with the store and the run as it now reads. */
+  onPoll?: (store: IWorkflowStore, run: WorkflowRun) => Promise<unknown>;
+}
+
 /**
- * Follow, on a scratch database, a run paused for an hour on the limit of credential `work`, for
- * 20 seconds. `change` happens a second in. Returns how often the due list was read.
+ * Follow, on a scratch database, a run that paused on a wait after credential `work` ran out.
+ * Returns how often the due list was read.
  */
-async function followLimitedRun(change: () => Promise<unknown>): Promise<number> {
+async function followStoredRun(follows: StoredFollow): Promise<number> {
   const previousUrl = process.env.DATABASE_URL;
   const previousKey = process.env.TOKEN_ENCRYPTION_KEY;
   delete process.env.DATABASE_URL;
@@ -713,10 +726,10 @@ async function followLimitedRun(change: () => Promise<unknown>): Promise<number>
       {
         owner: 'node',
         nodeId: 'implement',
-        kind: 'quota',
+        kind: follows.kind,
         pauseId: 'limit-1',
         waitingSince: new Date().toISOString(),
-        resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+        resumeAt: new Date(Date.now() + follows.inMs).toISOString(),
       },
       { kind: 'started', stepName: 'implement' }
     );
@@ -733,9 +746,12 @@ async function followLimitedRun(change: () => Promise<unknown>): Promise<number>
         listDueWorkflowContinuations: listDue,
         getWorkflowRun: async () => {
           reads += 1;
-          if (reads === 4) await change();
+          if (reads === 4) await follows.change?.();
           const run = await read();
-          return reads > 40 ? { ...run, status: 'completed', metadata: {} } : run;
+          await follows.onPoll?.(store, run);
+          return reads > follows.forMs / POLL_MS
+            ? { ...run, status: 'completed', metadata: {} }
+            : run;
         },
       })
     );
@@ -748,6 +764,10 @@ async function followLimitedRun(change: () => Promise<unknown>): Promise<number>
     else process.env.TOKEN_ENCRYPTION_KEY = previousKey;
   }
 }
+
+/** Follow a run paused for an hour on a usage limit for 20 seconds, with `change` a second in. */
+const followLimitedRun = (change: () => Promise<unknown>) =>
+  followStoredRun({ kind: 'quota', inMs: 3_600_000, forMs: 20_000, change });
 
 test('a switch to another credential starts one wake pass before the reset', async () => {
   const dueReads = await followLimitedRun(() => useDefault('personal'));
@@ -772,30 +792,85 @@ test.each<[string, () => Promise<unknown>]>([
   expect(dueReads).toBe(4);
 });
 
+test.each<[string, Omit<StoredFollow, 'forMs' | 'onPoll'>]>([
+  ['at its deadline', { kind: 'time', inMs: 10_000 }],
+  [
+    'after a credential switch',
+    { kind: 'quota', inMs: 3_600_000, change: () => useDefault('personal') },
+  ],
+])(
+  'a pass refused %s is followed by one more, after the recorded retry time',
+  async (_when, wait) => {
+    let retryAt: number | undefined;
+    const launchedAt: number[] = [];
+    await followStoredRun({
+      ...wait,
+      forMs: 120_000,
+      onPoll: async (store, run) => {
+        if (launches.length > launchedAt.length) launchedAt.push(Date.now());
+        if (launches.length === 0 || retryAt !== undefined) return;
+        // What the first pass records when the run's resource is full.
+        const cursor = pendingDurableWait(run)?.cursor;
+        if (cursor === undefined) throw new Error('the run is not waiting');
+        retryAt = Date.now() + 60_000;
+        await store.deferWorkflowContinuation(run.id, new Date(retryAt).toISOString(), cursor);
+      },
+    });
+    expect(launchedAt).toHaveLength(2);
+    expect(launchedAt[1]).toBeGreaterThanOrEqual(retryAt ?? Number.POSITIVE_INFINITY);
+  }
+);
+
+test('a pass that is accepted late gets no second one while it starts', async () => {
+  const waiting = pausedRun('time', 1_000);
+  const starting = Array<WorkflowRun>(40).fill(waiting);
+  const running: WorkflowRun = { ...waiting, status: 'running', metadata: {} };
+  const { code } = await onPollClock(() =>
+    follow(
+      [waiting, ...starting, running, { ...running, status: 'completed' }],
+      undefined,
+      async () => [waiting]
+    )
+  );
+  expect(launches).toHaveLength(1);
+  expect(code).toBe(0);
+});
+
 /** Follow `run` past its deadline ten seconds off, with `listDue` as the store's due list. */
 const followPastDeadline = (run: WorkflowRun, listDue: ListDue) =>
   onPollClock(() =>
     follow(
-      [run, ...Array<WorkflowRun>(30).fill(run), { ...run, status: 'completed', metadata: {} }],
+      [run, ...Array<WorkflowRun>(40).fill(run), { ...run, status: 'completed', metadata: {} }],
       failedWith({ provider: 'claude' }),
       listDue
     )
   );
 
-test.each<[string, number, ListDue]>([
-  ['a pass for the release left the run waiting', 2, async () => [pausedRun('quota')]],
-  ['the due list cannot be read', 1, () => Promise.reject(new Error('database is locked'))],
-])('the deadline still gets its wake pass when %s', async (_why, passes, listDue) => {
-  const { code } = await followPastDeadline(pausedRun('quota', 10_000), listDue);
-  expect(launches).toHaveLength(passes);
+test('the deadline still gets its wake pass when a pass for the release left the run waiting', async () => {
+  await followPastDeadline(pausedRun('quota', 10_000), async () => [pausedRun('quota')]);
+  expect(launches).toHaveLength(2);
+});
+
+test('the deadline still gets its wake pass when the due list could not be read at first', async () => {
+  const listDue = mock<ListDue>(async () => [pausedRun('time')]);
+  listDue.mockRejectedValueOnce(new Error('database is locked'));
+  const { code } = await followPastDeadline(pausedRun('time', 10_000), listDue);
+  expect(launches).toHaveLength(1);
   expect(code).toBe(0);
 });
 
-test('a time wait gets its one wake pass at the deadline and never reads the due list', async () => {
-  const listDue = mock<ListDue>(async () => []);
-  await followPastDeadline(pausedRun('time', 10_000), listDue);
+test('a time wait reads the due list once, at its deadline, for its one wake pass', async () => {
+  const run = pausedRun('time', 10_000);
+  const readAt: number[] = [];
+  await followPastDeadline(run, async now => {
+    readAt.push(now.getTime());
+    return [run];
+  });
   expect(launches).toHaveLength(1);
-  expect(listDue).not.toHaveBeenCalled();
+  expect(readAt).toHaveLength(1);
+  expect(readAt[0]).toBeGreaterThanOrEqual(
+    Date.parse((run.metadata.wait as { resumeAt: string }).resumeAt)
+  );
 });
 
 test('a second limit with the same reset is announced and woken as its own wait', async () => {

@@ -34,6 +34,7 @@ import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
 import { drainResourceStartHost } from './resource-start-host';
+import { writeEventFiles } from './event-files.test-fixture';
 import { ResourceStartDrainError } from './resource-start-drain-error';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { retryRefusedStart } from './retry-start';
@@ -802,6 +803,27 @@ async function queueElsewhere(setupped: Setup) {
 test('a queued start on a host whose only trigger file was removed is refused on its item', async () => {
   const setupped = await setup();
   const receiptId = await queueElsewhere(setupped);
+  await setupped.pass('elsewhere');
+
+  await expectRemovedRefusal(setupped, receiptId, 'elsewhere');
+});
+
+test('a start with no trigger file on a host only an observing event binding names is refused on its item', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }), 1, 'stage-b', { hostId: 'elsewhere' });
+  const receiptId = await endA(setupped, 'Fix the login page');
+  // Gone before any command read the host from it.
+  await rm(join(getTriggersPath(), 'stage-b.json'));
+  await writeEventFiles([
+    {
+      sourceInstanceId: 'forge',
+      module: 'archon:github',
+      config: {},
+      observe: { everySeconds: 60 },
+      bindings: [{ binding: { bindingId: 'label', hostId: 'elsewhere' } }],
+    },
+  ]);
   await setupped.pass('elsewhere');
 
   await expectRemovedRefusal(setupped, receiptId, 'elsewhere');

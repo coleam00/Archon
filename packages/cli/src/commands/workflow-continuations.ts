@@ -429,16 +429,15 @@ async function reportObserved(
 /**
  * Hand the starts observation recorded to their executors, host by host. A met wait is
  * closed when its receipt is recorded, so a later pass never observes it again: a host
- * whose drain fails stays owed and is drained again on this process's next pass. One whose
+ * whose drain fails stays owed and is drained again on this loop's next pass. One whose
  * drain only refused starts is not owed: another drain does nothing for them, so each is
- * reported with what starts it again, and the pass is not ok. Every wake
- * pass also drains the hosts this install's trigger files name (`wakePass`), but a source
- * binding's host is named in the source configuration and may be in no trigger file, so
- * observation drains its own. A drain that leaves a start queued at capacity succeeds, and
- * a run that frees the slot may end in a process that does not drain this host, such as
- * this watch's own resume. So each pass also owes the hosts of the label starts it observes
- * again: while the label is on its item, a start queued at capacity is admitted on the pass
- * after its slot frees, in this watch or in one started after it.
+ * reported with what starts it again, and the pass is not ok.
+ *
+ * `owed` only makes this quick. The host is one `installHosts` names, so any later wake pass or
+ * run end on this install drains it, also after a restart. But a wake pass awaits the runs it
+ * resumed, so the next one may be long in coming, and this loop does not wait for them. For the
+ * same reason each pass also owes the hosts of the label starts it observes again: a start
+ * queued at capacity is then admitted on the pass after its slot frees.
  */
 async function drainOwed(
   host: WorkflowHost,
@@ -473,7 +472,7 @@ async function reportOwedDrain(
   failure: QueuedStartDrain['failures'][number] | undefined,
   json: boolean
 ): Promise<void> {
-  const hint = `A running watch retries it on its next pass; otherwise run archon trigger drain --host ${hostId}.`;
+  const hint = `The next wake pass on this install drains it again; archon trigger drain --host ${hostId} does it now.`;
   if (json) {
     const failed = failure && { error: `${drainFailed(hostId)}: ${failure.error}`, hint };
     await writeJsonLine({ ok: false, action: 'observe', drain: hostId, refusedStarts, ...failed });

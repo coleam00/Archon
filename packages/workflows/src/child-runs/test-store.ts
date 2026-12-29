@@ -186,7 +186,6 @@ export class InMemoryStore {
     if (!r || r.status !== 'cancelled' || !FAN_OUT_CANCEL_REASONS.some(known => known === reason)) {
       throw new Error(`run ${id} is not recoverable`);
     }
-    delete r.metadata[CANCELLED_REASON_METADATA_KEY];
     return resumeRun(r, event => this.events.push(event));
   };
 

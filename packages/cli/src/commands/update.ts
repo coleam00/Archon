@@ -679,7 +679,7 @@ class Update {
       failures = await writes.startHeld();
     } catch (error) {
       failures = [
-        `The hold is withdrawn, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host this install's trigger files name.`,
+        `The hold is withdrawn, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.`,
       ];
     }
     if (failures.length === 0) {

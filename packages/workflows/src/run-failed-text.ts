@@ -5,8 +5,7 @@
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
-import type { OpenRestart } from './schemas/start-acceptance';
-import { withdrawCommand } from './trigger-commands';
+import type { OpenRestart, ReportedOpenRestart } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -61,25 +60,34 @@ function clearFailureLines({
       ];
 }
 
+/** Where an open restart stands, to follow "is", and the command that inspects it there. */
+export function describeOpenRestart({ status, runId, receiptId }: OpenRestart): {
+  standing: string;
+  inspect: string;
+} {
+  if (runId === null)
+    return {
+      standing: `recorded as receipt ${receiptId} and waits for its host to prepare it`,
+      inspect: `archon trigger inspect ${receiptId}`,
+    };
+  return {
+    standing: `${status === 'admitted' ? 'running' : 'queued'} as ${runId}`,
+    inspect: command(`get ${runId}`),
+  };
+}
+
 /**
  * The restart failed run `failedRunId` already has: how to inspect it and how to drop it.
  * Abandoning the failed run only clears the entry, so its line says the restart still runs.
  */
-function openRestartLines(
-  { status, runId, receiptId }: OpenRestart,
-  failedRunId: string
-): string[] {
-  const abandon = `or abandon the failed run, which clears this and leaves that restart to run: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', failedRunId)}`;
-  if (status === 'admitted')
-    return [
-      `a restart of it is running as ${String(runId)}: ${command(`get ${String(runId)}`)}`,
-      abandon,
-    ];
+function openRestartLines(restart: ReportedOpenRestart, failedRunId: string): string[] {
+  const { standing, inspect } = describeOpenRestart(restart);
+  const clears = restart.status === 'queued' ? ', which clears this once it starts' : '';
   return [
-    runId === null
-      ? `a restart of it is recorded as receipt ${receiptId} and waits for its host to prepare it: archon trigger inspect ${receiptId}`
-      : `a restart of it is queued as ${runId}, which clears this once it starts: ${command(`get ${runId}`)}`,
-    `to drop that restart: ${withdrawCommand(runId ?? receiptId)}`,
-    abandon,
+    `a restart of it is ${standing}${clears}: ${inspect}`,
+    ...(restart.withdrawCommand === undefined
+      ? []
+      : [`to drop that restart: ${restart.withdrawCommand}`]),
+    `or abandon the failed run, which clears this and leaves that restart to run: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', failedRunId)}`,
   ];
 }

@@ -57,6 +57,7 @@ mock.module('@archon/core/services/run-live-owner', () => ({
 mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
   isOwnedWorktreeReleased: async () => false,
+  readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

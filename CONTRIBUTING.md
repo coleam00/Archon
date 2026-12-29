@@ -150,7 +150,7 @@ for the push:
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
 | `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
-| `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its upgrade test runs |
+| `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its tests run |
 | `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
 
 A pull request runs every job, as a push does, when it changes `.github/workflows/`, the root

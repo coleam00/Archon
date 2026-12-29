@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { clientAdmissionEndpoint, mcpScopeFor, mcpScopesCover, resolveMcpOAuth } from './mcp-oauth';
+import { mcpScopeFor, mcpScopesCover, oauthClientEndpoint, resolveMcpOAuth } from './mcp-oauth';
 
 const WEB_LOGIN = {
   DATABASE_URL: 'postgresql://nobody@127.0.0.1/never',
@@ -47,10 +47,14 @@ describe('resolveMcpOAuth', () => {
 test.each([
   ['/api/auth/oauth2/register', 'register'],
   ['/api/auth/oauth2/authorize', 'authorize'],
-  ['/api/auth/oauth2/token', null],
-  ['/api/auth/sign-in/email', null],
-] as const)('clientAdmissionEndpoint(%s) is %p', (path, endpoint) => {
-  expect(clientAdmissionEndpoint(path)).toBe(endpoint);
+  ['/api/auth/sign-in/email', 'login'],
+  ['/api/auth/sign-up/email', 'login'],
+  ['/api/auth/oauth2/consent', 'consent'],
+  ['/api/auth/oauth2/token', 'token'],
+  ['/api/auth/oauth2/revoke', null],
+  ['/api/auth/get-session', null],
+] as const)('oauthClientEndpoint(%s) is %p', (path, endpoint) => {
+  expect(oauthClientEndpoint(path)).toBe(endpoint);
 });
 
 describe('operator scopes', () => {

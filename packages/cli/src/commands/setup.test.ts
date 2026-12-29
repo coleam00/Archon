@@ -876,9 +876,11 @@ describe('setup with a Pi login over a key it cannot remove', () => {
   });
 });
 
-describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
-  const TYPED = 'typed-claude-key';
-  const OTHER = 'other-anthropic-key';
+describe('setup with a Claude credential that another one overrides', () => {
+  const TYPED = 'typed-claude-credential';
+  const OTHER = 'other-claude-credential';
+  const SHELL = 'your shell environment';
+  type ClaudeAnswer = 'apiKey' | 'oauthToken' | 'global';
   let root: string;
   let homeFile: string;
   let projectFile: string;
@@ -894,12 +896,14 @@ describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
     await removeTempTree(root);
   });
 
-  /** Runs setup with a typed Claude API key and returns the warnings about ANTHROPIC_API_KEY. */
-  async function runClaudeKeySetup({
+  /** Runs setup with one Claude answer and returns its warnings about the credential in use. */
+  async function runClaudeSetup({
+    answer = 'apiKey',
     replaceSaved = true,
     piKey,
     ...options
   }: {
+    answer?: ClaudeAnswer;
     scope?: 'home' | 'project';
     force?: boolean;
     inheritedEnv?: NodeJS.ProcessEnv;
@@ -915,8 +919,9 @@ describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
       spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]),
       spyOn(setupAi, 'collectAIConfig').mockResolvedValue({
         claude: true,
-        claudeAuthType: 'apiKey',
-        claudeApiKey: TYPED,
+        claudeAuthType: answer,
+        ...(answer === 'apiKey' ? { claudeApiKey: TYPED } : {}),
+        ...(answer === 'oauthToken' ? { claudeOauthToken: TYPED } : {}),
         codex: false,
         pi: piKey !== undefined,
         ...(piKey === undefined ? {} : { piApiKey: piKey, piApiKeyEnvVar: 'ANTHROPIC_API_KEY' }),
@@ -939,7 +944,7 @@ describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
       ).toBe(0);
       return warning.mock.calls
         .map(([message]) => message)
-        .filter(message => message.includes('ANTHROPIC_API_KEY'));
+        .filter(message => message.startsWith('Claude will '));
     } finally {
       for (const spy of spies) spy.mockRestore();
       if (savedHome === undefined) delete process.env.ARCHON_HOME;
@@ -947,20 +952,39 @@ describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
     }
   }
 
-  function expectWarning(warnings: string[], places: string[]): void {
+  /** One warning that opens with `headline` and lists exactly `inTheWay`, key by key. */
+  function expectWarning(
+    warnings: string[],
+    headline: string,
+    inTheWay: Record<string, string[]>
+  ): void {
     expect(warnings).toHaveLength(1);
     const [warning = ''] = warnings;
-    expect(warning).toContain('Claude will use ANTHROPIC_API_KEY, not the Claude API key');
-    expect(warning).toContain(
-      `ANTHROPIC_API_KEY is set in:\n${places.map(place => `  - ${place}`).join('\n')}\nTo use the key you entered, remove ANTHROPIC_API_KEY`
-    );
+    expect(warning).toStartWith(headline);
+    const listed: Record<string, string[]> = {};
+    let places: string[] = [];
+    for (const line of warning.split('\n')) {
+      if (line.startsWith('  - ')) places.push(line.slice(4));
+      else if (line.endsWith(' in:')) listed[line.split(' ')[0] ?? ''] = places = [];
+    }
+    expect(listed).toEqual(inTheWay);
+    expect(warning).toContain('remove each key above from every place listed');
     expect(warning).not.toContain(TYPED);
     expect(warning).not.toContain(OTHER);
   }
 
+  function expectAnthropicKeyWarning(warnings: string[], places: string[]): void {
+    expectWarning(
+      warnings,
+      'Claude will use ANTHROPIC_API_KEY, not the Claude API key you entered.',
+      { ANTHROPIC_API_KEY: places }
+    );
+    expect(warnings[0]).toContain('Or set ANTHROPIC_API_KEY to the key you entered');
+  }
+
   it('names a different saved ANTHROPIC_API_KEY as the key Claude will use, and keeps it', async () => {
     writeFileSync(homeFile, `CLAUDE_API_KEY=expired\nANTHROPIC_API_KEY=${OTHER}\n`);
-    expectWarning(await runClaudeKeySetup(), [homeFile]);
+    expectAnthropicKeyWarning(await runClaudeSetup(), [homeFile]);
     expect(parseDotenv(readFileSync(homeFile, 'utf8'))).toMatchObject({
       CLAUDE_API_KEY: TYPED,
       ANTHROPIC_API_KEY: OTHER,
@@ -968,7 +992,7 @@ describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
   });
 
   it('warns when the same run is given a different Anthropic key for Pi', async () => {
-    expectWarning(await runClaudeKeySetup({ piKey: OTHER }), [homeFile]);
+    expectAnthropicKeyWarning(await runClaudeSetup({ piKey: OTHER }), [homeFile]);
     expect(parseDotenv(readFileSync(homeFile, 'utf8'))).toMatchObject({
       CLAUDE_API_KEY: TYPED,
       ANTHROPIC_API_KEY: OTHER,
@@ -980,16 +1004,164 @@ describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
     async scope => {
       const otherFile = scope === 'home' ? projectFile : homeFile;
       writeFileSync(otherFile, `ANTHROPIC_API_KEY=${OTHER}\n`);
-      expectWarning(await runClaudeKeySetup({ scope }), [otherFile]);
+      expectAnthropicKeyWarning(await runClaudeSetup({ scope }), [otherFile]);
     }
   );
 
   it('warns about an inherited key, listing every place that sets one', async () => {
     const inheritedEnv = { ANTHROPIC_API_KEY: OTHER };
-    expectWarning(await runClaudeKeySetup({ inheritedEnv }), ['your shell environment']);
+    expectAnthropicKeyWarning(await runClaudeSetup({ inheritedEnv }), ['your shell environment']);
     writeFileSync(homeFile, `ANTHROPIC_API_KEY=${OTHER}\n`);
-    expectWarning(await runClaudeKeySetup({ inheritedEnv }), ['your shell environment', homeFile]);
+    expectAnthropicKeyWarning(await runClaudeSetup({ inheritedEnv }), [
+      'your shell environment',
+      homeFile,
+    ]);
   });
+
+  const API_KEY = 'the Claude API key you entered';
+  const OAUTH_TOKEN = 'the Claude OAuth token you entered';
+  const LOGIN = 'your `claude /login` session';
+  it.each<{
+    name: string;
+    answer: ClaudeAnswer;
+    scope?: 'home' | 'project';
+    shell?: Record<string, string>;
+    /** Content of the env file of the scope setup is not writing. */
+    otherFile?: string;
+    headline: string;
+    inTheWay: Record<string, ('shell' | 'otherFile')[]>;
+  }>([
+    {
+      name: 'an API key under an OAuth token in the shell',
+      answer: 'apiKey',
+      shell: { CLAUDE_CODE_OAUTH_TOKEN: OTHER },
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['shell'] },
+    },
+    {
+      name: "an API key under an OAuth token in the project's file",
+      answer: 'apiKey',
+      otherFile: `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['otherFile'] },
+    },
+    {
+      name: "a project's API key under an OAuth token in the home file",
+      answer: 'apiKey',
+      scope: 'project',
+      otherFile: `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['otherFile'] },
+    },
+    {
+      name: 'an API key under both an OAuth token and ANTHROPIC_API_KEY in the shell',
+      answer: 'apiKey',
+      shell: { CLAUDE_CODE_OAUTH_TOKEN: OTHER, ANTHROPIC_API_KEY: OTHER },
+      headline: `Claude will use ANTHROPIC_API_KEY, not ${API_KEY}.`,
+      inTheWay: { ANTHROPIC_API_KEY: ['shell'], CLAUDE_CODE_OAUTH_TOKEN: ['shell'] },
+    },
+    {
+      name: "an API key under a different one in the project's file",
+      answer: 'apiKey',
+      otherFile: `CLAUDE_API_KEY=${OTHER}\n`,
+      headline: `Claude will use a different CLAUDE_API_KEY, not ${API_KEY}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+    {
+      name: "an OAuth token under a different one in the project's file",
+      answer: 'oauthToken',
+      otherFile: `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`,
+      headline: `Claude will use a different CLAUDE_CODE_OAUTH_TOKEN, not ${OAUTH_TOKEN}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['otherFile'] },
+    },
+    {
+      name: "a login under an API key in the project's file",
+      answer: 'global',
+      otherFile: `CLAUDE_API_KEY=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_API_KEY, not ${LOGIN}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+    {
+      name: 'a login under an OAuth token in the shell',
+      answer: 'global',
+      shell: { CLAUDE_CODE_OAUTH_TOKEN: OTHER },
+      headline: `Claude will use CLAUDE_CODE_OAUTH_TOKEN, not ${LOGIN}.`,
+      inTheWay: { CLAUDE_CODE_OAUTH_TOKEN: ['shell'] },
+    },
+    {
+      name: "a project's login under an API key in the home file",
+      answer: 'global',
+      scope: 'project',
+      otherFile: `CLAUDE_API_KEY=${OTHER}\n`,
+      headline: `Claude will use CLAUDE_API_KEY, not ${LOGIN}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+    {
+      name: 'an OAuth token under ANTHROPIC_API_KEY',
+      answer: 'oauthToken',
+      shell: { ANTHROPIC_API_KEY: OTHER },
+      headline: `Claude will use ANTHROPIC_API_KEY, not ${OAUTH_TOKEN}.`,
+      inTheWay: { ANTHROPIC_API_KEY: ['shell'] },
+    },
+    {
+      name: "an API key blanked by the project's file",
+      answer: 'apiKey',
+      otherFile: 'CLAUDE_API_KEY=\n',
+      headline: `Claude will not use ${API_KEY}.`,
+      inTheWay: { CLAUDE_API_KEY: ['otherFile'] },
+    },
+  ])(
+    'warns about $name',
+    async ({ answer, scope = 'home', shell = {}, otherFile, headline, inTheWay }) => {
+      const otherPath = scope === 'home' ? projectFile : homeFile;
+      if (otherFile !== undefined) writeFileSync(otherPath, otherFile);
+      const warnings = await runClaudeSetup({ answer, scope, inheritedEnv: shell });
+      expectWarning(
+        warnings,
+        headline,
+        Object.fromEntries(
+          Object.entries(inTheWay).map(([key, places]) => [
+            key,
+            places.map(place => (place === 'shell' ? SHELL : otherPath)),
+          ])
+        )
+      );
+      if (otherFile === undefined) return;
+      expect(readFileSync(otherPath, 'utf8')).toBe(otherFile);
+      expect(warnings[0]?.includes(`${projectFile} applies only in that project.`)).toBe(
+        scope === 'home'
+      );
+    }
+  );
+
+  it.each<{ name: string; project?: string; options: Parameters<typeof runClaudeSetup>[0] }>([
+    {
+      name: "the project's file holds the same OAuth token",
+      project: `CLAUDE_CODE_OAUTH_TOKEN=${TYPED}\n`,
+      options: { answer: 'oauthToken' },
+    },
+    {
+      name: 'ANTHROPIC_API_KEY holds the typed key beside an OAuth token',
+      options: { inheritedEnv: { ANTHROPIC_API_KEY: TYPED, CLAUDE_CODE_OAUTH_TOKEN: OTHER } },
+    },
+    {
+      name: 'the home file it writes overrides a different key in the shell',
+      options: { inheritedEnv: { CLAUDE_API_KEY: OTHER } },
+    },
+    { name: 'a login has no credential beside it', options: { answer: 'global' } },
+  ])('says nothing when $name', async ({ project, options }) => {
+    if (project !== undefined) writeFileSync(projectFile, project);
+    expect(await runClaudeSetup(options)).toEqual([]);
+  });
+
+  it.each(['apiKey', 'global'] as const)(
+    'says nothing when the operator keeps a saved OAuth token over the %s answer',
+    async answer => {
+      writeFileSync(homeFile, `CLAUDE_CODE_OAUTH_TOKEN=${OTHER}\n`);
+      expect(await runClaudeSetup({ answer, replaceSaved: false })).toEqual([]);
+      expect(parseDotenv(readFileSync(homeFile, 'utf8')).CLAUDE_CODE_OAUTH_TOKEN).toBe(OTHER);
+    }
+  );
 
   it.each([
     ['holds the same key', `ANTHROPIC_API_KEY=${TYPED}\n`, {}],
@@ -1003,7 +1175,7 @@ describe('setup with a Claude API key that ANTHROPIC_API_KEY overrides', () => {
     ],
   ])('says nothing when ANTHROPIC_API_KEY %s', async (_case, saved, options) => {
     writeFileSync(homeFile, saved);
-    expect(await runClaudeKeySetup(options)).toEqual([]);
+    expect(await runClaudeSetup(options)).toEqual([]);
   });
 });
 

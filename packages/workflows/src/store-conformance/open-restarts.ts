@@ -130,6 +130,25 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
       }
     });
 
+    test('cancelling the failed run leaves its queued restart open, and it still starts', async () => {
+      const failed = start();
+      await store.admitResourceStart(failed);
+      const { id: runId } = failed.launch.run;
+      await store.claimPendingWorkflowRun(runId);
+      await store.failWorkflowRun(runId, 'boom');
+      const holder = start();
+      await store.admitResourceStart(holder);
+      const { receiptId } = await accept(runId);
+      const { requestId, status } = await prepare(receiptId);
+      expect(status).toBe('queued');
+
+      await store.cancelWorkflowRun(runId);
+      expect(await openOf(runId)).toEqual({ receiptId, status: 'queued', runId: requestId });
+      await store.cancelWorkflowRun(holder.launch.run.id);
+      await store.drainResourceStarts({ resource: 'resource', hostId: 'host' });
+      expect(await openOf(runId)).toEqual({ receiptId, status: 'admitted', runId: requestId });
+    });
+
     test('a restart whose binding does not read is still open', async () => {
       const runId = crypto.randomUUID();
       const { receiptId } = await accept(runId);

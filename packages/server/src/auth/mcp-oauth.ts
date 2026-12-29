@@ -148,14 +148,28 @@ export function isOAuthProviderPath(path: string): boolean {
   return OAUTH_PROVIDER_PATHS.test(path);
 }
 
-/** The two endpoints that admit or refuse a client. */
-export type ClientAdmissionEndpoint = 'register' | 'authorize';
+/**
+ * The steps of a hosted client's sign-in that can refuse it, by path. `login` is any sign-in or
+ * sign-up; it concerns a client only when it resumes that client's authorization.
+ */
+const OAUTH_CLIENT_ENDPOINTS = {
+  '/api/auth/oauth2/register': 'register',
+  '/api/auth/oauth2/authorize': 'authorize',
+  '/api/auth/sign-in/email': 'login',
+  '/api/auth/sign-up/email': 'login',
+  '/api/auth/oauth2/consent': 'consent',
+  '/api/auth/oauth2/token': 'token',
+} as const;
+export type OAuthClientEndpoint =
+  (typeof OAUTH_CLIENT_ENDPOINTS)[keyof typeof OAUTH_CLIENT_ENDPOINTS];
 
-/** Which of them `path` is, or null. */
-export function clientAdmissionEndpoint(path: string): ClientAdmissionEndpoint | null {
-  if (path === '/api/auth/oauth2/register') return 'register';
-  if (path === '/api/auth/oauth2/authorize') return 'authorize';
-  return null;
+const ENDPOINT_BY_PATH = new Map<string, OAuthClientEndpoint>(
+  Object.entries(OAUTH_CLIENT_ENDPOINTS)
+);
+
+/** Which of those steps `path` is, or null. */
+export function oauthClientEndpoint(path: string): OAuthClientEndpoint | null {
+  return ENDPOINT_BY_PATH.get(path) ?? null;
 }
 
 /**
@@ -165,6 +179,9 @@ export function clientAdmissionEndpoint(path: string): ClientAdmissionEndpoint |
  * against from the request, because web login leaves its baseURL unset so a browser on
  * localhost still signs in. Without this, a TLS proxy forwarding plain http, or a client-chosen
  * Host, would put an issuer and addresses on the wire that do not reach this server.
+ *
+ * A sign-in or sign-up that resumes a client's authorization is not moved, since Better Auth
+ * would then refuse a browser on localhost; `archonMcpOAuthPlugin` (./instance) gives it the issuer.
  */
 export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Request {
   if (oauth.kind === 'off') return request;

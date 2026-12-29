@@ -1,8 +1,7 @@
 /**
- * Operator deps for a chat test that sets up only what its operations read. Building a turn's
- * operation tools reads none of them beyond the install's distinct-users answer, so a read of
- * anything else means the test reached an operation it did not set up, and throws naming what
- * it read.
+ * Operator deps for a chat test that sets up only what its operations read. A chat turn itself
+ * reads only the install's distinct-users answer and the sender's role, so a read of anything
+ * else means the test reached an operation it did not set up, and throws naming what it read.
  */
 import type { OperatorDeps } from '../operations/operator-operations';
 
@@ -20,13 +19,20 @@ export function depsWith<T extends object>(given: Partial<T>, what: string): T {
  * Every non-operator chat turn reads whether the install has distinct users, to decide whether
  * its assistant's shell gets a turn credential (`withTurnCredential`). Unless `given` sets
  * `nodeSessions`, the install has none, and reading anything else of it still throws.
+ * Every chat turn also reads `userOf`, for the sender's admin standing (`adminMay`): unless
+ * `given` sets it, a chat user is a plain member.
  */
 export function operatorDepsWith(given: Partial<OperatorDeps>): OperatorDeps {
   const nodeSessions = depsWith<OperatorDeps['nodeSessions']>(
     { distinctUsers: () => false },
     'node session dep'
   );
-  return depsWith({ nodeSessions, ...given }, 'operator dep');
+  const userOf: OperatorDeps['userOf'] = async () => ({
+    role: 'member',
+    display_name: null,
+    email: null,
+  });
+  return depsWith({ nodeSessions, userOf, ...given }, 'operator dep');
 }
 
 /** Deps for a chat test that runs no operator operation. */

@@ -21,12 +21,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ReadinessAuth } from './repository-readiness';
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-webhook-clone-')));
 process.env.ARCHON_HOME = join(root, 'home');
 process.env.DATABASE_URL = '';
 process.env.GITHUB_URL = '';
+process.env.DEFAULT_AI_ASSISTANT = 'claude';
 process.env.GH_TOKEN = '';
 process.env.GITHUB_TOKEN = '';
 process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig');
@@ -38,11 +40,16 @@ const helperInstaller = await import('@archon/core/github-auth/credential-helper
 const { closeDatabase } = await import('@archon/core/db/connection');
 const codebases = await import('@archon/core/db/codebases');
 const { cloneRepository: projectAdd } = await import('@archon/core/handlers/clone');
+const { handleCommand } = await import('@archon/core/handlers');
+const { getOrCreateConversation } = await import('@archon/core/db/conversations');
+const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
 const { getOrCreateCodebaseForRepo } = await import('./registration');
 const { ensureRepoReady } = await import('./repository-readiness');
+setPlatformPolicies([]);
+registerBuiltinProviders();
 
 const webUrl = 'https://github.com';
-const files = ['README.md', 'src/one.ts', 'src/two.ts'];
+const files = ['.archon/commands/review.md', 'README.md', 'src/one.ts', 'src/two.ts'];
 
 const realClone = git.cloneRepository;
 /** Clones the local bare repository that stands in for `url`, and keeps `url` as its origin. */
@@ -146,6 +153,18 @@ test.each(['event', 'project add'] as const)(
     expectCompleteCheckout();
   }
 );
+
+test('/commands lists a project whose first webhook clone failed, once a later one cloned it', async () => {
+  clone.mockResolvedValueOnce({ ok: false, error: { code: 'unknown', message: 'offline' } });
+  await expect(webhook()).rejects.toThrow('offline');
+
+  const conversation = await getOrCreateConversation('github', `acme/${repo}#1`, await webhook());
+  const reply = await handleCommand(conversation, '/commands', { kind: 'operator' });
+  expect(reply).toMatchObject({
+    success: true,
+    message: expect.stringContaining(`review - ${join('.archon/commands', 'review.md')}`),
+  });
+});
 
 test('a webhook and a project add at once end with one project and one complete checkout', async () => {
   const [webhookId, added] = await Promise.all([

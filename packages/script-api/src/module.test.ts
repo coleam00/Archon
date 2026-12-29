@@ -69,7 +69,10 @@ if (command === 'forge') {
     if (request.fail)
       answer({ operationId: 'x', ok: false, error: request.retryAt
           ? { kind: 'rate_limited', message: 'limited', retryAt: request.retryAt }
-          : { kind: 'conflict', message: 'head moved' },
+          : request.remedy
+            ? { kind: 'no_credential', message: 'no token' }
+            : { kind: 'conflict', message: 'head moved' },
+        ...(request.remedy ? { remedy: request.remedy } : {}),
         mutation: { op: sub, target: request.ref, outcome: 'refused' }, ...itemRecord }, request.exit ?? 1);
     else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord, ...bodyStored }, request.exit ?? 0);
   }
@@ -209,6 +212,12 @@ test('a forge failure is the typed error with its kind and what is known of the 
   expect(thrownBy(() => forge('pr.ready', { ref, fail: true, retryAt } as never))).toMatchObject({
     kind: 'rate_limited',
     retryAt,
+  });
+  // The message ends with the operator's next step when the host gives one.
+  const remedy = 'Connect your login.';
+  expect(thrownBy(() => forge('pr.ready', { ref, fail: true, remedy } as never))).toMatchObject({
+    kind: 'no_credential',
+    message: 'forge pr.ready refused: no token. Connect your login.',
   });
   // No answer at all is a different error: the write may or may not have happened.
   const silent = thrownBy(() => forge('pr.ready', { ref, silent: true } as never));

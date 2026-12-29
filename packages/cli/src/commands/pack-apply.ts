@@ -27,6 +27,7 @@ import { problemsText } from '@archon/core/workflows/config-problems';
 import { type EventSourceEntry, eventFileIds } from '@archon/core/workflows/event-files';
 import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { assertKnownRunAsUser } from '@archon/core/workflows/fire-binding';
+import { rememberFileHosts, type RecordedHostsStore } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import { changeTriggerFiles } from '../triggers/add-trigger-file';
 import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
@@ -74,19 +75,18 @@ function desiredFile({ kind, path, document }: Generated, settings?: object): De
   };
 }
 
+/** Opened only to create a missing trigger-host.json. */
+const recordedHosts: RecordedHostsStore = {
+  listQueuedStartsOffHosts: async hosts =>
+    (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
+};
+
 /** Carries out the triggers directory's plan, without refusals. */
 async function executeApply(plan: ApplyPlan): Promise<void> {
-  await changeTriggerFiles(
-    {
-      // Opened only to create a missing trigger-host.json.
-      listQueuedStartsOffHosts: async hosts =>
-        (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
-    },
-    {
-      place: writes(plan).map(({ name, document }) => ({ name, text: fileText(document) })),
-      remove: plan.remove.map(file => file.name),
-    }
-  );
+  await changeTriggerFiles(recordedHosts, {
+    place: writes(plan).map(({ name, document }) => ({ name, text: fileText(document) })),
+    remove: plan.remove.map(file => file.name),
+  });
 }
 
 /** An installed timer job, readable, and the file it fires. */
@@ -458,7 +458,8 @@ async function writeOut(files: readonly DesiredFile[]): Promise<void> {
  * for the event files: until a binding is registered, its copy is what holds the labellers it
  * was written with, so an apply that fails before that leaves it for the next one. A timer's job is removed before its file, so
  * no tick fires a file that is gone. A reschedule replaces the job, which keeps the old one
- * listed when the install fails, so running the apply again finds it to replace.
+ * listed when the install fails, so running the apply again finds it to replace. The hosts the
+ * new event bindings name are recorded last: `changeTriggerFiles` ran before they were written.
  */
 async function executePackApply(
   plan: PackApplyPlan,
@@ -481,6 +482,7 @@ async function executePackApply(
   await executeEvents(plan.events);
   await writeOut(out.filter(({ kind }) => kind === 'event'));
   for (const file of plan.out.plan.remove) await rm(file.file, { force: true });
+  await rememberFileHosts(recordedHosts);
 }
 
 /**

@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { restartName, restartReplacing } from '../lib/open-restart';
 import { continuePath, rerunPath } from '../lib/rerun';
 import { workflowEnding } from '../lib/run-status';
 import { offeredEndings, useRunActions } from '../lib/use-run-actions';
-import type { Run } from '../primitives/run';
+import { runDetailPath, type Run } from '../primitives/run';
 import {
   AbandonButton,
   ActionFeedback,
@@ -29,7 +30,8 @@ interface RunActionBarProps {
  *               provider limit offers it from the start (`offeredEndings`)
  *   failed    → Resume · Abandon · Re-run; no Resume for a run whose record the server
  *               says refuses one (`resumeRefusal`: no checkout, retired files, or a
- *               workflow source that could not be used)
+ *               workflow source that could not be used), nor while a restart of the run is
+ *               open: the bar names that restart, with the command to withdraw it while it waits
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
  * A paused run with no action left keeps the bar while it has a message: a cancel's answer
@@ -47,6 +49,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
+      <OpenRestartNote run={run} />
       <div className="flex flex-wrap items-center gap-2.75">
         {run.status === 'running' &&
         run.stopping !== true &&
@@ -70,7 +73,43 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 
 function offersResume(run: Run): boolean {
   return (
-    (run.status === 'failed' && run.resumeRefusal === null) || run.attention?.kind === 'usage_limit'
+    (run.status === 'failed' &&
+      run.resumeRefusal === null &&
+      restartReplacing(run) === undefined) ||
+    run.attention?.kind === 'usage_limit'
+  );
+}
+
+/** Which restart does a failed run's work now, and how to drop one that still waits. */
+function OpenRestartNote({ run }: RunActionBarProps): ReactElement | null {
+  const open = restartReplacing(run);
+  if (open === undefined) return null;
+  const name = <span className="select-text break-all font-mono">{restartName(open)}</span>;
+  return (
+    <p className="mb-2.75 text-console-12 text-text-secondary">
+      {open.withdrawCommand !== undefined ? (
+        // Not a link: no run has a queued restart's id until its start is admitted.
+        <>
+          Its restart ({name}) waits to start. To drop it:{' '}
+          <span className="select-text break-all font-mono">{open.withdrawCommand}</span>
+        </>
+      ) : (
+        <>
+          Its restart,{' '}
+          {open.runId === null ? (
+            name
+          ) : (
+            <Link
+              to={runDetailPath({ id: open.runId, projectId: run.projectId })}
+              className="underline hover:text-text-primary"
+            >
+              {name}
+            </Link>
+          )}
+          , is under way.
+        </>
+      )}
+    </p>
   );
 }
 

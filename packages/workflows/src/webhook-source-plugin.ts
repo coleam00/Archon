@@ -174,8 +174,9 @@ export const eventBindingSettingsSchema = z
 export type EventBindingSettings = z.infer<typeof eventBindingSettingsSchema>;
 
 /**
- * A binding as the host hands it to the plugin: the host reads only `bindingId` from it, and
- * the rest is the plugin's to check.
+ * A binding as the host hands it to the plugin. The host reads `bindingId` from it and, when the
+ * source observes, `hostId`: that is a host the install drains, so a plugin records the starts
+ * of the binding on it. The rest is the plugin's to check.
  */
 export interface ConfiguredBinding {
   binding: Readonly<Record<string, unknown>> & { bindingId: string };

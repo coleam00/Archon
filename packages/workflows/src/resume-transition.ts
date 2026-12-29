@@ -7,7 +7,11 @@ import {
   pendingScheduledResume,
   readWorkflowWaitContext,
 } from './schemas/workflow-run';
-import { EXECUTION_OWNER_METADATA_KEY } from './schemas/run-metadata';
+import {
+  CANCELLED_REASON_METADATA_KEY,
+  EXECUTION_OWNER_METADATA_KEY,
+} from './schemas/run-metadata';
+import { CONTINUATION_RETRY_METADATA_KEY } from './schemas/continuation-retry';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from './schemas/continuation-give-up';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
 import { OPERATOR_PAUSE_METADATA_KEY } from './schemas/operator-pause';
@@ -22,6 +26,9 @@ import {
 /**
  * Null patch values clear metadata; each adapter applies its native merge semantics.
  * The new claim and this process as its owner land in one update (`currentExecutionOwner`).
+ *
+ * A `cancelled` run here is a fan-out child being recovered. Each store decides which
+ * cancelled runs may be (`FAN_OUT_CANCEL_REASONS`); this owns what changes once one is.
  */
 export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>): {
   metadataPatch: WorkflowRun['metadata'];
@@ -30,9 +37,10 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
   const metadataPatch: WorkflowRun['metadata'] = {
     [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
     error: null,
+    [CANCELLED_REASON_METADATA_KEY]: null,
     [RUN_STOP_REASON_METADATA_KEY]: null,
     [RUN_FAILED_METADATA_KEY]: null,
-    continuation_retry_at: null,
+    [CONTINUATION_RETRY_METADATA_KEY]: null,
     [CONTINUATION_GIVEN_UP_METADATA_KEY]: null,
     [CAPACITY_WAIT_METADATA_KEY]: null,
     [SOURCE_RELEASE_METADATA_KEY]: null,
@@ -44,7 +52,7 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
   const events: WorkflowEventInput[] = [];
   const error =
     typeof run.metadata.error === 'string' && run.metadata.error !== '' ? run.metadata.error : null;
-  if (run.status === 'failed' || error !== null)
+  if (run.status === 'failed' || run.status === 'cancelled' || error !== null)
     events.push({
       workflow_run_id: run.id,
       event_type: 'workflow_resumed',

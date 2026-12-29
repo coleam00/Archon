@@ -69,12 +69,15 @@ test('checking a landing branch asks the server for branches only', async () => 
     { kind: 'repo', name: 'app', default_cwd: repo },
     item,
     {
-      remoteEnv: async () => ({
-        ...process.env,
-        GIT_TRACE_PACKET: trace,
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'protocol.version',
-        GIT_CONFIG_VALUE_0: '2',
+      remoteIdentity: async () => ({
+        user: 'none',
+        env: {
+          ...process.env,
+          GIT_TRACE_PACKET: trace,
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'protocol.version',
+          GIT_CONFIG_VALUE_0: '2',
+        },
       }),
     }
   );
@@ -95,6 +98,17 @@ test('creating a landing branch refuses a name git does not accept as a branch',
   const refusal = createLandingBranch(project, 'feat/*', 'main');
   await expect(refusal).rejects.toBeInstanceOf(LandingBranchCreateError);
   await expect(refusal).rejects.toThrow("'feat/*' is not a valid branch name");
+});
+
+// The command reads the remote as the operator who runs it, not as a run's user.
+test('creating a landing branch on an unreadable remote does not advise connecting GitHub', async () => {
+  const repo = join(root, 'repo');
+  await execFileAsync('git', ['init', '-q', '-b', 'main', repo]);
+  await execFileAsync('git', ['-C', repo, 'remote', 'add', 'origin', join(root, 'missing.git')]);
+  const project = { kind: 'repo' as const, name: 'app', default_cwd: repo };
+  const refusal = createLandingBranch(project, 'feat/x', 'main');
+  await expect(refusal).rejects.toThrow("remote 'origin' could not be read: git ls-remote");
+  await expect(refusal).rejects.not.toThrow('auth github');
 });
 
 // The refusal's command must run as shown in the operator's shell (PowerShell on Windows, sh

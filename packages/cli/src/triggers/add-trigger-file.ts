@@ -7,10 +7,7 @@ import {
   isTriggerFileName,
   readTriggerJson,
 } from '@archon/core/workflows/trigger-files';
-import {
-  rememberTriggerFileHosts,
-  type RecordedHostsStore,
-} from '@archon/core/workflows/trigger-host';
+import { rememberFileHosts, type RecordedHostsStore } from '@archon/core/workflows/trigger-host';
 
 /** Files to place, by name and text, and names in the directory to remove. */
 export interface TriggerFileChange {
@@ -21,7 +18,7 @@ export interface TriggerFileChange {
 /**
  * Changes the files in `ARCHON_HOME/triggers`: places every `place` file, then removes every
  * `remove` name. Every CLI command that changes a registered trigger file does it here, because
- * the hosts the files name are recorded (`rememberTriggerFileHosts`) in a fixed order:
+ * the hosts the files name are recorded (`rememberFileHosts`) in a fixed order:
  *
  * - Before a file is replaced or removed. It may be the only one naming its host, unrecorded
  *   when it was placed by hand or by an older Archon, and a start a run caused on that host is
@@ -50,10 +47,10 @@ export async function changeTriggerFiles(
       throw new Error(
         `${name} does not end in .json; the engine reads only trigger files that do, so it would never apply.`
       );
-  if (placed.some(({ target }) => existsSync(target))) await rememberTriggerFileHosts(store);
+  if (placed.some(({ target }) => existsSync(target))) await rememberFileHosts(store);
   if (placed.length > 0) await mkdir(directory, { recursive: true });
   for (const { text, target } of placed) await replaceFileAsync(target, text);
-  await rememberTriggerFileHosts(store);
+  await rememberFileHosts(store);
   // Gone already means nothing is left to remove.
   for (const name of remove) await rm(join(directory, name), { force: true });
 }
@@ -75,7 +72,7 @@ export async function addTriggerFile(store: RecordedHostsStore, file: string): P
  * The removal is a single unlink: a completing run reads the whole file or does not find it,
  * and a file listed but gone by its read counts as never listed (`readListedFile`). An
  * admitted start runs as before. A waiting start a run caused, on a host this install drains
- * (which keeps every host its trigger files have named until the operator releases it), is
+ * (which keeps every host its files have named until the operator releases it), is
  * refused on its item at its next drain (`startFile`); other starts keep the binding their
  * receipt recorded.
  */
