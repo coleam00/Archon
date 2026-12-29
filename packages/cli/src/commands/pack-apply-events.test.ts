@@ -400,7 +400,7 @@ describe('the event bindings of a pack apply', () => {
       const applied = await apply();
       expect(leftOut(applied)).toHaveLength(1);
       expect(await registered()).toEqual(['opened']);
-      expect(applied.out.edited[0]?.drop).toContain('which registers it');
+      expect(applied.out.edited[0]?.drop).toContain('which can register it');
       expect((await archon(...plain, '--only', 'closed', '--force')).status).toBe(0);
       expect((await apply()).events.new).toHaveLength(1);
     });
