@@ -843,16 +843,23 @@ describe("a key in a write's text", () => {
   const maskedItem = { marker: maskedMarker, body: `${maskedMarker}\n${masked}` };
 
   /** Dispatch `request`, and what the plugin process was sent. */
-  async function received(request: ForgeRequest) {
+  async function received(request: ForgeRequest, credentialEnv?: Record<string, string>) {
     const calls = join(root, crypto.randomUUID());
     const args = [fixture, '--mode', 'temporary', '--calls', calls, '--fail', '0'];
     const discovery = await discoverPlugins({
       config: {
-        plugins: [{ plugin: 'mutator', command: process.execPath, args }],
+        plugins: [
+          {
+            plugin: 'mutator',
+            command: process.execPath,
+            args,
+            ...(credentialEnv ? { token_env: Object.keys(credentialEnv)[0] } : {}),
+          },
+        ],
         scanPath: false,
       },
     });
-    const { response, audit } = await dispatchForge(request, { discovery });
+    const { response, audit } = await dispatchForge(request, { discovery, credentialEnv });
     return { response, audit, sent: JSON.parse(readFileSync(calls, 'utf8')) as unknown };
   }
 
@@ -915,6 +922,16 @@ describe("a key in a write's text", () => {
       expect(audit.textMasked).toBe(true);
     }
   );
+
+  test("the write's own token never reaches the text either, whatever its format", async () => {
+    const token = '0a1b2c3d'.repeat(5);
+    const { audit, sent } = await received(
+      { ...edit, body: `push failed with token ${token}` },
+      { FORGE_TEST_TOKEN: token }
+    );
+    expect(sent).toEqual({ ...edit, body: 'push failed with token [REDACTED]' });
+    expect(audit).toMatchObject({ textMasked: true, bodyStored: 'as_requested' });
+  });
 
   test('a write without one is sent as given and says nothing', async () => {
     const { audit, sent } = await received(create);

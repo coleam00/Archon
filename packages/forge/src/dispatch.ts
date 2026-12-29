@@ -35,7 +35,7 @@ import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugi
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
-import { type SentRequest, withTextMasked } from './authored-text';
+import { withTextMasked } from './authored-text';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
@@ -186,7 +186,7 @@ interface DispatchOptions {
   onLimitWait?: (refused: ForgeOperationAudit) => Promise<void>;
 }
 
-interface Dispatched {
+interface Dispatched extends Pick<ForgeOperationAudit, 'bodyStored' | 'textMasked'> {
   response: ForgeResponse;
   retries?: number;
   plugin: ForgeDispatchResult['plugin'];
@@ -200,20 +200,34 @@ export async function dispatchForge(
   input: ForgeRequest,
   options: DispatchOptions = {}
 ): Promise<ForgeDispatchResult> {
-  const sent = withTextMasked(forgeRequestSchema.parse(input));
-  const send = (): Promise<ForgeDispatchResult> => dispatchOnce(sent, options);
-  return waitOutLimit(sent.request, await send(), options, send);
+  const request = forgeRequestSchema.parse(input);
+  const send = (): Promise<ForgeDispatchResult> => dispatchOnce(request, options);
+  return waitOutLimit(request, await send(), options, send);
 }
 
 async function dispatchOnce(
-  { request, textMasked }: SentRequest,
+  request: ForgeRequest,
   options: DispatchOptions
 ): Promise<ForgeDispatchResult> {
   const started = performance.now();
   const dispatched = await dispatch(request, options);
-  const { response, plugin, credentialSource, remedy: nextStep, retries = 0 } = dispatched;
+  const { plugin, credentialSource, remedy: nextStep, retries = 0 } = dispatched;
+  const response = named(request, dispatched.response, retries);
+  const audit = forgeOperationAuditSchema.parse({
+    operationId: request.operationId,
+    operation: request.op,
+    target: requestTarget(request, response),
+    plugin,
+    result: forgeAuditResponse(response),
+    retries,
+    durationMs: Math.max(0, performance.now() - started),
+    bodyStored: dispatched.bodyStored,
+    textMasked: dispatched.textMasked,
+  });
   return {
-    ...finish({ request, textMasked }, plugin, named(request, response, retries), retries, started),
+    response,
+    plugin,
+    audit,
     ...(credentialSource ? { credentialSource } : {}),
     ...(nextStep ? { remedy: nextStep } : {}),
   };
@@ -256,14 +270,18 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     };
   }
   const selected = credential.kind === 'selected' ? credential : undefined;
+  // After the credential is selected, so its own token is one of the secrets masked.
+  const { sent, textMasked } = withTextMasked(request);
   const run = (operation: ForgeRequest): Promise<ForgeResponse> =>
     runOperation(operation, plugin, selected?.token, hosts, options);
   // A mutation runs once: a temporary failure can arrive after the forge applied it.
   const outcome = isMutationRequest(request)
-    ? { response: await run(request) }
+    ? { response: await run(sent) }
     : await retryRead(request, run, options.sleep ?? Bun.sleep);
   return {
     ...outcome,
+    bodyStored: storedBody(sent, outcome.response),
+    textMasked,
     plugin: identity,
     credentialSource: selected?.source,
     // A plugin that reads its own login answers `no_credential` itself.
@@ -776,25 +794,4 @@ function pluginResponse(
     .map(issue => `${issue.path.map(String).join('.') || '(root)'} ${issue.code}`);
   if (issues.length > shown.length) shown.push(`${String(issues.length - shown.length)} more`);
   return { ok: false, problem: shown.join('; ') };
-}
-
-function finish(
-  { request, textMasked }: SentRequest,
-  plugin: ForgeDispatchResult['plugin'],
-  response: ForgeResponse,
-  retries: number,
-  started: number
-): ForgeDispatchResult {
-  const audit = forgeOperationAuditSchema.parse({
-    operationId: request.operationId,
-    operation: request.op,
-    target: requestTarget(request, response),
-    plugin,
-    result: forgeAuditResponse(response),
-    retries,
-    durationMs: Math.max(0, performance.now() - started),
-    bodyStored: storedBody(request, response),
-    textMasked: textMasked || undefined,
-  });
-  return { response, plugin, audit };
 }

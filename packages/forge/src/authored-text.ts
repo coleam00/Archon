@@ -64,23 +64,19 @@ function maskAuthoredText(
   return entry(request, mask);
 }
 
-export interface SentRequest {
-  request: ForgeRequest;
-  /** A secret in the request's text was replaced. */
-  textMasked: boolean;
-}
-
 /**
- * The request every later step uses: what a write posts may be public, so its text goes out
- * without secrets, and the plugin's answer is checked against the text it was given.
+ * `request` as the plugin gets it: what a write posts may be public, so its text goes out without
+ * secrets, and the plugin's answer is checked against the text it was given. `textMasked` is set
+ * when that replaced something. Call it once the write's credential is selected, which registers
+ * its token as a secret.
  */
-export function withTextMasked(request: ForgeRequest): SentRequest {
-  if (!isMutationRequest(request)) return { request, textMasked: false };
-  let textMasked = false;
-  const masked = maskAuthoredText(request, text => {
+export function withTextMasked(request: ForgeRequest): { sent: ForgeRequest; textMasked?: true } {
+  if (!isMutationRequest(request)) return { sent: request };
+  let changed = false;
+  const sent = maskAuthoredText(request, text => {
     const result = redactAuthoredText(text);
-    textMasked ||= result !== text;
+    changed ||= result !== text;
     return result;
   });
-  return { request: masked, textMasked };
+  return changed ? { sent, textMasked: true } : { sent };
 }

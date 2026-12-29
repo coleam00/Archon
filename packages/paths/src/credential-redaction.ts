@@ -159,45 +159,57 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
 const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9._-]{5,}[A-Za-z0-9_-]/g;
 
 /**
- * The fixed prefixes vendors publish for their keys, for text anyone may read. A key is matched by
- * its prefix and at least 20 characters after it: enough to leave names and a vendor's own
- * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error. After a
- * prefix that ends in `_` the tail takes no `_` where the vendor's has none, so a snake_case name
- * stays readable.
+ * Prefixes whose key goes on with letters and digits. Each is one the vendor's own docs or a
+ * secret scanner's rules name; the test table says whose it is. The tail starts with 20 characters
+ * without `_` or `-`, or with a UUID, so a snake_case name or a branch stays readable.
+ */
+const PLAIN_KEY_PREFIXES = [
+  ...['aat_', 'abl_', 'admin_', 'ag_', 'aism_', 'aki-', 'api_org_', 'ar_', 'arm_', 'aug_cli_'],
+  ...['aug_mcp_live_', 'bc_', 'cb_', 'cfat_', 'cfk_', 'cfut_', 'cm-', 'csk-', 'dh_live_'],
+  ...['dh_test_', 'ewk-', 'fb_', 'fb_api_', 'flash-plan-', 'flp_', 'fpk_', 'fw_', 'gak_', 'gm-'],
+  ...['gn_', 'grid_at_', 'grid_rt_', 'gsk_', 'gw_', 'hf_', 'ia-', 'ifu_', 'imp-rt-', 'inf_scim_'],
+  ...['jg-', 'kapp_at_', 'kapp_rt_', 'kl-', 'kn-', 'lk_', 'llmgmk_', 'llmgtwy_', 'llmtr-'],
+  ...['luna-plan-', 'mg-live-', 'mg_', 'mgmt-eden-', 'mk_', 'ms-', 'msk_live_', 'mt-', 'munitoai_'],
+  ...['napi_', 'nco_', 'nk_', 'nsk_live_', 'nt_live_', 'op-', 'op-mak-', 'or_ingest_', 'phak_'],
+  ...['phk_', 'pplx-', 'prlc_', 'pt_live_', 'rc_live_', 'rcai-', 'rlk-', 'rt_'],
+  ...['salad_cloud_user_', 'sb_live_', 'sbc_', 'sbk_', 'skr_', 'tf_', 'tk-live-', 'tk-test-'],
+  ...['tk_', 'tn_', 'tp-', 'ttp-', 'uat_', 'up_', 'vca_', 'vci_', 'vck_', 'vcp_', 'vcr_'],
+  ...['wandb_v1_', 'ws-', 'xai-', 'zgpu-api-', 'zgpu-sdk-', 'zgsk_', 'znf_'],
+];
+
+/**
+ * The formats vendors publish for their keys, for text anyone may read. A key is matched by its
+ * prefix and at least 20 characters after it: enough to leave names and a vendor's own
+ * `sk-proj-****WXYZ` alone, and to catch a key cut short at the end of a long error.
  */
 const PUBLISHED_KEY_FORMATS = [
-  // Anthropic: API and admin keys, and Claude Code's login.
-  String.raw`sk-ant-[a-z]+\d+-[\w-]{20,}`,
-  // OpenAI: project, service account and admin keys, and the older plain ones.
-  String.raw`sk-(?:proj|svcacct|admin)-[\w-]{20,}`,
-  // The plain form is also DeepSeek's, Moonshot's, OpenCode Zen's and pay-as-you-go Qwen's.
-  String.raw`sk-[A-Za-z0-9]{20,}`,
-  String.raw`sk-or-v1-[\w-]{20,}`, // OpenRouter
-  // MiniMax (`cp`, `api`), Qwen's plans (`sp`), Kimi Code.
-  String.raw`sk-(?:cp|api|sp|kimi)-[\w-]{20,}`,
-  String.raw`gsk_[A-Za-z0-9]{20,}`, // Groq
-  String.raw`xai-\w{20,}`, // xAI
-  String.raw`(?:hf|api_org)_[A-Za-z0-9]{20,}`, // Hugging Face
-  String.raw`nvapi-[\w-]{20,}`, // Nvidia
-  String.raw`csk-[A-Za-z0-9]{20,}`, // Cerebras
-  String.raw`fw_[A-Za-z0-9]{20,}`, // Fireworks
-  String.raw`tg[po]_v1_[\w-]{20,}`, // Together: project and organization
-  String.raw`b10_[A-Za-z0-9]{8}\.[A-Za-z0-9]{12,}`, // Baseten
-  String.raw`vc[piark]_[A-Za-z0-9]{20,}`, // Vercel, its AI Gateway too
-  String.raw`cf(?:ut|at|k)_[A-Za-z0-9]{20,}`, // Cloudflare
-  String.raw`t?tp-[A-Za-z0-9]{20,}`, // Xiaomi's token plan
-  String.raw`(?:ABSK|bedrock-api-key-)[A-Za-z0-9+/=]{20,}`, // Amazon Bedrock: long and short term
-  String.raw`pplx-[A-Za-z0-9]{20,}`, // Perplexity
-  String.raw`dapi[a-f0-9]{20,}(?:-\d)?`, // Databricks
-  String.raw`do[opr]_v1_[a-f0-9]{20,}`, // DigitalOcean
-  String.raw`wandb_v1_\w{20,}`, // Weights & Biases
-  // GitLab: personal, deploy, OAuth, CI job, trigger and runner tokens.
-  String.raw`gl(?:pat|dt|oas|cbt|ptt|rt)-[\w.-]{19,}[\w-]`,
+  `(?:${PLAIN_KEY_PREFIXES.join('|')})(?:[A-Za-z0-9]{20}|[a-f0-9]{8}-[a-f0-9]{4}-)[\\w-]*`,
+  // `sk-`, OpenAI's prefix, which most vendors and gateways took over with a label of their own:
+  // `sk-ant-api03-`, `sk-proj-`, `sk-or-v1-`. A capital or a digit tells a key from a slug.
+  String.raw`sk-(?:[A-Za-z0-9]{20,}|(?=[\w-]{0,40}[A-Z\d])[\w-]{24,})`,
+  // `sk_`, with labels before the key: Novita, Inference.net (`inf_sk_`), Augure (`aug_sk_live_`).
+  String.raw`sk_(?:[a-z0-9]{1,14}_){0,2}[A-Za-z0-9]{20,}[\w-]*`,
+  // Keys that may hold `_` or `-` anywhere: Nvidia, Together, Venice, and MegaNova and others.
+  String.raw`(?:nvapi-|tg[po]_v1_|VENICE[_-](?:INFERENCE|ADMIN)[_-]KEY[_-])[\w-]{20,}`,
+  String.raw`ak_(?=[\w-]{0,40}[A-Z\d])[\w-]{20,}`,
+  // Requesty: base64 after its own prefix.
+  String.raw`rqsty-sk-[A-Za-z0-9+/]{20,}=*`,
+  // Chutes, Meta and Baseten: parts joined by `.` or `_`.
+  String.raw`cpk_[\w.]{19,}\w`,
+  String.raw`LLM_\d{10,}_[\w-]{10,}`,
+  String.raw`b10_[A-Za-z0-9]{8}\.[A-Za-z0-9]{12,}`,
+  // Amazon Bedrock, long and short term.
+  String.raw`(?:ABSK|bedrock-api-key-)[A-Za-z0-9+/=]{20,}`,
+  // Databricks and DigitalOcean: hexadecimal.
+  String.raw`dapi[a-f0-9]{20,}(?:-\d)?`,
+  String.raw`do[opr]_v1_[a-f0-9]{20,}`,
   // A JWT, which Codex's ChatGPT login is.
   String.raw`eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{20,}`,
   // GitHub: personal, OAuth, installation, user and refresh tokens.
   String.raw`gh[oprsu]_[\w.-]{20,}[\w-]`,
   String.raw`github_pat_\w{20,}`,
+  // GitLab: personal, deploy, OAuth, CI job, trigger and runner tokens.
+  String.raw`gl(?:pat|dt|oas|cbt|ptt|rt)-[\w.-]{19,}[\w-]`,
   // Slack: bot, user, app-level, workflow and rotated tokens.
   String.raw`(?:xoxe\.)?(?:xox[a-z]|xapp|xwfp)-[A-Za-z0-9-]{20,}`,
   // Google API keys, older and newer.
@@ -283,7 +295,7 @@ export function redactPublicText(text: string): string {
 
 /**
  * `text` a workflow means to publish on a forge, such as a pull request's description: every
- * secret `redactKnownSecrets` knows, then anything in a vendor's published key format. It leaves
+ * secret `redactKnownSecrets` knows (the write's own token among them), then anything in a vendor's published key format. It leaves
  * out the env scan of `redactPublicText`: a workflow reads this text back as data, and a value
  * such as `SORT_KEY=main` must not rewrite it.
  */

@@ -114,7 +114,7 @@ A new comment is posted once for each of these, each with its own marker, so a r
 
 Answer from the commands; a reply on the tracker is not read.
 
-Archon adds no local paths, user names or ids, prompts, chat messages, node progress, logs, run results or error text to a comment; a failed run shows only its status. The text of a question, an ask or a ruling is posted as it was written, except that a secret Archon knows or a key in a published format [is masked](/reference/forge/#secrets-in-a-writes-text). Anything else its author put in it is what the tracker shows. Cost and token counts appear only with `includeUsage: true`.
+Archon adds no local paths, user names or ids, prompts, chat messages, node progress, logs, run results or error text to a comment; a failed run shows only its status. The text of a question, an ask or a ruling is posted as it was written, except that the token used for the write and any key in a published format [is masked](/reference/forge/#secrets-in-a-writes-text). Anything else its author put in it is what the tracker shows. Cost and token counts appear only with `includeUsage: true`.
 
 A server is optional. Three paths bring the tracker up to date, each with the same pass over every tracked project:
 

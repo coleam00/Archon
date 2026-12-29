@@ -207,7 +207,7 @@ In the GitHub plugin, a read-back that disagreed carries `invalid_response`. A r
 
 ### Secrets in a write's text
 
-Anyone may be able to read what a write posts, so the host masks its text before the plugin gets it. Each secret Archon knows (a credential it created, selected or read from its store) and each key in a vendor's published format becomes `[REDACTED]`. The formats are listed in [`credential-redaction.ts`](https://github.com/coleam00/Archon/blob/dev/packages/paths/src/credential-redaction.ts). A key is recognized by its prefix and length only.
+Anyone may be able to read what a write posts, so the host masks its text before the plugin gets it. The token the host selected for the write and each key in a vendor's published format become `[REDACTED]`. The formats are listed in [`credential-redaction.ts`](https://github.com/coleam00/Archon/blob/dev/packages/paths/src/credential-redaction.ts). A key is recognized by its prefix and length only.
 
 This covers titles, bodies, comment markers, thread replies, review summaries and review comments, and label descriptions. Branch names, label names, paths, logins, ids and the bytes of an `attachment.put` are sent as given.
 
@@ -215,7 +215,7 @@ When something was masked, the CLI envelope of the applied or failed write carri
 
 - An example key of full length is masked too. Write a shortened one, such as `sk-or-v1-...`, to keep it readable.
 - `pr.edit-body` and `workitem.edit-body` replace the whole body, so a full-length example already in it is masked on the next edit.
-- A secret that exists only in an environment variable, and has no published format, is not masked.
+- Any other secret without a published format, such as a database password in an environment variable, may be posted as written.
 
 ## Pinned merges, failed-check reruns and reviews
 
