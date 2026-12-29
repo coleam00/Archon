@@ -1623,10 +1623,13 @@ rates, eligible `outputTokens`/`durationMs`, `measuredExecutions`, `nodesWithout
   completes the run records it, so a run that has not completed shows none. Human output labels
   it separately when present. JSON carries it as the nullable `completed_outcome` field beside
   `status`, and the boolean form also as the older nullable `outcome` field.
-- **Reason** is why a run that ended needs a look, in up to two short lines: for a failed
-  outcome, what the `returns:` node said (its first lines, or its text fields as `key: text`);
-  for a failed run, the first line of its first failed node's error, falling back to the
-  run's own error when no failed-node error is available, including launch failures. A failed
+- **Reason** is why a run that ended needs a look. For a failed outcome it is what the
+  `returns:` node said, in up to two short lines (its first lines, or its text fields as
+  `key: text`). For a failed run it is its first failed node's error on one line, falling back
+  to the run's own error when no failed-node error is available, including launch failures. An
+  error over 600 characters keeps its start and its end; between them it says how many
+  characters are left out and names `archon workflow get <run-id>`, whose `Error:` lines hold
+  all of it. `workflow attention` and `workflow runs --failed` shorten it the same way. A failed
   node's recorded kind leads its line, as in `(schema_unmet) the answer was rejected`. `workflow get` prints
   it as `Reason:` under the status and carries it as `reason` in `--json`; both are omitted
   when the record holds no reason text. The full value stays in `terminal_record`.

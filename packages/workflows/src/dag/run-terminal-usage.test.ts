@@ -2072,8 +2072,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
 
   it('fails the run naming the field when the asks value has the wrong type, and opens none', async () => {
     // The node's own output check refuses it. Its node_failed error is what `workflow get`
-    // prints as the run's reason (`terminalReason`); the run-level summary is the generic
-    // one every node failure has.
+    // prints as the run's reason (`terminalReason`).
     mockStructuredResult({ summary: 'done', asks: 'keep the flag' });
     const store = createMockStore();
     await run(store);

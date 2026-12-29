@@ -1272,23 +1272,19 @@ describe('workflowGetCommand', () => {
     }
   );
 
-  it("prints a failed run's reason led by its first failed node's recorded kind", async () => {
+  const mockFailedGet = async (
+    node: TerminalRecord['nodes'][number],
+    error: string
+  ): Promise<string> => {
     const workflowDb = await import('@archon/core/db/workflows');
     const workflowEventsDb = await import('@archon/core/db/workflow-events');
     const record: TerminalRecord = {
-      run_id: 'run-schema-unmet',
+      run_id: 'run-failed-get',
       status: 'failed',
       outcome: null,
-      error: 'Node check failed',
-      first_failed_node: 'check',
-      nodes: [
-        {
-          node_id: 'check',
-          state: 'failed',
-          error: 'the answer was rejected',
-          failure_kind: 'schema_unmet',
-        },
-      ],
+      error,
+      first_failed_node: node.node_id,
+      nodes: [node],
       returns: { availability: 'unavailable', node_id: null, reason: 'not_declared' },
       artifacts: { root: null, files: [], limitations: [] },
     };
@@ -1297,7 +1293,7 @@ describe('workflowGetCommand', () => {
       workflow_name: 'implement',
       status: record.status,
       started_at: new Date(),
-      metadata: { error: 'Node check failed' },
+      metadata: { error },
       output_root: null,
       checkout_baseline: null,
       files_retired_at: null,
@@ -1317,8 +1313,33 @@ describe('workflowGetCommand', () => {
     ]);
 
     await workflowGetCommand(createTestWorkflowHost(), record.run_id);
+    return consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+  };
 
-    expect(consoleSpy).toHaveBeenCalledWith('  Reason: (schema_unmet) the answer was rejected');
+  it("prints a failed run's reason led by its first failed node's recorded kind", async () => {
+    const printed = await mockFailedGet(
+      {
+        node_id: 'check',
+        state: 'failed',
+        error: 'the answer was rejected',
+        failure_kind: 'schema_unmet',
+      },
+      'Node check failed'
+    );
+    expect(printed).toContain('  Reason: (schema_unmet) the answer was rejected\n');
+    // The reason is the whole error already.
+    expect(printed).not.toContain('Error of node');
+  });
+
+  it("prints a failed node's whole error once, also for a run whose own error leaves it out", async () => {
+    const error = `line one\n${'x'.repeat(300)}\nTHE CAUSE\n${'y'.repeat(500)}\nfix it`;
+    const node = { node_id: 'begin', state: 'failed' as const, error };
+    const recorded = await mockFailedGet(node, `DAG workflow 'w' failed: 'begin': ${error}`);
+    expect(recorded).toContain('all of it: archon workflow get run-failed-get]');
+    expect(recorded.split(error)).toHaveLength(2);
+    consoleSpy.mockClear();
+    const older = await mockFailedGet(node, "DAG workflow 'w' failed: node begin failed.");
+    expect(older).toContain(`  Error of node 'begin': ${error}\n`);
   });
 
   const usageCases: [string, Record<string, unknown>, string, string, string][] = [
@@ -2733,6 +2754,13 @@ describe('fan-out outcome lines', () => {
       '  item 2: cancelled out of band (operator) — run c2',
     ]);
     expect(lines).toHaveLength(1 + 10 + 1);
+    const long = `exit 3\n${'x'.repeat(5000)}\nfix it`;
+    const [, slot] = formatFanOutOutcome(
+      fanOutOutcome([{ index: 0, outcome: 'failed', child_run_id: 'c0', error: long }])
+    );
+    expect(slot).toContain('all of it: archon workflow get c0]');
+    expect(slot).toEndWith('x fix it');
+    expect(slot!.length).toBeLessThan(800);
     expect(lines.at(-1)).toBe('  … and 16 more (see --json)');
     expect(
       formatFanOutOutcome(fanOutOutcome([{ index: 0, outcome: 'completed', child_run_id: 'c' }]))

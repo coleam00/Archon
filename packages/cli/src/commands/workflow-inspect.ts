@@ -34,7 +34,12 @@ import {
   stalledCallLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
-import { terminalReason, type getTerminalRecord } from '@archon/workflows/terminal-record';
+import {
+  firstFailedNodeState,
+  terminalReason,
+  type getTerminalRecord,
+} from '@archon/workflows/terminal-record';
+import { shortError } from '@archon/workflows/short-error';
 import type {
   WorkflowRun,
   WorkflowRunStatus,
@@ -616,6 +621,7 @@ export function printRunDetail(
   if (runError) {
     console.log(`  Error:  ${runError}`);
   }
+  printFailedNodeError(terminalRecord, runError);
   printTerminalRecord(terminalRecord);
   if (leaveBehind) printLeaveBehind(leaveBehind);
   if (verbose) {
@@ -632,6 +638,18 @@ export function printRunDetail(
 /** Why a run that failed, or completed with a failed outcome, ended that way. */
 function printReason(terminalRecord: TerminalRecord | null): void {
   for (const reason of terminalReason(terminalRecord)) console.log(`  Reason: ${reason}`);
+}
+
+/**
+ * The whole error of the node the reason is taken from, where the reason shortened it and the
+ * run's own error does not hold it, such as on a run an older version recorded.
+ */
+function printFailedNodeError(terminalRecord: TerminalRecord, runError = ''): void {
+  if (terminalRecord?.status !== 'failed') return;
+  const failed = firstFailedNodeState(terminalRecord);
+  if (failed?.error === undefined || runError.includes(failed.error)) return;
+  if (shortError(failed.error, terminalRecord.run_id) === failed.error) return;
+  console.log(`  Error of node '${failed.node_id}': ${failed.error}`);
 }
 
 /**

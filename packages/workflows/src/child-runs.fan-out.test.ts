@@ -1765,6 +1765,72 @@ nodes:
   // carried a failed child's usage since #2224; the single-child one dropped it, so a
   // parent with one ordinary `workflow:` node still reported zero for a child that
   // burned tokens and then failed. That is the more common shape of the two.
+  // A child whose first step fails completes nothing, so only its recorded error can say why.
+  for (const [shape, fanOut] of [
+    ['one child', ''],
+    ['all_success', '\n    fan_out: { items: \'["x"]\', join: all_success }'],
+    ['all_done', '\n    fan_out: { items: \'["x"]\', join: all_done }'],
+  ] as const) {
+    it(`a parent reads its child's own message when its first step fails: ${shape}`, async () => {
+      await writeWorkflow(
+        'child-begin-fails',
+        `
+name: child-begin-fails
+description: its only step fails
+mutates_checkout: false
+nodes:
+  - id: begin
+    bash: |
+      printf 'line one\\nline two\\nfix it: run setup first\\n' >&2
+      exit 3
+`
+      );
+      await writeWorkflow(
+        'parent-reads',
+        `
+name: parent-reads
+description: reads why its child failed
+nodes:
+  - id: work
+    workflow: child-begin-fails${fanOut}
+  - id: last
+    depends_on: [work]
+    bash: exit 4
+`
+      );
+      const store = new InMemoryStore();
+      const deps = makeDeps(store);
+      const parent = await discover('parent-reads');
+      const drive = (opts?: Awaited<ReturnType<typeof hydrateResumableRun>>) =>
+        executeWorkflow(
+          ...([deps, makePlatform(), 'conv-plat', cwd, parent, 'goal'] as const),
+          { conversationId: 'conv-db' },
+          opts
+        );
+      const reasons = () =>
+        store.events
+          .filter(e => e.step_name === 'work')
+          .flatMap(({ event_type, data }) => {
+            if (event_type === 'node_failed') return [String(data?.error)];
+            if (event_type !== 'node_completed') return [];
+            return (JSON.parse(String(data?.node_output)) as { error: string }[]).map(
+              marker => marker.error
+            );
+          });
+
+      const parentId = (await drive()).workflowRunId!;
+      expect(reasons()).toHaveLength(1);
+      expect(reasons()[0]).toContain('line one\nline two\nfix it: run setup first');
+      expect(reasons()[0]!.split('fix it: run setup first')).toHaveLength(2);
+      if (shape === 'all_done') return;
+
+      // A resumed parent drives the failed child again and reads its message the same way.
+      await drive(await hydrateResumableRun(deps, (await store.getWorkflowRun(parentId))!));
+      expect(reasons()).toHaveLength(2);
+      expect(reasons()[1]).toBe(reasons()[0]!);
+    });
+  }
+
   it("rolls up a failed 1:1 child's spend into the parent (no fan_out)", async () => {
     await writeWorkflow(
       'solo-child-doomed',
