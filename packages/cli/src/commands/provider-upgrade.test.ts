@@ -20,7 +20,7 @@ import {
 } from '@archon/plugin-manifest';
 import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
-import { maintainedDescriptors } from '@archon/providers';
+import { clearRegistry, maintainedDescriptors, registerProvider } from '@archon/providers';
 import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 
@@ -31,6 +31,7 @@ const { pluginCommand } = await import('./plugin');
 const { installBinaryPlugin } = await import('@archon/core/plugins/binary');
 const { replacePlugin } = await import('@archon/core/plugins/install');
 const { parsePluginRef } = await import('@archon/core/plugins/source');
+const { processProviderRegistration } = await import('@archon/core/providers/process-registration');
 type MaintainedProviderId = (typeof MAINTAINED_PROVIDER_IDS)[number];
 const windows = process.platform === 'win32';
 const enabled = !windows || (!!process.env.CI && !skipCompiledBinaryTests());
@@ -527,6 +528,55 @@ integration.each([
   expect(acquisitions).toBe(acquired);
   expect(await snapshot(env)).toEqual(before);
 });
+
+test.skipIf(windows)(
+  'a server that has a community provider loaded can install its next version',
+  async () => {
+    const env = await environment([]);
+    const { ownsUnprefixedModelRefs: _owns, ...codex } = maintainedDescriptors.codex;
+    const descriptor = { ...codex, id: 'acme', version: '1.0.0' };
+    const answer = {
+      protocolVersion: 1,
+      agentCapabilities: {
+        _meta: {
+          archon: { ...descriptor, version: '2.0.0', protocol: PROVIDER_PLUGIN_PROTOCOL },
+        },
+      },
+      authMethods: [],
+    };
+    const script = join(env.projectDir, 'acme.js');
+    await fs.writeFile(
+      script,
+      `for await (const line of console) console.log(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(line).id, result: ${JSON.stringify(answer)} }));`
+    );
+    const bytes = new TextEncoder().encode(`#!/bin/sh\nexec '${process.execPath}' '${script}'\n`);
+    await fs.mkdir(env.pluginsDir, { recursive: true });
+    registerProvider(processProviderRegistration(descriptor, ['/loaded/acme']));
+    try {
+      await installBinaryPlugin(
+        parsePluginRef('acme/provider'),
+        { kind: 'provider', manifest: manifest('acme'), tag: 'v2.0.0', commit: 'd'.repeat(40) },
+        [],
+        [],
+        undefined,
+        env,
+        async () => [
+          {
+            path: 'archon-provider-acme',
+            bytes,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            label: 'acme',
+            digestSource: 'checksums.txt',
+          },
+        ]
+      );
+    } finally {
+      clearRegistry();
+    }
+    const { receipts } = await scanReceipts(env.pluginsDir);
+    expect(receipts.map(({ id, tag }) => [id, tag])).toEqual([['acme/provider', 'v2.0.0']]);
+  }
+);
 
 integration.each([true, false])(
   'Windows target requires an exact .exe file claim (match=%s)',
