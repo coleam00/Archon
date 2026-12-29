@@ -334,7 +334,13 @@ describe('the start a request id names', () => {
     const { store, origin, prepare, sendBack, read } = queue;
     const id = await prepare();
     await sendBack(id);
-    expect(await store.withdrawUnpreparedStart(origin)).toBe(true);
+    expect(
+      await store.withdrawStartBinding({
+        ...origin,
+        from: 'unprepared',
+        act: { via: 'cli', by: null, byProof: null, fromRun: null },
+      })
+    ).toBe(true);
     expect(await read(id)).toMatchObject({ start: { status: 'withdrawn' }, sentBack: true });
   });
 

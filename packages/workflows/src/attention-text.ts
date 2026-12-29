@@ -723,20 +723,20 @@ function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
       `or when ${refusalStartsAgainText(start)}` +
         (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
-  lines.push(...endedLeavesLine(item), inspectLine(receiptId));
+  lines.push(leavesAttentionLine(item), inspectLine(receiptId));
   return lines;
 }
 
 /**
- * An end recorded after a refusal hides it rather than clearing it (`refusedStartItems`): it
- * leaves attention while the item's end holds. A start on no item record has no end to offer.
+ * How a refused start leaves attention without starting. On an item, the item's end, which hides
+ * it rather than clearing it (`refusedStartItems`): it is out of attention while that end holds.
+ * On no item record there is no end to offer, and the start itself is withdrawn; `withdrawStart`
+ * accepts it by the same rule (`refusedStartStanding`).
  */
-function endedLeavesLine(item: RefusedStartQueueItem): string[] {
-  return item.item === undefined
-    ? []
-    : [
-        `or, when nothing more will happen on item ${item.item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item.item, item.project)}`,
-      ];
+function leavesAttentionLine({ item, project, start }: RefusedStartQueueItem): string {
+  return item === undefined
+    ? `or, when nobody wants this start any more, withdraw it, which starts nothing and takes it out of attention: ${withdrawCommand(start.receiptId, start.bindingId)}`
+    : `or, when nothing more will happen on item ${item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item, project)}`;
 }
 
 /**

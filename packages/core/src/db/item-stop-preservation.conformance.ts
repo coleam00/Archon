@@ -8,7 +8,7 @@ import { ITEM_STOPPED_METADATA_KEY, readItemStopped } from '@archon/workflows/sc
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import type { Harness } from './item-asks.conformance';
 import { createOnItem } from './item-stops.conformance';
-import { changeHandOffIncomplete, dropRetriedRefusal, recordRunRefusedStart } from './item-stops';
+import { changeHandOffIncomplete, dropAnsweredRefusal, recordRunRefusedStart } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 
 /** The store's query as the stop writers take it, counting the writes that rewrite a stop. */
@@ -113,7 +113,7 @@ export function describeSqlItemStopPreservationConformance(
         refused: [unknownOrigin, parsedWithExtra, known],
       });
 
-      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      await dropAnsweredRefusal(query, { receiptId, bindingId: 'b-1' });
       expect(await rawStop()).toEqual(stored);
 
       await changeHandOffIncomplete(query, runId, new Set(['/triggers/handed.json']), [
@@ -194,7 +194,7 @@ export function describeSqlItemStopPreservationConformance(
         outcome: 'unmatched',
         bindings: [],
       });
-      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      await dropAnsweredRefusal(query, { receiptId, bindingId: 'b-1' });
       expect(ITEM_STOPPED_METADATA_KEY in (await metadata())).toBe(false);
     } finally {
       await harness.close();
@@ -248,7 +248,7 @@ export function describeSqlItemStopPreservationConformance(
       // The reader shows the refusal, without the route it cannot read, so a retry retires it.
       expect(await stopped()).toEqual({ summary: null, refused: [refused] });
 
-      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      await dropAnsweredRefusal(query, { receiptId, bindingId: 'b-1' });
       expect(await rawStop()).toEqual({ summary: null });
       expect(await stopped()).toEqual({ summary: null });
     } finally {
@@ -333,7 +333,7 @@ export function describeSqlItemStopPreservationConformance(
       const rawStop = async () =>
         (await harness.store.getWorkflowRun(runId))?.metadata[ITEM_STOPPED_METADATA_KEY];
 
-      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      await dropAnsweredRefusal(query, { receiptId, bindingId: 'b-1' });
 
       // The limit goes; the value this binary cannot read as a list stays as stored.
       expect(await rawStop()).toEqual({ summary: null, refused: { newerShape: true } });

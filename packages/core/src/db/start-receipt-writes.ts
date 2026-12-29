@@ -1,6 +1,9 @@
 import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
-import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
+import {
+  ItemStartsMovedError,
+  RefusedStartWithdrawnError,
+} from '@archon/workflows/schemas/start-acceptance';
 import { ObservationMetNoWaitError } from '@archon/workflows/webhook-source-plugin';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
@@ -16,7 +19,7 @@ import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
-import { dropRestartRefusals, dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
+import { dropAnsweredRefusal, dropRestartRefusals, recordRefusedHandoffStops } from './item-stops';
 import { recordRefusalRunsSeen } from './refused-starts';
 import { openRestarts } from './start-receipt-reads';
 import type { TransactionQuery as Query } from './resource-slots';
@@ -42,6 +45,8 @@ import { getLog } from './workflow-run-shared';
  * With `startsSeen`, it is recorded only while its item still has that many receipts
  * (`assertItemUnmoved`).
  * A restart of a run whose earlier restart is open is a replay of that one (`replayedRestart`).
+ * A retry is recorded only while the refused start it names was not withdrawn
+ * (`assertRefusalNotWithdrawn`).
  */
 export async function acceptStartReceipt(
   input: SourceReceiptAcceptance,
@@ -71,8 +76,10 @@ export async function acceptStartReceipt(
   }
   const items = await startItems(input, projectKeyOf);
   const cause = startCause(input.receipt);
+  const retried = retriedRefusals(input);
   return getDatabase().withTransaction(async query => {
     await assertItemUnmoved(query, input, startsSeen);
+    for (const refused of retried) await assertRefusalNotWithdrawn(query, refused);
     const accepted =
       (await replayedRestart(query, cause)) ??
       (await insertStartReceipt(
@@ -95,10 +102,7 @@ export async function acceptStartReceipt(
       // A retry (`retry-start.ts`) replaces the refusal it retries on its causing run's stop:
       // refused again at the hand-off, its own refusal shows there, as the write that
       // completes a run or settles asks records one.
-      const { retries } = input.receipt;
-      if (retries !== undefined)
-        for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
-          await dropRetriedRefusal(query, { receiptId: retries, bindingId });
+      for (const refused of retried) await dropAnsweredRefusal(query, refused);
       // A restart replaces its run's earlier refused restarts on that run's stop the same way.
       if (cause.kind === 'restart') await dropRestartRefusals(query, cause.runId);
       await recordRefusedHandoffStops(query, [input]);
@@ -140,6 +144,42 @@ export function countItemStartReceipts(itemKey: string): Promise<number> {
 async function takeTurn(query: Query, key: readonly [kind: string, id: string]): Promise<void> {
   if (getDatabaseType() === 'postgresql')
     await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(key)]);
+}
+
+type RefusedBinding = { receiptId: string; bindingId: string };
+
+/** The refused starts the receipt `input` retries, or none for any other start. */
+function retriedRefusals({
+  receipt: { retries },
+  bindings,
+  evaluatedBindings = [],
+}: SourceReceiptAcceptance): RefusedBinding[] {
+  return retries === undefined
+    ? []
+    : [...bindings, ...evaluatedBindings].map(({ bindingId }) => ({
+        receiptId: retries,
+        bindingId,
+      }));
+}
+
+/**
+ * The turn a retry and a withdrawal of one refused start take, each before it looks for the
+ * other: a retry writes only its own receipt, never the refused row, so that row alone would let
+ * both through.
+ */
+export async function takeRefusedStartTurn(query: Query, refused: RefusedBinding): Promise<void> {
+  await takeTurn(query, ['refused-start', `${refused.receiptId}:${refused.bindingId}`]);
+}
+
+/** Refuses a retry of a refused start that was withdrawn (`withdrawStartBinding`). */
+async function assertRefusalNotWithdrawn(query: Query, refused: RefusedBinding): Promise<void> {
+  await takeRefusedStartTurn(query, refused);
+  const { receiptId, bindingId } = refused;
+  const withdrawn = await query(
+    'SELECT 1 FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2 AND withdrawn_at IS NOT NULL',
+    [receiptId, bindingId]
+  );
+  if (withdrawn.rows.length > 0) throw new RefusedStartWithdrawnError(receiptId, bindingId);
 }
 
 /**

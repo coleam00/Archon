@@ -99,7 +99,8 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
  * The refusals attention may list. A refusal a retry receipt retries is listed as that retry,
  * and a refused restart a later restart of the same run replaces is listed as that restart:
  * each takes the refusal it replaces off the causing run's stop as it is accepted
- * (`dropRetriedRefusal`, `dropRestartRefusals`). On no item, a restart is not listed, and
+ * (`dropAnsweredRefusal`, `dropRestartRefusals`). One an operator withdrew is `complete`, no longer
+ * `rejected`, so it is not here (`withdrawStartBinding`). On no item, a restart is not listed, and
  * an operator's start only while its caller is owed the answer (`answer_owed`): one refused while
  * its caller waited was told. Which refusals of another binding on no item are listed is
  * `listStoredRefusedStarts`'s (`newerBindingStart`).
@@ -200,7 +201,7 @@ const storedRefusal = (refusal: unknown) =>
  * after it: a later receipt of the binding that was not unmatched. Refused again, that refusal
  * is the binding's newest and is listed in its place, so a binding refused on every tick shows
  * once; prepared, it got past the cause. A retry keeps its receipt's source instance, so it is
- * such a start too. An event its source rejected (`refusalRedelivers`) is not: each event is its
+ * such a start too. One that was withdrawn still counts: it brings no earlier refusal back. An event its source rejected (`refusalRedelivers`) is not: each event is its
  * own, so it answers no earlier start, and the binding's refusal stays listed.
  */
 async function newerBindingStart(query: TransactionQuery, row: RefusedStartRow): Promise<boolean> {

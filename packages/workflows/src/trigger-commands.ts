@@ -2,9 +2,19 @@
  * How the trigger operations are spelled on the CLI, as the operator table's `triggerRetry`,
  * `triggerWithdraw` and `triggerRecoverPreparation` take them, and the one offer of a retry
  * (`retryLine`): one spelling for attention, an item's read, a refusal's fix and every
- * command's text. It imports nothing, so a schema module can print it without pulling in the
- * attention text.
+ * command's text. It imports no text module, so a schema module can print it without pulling in
+ * the attention text.
  */
+import { OPERATOR_START_BINDING_ID, RESTART_BINDING_ID } from './schemas/resource-start';
+
+/**
+ * The command that makes the start of binding `bindingId` anew when an operator's command, not a
+ * trigger file or a source, made it; undefined for any other start.
+ */
+export function operatorStartCommand(bindingId: string | undefined): string | undefined {
+  if (bindingId === OPERATOR_START_BINDING_ID) return 'archon workflow run';
+  return bindingId === RESTART_BINDING_ID ? 'archon workflow restart' : undefined;
+}
 
 /**
  * `archon trigger retry`, by its two targets: a refused start, by the receipt that recorded it
@@ -37,7 +47,8 @@ export function refusalRetryCommand(
  * (`refusedStartRetryable`): every surface that offers it says this, and none claims more. A
  * start refused at its used limit is offered an answer that grants the limit or an admin's
  * granted retry (`refusalRetryCommand`). Whether a run-caused start's trigger file is unchanged
- * is the retry's to check, so the offer names that condition rather than asserting it.
+ * is the retry's to check, so the offer names that condition rather than asserting it; an
+ * operator's own start or restart has no trigger file.
  */
 export function retryLine(
   receiptId: string,
@@ -50,12 +61,17 @@ export function retryLine(
   );
   if (refusal?.reason === 'start_limit')
     return `one more start: an answer to an asks-settled binding that grants ${refusal.limit === undefined ? 'its limit' : `'${refusal.limit.name}'`}, or an admin's ${retry}`;
-  return `once that is fixed, start it again from its recorded start: ${retry} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
+  const unchanged =
+    operatorStartCommand(bindingId) === undefined
+      ? ' (a start a run caused starts again only while its trigger file is unchanged since the refusal)'
+      : '';
+  return `once that is fixed, start it again from its recorded start: ${retry}${unchanged}`;
 }
 
 /**
  * `archon trigger withdraw`: a start that has not run is dropped, by its queued request or by the
- * receipt that recorded it (and its binding when the receipt made several starts).
+ * receipt that recorded it (and its binding when the receipt made several starts). A refused one
+ * is too, unless it stops an item.
  */
 export function withdrawCommand(id: string, bindingId?: string): string {
   return `archon trigger withdraw --request ${id}${bindingId === undefined ? '' : ` --binding ${bindingId}`}`;

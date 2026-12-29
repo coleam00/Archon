@@ -315,11 +315,14 @@ async function listPreparingStarts(): Promise<PreparingStart[]> {
   return starts;
 }
 
+/** The project registered at `cwd`; a checkout that is gone has none. */
+const projectAtPath = async (cwd: string): Promise<Codebase | null> =>
+  existsSync(cwd) ? launchProjectOf(cwd) : null;
+
 /** The project a binding's checkout is registered as; one that fails to resolve has none. */
 async function bindingProject(cwd: string): Promise<Codebase | null> {
-  if (!existsSync(cwd)) return null;
   try {
-    return await launchProjectOf(cwd);
+    return await projectAtPath(cwd);
   } catch (error) {
     // The start is still listed, with no project; the failure is in the log.
     getLog().warn({ err: error as Error, cwd }, 'binding_start.project_unresolved');
@@ -360,14 +363,16 @@ async function refusedStartStanding(
   bindingId: string
 ): ReturnType<IWorkflowStore['refusedStartStanding']> {
   const stored = await refusedStartsDb.readStoredRefusedStart(receiptId, bindingId);
-  if (stored === null) return null;
-  const { item } = await placeRefusedStart(stored);
+  if (stored === null || stored.itemKey === null) return null;
+  // Unlike the list, a project lookup that fails throws: read as "no project", a withdrawal
+  // would drop a start that stops its item.
+  const { item } = await placeRefusedStart(stored, projectAtPath);
   if (item === null) return null;
   const standing = await refusedStartsDb.refusalStanding(processDatabase.query, {
     ...stored,
     itemId: item.id,
   });
-  return { item: { id: item.id, key: item.key }, standing };
+  return { item: { id: item.id, projectKey: item.projectKey, key: item.key }, standing };
 }
 
 /**

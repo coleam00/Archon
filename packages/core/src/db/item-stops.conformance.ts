@@ -23,7 +23,7 @@ import {
 } from '@archon/workflows/store-conformance';
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { answerAttentionItem } from '../operations/attention-items';
-import { dropRetriedRefusal, recordRunRefusedStart } from './item-stops';
+import { dropAnsweredRefusal, recordRunRefusedStart } from './item-stops';
 import {
   ask,
   deleteByAge,
@@ -719,7 +719,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       await recordRunRefusedStart(query, runId, { refused: known });
       expect(await stopped()).toEqual({ summary: 'Planned.', refused: [newer, known] });
 
-      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      await dropAnsweredRefusal(query, { receiptId, bindingId: 'b-1' });
       expect(await stopped()).toEqual({ summary: 'Planned.', refused: [newer] });
     } finally {
       await harness.close();

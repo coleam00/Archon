@@ -27,7 +27,7 @@ import { attentionQueueSource } from '../operations/attention-queue';
 import { ask, deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
 import { createOnItem } from './item-stops.conformance';
 import { checks, HEAD } from './item-waits.conformance';
-import { dropRetriedRefusal } from './item-stops';
+import { dropAnsweredRefusal } from './item-stops';
 import { runEndStageOwed } from './item-tracker';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
@@ -301,7 +301,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       await store.cancelWorkflowRun(live.id);
       // A retry of another binding of that receipt is not its retry.
       const query = harness.db.query.bind(harness.db);
-      await dropRetriedRefusal(query, { receiptId: held.receiptId, bindingId: 'other' });
+      await dropAnsweredRefusal(query, { receiptId: held.receiptId, bindingId: 'other' });
       expect((await stopped())?.limit?.receiptId).toBe(held.receiptId);
 
       const granted = await start('gs', { limit }, cause, { refused: held.receiptId, grant });
