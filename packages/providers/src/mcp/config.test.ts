@@ -25,7 +25,7 @@ describe('loadMcpConfig failure classes', () => {
     ['a missing file', 'does-not-exist.mcp.json'],
     ['a directory', tmpdir()],
   ])('%s is misconfigured', async (_label, path) => {
-    const error = await thrownBy(loadMcpConfig(path, process.cwd()));
+    const error = await thrownBy(loadMcpConfig(path, process.cwd(), {}));
     expect(error).toBeInstanceOf(ClassifiedProviderError);
     expect((error as ClassifiedProviderError).failureClass).toBe('misconfigured');
   });
@@ -34,7 +34,7 @@ describe('loadMcpConfig failure classes', () => {
     spyOn(fsPromises, 'readFile').mockRejectedValue(
       Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })
     );
-    const error = await thrownBy(loadMcpConfig('servers.mcp.json', process.cwd()));
+    const error = await thrownBy(loadMcpConfig('servers.mcp.json', process.cwd(), {}));
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(ClassifiedProviderError);
   });
@@ -56,7 +56,7 @@ describe('loadMcpConfig', () => {
     const config = { github: { command: 'npx', args: ['-y', '@mcp/server-github'] } };
     await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
 
-    const result = await loadMcpConfig('mcp.json', testDir);
+    const result = await loadMcpConfig('mcp.json', testDir, {});
     expect(result.serverNames).toEqual(['github']);
     expect(result.servers).toEqual(config);
     expect(result.missingVars).toEqual([]);
@@ -66,7 +66,7 @@ describe('loadMcpConfig', () => {
     const servers = { figma: { url: 'http://127.0.0.1:3845/mcp' } };
     await writeFile(join(testDir, 'wrapped.json'), JSON.stringify({ mcpServers: servers }));
 
-    const result = await loadMcpConfig('wrapped.json', testDir);
+    const result = await loadMcpConfig('wrapped.json', testDir, {});
     expect(result.serverNames).toEqual(['figma']);
     expect(result.servers).toEqual(servers);
   });
@@ -78,7 +78,7 @@ describe('loadMcpConfig', () => {
       JSON.stringify({ $schema: 'https://example.com/schema.json', mcpServers: servers })
     );
 
-    await expect(loadMcpConfig('mixed-wrapper.json', testDir)).rejects.toThrow(
+    await expect(loadMcpConfig('mixed-wrapper.json', testDir, {})).rejects.toThrow(
       'cannot mix top-level "mcpServers" with other keys'
     );
   });
@@ -88,7 +88,7 @@ describe('loadMcpConfig', () => {
     const config = { github: { command: 'npx', env: { TOKEN: '$TEST_MCP_TOKEN_445' } } };
     await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
 
-    const result = await loadMcpConfig('mcp.json', testDir);
+    const result = await loadMcpConfig('mcp.json', testDir, {});
     const server = result.servers.github as Record<string, unknown>;
     expect(server.env).toEqual({ TOKEN: 'secret123' });
 
@@ -106,7 +106,7 @@ describe('loadMcpConfig', () => {
     };
     await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
 
-    const result = await loadMcpConfig('mcp.json', testDir);
+    const result = await loadMcpConfig('mcp.json', testDir, {});
     const server = result.servers.api as Record<string, unknown>;
     expect(server.headers).toEqual({ Authorization: 'Bearer key456' });
 
@@ -118,7 +118,7 @@ describe('loadMcpConfig', () => {
     const config = { svc: { command: 'npx', env: { KEY: '$NONEXISTENT_VAR_445' } } };
     await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
 
-    const result = await loadMcpConfig('mcp.json', testDir);
+    const result = await loadMcpConfig('mcp.json', testDir, {});
     const server = result.servers.svc as Record<string, unknown>;
     expect(server.env).toEqual({ KEY: '' });
     expect(result.missingVars).toContain('NONEXISTENT_VAR_445');
@@ -129,7 +129,7 @@ describe('loadMcpConfig', () => {
     const config = { svc: { command: '$TEST_CMD_445', args: ['$TEST_CMD_445'] } };
     await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
 
-    const result = await loadMcpConfig('mcp.json', testDir);
+    const result = await loadMcpConfig('mcp.json', testDir, {});
     const server = result.servers.svc as Record<string, unknown>;
     expect(server.command).toBe('$TEST_CMD_445');
     expect(server.args).toEqual(['$TEST_CMD_445']);
@@ -142,24 +142,24 @@ describe('loadMcpConfig', () => {
     const absPath = join(testDir, 'abs.json');
     await writeFile(absPath, JSON.stringify(config));
 
-    const result = await loadMcpConfig(absPath, '/some/other/dir');
+    const result = await loadMcpConfig(absPath, '/some/other/dir', {});
     expect(result.serverNames).toEqual(['svc']);
   });
 
   test('throws on invalid JSON', async () => {
     await writeFile(join(testDir, 'bad.json'), 'not json');
-    await expect(loadMcpConfig('bad.json', testDir)).rejects.toThrow('not valid JSON');
+    await expect(loadMcpConfig('bad.json', testDir, {})).rejects.toThrow('not valid JSON');
   });
 
   test('throws on non-object JSON (array)', async () => {
     await writeFile(join(testDir, 'arr.json'), '[]');
-    await expect(loadMcpConfig('arr.json', testDir)).rejects.toThrow('must be a JSON object');
+    await expect(loadMcpConfig('arr.json', testDir, {})).rejects.toThrow('must be a JSON object');
   });
 
   test('throws on array-valued server config', async () => {
     await writeFile(join(testDir, 'server-array.json'), JSON.stringify({ figma: [] }));
 
-    await expect(loadMcpConfig('server-array.json', testDir)).rejects.toThrow(
+    await expect(loadMcpConfig('server-array.json', testDir, {})).rejects.toThrow(
       'MCP server "figma" must be a JSON object'
     );
   });
@@ -170,7 +170,7 @@ describe('loadMcpConfig', () => {
       JSON.stringify({ figma: { command: 'figma-mcp', env: { TOKEN: 123 } } })
     );
 
-    await expect(loadMcpConfig('env-number.json', testDir)).rejects.toThrow(
+    await expect(loadMcpConfig('env-number.json', testDir, {})).rejects.toThrow(
       'MCP config figma.env.TOKEN must be a string'
     );
   });
@@ -187,7 +187,7 @@ describe('loadMcpConfig', () => {
       })
     );
 
-    await expect(loadMcpConfig('header-array.json', testDir)).rejects.toThrow(
+    await expect(loadMcpConfig('header-array.json', testDir, {})).rejects.toThrow(
       'MCP config figma.headers.Authorization must be a string'
     );
   });
@@ -197,7 +197,7 @@ describe('loadMcpConfig', () => {
     const config = { github: { command: 'npx', env: { TOKEN: '${TEST_MCP_TOKEN_1612}' } } };
     await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
 
-    const result = await loadMcpConfig('mcp.json', testDir);
+    const result = await loadMcpConfig('mcp.json', testDir, {});
     const server = result.servers.github as Record<string, unknown>;
     expect(server.env).toEqual({ TOKEN: 'braced-secret' });
 
@@ -215,7 +215,7 @@ describe('loadMcpConfig', () => {
     };
     await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
 
-    const result = await loadMcpConfig('mcp.json', testDir);
+    const result = await loadMcpConfig('mcp.json', testDir, {});
     const server = result.servers.db as Record<string, unknown>;
     expect(server.env).toEqual({ DSN: 'postgres://db.example.com:5432/mydb' });
 
