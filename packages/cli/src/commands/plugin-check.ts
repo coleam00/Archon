@@ -20,10 +20,14 @@ import {
   type ReleaseSupport,
 } from '@archon/plugin-manifest/release';
 import { writeJsonLine } from '../utils/stdout';
-import { githubRelease, releaseHasFile } from '../utils/github-release';
-import { assertCompatible, type PluginEnvironment } from './plugin-common';
+import { githubRelease, releaseHasFile } from '@archon/core/plugins/github-release';
+import {
+  assertCompatible,
+  type PluginCommandEnvironment,
+  type PluginEnvironment,
+} from '@archon/core/plugins/common';
 import { verifyPackFolder, verifyPublishedPack } from './plugin-pack';
-import { parsePluginRef, resolveSource, type PluginRef } from './plugin-source';
+import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
 import type { PlainExit } from '../utils/exit-codes';
 
 export interface PluginCheck {
@@ -160,7 +164,7 @@ const isFolder = (target: string): boolean =>
 /** Returns the exit code: 1 when an install would be refused. */
 export async function checkPlugin(
   target: string,
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   { json = false }: { json?: boolean } = {}
 ): Promise<PlainExit> {
   const check = isFolder(target)

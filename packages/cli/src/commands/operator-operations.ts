@@ -10,7 +10,6 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
-import { createLogger } from '@archon/paths';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import * as namedCredentials from '@archon/core/db/named-credentials';
@@ -20,7 +19,6 @@ import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { getUserById } from '@archon/core/db/users';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
-  drainFailureReasons,
   queuedStartDrainOf,
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
@@ -62,13 +60,12 @@ import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { cliPullRequestReader } from '../utils/command-host';
 import { readDataFile } from '../utils/data-file';
-import { startWrittenStarts } from '../utils/workflow-host';
+import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
@@ -543,30 +540,6 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
 }
 
 /**
- * Start what an operation wrote here, before the operation reads it back, as a settlement's
- * starts are after the close. Their receipts are durable either way: a preparation that refused
- * or failed is recorded on its binding, which the operation reports, so the failure is logged
- * with the receipts rather than thrown over that report. It is logged at info: the operation's
- * translated refusal is what the operator reads, and the CLI prints warn and above by default.
- */
-function startedHere(
-  host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
-): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
-  return async written => {
-    const { failures } = await startWrittenStarts(host, written);
-    if (failures.length > 0)
-      createLogger(`cli.${operation}`).info(
-        {
-          receiptIds: written.map(({ receipt }) => receipt.id),
-          reasons: drainFailureReasons(failures),
-        },
-        `${operation}.start_failed`
-      );
-  };
-}
-
-/**
  * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
  * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
  */
@@ -618,6 +591,8 @@ export async function cliOperatorDeps(
     continueSignaledWait: async (ref: string, runId: string) =>
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     hostWaking,
+    // It drains only what a command asks for, so it tries no start again by itself.
+    drainsHost: () => false,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     endedRuns: { store: host.deps.store },

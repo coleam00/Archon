@@ -3193,8 +3193,11 @@ it('validate and dry run resolve providers as a run does, and refuse what it ref
     cli('workflow', 'dry-run', name, '--message', 'hi', '--default-stubs', '--json');
   const expectRefused = ({ status, stdout, stderr }: Awaited<ReturnType<typeof cli>>) => {
     expect(status, stdout + stderr).toBe(1);
-    expect(stdout + stderr).toContain(
-      `No default provider: set 'defaultAssistant' in ${join(home, 'config.yaml')}`
+    // Parsed, because JSON escapes the backslashes of a Windows path. A dry run refuses in
+    // `error`, validate in the node's issue.
+    const { error, results } = JSON.parse(stdout);
+    expect(error ?? results[0].issues[0].message).toBe(
+      `No default provider: set 'defaultAssistant' in ${join(home, 'config.yaml')} or run archon setup`
     );
   };
   try {

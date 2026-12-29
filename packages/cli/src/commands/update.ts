@@ -26,7 +26,7 @@
 import type { BackupHomeResult, BackupRefusal } from '@archon/core/operations/home-backup';
 import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
-import type { Release } from '../utils/github-release';
+import type { Release } from '@archon/core/plugins/github-release';
 import {
   WAKE_SCHEDULE_STATUS_ARGS,
   wakeScheduleInstallArgs,

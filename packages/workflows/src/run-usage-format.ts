@@ -29,6 +29,7 @@ const GAP_TEXT: Record<UsageGapReason, string> = {
   not_applicable: 'not applicable',
   invalid: 'recorded value is invalid',
   incomplete: 'recorded as incomplete',
+  run_not_ended: 'not final: the run has not ended',
   history_unavailable: 'run history could not be read',
   history_absent: 'no run history was recorded',
   record_unreadable: 'recorded usage does not read',

@@ -10,7 +10,6 @@
 import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
-import { damagedReceiptText } from './drain-failed-items';
 import { noWakerLines } from './no-waker-item';
 import { resumeAfterFixLine, runFailedLines } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
@@ -55,7 +54,9 @@ import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from '@archon/paths/shell-word';
+import { drainFailedLines } from './drain-failed-text';
 import {
+  drainCommand,
   recoverPreparationCommand,
   retryCommand,
   retryLine,
@@ -759,7 +760,7 @@ function preparationLostLines(item: ItemOf<'preparation_lost'>): string[] {
   return [
     `the start of ${workflow ?? 'its workflow'}${on} (binding ${bindingId}) is still preparing, and the process preparing it is gone${unread === undefined ? '' : `; its binding does not read, so repair it first: ${unread}`}`,
     `return it to pending: ${recoverPreparationCommand({ receipt: receiptId, binding: bindingId, owner: ownerId })}`,
-    `then prepare it: archon trigger drain --host ${hostId ?? '<host-id>'}`,
+    `then prepare it: ${drainCommand(hostId ?? '<host-id>')}`,
     `show the receipt: archon trigger inspect ${receiptId}`,
   ];
 }
@@ -778,7 +779,7 @@ function unreadableStartLines(item: ItemOf<'unreadable_start'>): string[] {
     ...(failed
       ? [`the drain of host ${hostId} has failed since ${failed.failedAt}: ${failed.cause}`]
       : []),
-    `withdraw it: ${withdrawCommand(requestId)}${failed ? `, then drain it again: archon trigger drain --host ${hostId}` : ''}`,
+    `withdraw it: ${withdrawCommand(requestId)}${failed ? `, then drain it again: ${drainCommand(hostId)}` : ''}`,
   ];
 }
 
@@ -788,18 +789,7 @@ function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
   const behind = blockerRunId === null ? '' : `; it was queued behind run ${blockerRunId}`;
   return [
     `a start queued on ${resource} waits on host ${hostId}, which this install does not drain${behind}`,
-    `admit it: archon trigger drain --host ${hostId}; or withdraw it: ${withdrawCommand(requestId)}`,
-  ];
-}
-
-/** A host whose last drain failed: since when, why (and what fixes it), what waits, and the drain to run after. */
-function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): string[] {
-  const documents = starts.flatMap(s => (s.kind === 'damaged_receipt' ? [s.document] : []));
-  const waiting = starts.length - documents.length;
-  return [
-    `the drain of host ${host.hostId} has failed since ${host.failedAt}: ${host.cause}`,
-    ...documents.map(damagedReceiptText),
-    `${waiting === 0 ? '' : `${waiting === 1 ? '1 start waits' : `${String(waiting)} starts wait`} on it for the next drain or wake pass; `}once what the cause names is fixed, drain it again: ${drainWith}`,
+    `admit it: ${drainCommand(hostId)}; or withdraw it: ${withdrawCommand(requestId)}`,
   ];
 }
 

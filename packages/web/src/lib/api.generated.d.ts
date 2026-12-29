@@ -3383,6 +3383,7 @@ export interface paths {
          *     - `not_retryable`: The refused start cannot be started again: none was kept, or the trigger file that made it was removed or changed since. The message says what to do instead.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
          *     - `not_incomplete`: The run's stop lists no trigger file that could not be read, so there is no hand-off to finish.
          *     - `not_handed_on`: No listed trigger file could be handed on, and nothing was written. files says why for each: it still cannot be read, or it waits for the run's open asks.
@@ -4268,6 +4269,7 @@ export interface paths {
          *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
           headers: {
@@ -4383,6 +4385,7 @@ export interface paths {
          * @description - `continuation_refused`: The run that adopt or supersedes names cannot be continued by this start. The message says why.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
           headers: {
@@ -5289,6 +5292,7 @@ export interface paths {
          *     - `binding_unusable`: The repository's binding was found, but it cannot start the item. The message says what to fix.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
          */
         409: {
           headers: {
@@ -9707,6 +9711,102 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/plugins': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The installed plugins, and what an update would install */
+    get: {
+      parameters: {
+        query?: {
+          /** @description Also ask GitHub what an update would install for each plugin */
+          updates?: 'true' | 'false';
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstalledPlugins'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/plugins/marketplace': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The plugins archon.diy lists, each judged for this Archon */
+    get: {
+      parameters: {
+        query?: {
+          /** @description Only plugins with every one of these words, as `archon plugin search` finds them */
+          search?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['PluginMarketplace'];
+          };
+        };
+        /** @description The catalog on archon.diy could not be read */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/runs/{runId}/artifacts': {
     parameters: {
       query?: never;
@@ -13426,7 +13526,7 @@ export interface components {
           };
       why: string;
     };
-    /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
+    /** @description A host that could not start work waiting on it, shown in every scope: its last drain failed, which `cause` names, or a fault stopped the preparation of a start there, which the start names as its `reason`. The starts still wait, and the next drain of the host tries them again; once the cause is fixed, the operator drains it (on the CLI: `archon trigger drain --host`). The failed drain of a host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail and gets past each reason, or nothing waits there. */
     AttentionQueueDrainFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13454,9 +13554,9 @@ export interface components {
       pausedAt: string | null;
       host: {
         hostId: string;
-        cause: string;
+        cause: string | null;
         /** Format: date-time */
-        failedAt: string;
+        failedAt: string | null;
       };
       starts: (
         | {
@@ -13465,6 +13565,7 @@ export interface components {
             receiptId: string;
             bindingId: string;
             workflow: string | null;
+            reason: string | null;
           }
         | {
             /** @enum {string} */
@@ -13581,6 +13682,7 @@ export interface components {
             receiptId: string;
             bindingId: string;
             workflow: string | null;
+            reason: string | null;
           }
         | {
             /** @enum {string} */
@@ -15008,6 +15110,19 @@ export interface components {
           code: 'start_unreadable';
           message: string;
           receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
         }
       | {
           /** @enum {string} */
@@ -16753,6 +16868,19 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -17003,6 +17131,19 @@ export interface components {
           code: 'start_unreadable';
           message: string;
           receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
         }
       | {
           /** @enum {string} */
@@ -18081,6 +18222,19 @@ export interface components {
           code: 'start_unreadable';
           message: string;
           receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_not_prepared';
+          message: string;
+          receiptId: string;
+          reason: string;
+          retry: {
+            /** @enum {string} */
+            by: 'this_server' | 'running_process' | 'nothing' | 'unknown';
+            command: string;
+            wakeWith?: string[];
+          };
         }
       | {
           /** @enum {string} */
@@ -21881,6 +22035,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -21913,6 +22068,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -21945,6 +22101,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -22740,6 +22897,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -22772,6 +22930,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -22804,6 +22963,7 @@ export interface components {
                 | 'not_applicable'
                 | 'invalid'
                 | 'incomplete'
+                | 'run_not_ended'
                 | 'history_unavailable'
                 | 'history_absent'
                 | 'record_unreadable'
@@ -24731,6 +24891,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -24763,6 +24924,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -24795,6 +24957,7 @@ export interface components {
                   | 'not_applicable'
                   | 'invalid'
                   | 'incomplete'
+                  | 'run_not_ended'
                   | 'history_unavailable'
                   | 'history_absent'
                   | 'record_unreadable'
@@ -26110,6 +26273,80 @@ export interface components {
         file: string;
         reason: string;
         fix: string;
+      }[];
+    };
+    InstalledPlugins: {
+      plugins: {
+        id: string;
+        kind: string;
+        name: string;
+        tag: string | null;
+        commit: string;
+        archon: string | null;
+        update?:
+          | {
+              /** @enum {string} */
+              state: 'current';
+            }
+          | {
+              /** @enum {string} */
+              state: 'available';
+              tag?: string;
+              commit: string;
+            }
+          | {
+              /** @enum {string} */
+              state: 'blocked';
+              reason: string;
+              tag?: string;
+              commit: string;
+            }
+          | {
+              /** @enum {string} */
+              state: 'pinned';
+            }
+          | {
+              /** @enum {string} */
+              state: 'follows-archon';
+            }
+          | {
+              /** @enum {string} */
+              state: 'runs-from-source';
+            }
+          | {
+              /** @enum {string} */
+              state: 'unknown';
+              reason: string;
+            };
+      }[];
+      broken: {
+        id: string;
+        /** @enum {string} */
+        state: 'unavailable' | 'unreadable';
+        message: string;
+      }[];
+      configured: {
+        /** @enum {string} */
+        kind: 'forge' | 'chat';
+        plugin?: string;
+        source?: string;
+        problem?: string;
+      }[];
+    };
+    PluginMarketplace: {
+      generatedAt: string;
+      notice: string;
+      plugins: {
+        id: string;
+        kind: string;
+        name: string;
+        description: string;
+        official: boolean;
+        archived: boolean;
+        archon: string | null;
+        pushedAt: string;
+        compatible: boolean;
+        installCommand: string;
       }[];
     };
     ListArtifactsResponse: {

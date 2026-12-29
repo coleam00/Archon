@@ -32,9 +32,9 @@ export async function exists(path: string): Promise<boolean> {
 }
 
 export interface DiscoveredFixture {
-  /** Display path relative to its discovery scope root, e.g. `sdlc/deliver/fixtures/clean.stubs.yaml`. */
+  /** Display path relative to its discovery scope root, e.g. `sdlc-reference/land/fixtures/waiting.stubs.yaml`. */
   readonly label: string;
-  /** Directory segments between the scope root and `fixtures/`, e.g. `['sdlc', 'deliver']`. */
+  /** Directory segments between the scope root and `fixtures/`, e.g. `['sdlc-reference', 'land']`. */
   readonly dirs: readonly string[];
   readonly path: string;
   readonly workflowNames: readonly string[];

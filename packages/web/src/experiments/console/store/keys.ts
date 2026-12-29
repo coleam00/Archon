@@ -7,6 +7,9 @@ export const ALL_SCOPE = 'all';
 export const scopeKey = (scope: Scope): string =>
   scope === ALL_SCOPE ? 'all' : `project:${scope}`;
 
+const PLUGINS = 'plugins';
+const PLUGIN_MARKETPLACE = 'plugin-marketplace';
+
 export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
@@ -64,6 +67,12 @@ export const K = {
   // instead of issuing duplicate /api/health fetches.
   health: 'health' as const,
   providers: 'providers' as const,
+  plugins: PLUGINS,
+  /** The same list with what an update would install, which waits on GitHub; under `plugins`. */
+  pluginUpdates: `${PLUGINS}:updates`,
+  pluginMarketplace: PLUGIN_MARKETPLACE,
+  /** One search of the marketplace; under `pluginMarketplace`, so a refresh reads it again. */
+  pluginSearch: (search: string): string => `${PLUGIN_MARKETPLACE}:${encodeURIComponent(search)}`,
   observing: 'observing' as const,
   events: (projectId: string): string => `events:${projectId}`,
   updateCheck: 'update-check' as const,

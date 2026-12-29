@@ -3,6 +3,7 @@ import { unavailableMeasurementSchema } from './node-execution';
 
 /** What the report builder found about evidence it could not use. */
 export const usageLimitationReasonSchema = z.enum([
+  'run_not_ended',
   'history_unavailable',
   'history_absent',
   'record_unreadable',

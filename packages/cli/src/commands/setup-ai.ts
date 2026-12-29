@@ -231,13 +231,12 @@ export async function writeInstallDefaults(
   }
 }
 
-async function installSetupProviders(ids: readonly string[], repoPath: string): Promise<void> {
+async function installSetupProviders(ids: readonly string[]): Promise<void> {
   if (!BUNDLED_IS_BINARY) return;
   const pluginsDir = getPluginsPath();
   const result = await providerCommand('add', ids, {
     pluginsDir,
     archonVersion: BUNDLED_VERSION,
-    projectDir: repoPath,
   });
   if (result !== 0)
     throw new Error(
@@ -291,8 +290,7 @@ export async function selectSetupProviders(
  */
 export async function collectAIConfig(
   options: Pick<SetupOptions, 'providers' | 'repoPath' | 'inheritedEnv'>,
-  install: (ids: readonly string[]) => Promise<void> = ids =>
-    installSetupProviders(ids, options.repoPath),
+  install: (ids: readonly string[]) => Promise<void> = installSetupProviders,
   diagnose: (id: string) => Promise<CheckResult[]> = diagnoseWithSelectedModels(options.repoPath)
 ): Promise<SetupConfig['ai']> {
   const selectedProviders = await selectSetupProviders(options.providers, install);

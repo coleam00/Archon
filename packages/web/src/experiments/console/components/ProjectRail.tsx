@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router';
-import { ChartLine, Factory, Inbox, Settings, type LucideIcon } from 'lucide-react';
+import { ChartLine, Factory, Inbox, Puzzle, Settings, type LucideIcon } from 'lucide-react';
 import { SessionMenu } from '@/components/auth/SessionMenu';
 import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
@@ -425,6 +425,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
         {(projects ?? []).some(project => project.itemPacks.length > 0) ? (
           <RailNavLink to="/console/factory" icon={Factory} label="Factory" />
         ) : null}
+        <RailNavLink to="/console/plugins" icon={Puzzle} label="Plugins" />
         <RailNavLink
           to="/console/settings"
           icon={Settings}

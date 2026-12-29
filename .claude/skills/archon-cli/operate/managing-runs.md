@@ -116,9 +116,8 @@ unclear, risky, or outside what they have told you.
 2. Choose one of the declared choices. When none fits and the item offers `other`,
    choose it and say what to do instead.
 3. Give a reason in the text. Workflows record the answer's text with the decision,
-   and some write it down as a ruling: the SDLC build queue and merge items owned by
-   a build add it to the issue body as a dated "Current scope" section that later
-   rounds work from. A bare choice teaches the next round nothing.
+   and a stage on an item can read every answer given on it as a decision already made.
+   A bare choice teaches the next run nothing.
 4. Answer by the item's ref:
 
    ```bash
@@ -271,7 +270,10 @@ runs: [{ runId, workflowName, receiptId, status, newRunId, start }] }`. When `st
 `not_terminal` (resume or abandon it first), `sub_run` (restart its parent), `pr_head`
 (only a new event its binding matches starts it again), `source_missing`,
 `project_missing`, `no_start_user`, or `refused` when admission or preparation refused
-the start, with its `reason`; fix the cause and restart again. To change inputs or the
+the start, with its `reason`; fix the cause and restart again. On `start_not_prepared`
+(`workflow run`, `item order` and `trigger retry` answer it too) the start is recorded but
+did not begin: never start it again. `reason` says why, `retry.by` who tries it again, and
+`retry.command` tries it now. To change inputs or the
 workflow, use `archon workflow run --workflow <name> --project <project> --supersedes <run-id>` instead.
 
 ## A run an older version paused at a removed pause
@@ -373,31 +375,6 @@ result. When some slots did not complete, `workflow get <run-id>` prints a
 
 Report outcomes with their evidence: "completed, review verdict ready:false,
 2 findings remain, report at <path>" beats "done".
-
-## Discoveries: the SDLC pack's out-of-scope findings
-
-A convention of the SDLC pack's workflows (such as `archon-ship`, `archon-deliver`
-and `archon-review`), not of workflows in general. Their review lenses
-record proven findings that fall outside the run's accepted scope as discovery records
-instead of blocking findings: raw per-producer files at
-`<artifacts>/discoveries/*.json` (records of `title`, `claim`, `evidence`, `relation:
-unrelated | scope_conflict | note`, `source_node`), consolidated by the review into
-the verdict's `discoveries` records and a readable `discoveries.md`.
-
-The run that found them files nothing. Its terminal report counts them and names their files, and
-`archon-discoveries` later decides every recorded discovery across finished runs:
-file an issue with a full brief, track it on the open issue that already covers it,
-drop it with a reason, or ask a maintainer. Run that drain rather than filing
-discoveries by hand (see `queues.md`, "Discoveries drain").
-
-When the user asks about one run's discoveries before a drain has run:
-
-1. When the report's Discoveries line counts any, open
-   `discoveries.md` (find it through `leave_behind.artifactFiles`).
-2. On a failed run, also check the raw `discoveries/*.json` records: consolidation
-   runs late, so a run that died mid-flight can hold records no report mentions.
-3. Tell the user what the run found. Do not re-litigate the verdict from them:
-   `unrelated` and `note` records never affected the run's readiness.
 
 ## When a run looks wrong
 

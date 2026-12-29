@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { bunTarget, releaseAsset } from '@archon/paths/release-asset';
 import { powershellString } from '@archon/paths/shell-word';
-import { downloadVerifiedAsset } from '../utils/github-release';
+import { downloadVerifiedAsset } from '@archon/core/plugins/github-release';
 import type { UpdateDeps, UpdateFlags } from './update';
 import {
   errorText,

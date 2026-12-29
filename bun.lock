@@ -93,6 +93,7 @@
       "version": "0.21.2",
       "dependencies": {
         "@archon/chat-contract": "workspace:*",
+        "@archon/forge": "workspace:*",
         "@archon/git": "workspace:*",
         "@archon/isolation": "workspace:*",
         "@archon/paths": "workspace:*",

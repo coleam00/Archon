@@ -26,7 +26,9 @@ import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authoriza
 import {
   answerStart,
   startsOf,
+  notBegunRefusalSchemas,
   startUnreadableRefusalSchema,
+  notBegunRefusals,
   startUnreadableRefusals,
 } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
@@ -64,7 +66,7 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
     bindingRevision: z.string().nullable(),
     snapshot: z.boolean(),
   }),
-  startUnreadableRefusalSchema,
+  ...notBegunRefusalSchemas,
   z.object({ code: z.literal('not_grantable'), message: z.string() }),
   z.object({ code: z.literal('unknown_ref'), message: z.string() }),
   z.object({ code: z.literal('not_incomplete'), message: z.string() }),
@@ -108,7 +110,7 @@ export const triggerRetryRefusals = refusalSet({
       meaning:
         'The retry was recorded and refused again. reason gives the current cause; fix it, then retry the receipt receiptId names.',
     },
-    ...startUnreadableRefusals,
+    ...notBegunRefusals,
     not_grantable: {
       kind: 'conflict',
       meaning:
@@ -237,6 +239,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'not_retryable',
       'refused_again',
       'start_unreadable',
+      'start_not_prepared',
       'not_grantable',
       'unknown_ref',
       'not_incomplete',
@@ -261,8 +264,13 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
       case 'retried': {
         // The retry's start, as its receipt reads once the surface started it.
-        const read = await answerStart(deps.triggerRetry, result.receiptId, result.acceptance);
-        if ('unreadable' in read) return refuse(read.unreadable);
+        const read = await answerStart(
+          deps,
+          deps.triggerRetry,
+          result.receiptId,
+          result.acceptance
+        );
+        if ('notBegun' in read) return refuse(read.notBegun);
         const { start, refused: refusedAgain } = read;
         if (refusedAgain !== undefined)
           return refuse({

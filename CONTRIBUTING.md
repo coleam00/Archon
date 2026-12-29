@@ -83,10 +83,9 @@ The isolation PR lookup conformance test requires `jq` on PATH to execute the pr
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,
 `format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
-`core-tests`, and `script-tests`.
+`core-tests`, `script-tests`, and `workflow-fixtures`.
 The generated group checks the Pi vendor map, the capability matrix,
-provider and chat contract schemas, API types, and the SDLC pack's generated
-workflow output types. Tests default to 20 seconds on every
+provider and chat contract schemas, and API types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
 drift, incomplete `mock.module()` factories (see "`mock.module()` merges over the real module"
 in the DX quirks guide), pack portability, the workflow persistence boundary, SDK type
@@ -129,14 +128,13 @@ bun run validate                            # optional local checks
 bun run validate --only generated-files     # generated artifacts
 bun run validate --only format              # formatting, also run by the staged-file hook
 bun run validate --only workflow-fixtures   # when changing a workflow or its fixtures
-bun run test --plan pack                    # when changing .archon/workflows or .archon/scripts
 ```
 
 `scripts/validate.ts` owns the check commands and CI selects them by ID.
 
 A ready pull request runs the Linux jobs its change can affect: `static` (type-check, lint,
-format, generated files, the ratchet), the Linux test jobs (`test`, `test-scripts`,
-`test-pack`), `schema-upgrade` and `postgres-parity`. A push to `dev` or `main` runs every
+format, generated files, the ratchet), the Linux test jobs (`test` and
+`test-scripts`, which also runs the workflow fixtures), `schema-upgrade` and `postgres-parity`. A push to `dev` or `main` runs every
 job on every platform, and that run is the complete verification of a merge. On Windows a push
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
 below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
@@ -150,7 +148,7 @@ for the push:
 | Job | Also runs on a pull request that changes |
 | --- | --- |
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
-| `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `test-windows`, `test-scripts-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its tests run |
 | `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
@@ -206,21 +204,10 @@ behind it, and a newer push replaces the waiting one. One `dev` run can therefor
 merges, so a merge's result is the newest finished `dev` run whose commit contains it, not
 necessarily a run of the merge commit itself.
 
-The tests under `.archon/scripts/` (the SDLC pack's script tests) and the workflow fixtures
-run in the `test-pack` job (and `test-pack-windows` when it runs, which a push does only on
-`main` and the daily schedule does on `dev`) on every push, and on a pull request that changes
-the pack or a contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
-those paths. Run them locally with `bun run test --plan pack` and
-`bun run validate --only workflow-fixtures`; a single test file runs with
-`bun run test .archon/scripts/__tests__/<file>.test.ts`. To run them in CI on a branch
-without a pull request, dispatch the Test Suite workflow with `pack-tests` or
-`pack-fixtures` set:
-`gh workflow run test.yml --ref <branch> -f pack-tests=true -f pack-fixtures=true`.
-
 Local validation has no fixed duration: tests and typed analysis dominate, and machine
 load matters. The audit for [#3985](https://github.com/coleam00/Archon/issues/3985)
 estimated the previous total at about 25 minutes under load, including fixtures and
-formatting. Workflow fixtures require explicit selection; formatting runs by default.
+formatting.
 Each validate run prints its actual elapsed time per check. A local success does not predict service, build,
 or other-platform CI results.
 
@@ -310,8 +297,8 @@ many concurrent runs, run `bun --no-env-file run scripts/bench/db-concurrency.ts
 it on one machine. It runs by hand only, on a scratch database it creates and removes; its header
 lists the flags.
 
-**SDLC workflows**: We do not accept pull requests from outside contributors
-that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
+**The SDLC reference pack**: We do not accept pull requests from outside contributors
+that change `.archon/workflows/sdlc-reference/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
 pack through pull requests that deliver an accepted issue.
 

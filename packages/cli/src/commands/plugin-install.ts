@@ -1,7 +1,11 @@
 import { isBinaryReceipt, pluginExecutableFile, type PluginReceipt } from '@archon/plugin-manifest';
 import { scanReceipts, type BrokenReceipt } from '@archon/plugin-manifest/store';
-import { parsePluginRef, resolveSource, type PluginRef } from './plugin-source';
-import { assertSameKind, brokenReceiptNote, type PluginEnvironment } from './plugin-common';
+import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
+import {
+  assertSameKind,
+  brokenReceiptNote,
+  type PluginEnvironment,
+} from '@archon/core/plugins/common';
 import { canUpgradeProvider, downloadBinary, installBinaryPlugin } from './plugin-binary';
 import { installPack } from './plugin-pack';
 import { withPluginMutationLock } from './plugin-mutation-lock';

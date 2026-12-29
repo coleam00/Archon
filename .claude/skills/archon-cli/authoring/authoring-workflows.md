@@ -7,9 +7,9 @@ description: Design and write an Archon workflow: outcome-first decomposition, g
 
 Design and write an Archon workflow for code work, business operations, or any
 governed process. The method is outcome-first; the mechanics follow from it.
-Exemplars: the bundled SDLC pack
-(https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc). Read a pack
-YAML before writing your own.
+Exemplar: the bundled SDLC reference pack
+(https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference). Read its
+README and one stage before writing your own.
 Archon is not code-only: triage an inbox of tickets, reconcile accounts,
 screen applicants, keep CRM records honest: the same node types, gates, and
 discipline apply. What changes per domain is where the gates come from (below).
@@ -28,13 +28,13 @@ Work through these questions in order, with the user where marked:
 3. **Reuse check.** Which of the USER'S OWN workflows already do part of this?
    (`archon workflow list`, then read their YAML.) Compose those via `include:`.
 
-   **The bundled sdlc pack is NOT a component library.** Its workflows exist to
+   **The bundled sdlc-reference pack is NOT a component library.** Its workflows exist to
    teach how good workflows are written. Read them as worked examples of gate
    placement, prompt contracts, and fixture discipline, never `include:` them
    into a user workflow by default. Their prompts and gates are deliberately
    general so they fit any project; a user workflow composed out of them inherits
    that generality and loses the specificity that made it valuable. If the user
-   asks for "something like archon-ship but for my repo", write a new workflow in
+   asks for "something like the reference pack but for my repo", write a new workflow in
    their project's terms, using the pack only as the craft reference.
 4. **Primitives.** Thinking in primitives is right: name the small jobs that
    compose into the outcome: investigate, decide, implement, verify, publish;

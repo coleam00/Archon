@@ -383,15 +383,11 @@ posixOnly(
 );
 
 // Windows has no process group to list, so only the process table can show a survivor. The
-// platform is stubbed; `windows-process-tree.test.ts` covers reading the table.
+// platform is stubbed; `windows-process-tree.test.ts` covers reading the table, and
+// `subprocess.test.ts` a job that stays listed, which takes a clock to wait out.
 test.each([
   { left: 'nothing', listings: [[]], held: undefined },
   { left: 'a job that ended before the run did', listings: [[41], []], held: undefined },
-  {
-    left: 'a job still running',
-    listings: [[41], [41]],
-    held: /process group 40 of node build .*41/,
-  },
   { left: 'a table that cannot be read', listings: [], held: /process group 40 .*unreadable/ },
 ])('on Windows, a node whose root exited and left $left', async ({ listings, held }) => {
   const reads = [...listings];
