@@ -16,13 +16,14 @@ import { unknownCommand } from '../dispatch-guards';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
+import type { CliExit, CommandExit, PlainExit } from '../utils/exit-codes';
 
 export async function runScript({
   subcommand,
   values,
   cwd,
   json,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   if (subcommand !== 'types' && subcommand !== 'preload')
     return await fail(
       json,
@@ -44,7 +45,7 @@ export async function runForge({
   subcommand,
   values,
   forgeTrustedEnv,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<CommandExit<'forge'>> {
   const { forgeCommand } = await loadRoute(() => import('../commands/forge'));
   return await forgeCommand(subcommand, {
     data: typeof values.data === 'string' ? values.data : undefined,
@@ -55,7 +56,7 @@ export async function runForge({
 
 // `archon continue` was removed (#2846). Routed before the git gate so stale
 // invocations get the replacement pointer in any directory.
-export async function runRemovedContinue({ json }: CliRouteContext): Promise<number> {
+export async function runRemovedContinue({ json }: CliRouteContext): Promise<PlainExit> {
   return await fail(
     json,
     "Removed: 'archon continue' inferred a run from a branch name.\n" +
@@ -68,7 +69,7 @@ export async function runProvider({
   subcommand,
   positionals,
   cwd,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   const { providerCommand } = await loadRoute(() => import('../commands/provider'), {
     providers: false,
   });
@@ -85,7 +86,7 @@ export async function runPlugin({
   values,
   cwd,
   json,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   const { pluginCommand } = await loadRoute(() => import('../commands/plugin'), {
     providers: false,
   });
@@ -141,7 +142,7 @@ function packOptions({
 export async function runPack(
   context: CliRouteContext,
   schedules: NativeScheduleOptions = {}
-): Promise<number> {
+): Promise<PlainExit> {
   const { subcommand, positionals } = context;
   const options = packOptions(context);
   // The graph resolves each run-ended file's project from the codebase records, bindings
@@ -162,7 +163,7 @@ export async function runState({
   positionals,
   values,
   cwd,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<CommandExit<'state'>> {
   const database = await usesDatabaseStore();
   const { stateCommand } = await loadRoute(() => import('../commands/state'), { database });
   const { createCliCommandHost } = await import('../utils/command-host');
@@ -189,7 +190,7 @@ export async function runState({
   );
 }
 
-export async function runHome(ctx: CliRouteContext): Promise<number> {
+export async function runHome(ctx: CliRouteContext): Promise<CliExit> {
   const { subcommand, positionals, json } = ctx;
   // Opens no store: the backup copies the SQLite file, and the store kind comes from the
   // config and DATABASE_URL, so PostgreSQL and the file store get the backup's own refusal.
@@ -228,7 +229,8 @@ export async function runHome(ctx: CliRouteContext): Promise<number> {
   return await homeStatusCommand(inspection, { json: json === true });
 }
 
-export async function runMetrics({ positionals, values }: CliRouteContext): Promise<number> {
+export async function runMetrics(ctx: CliRouteContext): Promise<CommandExit<'metrics'>> {
+  const { positionals, values } = ctx;
   const { metricsCommand } = await loadRoute(() => import('../commands/metrics'), {
     database: await usesDatabaseStore(),
   });
@@ -258,7 +260,7 @@ export async function runTracker({
   positionals,
   json,
   forgeTrustedEnv,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   // `tracker release --project <key>` is an operator operation, routed from its declaration
   // before this; whatever reaches here is `tracker sync` or selected nothing.
   if (subcommand !== 'sync' || positionals[2] !== undefined)
@@ -284,7 +286,7 @@ export async function runTrigger({
   positionals,
   values,
   forgeTrustedEnv,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   const { cliTriggerCommand } = await loadRoute(() => import('../commands/trigger'), {
     database: await usesDatabaseStore(),
   });
@@ -324,7 +326,7 @@ export async function runEvent({
   values,
   cwd,
   json,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   // The files and the plugins that check them; no store is opened.
   const { eventCommand } = await loadRoute(() => import('../commands/event'), { providers: false });
   const text = (name: string): string | undefined => {
@@ -350,9 +352,10 @@ export async function runEvent({
   });
 }
 
-export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {
+export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<PlainExit> {
   const { getArchonHome } = await import('@archon/paths');
   const { updateFromCommandLine } = await import('../commands/update-entry');
+  const { getArchonVersion } = await import('../utils/archon-version');
   return await updateFromCommandLine(
     values,
     getArchonHome(),
@@ -362,7 +365,7 @@ export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): P
       // the directory the CLI loaded its environment from (cli.ts).
       execPath: realpathSync(process.execPath),
       isBinary: BUNDLED_IS_BINARY,
-      version: BUNDLED_VERSION,
+      version: await getArchonVersion(),
       cwd: realpathSync(process.cwd()),
     },
     async archon => {
@@ -374,13 +377,13 @@ export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): P
   );
 }
 
-export async function runVersion(): Promise<number> {
+export async function runVersion(): Promise<PlainExit> {
   const { versionCommand } = await import('../commands/version');
   await versionCommand();
   return 0;
 }
 
-export async function runHelp({ positionals }: CliRouteContext): Promise<number> {
+export async function runHelp({ positionals }: CliRouteContext): Promise<PlainExit> {
   // Mirror `archon <command> [--subcommand] --help`: bare `archon help`
   // is the global index; `archon help <cmd>` scopes to one command;
   // `archon help <cmd> <subcmd>` scopes further to one subcommand.
@@ -394,7 +397,7 @@ export async function runChat({
   json,
   cwd,
   forgeTrustedEnv,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<CommandExit<'chat'>> {
   const chatMessage = positionals.slice(1).join(' ');
   if (json)
     return await fail(
@@ -416,7 +419,7 @@ export async function runSetup({
   cwd,
   json,
   inheritedEnv,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   const rawScope = values.scope as string | undefined;
   if (rawScope !== undefined && rawScope !== 'home' && rawScope !== 'project') {
     return await fail(json, `Error: Invalid --scope: "${rawScope}". Must be "home" or "project".`);
@@ -462,7 +465,7 @@ export async function runSetup({
   });
 }
 
-export async function runProject({ positionals, json }: CliRouteContext): Promise<number> {
+export async function runProject({ positionals, json }: CliRouteContext): Promise<PlainExit> {
   const { projectCommand } = await loadRoute(() => import('../commands/project'), {
     // `project config` validates assistant settings and resolves tier defaults
     // against the provider registry, as the server does.
@@ -477,7 +480,7 @@ export async function runUser({
   positionals,
   values,
   json,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   const { userListCommand, userRoleCommand, userLinkCommand } = await loadRoute(
     () => import('../commands/user'),
     { database: true }
@@ -516,7 +519,7 @@ export async function runIsolation({
   positionals,
   values,
   json,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<CliExit> {
   if (subcommand === 'cleanup' && positionals[2] === 'schedule') {
     // The timer commands never open the store, but install refuses a file-store install:
     // the merged cleanup is SQL-only, so every pass it schedules would fail.
@@ -556,7 +559,7 @@ export async function runValidate({
   effectiveCwd,
   json,
   forgeTrustedEnv,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   const { validateWorkflowsCommand, validateCommandsCommand } = await loadRoute(
     () => import('../commands/validate')
   );
@@ -592,7 +595,7 @@ export async function runValidate({
   }
 }
 
-export async function runServe({ values }: CliRouteContext): Promise<number> {
+export async function runServe({ values }: CliRouteContext): Promise<CliExit> {
   const servePort = values.port !== undefined ? Number(values.port) : undefined;
   const downloadOnly = Boolean(values['download-only']);
   const noWake = values['no-wake'] === true;
@@ -600,7 +603,7 @@ export async function runServe({ values }: CliRouteContext): Promise<number> {
   return await serveCommand({ port: servePort, downloadOnly, noWake });
 }
 
-export async function runDoctor(ctx: CliRouteContext): Promise<number> {
+export async function runDoctor(ctx: CliRouteContext): Promise<CliExit> {
   const { cwd, values, json, inheritedEnv } = ctx;
   if (!(await isPathDirectory(cwd))) {
     return await fail(json, `Error: Not an existing directory: ${cwd}`);
@@ -615,7 +618,7 @@ export async function runDoctor(ctx: CliRouteContext): Promise<number> {
   return await doctorCommand();
 }
 
-export async function runAuth({ subcommand, json }: CliRouteContext): Promise<number> {
+export async function runAuth({ subcommand, json }: CliRouteContext): Promise<PlainExit> {
   switch (subcommand) {
     case 'github': {
       const { authGithubCommand } = await loadRoute(() => import('../commands/auth'), {
@@ -635,7 +638,7 @@ export async function runAuth({ subcommand, json }: CliRouteContext): Promise<nu
 
 type AiCommands = typeof import('../commands/ai');
 
-export async function runAi(ctx: CliRouteContext): Promise<number> {
+export async function runAi(ctx: CliRouteContext): Promise<PlainExit> {
   const { subcommand, positionals, values, json } = ctx;
   const ai = await loadRoute(() => import('../commands/ai'), { database: true });
   const name = typeof values.name === 'string' ? values.name : undefined;
@@ -679,7 +682,7 @@ export async function runAi(ctx: CliRouteContext): Promise<number> {
 async function runAiTier(
   { positionals, values, json }: CliRouteContext,
   ai: AiCommands
-): Promise<number> {
+): Promise<PlainExit> {
   const scopeFlag = values.scope as string | undefined;
   switch (positionals[2]) {
     case 'set':
@@ -705,7 +708,7 @@ async function runAiTier(
 async function runAiAlias(
   { positionals, values, json }: CliRouteContext,
   ai: AiCommands
-): Promise<number> {
+): Promise<PlainExit> {
   const scopeFlag = values.scope as string | undefined;
   switch (positionals[2]) {
     case 'set':
@@ -728,7 +731,7 @@ async function runAiAlias(
   }
 }
 
-export async function runTelemetry({ subcommand, json }: CliRouteContext): Promise<number> {
+export async function runTelemetry({ subcommand, json }: CliRouteContext): Promise<PlainExit> {
   const { telemetryStatusCommand, telemetryResetCommand, telemetryWorkflowNoMatchCommand } =
     await loadRoute(() => import('../commands/telemetry'), { providers: false });
   switch (subcommand) {
@@ -754,7 +757,7 @@ export async function runSkill({
   values,
   cwd,
   json,
-}: CliRouteContext): Promise<number> {
+}: CliRouteContext): Promise<PlainExit> {
   if (!isAttachmentVerb('skill', subcommand)) {
     const problem =
       subcommand === undefined
@@ -783,7 +786,7 @@ export async function runSkill({
   return await skillInstallCommand(targetPath);
 }
 
-export async function runUnknownCommand({ command, json }: CliRouteContext): Promise<number> {
+export async function runUnknownCommand({ command, json }: CliRouteContext): Promise<PlainExit> {
   // A declared command no route serves: the pre-dispatch guard refuses undeclared words.
   const problem = unknownCommand(command);
   // Help text goes to stdout, which would corrupt the

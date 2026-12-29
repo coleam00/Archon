@@ -97,7 +97,8 @@ Route by intent:
   it (last line `Ended by the workflow at node '<id>': <reason>`), or it waits for an
   operator; 1 when it failed or was cancelled any other way; and 2 when the start was
   refused. Ctrl-C stops
-  following and leaves the run running. With `--no-follow`, follow it later with
+  following, leaves the run or queued start as it is, and prints how to end it. With
+  `--no-follow`, follow it later with
   `archon workflow logs <run-id> --follow` or `archon workflow wait <run-id>`;
   `resume` returns the same way, once a background process has claimed the run. A
   start needs a CLI identity: `ARCHON_USER_ID`, or `USER`.

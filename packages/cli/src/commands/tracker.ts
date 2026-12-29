@@ -12,6 +12,7 @@ import {
 import { loadConfig } from '@archon/core/config/config-loader';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { writeStdout } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 /** The configured tracker, activated; undefined when the config tracks no project. */
 export async function activateConfiguredTracker(
@@ -44,7 +45,7 @@ export async function trackerSyncCommand(options: {
   json: boolean;
   sync: () => Promise<TrackerPassReport[] | undefined>;
   stdout?: typeof writeStdout;
-}): Promise<number> {
+}): Promise<PlainExit> {
   const stdout = options.stdout ?? writeStdout;
   const projects = await options.sync();
   const ok = (projects ?? []).every(

@@ -109,6 +109,7 @@ async function queuedBehindARun() {
     store,
     codebaseId,
     receiptId,
+    holder,
     first,
     drain,
     requestOf,
@@ -226,4 +227,58 @@ test('a start that was sent back is refused to another chat project like an unkn
   expect(await refusalOf(s.first)).toBe(await refusalOf(crypto.randomUUID()));
   scopeSpy.mockReturnValue(s.codebaseId);
   expect(await s.get(s.first)).toMatchObject({ code: 0, document: { status: 'pending' } });
+});
+
+test('trigger inspect never presents the blocking run as the start own run (queued or sent back and admitted)', async () => {
+  const s = await queuedBehindARun();
+
+  // Case 1: queued start has no run of its own; the run it queued behind is named as the blocker.
+  const queued = (await s.inspect(s.first)).document;
+  expect(queued).toMatchObject({
+    id: s.first,
+    status: 'queued',
+    blocker: { kind: 'run', id: s.holder },
+    blockerRunStatus: 'pending',
+    start: { status: 'queued', requestId: s.first },
+    run: null,
+    blockingRun: {
+      id: s.holder,
+      status: 'pending',
+      inspectCommand: `archon workflow get ${s.holder}`,
+      recovery: {
+        abandonCommand: `archon workflow abandon --run ${s.holder}`,
+      },
+    },
+  });
+  expect(
+    String((queued.blockingRun as { recovery?: { prerequisite?: string } })?.recovery?.prerequisite)
+  ).toContain('blocking run');
+
+  // Case 2: sent back, holder completes, and start is admitted under a new run id.
+  // `run` must name the start's own pending run, never the completed blocker run.
+  await s.sendBack(s.first);
+  await s.freeSlot();
+  await s.drain();
+  const admittedRunId = await s.requestOf(s.receiptId);
+  expect(admittedRunId).not.toBe(s.holder);
+
+  const admitted = (await s.inspect(s.first)).document;
+  expect(admitted).toMatchObject({
+    id: s.first,
+    status: 'withdrawn',
+    sentBack: true,
+    blocker: { kind: 'run', id: s.holder },
+    blockerRunStatus: 'completed',
+    start: { status: 'admitted', runId: admittedRunId },
+    run: {
+      id: admittedRunId,
+      status: 'pending',
+      inspectCommand: `archon workflow get ${admittedRunId}`,
+    },
+    blockingRun: {
+      id: s.holder,
+      status: 'completed',
+      inspectCommand: `archon workflow get ${s.holder}`,
+    },
+  });
 });

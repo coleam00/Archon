@@ -1,7 +1,7 @@
 import { cliForgeJsonSchemas } from '@archon/forge';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { forgeRequestHelp } from './forge-request';
-import type { HelpEntry, HelpGroup } from './types';
+import type { CommandHelp, FlagHelp, HelpGroup } from './types';
 
 const forgeOperationDescriptions = {
   resolve: 'Resolve an explicit remote through optional forge plugins',
@@ -56,7 +56,7 @@ const requestSchemas = new Map(
   cliForgeJsonSchemas().operations.map(({ op, request }) => [op, request])
 );
 
-const dataFlags: HelpEntry['scopedFlags'] = [
+const dataFlags: FlagHelp[] = [
   {
     spec: '--data <json>',
     description: 'Structured request without operationId or op',
@@ -69,14 +69,17 @@ const dataFlags: HelpEntry['scopedFlags'] = [
 ];
 
 /** A forge entry whose request block comes from the operation's schema. */
-function forgeEntry(subcommand: string, description: string, op = subcommand): HelpEntry {
+function forgeEntry(subcommand: string, description: string, op = subcommand): CommandHelp {
   const schema = requestSchemas.get(op);
   if (schema === undefined) throw new Error(`forge operation ${op} declares no request schema`);
   return {
+    kind: 'command',
     command: 'forge',
     subcommand,
     spec: `forge ${subcommand}`,
     description,
+    prints:
+      'always one JSON document: { operationId, ok: true, result: { op, value } }, or\n{ operationId, ok: false, error, ... }',
     scopedFlags: dataFlags,
     request: forgeRequestHelp(subcommand, schema),
   };
@@ -94,7 +97,7 @@ export const forgeHelp: HelpGroup = {
     ),
     forgeEntry(
       'check',
-      'Check before a run spends that a plugin serves a host, supports the named\noperations and has a credential; for a remote or repo whose plugin serves\npr.view, one pr.view by head proves the forge accepts the credential, so it\nneeds pull-request read on the repository. Exits 1 with the reason'
+      'Check before a run spends that a plugin serves a host, supports the named\noperations and has a credential; for a remote or repo whose plugin serves\npr.view, one pr.view by head proves the forge accepts the credential, so it\nneeds pull-request read on the repository. Fails with the reason'
     ),
     ...Object.entries(forgeOperationDescriptions)
       .filter(([op]) => op !== 'resolve')

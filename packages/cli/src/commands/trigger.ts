@@ -66,6 +66,7 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
+import type { PlainExit } from '../utils/exit-codes';
 
 const log = createLogger('cli.trigger');
 async function loadFireConfig(path: string): Promise<TriggerConfig> {
@@ -264,7 +265,7 @@ async function triggerDrain(
   host: WorkflowHost,
   options: TriggerOptions,
   dispatch: TriggerDispatch
-): Promise<number | void> {
+): Promise<PlainExit | void> {
   if (!options.host) throw new Error('Usage: archon trigger drain --host <configured-host>');
   const { holds } = await host.deps.store.listHolds();
   // A start a hold keeps is not admitted; the drain starts the rest.
@@ -406,27 +407,28 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
     });
     return;
   }
-  const runId =
-    value.status === 'admitted'
-      ? value.launch.run.id
-      : value.blocker?.kind === 'run'
-        ? value.blocker.id
-        : null;
+  const requestedStart = await startOfRequest(host.deps.store.getStartReceipt, value);
+  const ownRunId = requestedStart.start.status === 'admitted' ? requestedStart.start.runId : null;
+  const ownRun = ownRunId ? await inspectedRun(host, ownRunId) : null;
+  const blockingRunId = value.blocker?.kind === 'run' ? value.blocker.id : null;
+  const abandonPrerequisite =
+    'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.';
+
   await writeJsonLine({
     ...value,
     // Where the start stands now, which the request's own `status` does not say once a drain
     // sent it back to preparation.
-    ...(await startOfRequest(host.deps.store.getStartReceipt, value)),
+    ...requestedStart,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
     usageLimit: await heldForUsageLimit(host, value),
-    run: runId
+    run: ownRunId
       ? {
-          ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
-          id: runId,
-          status: value.status === 'admitted' ? value.runStatus : value.blockerRunStatus,
-          inspectCommand: `archon workflow get ${runId}`,
+          ...ownRun,
+          id: ownRunId,
+          status: ownRun?.status ?? null,
+          inspectCommand: `archon workflow get ${ownRunId}`,
           recovery: {
-            ...(value.status === 'admitted' && value.runStatus === 'pending'
+            ...(value.status === 'admitted' && ownRun?.status === 'pending'
               ? {
                   retryPendingArgv: [
                     'archon',
@@ -442,9 +444,19 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
                     'The retry runs in the foreground. Stop it with Ctrl-C (SIGINT) in that terminal; it settles the run it owns.',
                 }
               : {}),
-            prerequisite:
-              'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.',
-            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId),
+            prerequisite: abandonPrerequisite,
+            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', ownRunId),
+          },
+        }
+      : null,
+    blockingRun: blockingRunId
+      ? {
+          id: blockingRunId,
+          status: value.blockerRunStatus,
+          inspectCommand: `archon workflow get ${blockingRunId}`,
+          recovery: {
+            prerequisite: `This is the blocking run from another start, not this request. ${abandonPrerequisite}`,
+            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', blockingRunId),
           },
         }
       : null,
@@ -524,7 +536,7 @@ export async function cliTriggerCommand(
   args: string[],
   options: TriggerOptions,
   context: { forgeTrustedEnv: NodeJS.ProcessEnv; executorHost: string | undefined }
-): Promise<number | void> {
+): Promise<PlainExit | void> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const host = await createCliWorkflowHost(
     { forgeTrustedEnv: context.forgeTrustedEnv },
@@ -545,7 +557,7 @@ export async function triggerCommand(
   args: string[],
   options: TriggerOptions,
   dependencies: TriggerDependencies = {}
-): Promise<number | void> {
+): Promise<PlainExit | void> {
   const dispatch: TriggerDispatch =
     dependencies.dispatch ??
     (async (requestId, hostId) => {

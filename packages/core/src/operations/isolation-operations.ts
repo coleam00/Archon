@@ -46,7 +46,7 @@ import {
 } from '../utils/codebase-path';
 import { completeBranch, completeBranchResultSchema } from './isolation-complete';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import { operatorDeclarations } from './operator-declarations';
 
 // ---------------------------------------------------------------------------
@@ -167,25 +167,17 @@ async function refuseFileStore(): Promise<void> {
  * asked to do. A completion names one branch, so whatever keeps that branch is a refusal.
  */
 export const isolationRefusalSchema = z.discriminatedUnion('code', [
-  /** Only the operator or an admin may remove worktrees. */
   notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
-  /** No active environment has the branch. */
   z.object({ code: z.literal('unknown_branch'), message: z.string() }),
-  /** Several projects' active environments have the branch. */
   z.object({ code: z.literal('branch_ambiguous'), message: z.string() }),
-  /** The branch's environment is a container, not a worktree. */
   z.object({ code: z.literal('not_a_worktree'), message: z.string() }),
-  /** The completion checks, or a holder, keep the branch; `force` overrides every one. */
   z.object({
     code: z.literal('completion_blocked'),
     message: z.string(),
     blockers: z.array(completionBlockerSchema),
   }),
-  /** The removal is not this caller's to make, forced or not: an unregistered platform, or
-   * a checkout whose ownership cannot be proved. */
   z.object({ code: z.literal('not_removable'), message: z.string() }),
-  /** The removal left part of the checkout behind; the message says what was done. */
   z.object({ code: z.literal('removal_incomplete'), message: z.string() }),
 ]);
 export type IsolationRefusal = z.infer<typeof isolationRefusalSchema>;
@@ -193,23 +185,37 @@ export type IsolationRefusal = z.infer<typeof isolationRefusalSchema>;
 export const isolationRefusals = refusalSet({
   name: 'IsolationRefusal',
   schema: isolationRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    input_invalid: 'invalid',
-    unknown_branch: 'unknown',
-    branch_ambiguous: 'conflict',
-    not_a_worktree: 'invalid',
-    completion_blocked: 'conflict',
-    not_removable: 'conflict',
-    removal_incomplete: 'failed',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin can complete a branch or clean up worktrees',
-    invalid: 'The input does not fit the operation, or the branch is not a worktree',
-    unknown: 'No active environment has the branch',
-    conflict:
-      'The branch is ambiguous, its completion checks or a holder keep it, or it is not removable',
-    failed: 'The removal did not finish; the refusal says what was already done',
+  byCode: {
+    ...notPermittedRefusals,
+    unknown_branch: {
+      kind: 'unknown',
+      meaning: 'No active environment has this branch.',
+    },
+    branch_ambiguous: {
+      kind: 'conflict',
+      meaning:
+        'Several active environments have this branch, so which one is meant is not known. Nothing was removed.',
+    },
+    not_a_worktree: {
+      kind: 'invalid',
+      meaning:
+        "The branch's environment is not a worktree but, for example, a container. Nothing was removed.",
+    },
+    completion_blocked: {
+      kind: 'conflict',
+      meaning:
+        'The completion checks, or something that holds the checkout, keep the branch. blockers lists each reason; force overrides them all.',
+    },
+    not_removable: {
+      kind: 'conflict',
+      meaning:
+        "The worktree is not this install's to remove, with or without force: its ownership cannot be proved, or a platform that is not registered here created it. The message says which.",
+    },
+    removal_incomplete: {
+      kind: 'failed',
+      meaning:
+        'The removal stopped part way. The message says what was removed and what stays; once that is cleared, completing the branch again finishes it.',
+    },
   },
 });
 

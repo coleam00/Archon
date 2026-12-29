@@ -40,10 +40,14 @@ import {
   undrainedHosts,
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
-import { notPermittedRefusalSchema, recordedActorName } from './run-authorization';
+import {
+  notPermittedRefusalSchema,
+  notPermittedRefusals,
+  recordedActorName,
+} from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   unknownProjectRefusalSchema,
 } from './run-target';
@@ -65,18 +69,12 @@ export type HoldDeps = QueuedStartDrainDeps & {
 const message = z.string();
 
 export const holdRefusalSchema = z.discriminatedUnion('code', [
-  /** No registered project has the id, name or project key `project` names. */
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
-  /** Only the operator or an admin may set, allow or withdraw a hold. */
   notPermittedRefusalSchema,
-  /** A hold on a scope an allow opens: withdraw the allow first. */
   z.object({ code: z.literal('allowed'), message }),
-  /** An allow on a scope that is held itself: withdraw its hold instead. */
   z.object({ code: z.literal('held'), message }),
-  /** An allow on a scope no broader hold keeps. */
   z.object({ code: z.literal('not_held'), message }),
-  /** A withdrawal of a scope that has no hold and no allow, or whose hold is not the set named. */
   z.object({ code: z.literal('nothing_to_withdraw'), message }),
   inputInvalidRefusalSchema,
 ]);
@@ -85,21 +83,29 @@ export type HoldRefusal = z.infer<typeof holdRefusalSchema>;
 export const holdRefusals = refusalSet({
   name: 'HoldRefusal',
   schema: holdRefusalSchema,
-  kinds: {
-    ...projectTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    allowed: 'conflict',
-    held: 'conflict',
-    not_held: 'conflict',
-    nothing_to_withdraw: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No registered project matches the project named',
-    forbidden: 'Only the operator or an admin may set, allow or withdraw a hold',
-    conflict:
-      'The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw',
-    invalid: 'The request does not fit: the input does not match, or the project name is ambiguous',
+  byCode: {
+    ...projectTargetRefusals,
+    ...notPermittedRefusals,
+    allowed: {
+      kind: 'conflict',
+      meaning:
+        'The project or item is allowed through a broader hold. Withdraw that allow before setting a hold on it.',
+    },
+    held: {
+      kind: 'conflict',
+      meaning:
+        'The project or item is held itself, which an allow does not lift. Withdraw its own hold instead.',
+    },
+    not_held: {
+      kind: 'conflict',
+      meaning:
+        'No broader hold keeps the project or item, so there is nothing to allow it through.',
+    },
+    nothing_to_withdraw: {
+      kind: 'conflict',
+      meaning:
+        'The scope has no hold and no allow, or its hold is not the one setId names. Nothing was withdrawn.',
+    },
   },
 });
 

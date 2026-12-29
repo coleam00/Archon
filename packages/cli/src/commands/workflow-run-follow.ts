@@ -10,8 +10,8 @@
  * workflow wake` detached, and another each time the engine lets a refused one be tried again:
  * the pass's claims make it safe beside a server or a wake job, and the run it continues is not
  * this process's, so Ctrl-C still leaves it running. A usage-limit wait is also announced, since
- * an operator can end it sooner by switching the credential, and so is the full resource a refused
- * pass leaves the run waiting for, since the run then looks stuck.
+ * an operator can end it sooner by switching the credential, and so is the resource other runs keep
+ * a refused run out of, holding it or going first, since the run then looks stuck.
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
@@ -62,9 +62,7 @@ import {
   pendingDurableWait,
   WAIT_CONTINUATION_POLL_MS,
 } from './workflow-wait-continuation';
-
-/** The exit code of a follow Ctrl-C stopped, as a shell reports a SIGINT. */
-const INTERRUPTED_EXIT = 130;
+import { OPERATION_EXITS, type OperationExit, type PlainExit } from '../utils/exit-codes';
 
 type Follow = WorkflowHost;
 
@@ -145,8 +143,8 @@ async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<voi
 }
 
 /**
- * Says, once per capacity wait, which full resource a refused run waits for, as `workflow get`
- * does. The store is read once per refusal, not at every poll, so a read that failed or found room
+ * Says, once per capacity wait, which resource a refused run waits for and which runs keep it out,
+ * as `workflow get` does. The store is read once per refusal, not at every poll, so a read that failed or found room
  * is tried again after the next one. The engine records the retry time last, so a refusal without
  * one is not complete yet. On stderr: stdout carries the transcript.
  */
@@ -174,7 +172,7 @@ function sayCapacityWaits(host: Follow): (run: WorkflowRun) => Promise<void> {
  * retry time on a run whose pass it refused, so a new time is a new attempt. A usage-limit wait
  * that a switch of credential default released before its reset is attempted then, and again at
  * the reset, in case the early pass recorded nothing. A usage-limit wait is announced when first
- * seen, once per wait, and so is a full resource it waits for (`sayCapacityWaits`). A paused run
+ * seen, once per wait, and so is a resource it waits for (`sayCapacityWaits`). A paused run
  * asked to stop has not ended either: its executor records that.
  */
 function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {
@@ -221,7 +219,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
  * on. A run its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result
  * counts it. A run refused in preflight wrote no transcript, so its refusal comes first.
  */
-function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
+function endOf(run: WorkflowRun): { line: string | undefined; code: PlainExit } {
   if (run.status === 'completed') return { line: undefined, code: 0 };
   const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
   if (byNode !== undefined) return { line: cancelledByNodeLabel(byNode), code: 0 };
@@ -269,7 +267,7 @@ async function followRun(
   runId: string,
   cwd: string,
   signal: AbortSignal
-): Promise<number> {
+): Promise<OperationExit<'runStart'>> {
   const started = await host.deps.store.getWorkflowRun(runId);
   const transcriptPath = started && (await resolveRunTranscriptPath(host, started));
   if (!transcriptPath) {
@@ -300,7 +298,7 @@ async function followRun(
   await finishTranscriptDecode(state);
   if (signal.aborted) {
     printStoppedFollowing(run);
-    return INTERRUPTED_EXIT;
+    return OPERATION_EXITS.runStart.interrupted.code;
   }
   if (lost !== undefined) {
     console.error(ownerLostText(run, lost));
@@ -325,7 +323,7 @@ export async function followStartedRun(
   start: RunStarted,
   cwd: string,
   onAdmitted?: (runId: string) => Promise<void>
-): Promise<number> {
+): Promise<OperationExit<'runStart'>> {
   const controller = new AbortController();
   const stop = (): void => controller.abort();
   process.on('SIGINT', stop);
@@ -336,12 +334,12 @@ export async function followStartedRun(
         console.error(
           `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
         );
-        return INTERRUPTED_EXIT;
+        return OPERATION_EXITS.runStart.interrupted.code;
       case 'queued':
         console.error(
           `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand(state.requestId)}`
         );
-        return INTERRUPTED_EXIT;
+        return OPERATION_EXITS.runStart.interrupted.code;
       case 'admitted':
         await onAdmitted?.(state.runId);
         return await followRun(host, state.runId, cwd, controller.signal);

@@ -4,7 +4,13 @@ import { itemHoldKey } from './item-hold';
 import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
-import { decideStart, storedBlocker, type StartFacts, type StartHeldBy } from './start-admission';
+import {
+  decideStart,
+  resumeRunHolder,
+  storedBlocker,
+  type StartFacts,
+  type StartHeldBy,
+} from './start-admission';
 
 const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
@@ -168,4 +174,21 @@ test('the run limit holds a priority start only for an older priority start, not
     runLimit: { limit: 2, live: 1 },
     blocker: { kind: 'request', id: 'urgent-older' },
   });
+});
+
+test('a waiting run is kept out by an earlier one only when that leaves it no room', () => {
+  const [a, b] = ['a', 'b'].map((id, i) => ({ id, since: `2026-12-28T21:39:2${String(i)}.000Z` }));
+  const holder = (capacity: number, holders: string[], waiter: { id: string; since: string }) =>
+    resumeRunHolder(
+      { capacity, holders: holders.map(id => ({ id })), waiters: [a, b] },
+      { id: waiter.id, status: 'paused', metadata: { capacity_wait: { since: waiter.since } } }
+    );
+  expect(holder(1, [], b)).toEqual({ kind: 'run', id: 'a' });
+  expect(holder(1, [], a)).toBeNull();
+  expect(holder(2, [], b)).toBeNull();
+  expect(holder(2, ['h'], b)).toEqual({ kind: 'run', id: 'a' });
+  expect(holder(2, ['h'], a)).toBeNull();
+  expect(holder(1, ['h'], b)).toEqual({ kind: 'run', id: 'h' });
+  // It never gave its own slot back.
+  expect(holder(1, ['b'], b)).toBeNull();
 });

@@ -1417,6 +1417,7 @@ describe('workflowGetCommand', () => {
           limit: 1,
           source: 'start',
           holders: [{ run_id: 'holder', workflow_name: 'plan' }],
+          waiters: [],
         },
         blocker: { kind: 'run', id: 'holder', run_status: 'running' },
         holds: [],
@@ -2374,8 +2375,35 @@ describe('workflowGetCommand', () => {
           limit: 1,
           source: 'start',
           holders: [{ run_id: 'holder', workflow_name: 'plan' }],
+          waiters: [],
         },
+        ahead: null,
         run_holds: [],
+      });
+    });
+
+    it('names the earlier paused run when only that keeps it out', async () => {
+      const first = { runId: 'first', workflowName: 'plan', since: '2026-08-25T12:00:00.500Z' };
+      const self = { runId: 'run-refused', workflowName: 'plan', since: SINCE };
+      const { text, json } = await getRefused(
+        { wait: TIME_WAIT, ...MARKS },
+        { ...QUEUED_START.slot, holders: [], waiters: [first, self] }
+      );
+      expect(text).toContain(
+        [
+          "  Waiting for resource 'plan-slot': 0 of 1 held, but an earlier paused run goes first:",
+          '    run first (plan)',
+          `  The run is ready to continue and needs no answer. The first wake pass after ${RETRY} tries it again.`,
+        ].join('\n')
+      );
+      expect(text).not.toContain(PAST);
+      const ahead = { run_id: 'first', workflow_name: 'plan', since: first.since };
+      expect(json.capacity_wait).toMatchObject({
+        slot: {
+          holders: [],
+          waiters: [ahead, { run_id: 'run-refused', workflow_name: 'plan', since: SINCE }],
+        },
+        ahead,
       });
     });
 

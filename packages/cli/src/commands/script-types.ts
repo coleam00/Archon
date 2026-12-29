@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { scriptApiDeclaration, scriptApiPreloadSource } from '@archon/workflows/script-api';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 type Status = 'written' | 'unchanged' | 'current' | 'stale';
 
@@ -46,7 +47,10 @@ async function report(
   }
 }
 
-export async function scriptTypesCommand(cwd: string, options: ScriptFileOptions): Promise<number> {
+export async function scriptTypesCommand(
+  cwd: string,
+  options: ScriptFileOptions
+): Promise<PlainExit> {
   if (options.out === undefined) {
     if (options.check || options.json) {
       console.error('Usage: archon script types --out <file> [--check]');
@@ -61,7 +65,7 @@ export async function scriptTypesCommand(cwd: string, options: ScriptFileOptions
 export async function scriptPreloadCommand(
   cwd: string,
   options: ScriptFileOptions
-): Promise<number> {
+): Promise<PlainExit> {
   if (options.out === undefined) {
     console.error('Usage: archon script preload --out <file> [--check]');
     return 1;
@@ -75,7 +79,7 @@ async function writeEmbeddedText(
   cwd: string,
   out: string,
   options: ScriptFileOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const path = resolve(cwd, out);
   // A checkout that converts line endings hands the file back with CRLF; compare on LF.
   const same = (await readIfPresent(path))?.replaceAll('\r\n', '\n') === text;

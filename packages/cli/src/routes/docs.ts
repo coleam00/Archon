@@ -1,8 +1,9 @@
 import { getDocsCachePath } from '@archon/paths/archon-paths';
+import type { PlainExit } from '../utils/exit-codes';
 import type { CliRouteContext } from './context';
 
 /** Routes `archon docs`: the docs text and the packs load here, for no other command. */
-export async function runDocs({ positionals, json }: CliRouteContext): Promise<number> {
+export async function runDocs({ positionals, json }: CliRouteContext): Promise<PlainExit> {
   const [{ docsCommand }, { BUNDLED_DOCS }, { getArchonVersion }] = await Promise.all([
     import('../commands/docs'),
     import('../docs/bundled-docs'),

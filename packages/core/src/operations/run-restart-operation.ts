@@ -27,6 +27,7 @@ import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
+  notPermittedRefusals,
   RunActionForbiddenError,
   type RunActor,
 } from './run-authorization';
@@ -35,12 +36,18 @@ import {
   resolveRunTarget,
   runTargetByItemSchema,
   runTargetByRunSchema,
-  runTargetRefusalKinds,
+  runTargetRefusals,
   runTargetRefusalSchemas,
   type RunTargetDeps,
   type RunTargetRefusal,
 } from './run-target';
-import { answerStart, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
+import {
+  answerStart,
+  startStandingOf,
+  startUnreadableRefusalSchema,
+  startRefusedRefusals,
+  startUnreadableRefusals,
+} from './start-read-back';
 
 /** What `runRestart` reads and writes, beside the run target. */
 export interface RunRestartDeps extends RunTargetDeps {
@@ -117,24 +124,13 @@ export const runRestartResultSchema = z.object({
 export const runRestartRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   notPermittedRefusalSchema,
-  /** The run has not ended: resume it, or abandon it first. */
   z.object({ code: z.literal('not_terminal'), message: z.string() }),
-  /** A `workflow:` sub-run: its parent is the run to restart. */
   z.object({ code: z.literal('sub_run'), message: z.string() }),
-  /** Started on a pull request's head: start it again from its binding. */
   z.object({ code: z.literal('pr_head'), message: z.string() }),
-  /** Its recorded workflow source cannot be read, so where it started is unknown. */
   z.object({ code: z.literal('source_unreadable'), message: z.string() }),
-  /** The directory its definitions were read from is no longer a directory. */
   z.object({ code: z.literal('source_missing'), message: z.string() }),
-  /** Its project no longer exists. */
   z.object({ code: z.literal('project_missing'), message: z.string() }),
-  /** Neither the caller nor the run names a user the restart could run as. */
   z.object({ code: z.literal('no_start_user'), message: z.string() }),
-  /**
-   * The restart was written and its preparation or admission refused it, with why. Restart
-   * the run again once the cause is fixed; `receiptId` is the refused restart's.
-   */
   z.object({
     code: z.literal('refused'),
     message: z.string(),
@@ -150,26 +146,43 @@ export type RunRestartRefusal = z.infer<typeof runRestartRefusalSchema>;
 export const runRestartRefusals = refusalSet({
   name: 'RunRestartRefusal',
   schema: runRestartRefusalSchema,
-  kinds: {
-    ...runTargetRefusalKinds,
-    not_permitted: 'forbidden',
-    not_terminal: 'conflict',
-    sub_run: 'conflict',
-    pr_head: 'conflict',
-    source_unreadable: 'conflict',
-    source_missing: 'conflict',
-    project_missing: 'conflict',
-    no_start_user: 'conflict',
-    refused: 'conflict',
-    start_unreadable: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    unknown: 'No run, project or item matches the target',
-    forbidden: 'The caller may not restart the run',
-    conflict:
-      'The run has not ended, its record cannot describe a restart, its start was refused or does not read, or the item names no one stopped run',
-    invalid: 'The target is not one run or one item of one project',
+  byCode: {
+    ...runTargetRefusals,
+    ...notPermittedRefusals,
+    not_terminal: {
+      kind: 'conflict',
+      meaning: 'The run has not ended. Resume it, or abandon it before restarting it.',
+    },
+    sub_run: {
+      kind: 'conflict',
+      meaning:
+        'The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.',
+    },
+    pr_head: {
+      kind: 'conflict',
+      meaning:
+        "The run was started on a pull request's head, which a restart cannot fetch. Start it again from its binding.",
+    },
+    source_unreadable: {
+      kind: 'conflict',
+      meaning:
+        "The run's record of its workflow source cannot be read, so where it was meant to start is not known.",
+    },
+    source_missing: {
+      kind: 'conflict',
+      meaning: 'The path the run read its workflow from is no longer a directory.',
+    },
+    project_missing: {
+      kind: 'conflict',
+      meaning: "The run's project no longer exists.",
+    },
+    no_start_user: {
+      kind: 'conflict',
+      meaning:
+        'Neither the caller nor the run names a user to start it as. The message says how to name one.',
+    },
+    ...startRefusedRefusals,
+    ...startUnreadableRefusals,
   },
 });
 

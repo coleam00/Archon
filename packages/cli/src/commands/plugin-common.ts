@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { isPluginId, type PluginManifest } from '@archon/plugin-manifest';
+import { acceptsArchon } from '@archon/plugin-manifest/release';
 import type { InstallKind } from '@archon/paths/install-kind';
 import type { BrokenReceipt } from '@archon/plugin-manifest/store';
 
@@ -66,11 +67,6 @@ export function assertSameKind(
   throw new Error(
     `${id} is now a ${resolved} plugin, not ${installed}. Remove it, then install it again.`
   );
-}
-
-/** Whether a manifest's `compatibility.archon` range, if it has one, holds this Archon. */
-export function acceptsArchon(range: string | null | undefined, archonVersion: string): boolean {
-  return !range || Bun.semver.satisfies(archonVersion, range);
 }
 
 export function assertCompatible(

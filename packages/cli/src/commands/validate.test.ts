@@ -974,7 +974,7 @@ describe('validateWorkflowsCommand', () => {
         `bindings:\n  land-after-land:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
       );
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
-    const packResult = async (exitCode: number) => {
+    const packResult = async (exitCode: 0 | 1) => {
       write.mockClear();
       expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(exitCode);
       const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {

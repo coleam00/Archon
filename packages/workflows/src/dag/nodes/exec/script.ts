@@ -27,6 +27,7 @@ import { assertNodeSourceReadable, RunSourceUnreadableError } from '../../node-s
 import { type RunLayersContext } from '../../run-context';
 import { nodeTemplateReferences } from '../../references';
 import { buildNodeShellEnvironment } from '../../../env-delivery';
+import { SCRIPT_NODE_ENVIRONMENT } from '../../../exec-environment';
 import { execMessageContext, runAndRecordExec, startExecNode } from './exec-run';
 
 /**
@@ -210,11 +211,7 @@ async function scriptEnvironment(
       ...listings,
       nodeExecution: execution,
     })),
-    // Named Python scripts run from the frozen capture, and CPython writes bytecode
-    // caches beside any module it imports. A cache landing in the capture would change
-    // it under the run and fail the next integrity check with a misleading message.
-    // Inline scripts have no siblings, so the flag costs them nothing.
-    PYTHONDONTWRITEBYTECODE: '1',
+    ...SCRIPT_NODE_ENVIRONMENT,
   };
 }
 

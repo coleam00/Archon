@@ -5,8 +5,8 @@ export type CapacityListResult = components['schemas']['CapacityListResult'];
 export type CapacitySetResult = components['schemas']['CapacitySetResult'];
 
 /**
- * Every resource admission knows: its limit and where it comes from, the runs holding it and
- * the starts queued on it, as `archon capacity list` reads them.
+ * Every resource admission knows: its limit and where it comes from, the runs holding it,
+ * the paused runs waiting for it and the starts queued on it, as `archon capacity list` reads them.
  */
 export function listCapacity(): Promise<CapacityListResult> {
   return requestJson('/api/capacity/list', 'get');

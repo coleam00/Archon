@@ -52,7 +52,7 @@ archon workflow list
 archon workflow run --workflow archon-investigate --project your-project --message "Why does the login test fail?"
 ```
 
-`archon-investigate` traces the question through your code until it can prove the answer, and leaves the repository as it found it. The CLI follows the run in your terminal until it ends with its report. Ctrl-C stops following and leaves the run running.
+`archon-investigate` traces the question through your code until it can prove the answer, and leaves the repository as it found it. The CLI follows the run in your terminal until it ends with its report. Ctrl-C stops following, leaves the run or queued start as it is, and prints how to end it.
 
 ## 4. Read the result
 

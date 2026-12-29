@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { withdrawCommand } from '../trigger-commands';
+import { operatorStartCommand, withdrawCommand } from '../trigger-commands';
 import type { SourceReceiptAcceptance } from './resource-start';
 
 /**
@@ -44,6 +44,17 @@ export class ItemStartsMovedError extends Error {
   }
 }
 
+/** The refused start a retry names was withdrawn, so nobody wants it: nothing was recorded. */
+export class RefusedStartWithdrawnError extends Error {
+  constructor(receiptId: string, bindingId: string) {
+    const command = operatorStartCommand(bindingId);
+    super(
+      `The refused start of binding ${bindingId} on receipt ${receiptId} was withdrawn, so it is not retried. If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`
+    );
+    this.name = 'RefusedStartWithdrawnError';
+  }
+}
+
 /** Recording a start as a receipt (`IResourceStartStore`). */
 export interface IStartAcceptanceStore {
   /**
@@ -55,6 +66,10 @@ export interface IStartAcceptanceStore {
    * A restart of a run (`startCause`) whose earlier restart is still open (`openRestarts`) is
    * a replay too: nothing is written and `receiptId` is the open restart's. Restarts of one
    * run take turns, so of several sent at once one is written.
+   *
+   * A retry (`retries`) of a refused start that was withdrawn throws
+   * `RefusedStartWithdrawnError` and writes nothing. It takes turns with that withdrawal
+   * (`withdrawStartBinding`), so of the two only one takes effect.
    */
   acceptStartReceipt(
     input: SourceReceiptAcceptance

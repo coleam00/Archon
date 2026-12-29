@@ -114,11 +114,13 @@ test('a hand-off retry words a prepared start the same way, under its file', asy
   expect(text).not.toContain('is complete');
 });
 
-test('a withdrawn start says whether it was queued or not yet prepared', async () => {
+test('a withdrawn start says whether it was queued, not yet prepared or refused', async () => {
   const { text } = TRIGGER_OPERATION_TEXT.triggerWithdraw;
-  expect(await text({ receiptId: 'r1', bindingId: 'build', source: 'not_captured' }, store)).toBe(
+  const start = { receiptId: 'r1', bindingId: 'build', source: 'not_captured' } as const;
+  expect(await text({ ...start, from: 'unprepared' }, store)).toBe(
     'Withdrew the start of receipt r1 (binding build) before it was prepared; it had captured no source.'
   );
+  expect(await text({ ...start, from: 'refused' }, store)).toContain('out of attention');
   expect(await text({ requestId: 'req-1', source: 'released' }, store)).toBe(
     'Withdrew queued request req-1; its captured source was released.'
   );

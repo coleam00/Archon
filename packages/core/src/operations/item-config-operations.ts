@@ -25,11 +25,11 @@ import { loadWorkflowRunConfigFile, sealWorkflowRunConfig } from '../config/run-
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import {
-  itemTargetRefusalKinds,
+  itemTargetRefusals,
   projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
+  projectTargetRefusals,
   resolveTargetProject,
   targetRun,
   targetRunSchema,
@@ -55,9 +55,7 @@ export type ItemConfigDeps = RunTargetDeps & {
 };
 
 export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
-  /** Only the operator or an admin may change the config items run on. */
   notPermittedRefusalSchema,
-  /** The config file does not read or is not a run config. Nothing was written. */
   z.object({ code: z.literal('config_invalid'), message: z.string() }),
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
@@ -68,18 +66,15 @@ export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
 export const itemConfigSetRefusals = refusalSet({
   name: 'ItemConfigSetRefusal',
   schema: itemConfigRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    config_invalid: 'invalid',
-    ...projectTargetRefusalKinds,
-    ...itemTargetRefusalKinds,
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may change the config items run on',
-    unknown: 'No project, or no item in it, matches the target',
-    invalid:
-      'The config file does not read as a run config, or the input is not a project, an optional item and an absolute path',
+  byCode: {
+    ...notPermittedRefusals,
+    config_invalid: {
+      kind: 'invalid',
+      meaning:
+        'The config file cannot be used as a run config. Nothing was written; the message says why.',
+    },
+    ...projectTargetRefusals,
+    ...itemTargetRefusals,
   },
 });
 const { refuse } = itemConfigSetRefusals;

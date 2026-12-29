@@ -29,6 +29,7 @@ import { checkPlugin } from './plugin-check';
 import { searchPlugins, type SearchOptions } from './plugin-search';
 import { reportInstalled } from './plugin-telemetry';
 import { withPluginMutationLock } from './plugin-mutation-lock';
+import type { PlainExit } from '../utils/exit-codes';
 
 const USAGE = attachmentUsage('plugin');
 
@@ -37,7 +38,7 @@ export async function pluginCommand(
   args: readonly string[],
   env: PluginCommandEnvironment,
   options: ListOptions & SearchOptions = {}
-): Promise<number> {
+): Promise<PlainExit> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {
       console.error(USAGE);

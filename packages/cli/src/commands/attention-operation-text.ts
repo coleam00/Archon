@@ -21,7 +21,7 @@ import { retryLine } from '@archon/workflows/trigger-commands';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
 import { wakerElsewhereText } from './continuation-text';
-import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
+import { OPERATION_EXITS } from '../utils/exit-codes';
 import type { OperationText, OperationTextStore } from './operator-operations';
 
 /** `settled` and `nothingStarted` in words, then what the settlement started. */
@@ -56,7 +56,7 @@ type AttentionEntries = typeof attentionOperationEntries;
 
 /** What each attention operation prints. */
 export const ATTENTION_OPERATION_TEXT: {
-  [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name]>;
+  [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name], Name>;
 } = {
   attentionGet: {
     text: async result => attentionItemLines(result.item, 'full').join('\n'),
@@ -89,7 +89,8 @@ export const ATTENTION_OPERATION_TEXT: {
         next,
       ].join('\n');
     },
-    exitCode: result => (result.outcome === 'timeout' ? WAIT_DEADLINE_EXIT : 0),
+    exitCode: result =>
+      result.outcome === 'timeout' ? OPERATION_EXITS.attentionFeed.deadline.code : 0,
   },
   attentionLabel: {
     text: async result => {

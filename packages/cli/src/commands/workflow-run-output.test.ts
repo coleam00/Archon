@@ -44,7 +44,7 @@ import { makeContinuationRun } from '../test-support/workflow-continuation-fixtu
 import { presentRunResult, workflowEventLine } from './workflow-run-output';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { deadlineWaitCursor } from '@archon/workflows/store';
-import { resolveCliExitCode, WorkflowRunFailedError } from '../utils/workflow-exit-code';
+import { resolveCliExitCode, WorkflowRunFailedError } from '../utils/exit-codes';
 
 const trackTempRootsForOutput = trackTempRoots();
 

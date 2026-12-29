@@ -5,7 +5,7 @@
  */
 import type { NativeScheduleStatus, ScheduledExecutable } from '../triggers/native-schedule';
 import { writeStdout } from '../utils/stdout';
-import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
+import { REFUSAL_EXIT, type PlainExit } from '../utils/exit-codes';
 
 export type ScheduleOperation = 'install' | 'remove' | 'status';
 
@@ -40,14 +40,14 @@ export async function runScheduleCommand(
   action: string,
   json: boolean,
   outcome: () => Promise<ScheduleOutcome>
-): Promise<number> {
+): Promise<PlainExit | typeof REFUSAL_EXIT.code> {
   try {
     const done = await outcome();
     if (!done.ok) {
       if (json)
         await writeStdout(`${JSON.stringify({ ok: false, action, refusal: done.refusal })}\n`);
       else console.error(`Error: ${done.refusal.message}`);
-      return OPERATION_REFUSAL_EXIT;
+      return REFUSAL_EXIT.code;
     }
     await writeStdout(
       `${json ? JSON.stringify({ ok: true, action, ...done.result }) : done.text}\n`

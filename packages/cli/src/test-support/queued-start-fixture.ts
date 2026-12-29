@@ -32,6 +32,7 @@ export const QUEUED_START = {
     limit: 1,
     source: 'start',
     holders: [{ runId: 'holder', workflowName: 'plan' }],
+    waiters: [],
     queued: [],
   },
   holds: [],

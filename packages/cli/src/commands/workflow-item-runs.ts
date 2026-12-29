@@ -21,7 +21,7 @@ import {
 } from '@archon/core/services/item-attention-watch';
 import { workflowOperationErrorMessage } from '@archon/core/operations/workflow-operations';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
+import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 import {
   announceWaitAttached,
   announceWaitStart,
@@ -122,7 +122,7 @@ export async function writeItemRefusal(
   error: unknown,
   key: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const refusal = error instanceof ItemRunsRefusal ? error : undefined;
   const message = workflowOperationErrorMessage(error);
   if (json) {
@@ -198,7 +198,7 @@ export async function workflowWaitItemCommand(
   key: string,
   cwd: string,
   { json, timeoutSeconds }: { json?: boolean; timeoutSeconds?: number } = {}
-): Promise<number> {
+): Promise<CommandExit<'workflow wait'>> {
   let waits: ItemWait[];
   try {
     const read = await resolveItemWork(host, cwd, key);
@@ -237,7 +237,7 @@ export async function workflowWaitItemCommand(
 }
 
 /** 0 when a run needs attention or lost its owner, 3 when the deadline came first, else 1. */
-function waitItemExitCode(outcomes: readonly WaitOutcome['kind'][]): number {
+function waitItemExitCode(outcomes: readonly WaitOutcome['kind'][]): CommandExit<'workflow wait'> {
   if (outcomes.includes('attention') || outcomes.includes('owner_lost')) return 0;
-  return outcomes.includes('deadline') ? WAIT_DEADLINE_EXIT : 1;
+  return outcomes.includes('deadline') ? COMMAND_EXITS['workflow wait'].deadline.code : 1;
 }

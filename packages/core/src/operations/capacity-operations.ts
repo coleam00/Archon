@@ -1,7 +1,8 @@
 /**
  * The capacity operations: list how many runs each resource admits at once, with its live
- * holders and queued starts, and set that number for one resource. Each is the implementation
- * of its declaration in `./operator-declarations`; the operator table holds them.
+ * holders, the paused runs waiting for it and its queued starts, and set that number for one
+ * resource. Each is the implementation of its declaration in `./operator-declarations`; the
+ * operator table holds them.
  *
  * The number lives in the install config (`concurrency.resources.<resource>`) and nowhere
  * else: a set writes it there and then drains, so a start waiting on the resource is admitted
@@ -33,7 +34,7 @@ import {
   undrainedHosts,
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
 /**
  * What the capacity operations read: the store's slot read, beside the drain of queued
@@ -44,9 +45,7 @@ export type CapacityDeps = QueuedStartDrainDeps & {
 };
 
 export const capacityRefusalSchema = z.discriminatedUnion('code', [
-  /** Only the operator or an admin may change how many runs a resource admits. */
   notPermittedRefusalSchema,
-  /** The install config does not read, or cannot take the change. Nothing was written. */
   z.object({ code: z.literal('config_refused'), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
@@ -55,11 +54,13 @@ export type CapacityRefusal = z.infer<typeof capacityRefusalSchema>;
 export const capacityRefusals = refusalSet({
   name: 'CapacityRefusal',
   schema: capacityRefusalSchema,
-  kinds: { not_permitted: 'forbidden', config_refused: 'conflict', input_invalid: 'invalid' },
-  described: {
-    forbidden: 'Only the operator or an admin may change capacity',
-    conflict: 'The install config does not read, or cannot take the change; nothing was written',
-    invalid: 'The input does not fit: a resource name and a positive whole number',
+  byCode: {
+    ...notPermittedRefusals,
+    config_refused: {
+      kind: 'conflict',
+      meaning:
+        'The install config cannot be used, or changed as asked. Nothing was written; the message says what is wrong.',
+    },
   },
 });
 const { refuse } = capacityRefusals;
@@ -89,7 +90,14 @@ async function listCapacity(
   const listed = new Set(slots.map(slot => slot.resource));
   for (const [name, limit] of await loadResourceCapacities())
     if (!listed.has(name) && (resource === undefined || name === resource))
-      slots.push({ resource: name, limit, source: 'install_config', holders: [], queued: [] });
+      slots.push({
+        resource: name,
+        limit,
+        source: 'install_config',
+        holders: [],
+        waiters: [],
+        queued: [],
+      });
   return slots.sort((a, b) => compareCodeUnits(a.resource, b.resource));
 }
 
@@ -100,7 +108,10 @@ export const listCapacityResultSchema = z.object({
   resources: z.array(resourceSlotInspectionSchema),
 });
 
-/** Each resource's limit and where it comes from, its live holders and its queued starts. */
+/**
+ * Each resource's limit and where it comes from, its live holders, the paused runs waiting for
+ * it and its queued starts.
+ */
 const capacityList = operation(operatorDeclarations.capacityList, {
   input: listCapacityInputSchema,
   result: listCapacityResultSchema,
@@ -172,9 +183,7 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
 export const capacityReleaseRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may release a holder: it admits other users' attempts. */
   notPermittedRefusalSchema,
-  /** No provider attempt by that id holds capacity. */
   z.object({ code: z.literal('unknown_attempt'), message: z.string() }),
-  /** The attempt's process is still running on this host. Nothing was released. */
   z.object({ code: z.literal('owner_running'), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
@@ -183,17 +192,17 @@ export type CapacityReleaseRefusal = z.infer<typeof capacityReleaseRefusalSchema
 export const capacityReleaseRefusals = refusalSet({
   name: 'CapacityReleaseRefusal',
   schema: capacityReleaseRefusalSchema,
-  kinds: {
-    not_permitted: 'forbidden',
-    unknown_attempt: 'unknown',
-    owner_running: 'conflict',
-    input_invalid: 'invalid',
-  },
-  described: {
-    forbidden: 'Only the operator or an admin may release a provider attempt',
-    unknown: 'No provider attempt by that id holds capacity',
-    conflict: 'The attempt belongs to a process still running on this host; it was not released',
-    invalid: 'The input does not fit: an attempt id',
+  byCode: {
+    ...notPermittedRefusals,
+    unknown_attempt: {
+      kind: 'unknown',
+      meaning: 'No provider attempt with this id holds capacity.',
+    },
+    owner_running: {
+      kind: 'conflict',
+      meaning:
+        "The attempt's process on this host may still be running, so its capacity was not released.",
+    },
   },
 });
 

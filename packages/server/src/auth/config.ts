@@ -95,28 +95,25 @@ export function isApiGateEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
   return isWebAuthEnabled(env) && env.ARCHON_WEB_AUTH_REQUIRED !== 'false';
 }
 
-/** The trusted reverse-proxy identity header when `ARCHON_WEB_AUTH_HEADER` is unset. */
-export const DEFAULT_WEB_AUTH_HEADER = 'X-Archon-User';
-
 /**
- * The header Archon trusts to name the web user. Every path that reads or
- * reports it calls this, so soft attribution, run actors, the strict credential
- * guard and the startup warning cannot disagree about which header counts.
+ * The header Archon trusts to name the web user, undefined unless the operator set
+ * `ARCHON_WEB_AUTH_HEADER`. There is no default: only the operator knows whether a
+ * proxy owns a header, and without one any client could send it. Every path that
+ * reads or reports the header calls this, so they cannot disagree about it.
  */
-export function webAuthHeaderName(env: NodeJS.ProcessEnv = process.env): string {
-  return env.ARCHON_WEB_AUTH_HEADER || DEFAULT_WEB_AUTH_HEADER;
+export function webAuthHeaderName(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.ARCHON_WEB_AUTH_HEADER?.trim() || undefined;
 }
 
 /**
  * Whether distinct users reach this install: Better Auth configured, or a reverse
- * proxy supplying `ARCHON_WEB_AUTH_HEADER`. The header name has a default that is
- * honored even when unset, so only an operator setting the variable signals a
- * multi-user install. Where this holds, web and CLI conversations are private to
- * their creator and a request without an identity acts on no run; a solo install
- * owns nothing, refuses nothing, and treats that request as the operator.
+ * proxy naming them in the `ARCHON_WEB_AUTH_HEADER` header. Where this holds, web and
+ * CLI conversations are private to their creator and a request without an identity acts
+ * on no run; a solo install owns nothing, refuses nothing, and treats that request as
+ * the operator.
  */
 export function installHasDistinctUsers(env: NodeJS.ProcessEnv = process.env): boolean {
-  return isWebAuthEnabled(env) || Boolean(env.ARCHON_WEB_AUTH_HEADER);
+  return isWebAuthEnabled(env) || webAuthHeaderName(env) !== undefined;
 }
 
 /**

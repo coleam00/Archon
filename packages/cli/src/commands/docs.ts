@@ -8,6 +8,7 @@ import type { BundledPacks } from '@archon/workflows/bundled-scope';
 import { type DocsGroup, docsSection } from '../docs/docs-site';
 import { type DocsFiles, writeDocsFolder } from '../docs/docs-folder';
 import { fail } from '../routes/context';
+import type { PlainExit } from '../utils/exit-codes';
 import { writeStdout } from '../utils/stdout';
 
 export interface DocsEnvironment {
@@ -22,7 +23,10 @@ export interface DocsEnvironment {
 
 const EXAMPLES = 'examples';
 
-export async function docsCommand(args: readonly string[], env: DocsEnvironment): Promise<number> {
+export async function docsCommand(
+  args: readonly string[],
+  env: DocsEnvironment
+): Promise<PlainExit> {
   const [page, ...rest] = args;
   if (rest.length > 0) return await fail(env.json, 'Usage: archon docs [<page>[#<heading>]]');
   if (page === undefined) return await printIndex(env);
@@ -41,7 +45,7 @@ function parseReference(reference: string): { path: string; anchor: string } {
   return { path: path.replace(/^\/+|\/+$/g, ''), anchor };
 }
 
-async function printPage(path: string, anchor: string, env: DocsEnvironment): Promise<number> {
+async function printPage(path: string, anchor: string, env: DocsEnvironment): Promise<PlainExit> {
   const slug = path.replace(/\.mdx?$/, '').replace(/\/index$/, '');
   const pages = env.groups.flatMap(group => group.pages);
   const page = pages.find(candidate => candidate.slug === slug);
@@ -68,7 +72,7 @@ function unknownPage(slug: string, pages: readonly { slug: string }[]): string {
 }
 
 /** An example file, or for a folder the files in it. */
-async function printExample(path: string, env: DocsEnvironment): Promise<number> {
+async function printExample(path: string, env: DocsEnvironment): Promise<PlainExit> {
   const files = exampleFiles(await env.readPacks());
   const content = files.get(path);
   if (content !== undefined) {
@@ -90,7 +94,7 @@ function exampleFiles(packs: BundledPacks): DocsFiles {
   );
 }
 
-async function printIndex(env: DocsEnvironment): Promise<number> {
+async function printIndex(env: DocsEnvironment): Promise<PlainExit> {
   const packs = await env.readPacks();
   const pages = env.groups.flatMap(group => group.pages);
   const files: DocsFiles = new Map([
