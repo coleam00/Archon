@@ -114,7 +114,11 @@ function requestedClientId(
         ? new URLSearchParams(fields.oauth_query).get('client_id')
         : undefined;
     case 'token':
-      return basicClientId(request.headers.get('Authorization')) ?? fields.client_id;
+      return (
+        basicClientId(request.headers.get('Authorization')) ??
+        fields.client_id ??
+        assertedClientId(fields.client_assertion)
+      );
   }
 }
 
@@ -127,6 +131,16 @@ function basicClientId(authorization: string | null): string | undefined {
     // The provider refuses a malformed header itself, and that refusal is what is being logged.
     return undefined;
   }
+}
+
+/**
+ * The client id a JWT client assertion claims, read as the provider reads it: `sub`, else `iss`.
+ * A `private_key_jwt` client need not send `client_id` beside it. Undefined for a malformed one.
+ */
+function assertedClientId(assertion: unknown): unknown {
+  if (typeof assertion !== 'string') return undefined;
+  const claims = jsonFields(Buffer.from(assertion.split('.')[1] ?? '', 'base64url').toString());
+  return claims.sub ?? claims.iss;
 }
 
 interface Refusal {

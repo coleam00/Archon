@@ -12,6 +12,7 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { captureOutput } from '@archon/paths/test-utils';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { createPrivateKeyJwtAuth } from '@modelcontextprotocol/client';
 import type { AuthInstance } from './instance';
 
 // Taken before the mocks below replace the modules.
@@ -133,6 +134,21 @@ async function register(
     },
     peer
   );
+}
+
+/** A `private_key_jwt` client's key: the private JWK it signs with and the JWKS it registers. */
+async function signingKey() {
+  const { privateKey } = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const privateJwk = await crypto.subtle.exportKey('jwk', privateKey);
+  const { kty, crv, x, y } = privateJwk;
+  return {
+    privateJwk,
+    jwks: { keys: [{ kty, crv, x, y, kid: 'key-1', alg: 'ES256', use: 'sig' }] },
+  };
 }
 
 /** A valid MCP 2026-07-28 metadata document for `clientId`, served as JSON. */
@@ -402,16 +418,11 @@ describe('dynamic client registration', () => {
   });
 
   test('a private_key_jwt client registers with its public key and gets no secret', async () => {
-    const { publicKey } = await crypto.subtle.generateKey(
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      true,
-      ['sign', 'verify']
-    );
-    const { kty, crv, x, y } = await crypto.subtle.exportKey('jwk', publicKey);
+    const { jwks } = await signingKey();
     const res = await register({
       ...DCR_BODY,
       token_endpoint_auth_method: 'private_key_jwt',
-      jwks: { keys: [{ kty, crv, x, y, kid: 'key-1', alg: 'ES256', use: 'sig' }] },
+      jwks,
     });
     expect(res.status).toBe(201);
     const client = (await res.json()) as Record<string, unknown>;
@@ -789,6 +800,57 @@ describe('a refused client leaves one log line', () => {
     expect(JSON.stringify(entry)).not.toContain('basic-secret');
 
     const malformed = await onlyRefusal(() => postToken(form, basic('no-separator')));
+    expect(malformed).toMatchObject({ endpoint: 'token', error: 'invalid_client' });
+    expect(malformed).not.toHaveProperty('clientId');
+  });
+
+  test('a token request names its client only in a signed assertion, as the MCP SDK sends it', async () => {
+    const { mcpOAuthFlow } = await import('../test-support/mcp-oauth-flow');
+    const { privateJwk, jwks } = await signingKey();
+    const registered = await register({
+      ...DCR_BODY,
+      redirect_uris: [HOSTED_CALLBACK],
+      token_endpoint_auth_method: 'private_key_jwt',
+      jwks,
+    });
+    const { client_id: clientId } = (await registered.json()) as { client_id: string };
+    const { code } = await mcpOAuthFlow(app, { clientId }).authorize(
+      await flow.signIn('assertion@example.test'),
+      { scope: SCOPE }
+    );
+    const form = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: (await pkce()).verifier,
+      redirect_uri: HOSTED_CALLBACK,
+      resource: RESOURCE,
+    });
+    const sign = createPrivateKeyJwtAuth({
+      issuer: clientId,
+      subject: clientId,
+      privateKey: { ...privateJwk },
+      alg: 'ES256',
+      audience: ISSUER,
+    });
+    await sign(new Headers(), form, `${ISSUER}/oauth2/token`);
+    expect(form.has('client_id')).toBe(false);
+
+    const { text, refused } = await logged(() => postToken(Object.fromEntries(form)));
+    expect(refused).toHaveLength(1);
+    // The provider verified the assertion before it refused the verifier.
+    expect(refused[0]).toMatchObject({
+      endpoint: 'token',
+      clientId,
+      status: 400,
+      error: 'invalid_grant',
+      description: 'code verification failed',
+    });
+    const parts = form.get('client_assertion')?.split('.') ?? [];
+    expect(parts).toHaveLength(3);
+    expect(parts.filter(part => text.includes(part))).toEqual([]);
+
+    form.set('client_assertion', 'not-a-jwt');
+    const malformed = await onlyRefusal(() => postToken(Object.fromEntries(form)));
     expect(malformed).toMatchObject({ endpoint: 'token', error: 'invalid_client' });
     expect(malformed).not.toHaveProperty('clientId');
   });
