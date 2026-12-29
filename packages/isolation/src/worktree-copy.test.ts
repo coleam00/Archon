@@ -68,6 +68,17 @@ describe('copyWorktreeFile', () => {
     expect(existsSync(join(root, 'outside-copy.txt'))).toBe(false);
   });
 
+  test('refuses an absolute entry, whether or not the joined path exists', async () => {
+    const { repo, worktree } = makeRoots();
+    const entries = ['/.env', join(repo, '.env'), '/etc/hosts'];
+
+    expect(await copyWorktreeFiles(repo, worktree, entries)).toEqual({
+      copied: [],
+      problems: entries.map(entry => ({ entry, kind: 'outside_root' })),
+    });
+    expect(existsSync(join(worktree, '.env'))).toBe(false);
+  });
+
   test('copies a file whose name starts with two dots', async () => {
     const { repo, worktree } = makeRoots();
     writeFileSync(join(repo, '..cache'), 'cached');

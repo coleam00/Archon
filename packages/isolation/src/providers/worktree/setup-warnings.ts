@@ -36,7 +36,7 @@ export function copyWarning(problem: CopyProblem, copyFiles: readonly string[]):
   const notCopied = `${entryName('copyFiles', problem, copyFiles)} was not copied into this run's worktree`;
   switch (problem.kind) {
     case 'outside_root':
-      return `${notCopied}: it must be a path that stays inside the repository.`;
+      return `${notCopied}: it must be a relative path that stays inside the repository.`;
     case 'copy_failed':
       return `${notCopied}: the copy failed${withCode(problem.code)}.`;
   }

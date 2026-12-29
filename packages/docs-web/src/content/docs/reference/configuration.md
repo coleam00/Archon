@@ -663,7 +663,7 @@ worktree:
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
 - Per-entry failures are isolated — one bad entry won't abort the rest. The run started in the new worktree reports each other failure (permissions, disk full) as a [notice](/getting-started/operate/#notices-what-the-work-did).
-- Path-traversal attempts (entries resolving outside the repo root, or absolute paths on a different drive) are rejected — the entry is skipped and reported the same way.
+- Absolute entries and path-traversal attempts (entries resolving outside the repo root) are rejected — the entry is skipped and reported the same way.
 
 **Interaction with `worktree.path`:** The copy step runs identically (and is still a no-op with no `copyFiles`) whether worktrees live under `~/.archon/workspaces/<owner>/<repo>/worktrees/` (default) or inside the repo at `<repoRoot>/<worktree.path>/` (repo-local). Both layouts get the same gitignored-file treatment.
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- An absolute `worktree.copyFiles` entry is refused and reported, as `worktree.linkFiles` does, instead of skipped in silence. If an entry such as `/.env` worked for you, drop the leading slash. (#8624)
+
 ## [0.21.1] - 2026-12-29
 
 A security fix for servers with web login. Nothing else changes.
