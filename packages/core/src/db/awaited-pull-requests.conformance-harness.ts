@@ -4,6 +4,7 @@
  * is the test's, so a minute passes when the test says so.
  */
 import { expect, test } from 'bun:test';
+import { rootLogger, setLogSink } from '@archon/paths';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import type { PullRequestAnswer } from '@archon/workflows/pull-request-read';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
@@ -91,6 +92,21 @@ async function site(store: IWorkflowStore, db: IDatabase, name = 'awaits') {
   };
 }
 
+/** The log lines `body` writes. */
+async function linesOf(body: () => Promise<unknown>): Promise<string[]> {
+  const lines: string[] = [];
+  const { level } = rootLogger;
+  rootLogger.level = 'info';
+  const previous = setLogSink(line => lines.push(line));
+  try {
+    await body();
+  } finally {
+    setLogSink(previous);
+    rootLogger.level = level;
+  }
+  return lines;
+}
+
 export function describeAwaitedPullRequestConformance(makeHarness: () => Promise<Harness>): void {
   const withStore = async (body: (store: IWorkflowStore, db: IDatabase) => Promise<void>) => {
     const harness = await makeHarness();
@@ -165,6 +181,10 @@ export function describeAwaitedPullRequestConformance(makeHarness: () => Promise
       await on.until('a', url(1));
       const shown = 'the pull request could not be read: forge says no';
       expect(await on.keeping('a')).toEqual([shown]);
+      // The setter's login failed, which says nothing of the host's: the host reads at once.
+      on.later(1000);
+      await on.pass();
+      expect(on.asked()).toHaveLength(1);
       // Each failure waits longer than the last: one minute, then two.
       on.later();
       await on.pass();
@@ -189,6 +209,78 @@ export function describeAwaitedPullRequestConformance(makeHarness: () => Promise
       on.later(15 * MINUTE);
       await on.pass();
       expect(await on.keeping('a')).toEqual([]);
+    });
+  });
+
+  test('the log says once that reads started to fail, that they need a person, and that they work again', async () => {
+    await withStore(async (store, db) => {
+      const on = await site(store, db);
+      const logged = async (state: State): Promise<unknown[]> => {
+        on.forge.set(url(1), state);
+        on.later(15 * MINUTE);
+        return (await linesOf(on.pass)).map(line => {
+          expect(line).not.toContain('forge says no');
+          const { msg, level, pullRequest, projectKey, kind } = JSON.parse(line);
+          expect({ level, pullRequest, projectKey }).toEqual({
+            level: 40,
+            pullRequest: url(1),
+            projectKey: on.projectKey,
+          });
+          return [msg, kind];
+        });
+      };
+      const down = { down: 'authorization' };
+      on.forge.set(url(1), down);
+      // The setter's own failed read is no failure of the host, and setting it again is none either.
+      expect(await linesOf(() => on.until('a', url(1)))).toEqual([]);
+      expect(await logged(down)).toEqual([['awaited_pull_request.read_failing', 'authorization']]);
+      await on.until('b', url(1));
+      expect(await logged(down)).toEqual([]);
+      on.forge.set(url(1), 'open');
+      await on.until('c', url(1));
+      expect(await logged(down)).toEqual([
+        ['awaited_pull_request.read_needs_person', 'authorization'],
+      ]);
+      expect(await logged(down)).toEqual([]);
+      // Nobody is needed for a while, but the reads still fail.
+      expect(await logged({ down: 'unavailable' })).toEqual([]);
+      expect(await logged('open')).toEqual([
+        ['awaited_pull_request.read_recovered', 'unavailable'],
+      ]);
+      expect(await logged('open')).toEqual([]);
+    });
+  });
+
+  test('a recorded change that is no pull request is no failing read to the log', async () => {
+    await withStore(async (store, db) => {
+      const on = await site(store, db);
+      await on.untilItem('a', 'b');
+      await on.change('b', url(1));
+      on.forge.set(url(1), { down: 'not_a_pull_request' });
+      expect(await linesOf(on.pass)).toEqual([]);
+      expect(on.asked()).toEqual([url(1)]);
+    });
+  });
+
+  test('setting a wait keeps what its read found, and brings a host that backs off back within a minute', async () => {
+    await withStore(async (store, db) => {
+      const on = await site(store, db);
+      on.forge.set(url(1), { down: 'authorization' });
+      await on.until('a', url(1));
+      for (let failed = 0; failed < 5; failed += 1) {
+        on.later(15 * MINUTE);
+        await on.pass();
+      }
+      on.asked();
+      on.forge.set(url(1), 'closed');
+      await on.until('b', url(1));
+      // The host's failure stands beside the setter's answer until the host reads again.
+      expect(await on.keeping('b')).toEqual([
+        'the pull request was closed without merging, and could not be read again: forge says no',
+      ]);
+      await on.pass();
+      expect(on.asked()).toEqual([url(1)]);
+      expect(await on.keeping('b')).toEqual(['the pull request was closed without merging']);
     });
   });
 

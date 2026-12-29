@@ -102,6 +102,13 @@ Over HTTP these are `POST /api/attention/claim` and `POST /api/attention/answer`
 
 Only entries of the kind `ask` take an answer. [What an entry means](/getting-started/operate/#what-an-entry-means) lists the kinds. A release can add one: show a kind you do not know, do not drop it.
 
-An `unmet_hold` entry has the held `item`, the `hold`, what it waits for in `until`, and `why` that cannot happen. To let the work start, withdraw the hold by `hold.setId`. The entry closes by itself when the awaited item can land again.
+An `unmet_hold` entry has the held `item`, the `hold`, what it waits for in `until`, and `why` that needs someone. `cause.kind` is one of:
+
+- `item_ended`: `cause.item` ended without landing. Start work on it again.
+- `pull_request_closed`: reopen the pull request.
+- `pull_request_unreadable`: repair the access or the URL. `cause.item` is the item whose recorded change cannot be read, or `null` when the hold names the pull request itself.
+- `waits_on_each_other`: end one of the waits.
+
+Withdrawing the hold by `hold.setId` starts the held work. The entry closes by itself when the wait can end again.
 
 A run that has several sub-runs asking has one entry per sub-run. `item.run.fanOut.parentRunId` groups them. Read `item.run` as optional: a question that a completed run left on its item has none.

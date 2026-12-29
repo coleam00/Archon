@@ -165,7 +165,9 @@ The first ends by itself when `issue-41` has landed: its merge is recorded, or e
 
 - A stage can set it in a `bash:` node and end. Its next start waits, then goes on in the same checkout.
 - Archon must know the awaited item. If it does not, record a title first: `archon item title-set`.
-- If the awaited item or pull request closes without a merge, or items wait on each other, the hold stays and attention shows `unmet_hold` with the commands: start the held work now, go on with the other, or end the held item.
+- The hold stays when the awaited item or pull request closes without a merge, when Archon cannot read the pull request, or when items wait on each other. Attention then shows `unmet_hold` with the cause and what to do about it.
+- Withdrawing the hold starts the held work. If its URL is wrong, set a hold on the right one first.
+- The log of the server and of `archon workflow wake` says when a pull request cannot be read. An installed wake job keeps no log: use `archon hold list`.
 - Withdraw it with `--set-id`. A plain `hold withdraw --item` leaves it, and `hold allow` cannot except it.
 
 ### A hold on an ended run

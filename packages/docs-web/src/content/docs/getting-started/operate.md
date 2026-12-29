@@ -56,7 +56,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
 | `owner_lost` | The process of a run is gone | Check that it is, then resume or abandon |
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
-| `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Withdraw the hold, go on with what it waits for, or end the held item |
+| `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Do what the entry says for its cause. Withdrawing the hold starts the held work |
 | `overdue_wait` | An awaited event is late | Find out why, or withdraw the wait |
 | `unreadable` | A paused run that Archon cannot continue | Read the reason, then resume or abandon |
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |

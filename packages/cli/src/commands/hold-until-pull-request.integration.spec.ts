@@ -44,11 +44,12 @@ async function withForge(label: string) {
   const forge = (states: Record<number, string>): void =>
     writeFileSync(state, JSON.stringify(states));
   forge({});
-  const ok = async (cliRoute: CliRoute, args: string[]): Promise<string> => {
-    const done = await fixture.cli(cliRoute, args);
-    if (done.exitCode !== 0) throw new Error(done.stderr || done.stdout);
-    return done.stdout;
+  const done = async (cliRoute: CliRoute, args: string[]) => {
+    const output = await fixture.cli(cliRoute, args);
+    if (output.exitCode !== 0) throw new Error(output.stderr || output.stdout);
+    return output;
   };
+  const ok = async (cliRoute: CliRoute, args: string[]) => (await done(cliRoute, args)).stdout;
   return {
     fixture,
     forge,
@@ -58,16 +59,17 @@ async function withForge(label: string) {
       existsSync(`${state}.reads`)
         ? readFileSync(`${state}.reads`, 'utf8').trim().split('\n').length
         : 0,
-    /** The one thing that runs: a wake pass, once every read is due again. */
-    wake: async () => {
+    /** The one thing that runs: a wake pass, once every read is due again. Returns its log. */
+    wake: async (): Promise<string> => {
       await fixture.outside(async () => {
         const { getDatabase } = await import('@archon/core/db/connection');
         await getDatabase().query('UPDATE remote_agent_pull_request_reads SET next_read_at = $1', [
           new Date(0).toISOString(),
         ]);
       });
-      await ok(route.wake, ['workflow', 'wake']);
+      const { stderr } = await done(route.wake, ['workflow', 'wake']);
       await fixture.settle();
+      return stderr;
     },
   };
 }
@@ -114,11 +116,18 @@ test('a stage waits for a pull request through a close, a refused read and a reo
       kind: 'unmet_hold',
       item: expect.objectContaining({ key: 'issue-1' }),
       until: { kind: 'pull_request_merged', pullRequest: url(5) },
+      cause: { kind: 'pull_request_closed' },
     })
+  );
+  expect(await ok(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
+    `Waiting for:\n  pull request ${url(5)} to merge: the pull request was closed without merging`
   );
 
   forge({ 5: 'down' });
-  await wake();
+  const failing = (await wake()).split('\n').filter(line => line.includes('read_failing'));
+  expect(failing).toEqual([expect.stringContaining(url(5))]);
+  expect(failing[0]).toContain('authorization');
+  expect(failing[0]).not.toContain('login refused');
   for (const read of [
     await ok(route.hold, ['hold', 'list']),
     await ok(route.runs, ['workflow', 'runs', '--item', 'issue-1']),
@@ -130,7 +139,7 @@ test('a stage waits for a pull request through a close, a refused read and a reo
   expect(runs(fixture)).toHaveLength(1);
 
   forge({ 5: 'merged' });
-  await wake();
+  expect(await wake()).toContain('awaited_pull_request.read_recovered');
   const [, carriedOn] = await settledRuns(fixture, 2);
   expect([carriedOn?.workflow_name, carriedOn?.status]).toEqual(['carry-on', 'completed']);
   expect(carriedOn?.working_path).toBe(worktree);
