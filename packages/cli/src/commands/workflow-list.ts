@@ -5,6 +5,7 @@ import { formatFixtureReport, runFixtures } from '@archon/workflows/fixture-runn
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import { workflowSourceConfigFrom } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { messageInput } from '@archon/workflows/workflow-inputs';
 import type {
   WorkflowLoadError,
   WorkflowLoadResult,
@@ -52,8 +53,21 @@ export interface WorkflowJsonEntry {
   webSearchMode?: string;
   /** Keys the workflow's YAML declares that the engine drops (#2213). */
   parseWarnings?: string[];
+  /** The message a start needs or takes, when a declared input is filled by it. */
+  message?: { input: string; required: boolean; description?: string };
   /** Why the workflow is deprecated: its pack's `deprecated:` message, else its own. */
   deprecated?: string;
+}
+
+function messageOf(workflow: WorkflowWithSource['workflow']): WorkflowJsonEntry['message'] {
+  const input = messageInput(workflow.inputs);
+  if (input === undefined) return undefined;
+  const { required, description } = input.spec;
+  return {
+    input: input.name,
+    required: required === true,
+    ...(description === undefined ? {} : { description }),
+  };
 }
 
 function deprecationOf(workflow: WorkflowWithSource['workflow']): string | undefined {
@@ -263,6 +277,8 @@ function workflowJsonEntry(
   if (declared?.effort !== undefined) entry.effort = declared.effort;
   if (w.webSearchMode !== undefined) entry.webSearchMode = w.webSearchMode;
   if (parseWarnings && parseWarnings.length > 0) entry.parseWarnings = [...parseWarnings];
+  const message = messageOf(w);
+  if (message !== undefined) entry.message = message;
   const deprecated = deprecationOf(w);
   if (deprecated !== undefined) entry.deprecated = deprecated;
   return entry;
@@ -279,6 +295,11 @@ function printWorkflowEntry(
   );
   if (declared?.provider) {
     console.log(`    Provider: ${declared.provider}`);
+  }
+  const message = messageOf(workflow);
+  if (message !== undefined) {
+    const need = message.required ? 'required' : 'optional';
+    console.log(`    Message (${need})${message.description ? `: ${message.description}` : ''}`);
   }
   const deprecated = deprecationOf(workflow);
   if (deprecated !== undefined) console.log(`    Deprecated: ${deprecated}`);

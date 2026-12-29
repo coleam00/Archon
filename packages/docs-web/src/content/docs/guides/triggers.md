@@ -77,7 +77,7 @@ This rule runs a workflow every 30 minutes. Save it anywhere, for example as `re
 - `launch.cwd` is the absolute path of a registered project's checkout.
 - `isolation` is `default` (a worktree of its own, the usual choice), `in-place` (the checkout itself) or `worktree` with a `branch`.
 - `resource` names work that must not overlap. `overlap` is `queue` or `skip`. [Starts](/guides/starts/#limit-how-many-run-at-once) says what each does.
-- `inputs` are fixed values. An input the workflow does not declare refuses the start.
+- `inputs` are fixed values. An input the workflow does not declare refuses the start. A rule sends no message: when the workflow [requires one](/reference/workflow-language/#require-a-message), give the input it fills.
 
 Fire it once by hand before you install the timer:
 

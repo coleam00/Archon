@@ -433,7 +433,7 @@ Follow the run with `GET /api/workflows/runs/{runId}`. A refused start answers w
 
 `refusal.code` names the reason and decides the status; the [row above](#runs) lists each.
 
-**Supplying declared inputs.** A workflow that declares [`inputs:`](/reference/workflow-language/#inputs-and-returns) takes their values through an optional `inputs` map. Omit a name to take its declared `default:`; an empty object is the same as omitting the field. A missing **required** input is refused as `missing_inputs`, and an **undeclared** name is refused as `refused`, before any worktree, clone or AI cost.
+**Supplying declared inputs.** A workflow that declares [`inputs:`](/reference/workflow-language/#inputs-and-returns) takes their values through an optional `inputs` map. Omit a name to take its declared `default:`; an empty object is the same as omitting the field. A missing **required** input is refused as `missing_inputs`, and an **undeclared** name is refused as `refused`, before any worktree, clone or AI cost. `message` fills the input a workflow declares [`from: message`](/reference/workflow-language/#require-a-message): send `message` or that input, not both. When it is required, a missing or blank `message` is refused as `missing_inputs`, and the refusal says what to write.
 
 ```bash
 curl -X POST http://localhost:3090/api/run/start \

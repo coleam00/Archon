@@ -705,7 +705,7 @@ async function checkFixture(
   };
   try {
     const execCode = parsed.execCode;
-    const inputs = resolveTopLevelInputs(ws.workflow, parsed.declaration.inputs);
+    const inputs = resolveTopLevelInputs(ws.workflow, parsed.declaration.inputs, '');
     const config = await resolveFixtureConfig(options, execCode);
     const run = (workspace: string): Promise<DryRunResult> =>
       dryRunWorkflow({

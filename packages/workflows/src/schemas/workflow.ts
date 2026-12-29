@@ -131,7 +131,8 @@ export type WorkflowRunBudget = z.infer<typeof workflowRunBudgetSchema>;
  *    of a workflow with an unsatisfied required input fails before any cost.
  *  - `default`  — value used when a caller omits the input (mutually exclusive
  *    with `required: true`; the loader drops any key that declares both).
- *  - `description` — human documentation only, unused by the engine.
+ *  - `description` — documentation for whoever starts the workflow. The engine only repeats
+ *    it, when it refuses a start that lacks the message (`missingInputsText`).
  *
  * This is declarative metadata the engine needs to wire and validate `with:`
  * against — it coordinates, it does not compute (Workflow Language Constitution).
@@ -143,6 +144,12 @@ export const workflowInputSpecSchema = z.object({
   // logical type through the input contract instead of arriving as text.
   default: jsonValueSchema.optional(),
   description: z.string().optional(),
+  /**
+   * `message`: the start's message (`$ARGUMENTS`) fills this input when it is not given
+   * directly, and blank text is no value for it. At most one input of a workflow takes it.
+   * `suppliedWithMessage` in workflow-inputs.ts holds the rule.
+   */
+  from: z.literal('message').optional(),
   /**
    * Fill this input, when the run is not supplied it, with the result of the latest
    * completed run of the named workflow on the run's item: the value its `returns:` node

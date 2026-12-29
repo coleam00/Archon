@@ -7,7 +7,7 @@ import {
   workflowContainerPolicySchema,
   workflowWorktreePolicySchema,
 } from '../schemas/workflow';
-import type { WorkflowDefinition } from '../schemas/workflow';
+import type { WorkflowDefinition, WorkflowInputSpec } from '../schemas/workflow';
 import { parseContainerPolicy, parseWorktreePolicy } from './workflow-fields';
 
 // ---------------------------------------------------------------------------
@@ -159,6 +159,58 @@ nodes:
     expect(workflow).toBeNull();
     expect(error?.error).toContain("'prior'");
     for (const text of named) expect(error?.error).toContain(text);
+  });
+
+  // Any other input with these mistakes is dropped with a warning; dropping this one would let
+  // the workflow start without the message it needs.
+  it.each([
+    ['task: { required: true, from: mesage }', "'task' declares 'from', but is invalid"],
+    ['task: { required: "yes", from: message }', "'task' declares 'from', but is invalid"],
+    [
+      '1task: { required: true, from: message }',
+      "'1task' declares 'from', but its name is invalid",
+    ],
+    ['task: { required: true, default: x, from: message }', "'required' and 'default'"],
+    ['task: { session: true, from: message }', "cannot declare 'from'"],
+    ['task: { result_of: build, from: message }', "'result_of' and 'from'"],
+    ['task: { history_of: build, from: message }', "'history_of' and 'from'"],
+    ['{ task: { from: message }, note: { from: message } }', "'task' and 'note' both declare"],
+  ])('refuses to load a message input declared %s', (inputs, named) => {
+    const { workflow, error } = parseWorkflow(
+      `
+name: message
+description: a mistaken message input
+inputs:
+  ${inputs}
+nodes:
+  - id: build
+    prompt: "hi"
+`,
+      'message.yaml'
+    );
+    expect(workflow).toBeNull();
+    expect(error?.error).toContain(named);
+  });
+
+  it.each([
+    ['{ required: true, from: message }', { required: true, from: 'message' }],
+    ['{ from: message, default: tidy }', { from: 'message', default: 'tidy' }],
+    ['{ from: message }', { from: 'message' }],
+  ])('loads a message input declared %s', (spec, parsed) => {
+    const { workflow, error } = parseWorkflow(
+      `
+name: message
+description: a message input
+inputs:
+  task: ${spec}
+nodes:
+  - id: build
+    prompt: "hi"
+`,
+      'message.yaml'
+    );
+    expect(error).toBeNull();
+    expect(workflow?.inputs).toEqual({ task: parsed as WorkflowInputSpec });
   });
 
   it('loads history_of inputs, with or without reset_on', () => {

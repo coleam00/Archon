@@ -5,7 +5,7 @@ import {
   resolveTopLevelInputs,
   WorkflowMissingInputsError,
 } from './workflow-requirements';
-import { WorkflowInputContractError } from '../workflow-inputs';
+import { missingInputsText, WorkflowInputContractError } from '../workflow-inputs';
 
 describe('assertWorkflowRequirementsMet', () => {
   test('passes when there are no requirements', () => {
@@ -37,15 +37,16 @@ describe('assertWorkflowRequirementsMet', () => {
 
 describe('resolveTopLevelInputs (#2470, #2554)', () => {
   test('returns undefined with no declared inputs and nothing supplied', () => {
-    expect(resolveTopLevelInputs({}, undefined)).toBeUndefined();
-    expect(resolveTopLevelInputs({ inputs: {} }, undefined)).toBeUndefined();
+    expect(resolveTopLevelInputs({}, undefined, '')).toBeUndefined();
+    expect(resolveTopLevelInputs({ inputs: {} }, undefined, '')).toBeUndefined();
   });
 
   test('passes when all declared inputs are optional or defaulted', () => {
     expect(
       resolveTopLevelInputs(
         { inputs: { a: { default: 'x' }, b: { description: 'opt' } } },
-        undefined
+        undefined,
+        ''
       )
     ).toBeUndefined();
   });
@@ -56,7 +57,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
     expect(
       resolveTopLevelInputs(
         { name: 'block', inputs: { diff: { required: true }, style: { default: 'strict' } } },
-        { diff: 'D' }
+        { diff: 'D' },
+        ''
       )
     ).toEqual({ diff: 'D' });
   });
@@ -65,7 +67,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
     expect(
       resolveTopLevelInputs(
         { name: 'block', inputs: { diff: { required: true }, plan: { required: true } } },
-        { diff: 'D', plan: 'P' }
+        { diff: 'D', plan: 'P' },
+        ''
       )
     ).toEqual({ diff: 'D', plan: 'P' });
   });
@@ -78,7 +81,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
           name: 'block',
           inputs: { diff: { required: true }, plan: { required: true }, style: { default: 's' } },
         },
-        undefined
+        undefined,
+        ''
       );
     } catch (err) {
       thrown = err;
@@ -98,7 +102,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
     try {
       resolveTopLevelInputs(
         { name: 'block', inputs: { diff: { required: true }, plan: { required: true } } },
-        { diff: 'D' }
+        { diff: 'D' },
+        ''
       );
     } catch (err) {
       thrown = err;
@@ -109,7 +114,7 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
   test('rejects an undeclared key the same way a composing `with:` map is rejected', () => {
     let thrown: unknown;
     try {
-      resolveTopLevelInputs({ name: 'block', inputs: { style: {} } }, { stlye: 'terse' });
+      resolveTopLevelInputs({ name: 'block', inputs: { style: {} } }, { stlye: 'terse' }, '');
     } catch (err) {
       thrown = err;
     }
@@ -121,8 +126,21 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
   });
 
   test('a workflow declaring no inputs keeps Phase-1 passthrough for supplied values', () => {
-    expect(resolveTopLevelInputs({ name: 'legacy' }, { anything: 'goes' })).toEqual({
+    expect(resolveTopLevelInputs({ name: 'legacy' }, { anything: 'goes' }, '')).toEqual({
       anything: 'goes',
     });
+  });
+
+  test('the message fills its input, and a start without one is refused with the shared text', () => {
+    const workflow = {
+      name: 'fix',
+      inputs: { task: { required: true, from: 'message' as const } },
+    };
+    expect(resolveTopLevelInputs(workflow, undefined, 'the bug')).toEqual({ task: 'the bug' });
+    expect(resolveTopLevelInputs(workflow, { task: 'the bug' }, '')).toEqual({ task: 'the bug' });
+    expect(() => resolveTopLevelInputs(workflow, undefined, '  ')).toThrow(
+      missingInputsText(workflow, ['task'], () => '')
+    );
+    expect(() => resolveTopLevelInputs(workflow, { task: 'a' }, 'b')).toThrow('gives both');
   });
 });

@@ -26,7 +26,7 @@ import {
   type WorkflowModelScope,
 } from './node-model-resolution';
 import type { DagNode, ResolvedWorkflow } from './schemas';
-import { isExecNode, isLoopGroupNode } from './schemas';
+import { isExecNode, isLoopGroupNode, isWorkflowNode } from './schemas';
 import type { ScriptRuntime } from './script-runtime';
 import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
@@ -43,7 +43,7 @@ import { validateScriptNode } from './validator/scripts';
 import { validateShellOutputRefs } from './validator/shell-output-refs';
 import { validateSkills } from './validator/skills';
 import type { ValidationConfig, ValidationIssue } from './validator/types';
-import { validateBundledWorkflowTarget } from './validator/workflow-targets';
+import { childStartIssues, validateBundledWorkflowTarget } from './validator/workflow-targets';
 
 export {
   makeWorkflowResult,
@@ -114,6 +114,19 @@ export async function validateWorkflowResources(
   validateNamedResumes(validation, workflow.nodes, invocations);
 
   return issues;
+}
+
+/**
+ * Each `workflow:` node of `workflow` whose child, found among `workflows`, would refuse the
+ * start the node authors: a required message or input missing, or one it does not declare.
+ */
+export function validateChildStarts(
+  workflow: ResolvedWorkflow,
+  workflows: readonly ResolvedWorkflow[]
+): ValidationIssue[] {
+  return [...allNodes(workflow.nodes), ...composedBodyNodes(workflow.nodes)]
+    .filter(isWorkflowNode)
+    .flatMap(node => childStartIssues(node, workflows));
 }
 
 /**

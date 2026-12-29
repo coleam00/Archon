@@ -14,7 +14,7 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 
 | Variable | What it is |
 |---|---|
-| `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with |
+| `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with. Empty when there was none; to [require one](/reference/workflow-language/#require-a-message), declare an input `from: message` |
 | `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:` |
 | `$<id>.output` | All of node `<id>`'s output, as text |
 | `$<id>.output.<a>.<b>` | One field of an output that is a JSON object. Fields of objects only, no array index |

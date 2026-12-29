@@ -22,8 +22,21 @@ worktree:
 mutates_checkout: false      # declare when the workflow never touches the working tree
 ```
 
-An input default does not fall back to the invocation message automatically.
-When both are valid sources, give the model both values and state the precedence:
+A workflow that works on what the operator writes should require it:
+
+```yaml
+inputs:
+  task: { required: true, from: message, description: The bug to fix }
+```
+
+The start's message fills `task`; a start with a blank or missing one is refused before
+anything runs, on every surface, and the refusal repeats the description. Prompts read
+`$INPUTS.task`, because `$ARGUMENTS` is empty when a trigger rule, `with:` or `--input`
+gives the input directly. A start that gives both is refused. A `workflow:` node fills it
+through `input:`, a fan-out item, or `with:`; an `include:` only through `with:`.
+
+An input without `from: message` does not fall back to the invocation message. When both
+are valid sources, give the model both values and state the precedence:
 
 ```yaml
 - id: implement

@@ -8,7 +8,9 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowDisplay } from '@archon/workflows/schemas/display';
 import {
   packEventBindingSchema,
+  packFireBindingSchema,
   packRunEndedBindingSchema,
+  packTimerBindingSchema,
 } from '@archon/workflows/schemas/pack-bindings';
 
 const mockDiscoverWorkflowsWithConfig = mock<typeof discoverWorkflowsWithConfig>(() =>
@@ -652,6 +654,60 @@ describe('validateWorkflowsCommand', () => {
           }),
         },
       ]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  test('refuses a pack binding that never gives its workflow the message it needs', async () => {
+    const fix = makeTestWorkflowWithSource({
+      name: 'fix',
+      inputs: { task: { required: true, from: 'message' } },
+      nodes: [{ id: 'run', bash: 'true' }],
+    });
+    // A workflow without `inputs:` takes what the operator's repository fills in.
+    const plain = makeTestWorkflowWithSource({
+      name: 'plain',
+      nodes: [{ id: 'run', bash: 'true' }],
+    });
+    const timer = (inputs: object, workflow = 'fix') =>
+      packTimerBindingSchema.parse({
+        workflow,
+        resource: 'fix',
+        overlap: 'queue',
+        schedule: { interval_seconds: 60 },
+        inputs,
+      });
+    const bindings = {
+      none: timer({}),
+      blank: timer({ task: ' ' }),
+      text: timer({ task: 'tidy up' }),
+      repository: timer({ task: { repo: 'path' } }),
+      passed: timer({ repo: { repo: 'path' } }, 'plain'),
+      fired: packFireBindingSchema.parse({ workflow: 'fix', resource: 'fix', overlap: 'queue' }),
+    };
+    for (const { workflow } of [fix, plain])
+      workflow.pack = { key: 'example', workflow: workflow.name, source: 'project', bindings };
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [fix, plain], errors: [] });
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(1);
+      const output = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: { issues: { field: string; message: string; level: string }[] }[];
+      };
+      const reported = output.results
+        .flatMap(result => result.issues)
+        .filter(issue => issue.field === 'pack_bindings');
+      expect(reported).toEqual(
+        ['none', 'blank'].map(id =>
+          expect.objectContaining({
+            level: 'error',
+            message: expect.stringContaining(
+              `binding '${id}' in .pack/pack.yaml: Workflow 'fix' needs a message.`
+            ),
+          })
+        )
+      );
     } finally {
       write.mockRestore();
     }

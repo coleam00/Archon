@@ -64,7 +64,11 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
         : spec.default !== undefined
           ? `default: ${JSON.stringify(spec.default)}`
           : 'optional';
-    return `    - ${name} (${kind})${spec.description ? `: ${spec.description}` : ''}\n`;
+    const filled =
+      spec.from === 'message'
+        ? '; the message you send fills it, so do not pass it as an input too'
+        : '';
+    return `    - ${name} (${kind}${filled})${spec.description ? `: ${spec.description}` : ''}\n`;
   });
   return `  Inputs:\n${lines.join('')}`;
 }
