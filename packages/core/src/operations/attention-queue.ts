@@ -82,7 +82,7 @@ import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watc
 import { eventSourceReports } from '../workflows/events-read';
 import { listLiveRuns, type HeldStartsReader } from '../workflows/live-runs';
 import { drainedHosts } from '../workflows/trigger-host';
-import { wakerAbsence } from '../workflows/wake-last-pass';
+import { wakerStanding } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
 /** What a host's queue source reads from the store. */
@@ -354,7 +354,7 @@ async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart
 
 /**
  * The install's `no_waker` item, when it has one: the due continuations a wake pass would
- * take, while the wakers' records prove none can pass (`wakerAbsence`), and, while no process
+ * take, while the wakers' records prove none can pass (`wakerStanding`), and, while no process
  * that watches events runs either, the event rules nothing reads and the starts nothing drains.
  * The two facts differ: a server started with `--no-wake` is no waker, and yet it reads the
  * rules and drains the starts.
@@ -365,8 +365,8 @@ export function installNoWakerItems(
 ): Promise<NoWakerQueueItem[]> {
   return noWakerItems(store, {
     absence: async now => {
-      const verdict = await wakerAbsence(now);
-      return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
+      const verdict = await wakerStanding(now);
+      return verdict.standing === 'absent' ? { lastPass: verdict.lastPass } : undefined;
     },
     // Every due run, not one pass's batch, so each reader can find their own among them.
     due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
@@ -392,7 +392,7 @@ async function installStoreKind() {
 /**
  * The commands that start a waker on this install, as host `hostWaking` names them
  * (`wakerCommands` for the install's store). The one place a host fact becomes commands: the
- * `no_waker` item and an answer's or signal's `not_scheduled` continuation all read it, so
+ * `no_waker` item and an answer's or signal's continuation (`runContinuation`) all read it, so
  * on one host they cannot disagree. It reads the install config, so call it only once the
  * commands are needed.
  */

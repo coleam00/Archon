@@ -640,7 +640,7 @@ archon serve --download-only
 archon serve --no-wake
 ```
 
-By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A paused run then continues through [`workflow wake`](#workflow-wake), `workflow wake --watch`, the installed wake job, or [`workflow resume --run <run-id>`](#workflow-resume) by hand. [`workflow signal`](#workflow-signal) continues its run in the terminal; an answer, from any surface, does not. An answer given through this server's API, Web UI or chat, and a signal sent to its [`POST /api/wait/signal`](/reference/api/#attention-queue), is recorded, and its response reports `continuation.kind: "not_scheduled"` with `wakeWith`, the commands that start a waker; `archon serve` is not among them, since this server is the install's server. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A paused run then continues through [`workflow wake`](#workflow-wake), `workflow wake --watch`, the installed wake job, or [`workflow resume --run <run-id>`](#workflow-resume) by hand. [`workflow signal`](#workflow-signal) continues its run in the terminal; an answer, from any surface, does not. An answer given through this server's API, Web UI or chat, and a signal sent to its [`POST /api/wait/signal`](/reference/api/#attention-queue), is recorded, and its response's `continuation` says whether another waker on the install continues the run ([the kinds](#answering-by-ref)). The commands it names to start a waker leave out `archon serve`, since this server is the install's server. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for [the install's trigger host](/guides/workflow-triggers/#the-installs-trigger-host), kept in `ARCHON_HOME/trigger-host.json` (`ARCHON_TRIGGER_HOST` overrides it), and for the host IDs that file adopted; it is the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host, where it came from and the adopted IDs; it reads them at start, so restart it after you change the file. When several machines share one database, give each its own host.
 
@@ -3060,8 +3060,9 @@ depend on it.
 The command records the answer and does not continue the run itself. An answered pause is a
 due continuation: a running `archon serve` (unless started with `--no-wake`) or
 [`workflow wake`](#workflow-wake) continues it, and `workflow resume --run <run-id>` continues it by
-hand. The reply names the commands that start a waker and the `resume` command, since the CLI
-cannot tell whether a waker runs. A container run is only continued by hand; the result names
+hand. The reply says [whether a waker continues the run](#answering-by-ref), and names the
+commands that start a waker and the `resume` command only when none runs or when that cannot
+be known. A container run is only continued by hand; the result names
 only the `resume` command for it.
 
 **Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume --run <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child.  A parent an older version paused on its `child_workflow` or `fan_out` gate is not continued: attention lists it as `unreadable` and names `workflow abandon`.
@@ -3139,13 +3140,24 @@ error when a start was written but where it stands could not be read back, or wh
 it does not read, which is then not in `bindings` and never runs until repaired; the answer still
 stands, and `archon trigger inspect <receipt>` shows it. For the pause a run holds,
 `answered: "run"` with `{ ref, action: "answer", item, runId, continuation }`, where
-`continuation` says who continues the run. The CLI wakes no runs, so it reports
-`{ kind: "not_scheduled", wakeWith, resumeCommand }`: a waker running on the install
-continues the run, `wakeWith` lists the commands that start one, and `resumeCommand`
-(`archon workflow resume --run <run-id>`, from the CLI in the run's project) continues it
-when none runs. A run no waker continues, such as a container run, reports
-`{ kind: "not_continuable", resumeCommand }`. A server that wakes runs reports
-`{ kind: "scheduled" }` through its API and chat. The text names, for each start
+`continuation` says who continues the run, on every surface:
+
+| `continuation` | Meaning | What to do |
+| --- | --- | --- |
+| `{ kind: "scheduled" }` | A waker on this install (a server, or a `workflow wake --watch`) continues the run on its next pass. It does not promise that the continuation succeeds | Nothing; do not resume |
+| `{ kind: "not_scheduled", wakeWith, resumeCommand }` | No waker runs on this install, so the run stays paused | Start a waker with a command from `wakeWith`, or continue this run with `resumeCommand` |
+| `{ kind: "waker_unknown", wakeWith, resumeCommand }` | Whether a waker continues the run cannot be known | Read the run with [`workflow get`](#workflow-get); if it stays paused, do as for `not_scheduled` |
+| `{ kind: "not_continuable", resumeCommand }` | No waker continues this run, such as a container run | Run `resumeCommand` |
+
+`resumeCommand` is `archon workflow resume --run <run-id>`, from the CLI in the run's project.
+Whether a waker runs is read from the records wakers write, as the
+[`no_waker` attention item](/getting-started/operate/#find-the-runs-that-need-you) reads them. A waker is
+proven only by a watch or server on this host that recorded a pass in the last 10 seconds and
+still runs. With only an installed wake job, a one-shot wake that ran before, a waker on another
+host or a PostgreSQL store, the answer is `waker_unknown`, and so it is while a waker is in a
+pass longer than that or has just stopped.
+
+The text names, for each start
 waiting on a host, whether this install drains that host, and for each one not
 started, how to start the stage by hand.
 

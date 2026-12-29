@@ -532,7 +532,7 @@ when: "$LOOP_PREV.run-tests.output.verdict == 'red'"
 previous iteration; it is a condition reference, not text substitution. On iteration 1,
 there is no prior output, so it resolves to `''` and the non-empty equality above is false.
 
-- `$nodeId.output` references the full output string of a completed node
+- `$nodeId.output` references the full output string of an upstream node. A condition that reads a node this one does not wait for is rejected at load (see [The producer must be upstream](/reference/variables/#the-producer-must-be-upstream))
 - `$nodeId.output.field` accesses a JSON field (for `output_format` nodes)
 - `$nodeId.output.a.b` accesses nested object fields, checked against every declared schema
   segment. Paths stop at arrays; indexing, wildcards, and expressions are unsupported.
@@ -603,7 +603,9 @@ output instead.
 
 ### `$node_id.output` Substitution
 
-In node prompts and commands, reference the output of any upstream node:
+In node prompts and commands, reference the output of any upstream node. The node must be in
+`depends_on`, directly or through other nodes, or the workflow does not load: see
+[The producer must be upstream](/reference/variables/#the-producer-must-be-upstream).
 
 ```yaml
 nodes:
@@ -958,7 +960,7 @@ curl -X POST http://localhost:3090/api/wait/signal \
 
 Use a Better Auth session cookie instead of `X-Archon-User` when browser authentication is enabled. The header is only for a trusted reverse proxy or loopback client; an auth-disabled local install can omit it. `data` is optional and becomes the wait's `payload`. The signal and its audit event are committed together. A ref whose wait was already signaled, expired, or ended is refused as `item_closed`, one to an earlier wait of a run now at another as `item_moved`, and one to a pause that is not an event wait as `not_event_wait`; nothing is written.
 
-The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself, and notices a signal, while it is alive. A run `archon workflow run` started and still follows needs no server either: at the wait's deadline the follower starts a detached pass of `archon workflow wake`, which continues the run, and another after the engine's retry time if that pass is refused, for example for a full resource. A run started with `--no-follow` on a CLI-only install continues through a wake job or `archon serve`. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due and signaled waits without a server; a running `archon serve` performs the same scan automatically unless started with `--no-wake`. The signal records the event; `archon workflow signal` then tries to continue the run at once in its own process. A signal sent over HTTP is continued by the server's scan, or, on a server started with `--no-wake`, only recorded: its response then reports `not_scheduled`, and `archon workflow wake`, a watch, the wake job or another server continues the run ([API reference](/reference/api/#attention-queue)). The same scan continues an attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume --run <run-id>`. An event wait an older version recorded without a `pauseId` cannot be signaled and is not continued on its deadline: attention lists it as needing the operator, who abandons it. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
+The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself, and notices a signal, while it is alive. A run `archon workflow run` started and still follows needs no server either: at the wait's deadline the follower starts a detached pass of `archon workflow wake`, which continues the run, and another after the engine's retry time if that pass is refused, for example for a full resource. A run started with `--no-follow` on a CLI-only install continues through a wake job or `archon serve`. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due and signaled waits without a server; a running `archon serve` performs the same scan automatically unless started with `--no-wake`. The signal records the event; `archon workflow signal` then tries to continue the run at once in its own process. A signal sent over HTTP is continued by the server's scan, or, on a server started with `--no-wake`, only recorded: `archon workflow wake`, a watch, the wake job or another server then continues the run, and the response's `continuation` says whether one is known to run ([API reference](/reference/api/#attention-queue)). The same scan continues an attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume --run <run-id>`. An event wait an older version recorded without a `pauseId` cannot be signaled and is not continued on its deadline: attention lists it as needing the operator, who abandons it. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
 
 A wait may be the sole terminal sink in a `loop_group` body. Archon then escalates the persisted cursor to the group and rechecks the group's completion condition after the wait completes. `max_iterations` still bounds uninterrupted autonomous iterations, but continuing past a terminal `attention` wait (an answer) permits one fresh iteration even after that bound; each further probe needs another answer. The next iteration reads the answer as `$LOOP_PREV.<wait-id>.output`. A non-terminal body wait is rejected because resuming a partial iteration would otherwise require replaying already-completed sibling work. A terminal `attention` wait is read past for the group's output, so `$group.output` is the work the wait depends on; see [Pausing to ask inside the body](/guides/loop-nodes/#pausing-to-ask-inside-the-body). Waits below more than one nested `loop_group` boundary are not supported.
 
@@ -1442,8 +1444,8 @@ failure, and neither `when:` nor an inline `$node.output` reference in a prompt/
 body can substitute for it: every one of them fails the same way against a failed producer,
 whether the reference is fielded or whole-text.
 
-Two guarantees the loader enforces: every bound producer must be reachable through
-`depends_on` (a binding can never race its producer; a
+Two guarantees the loader enforces: every bound producer
+[must be upstream](/reference/variables/#the-producer-must-be-upstream) (a
 [typed-outputs binding](#binding-every-output-of-a-type) holds every
 producer of its type to the same rule), and two binding names may not fold to
 the same `INPUTS_*` env key. At runtime, node-local bindings are the **nearest** input
@@ -4092,9 +4094,8 @@ can line results up against the input list positionally.
 | `max_parallel` | `5` | Positive integer limiting unfinished children, or `all` to open every resolved item together. `all` is supported on `workflow:` nodes only. |
 | `join` | `all_done` | How N child outcomes reduce to one node outcome (below). |
 
-The `items` producer must be an upstream dependency: the loader rejects a reference to a
-node this one doesn't transitively depend on, so the array can never be read before it is
-written.
+Every node `items` reads [must be upstream](/reference/variables/#the-producer-must-be-upstream) of the
+fan-out, so the array can never be read before it is written.
 
 #### `max_parallel` bounds concurrency, not count
 

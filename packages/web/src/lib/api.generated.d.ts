@@ -13985,6 +13985,12 @@ export interface components {
               }
             | {
                 /** @enum {string} */
+                kind: 'waker_unknown';
+                wakeWith: string[];
+                resumeCommand: string;
+              }
+            | {
+                /** @enum {string} */
                 kind: 'not_continuable';
                 resumeCommand: string;
               };
@@ -14402,15 +14408,29 @@ export interface components {
             error: string;
           }
         | {
-            runId: string;
             /** @enum {string} */
             kind: 'scheduled';
+            runId: string;
           }
         | {
-            runId: string;
             /** @enum {string} */
             kind: 'not_scheduled';
             wakeWith: string[];
+            resumeCommand: string;
+            runId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'waker_unknown';
+            wakeWith: string[];
+            resumeCommand: string;
+            runId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'not_continuable';
+            resumeCommand: string;
+            runId: string;
           };
     };
     WaitSignalInput: {

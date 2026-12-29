@@ -596,7 +596,7 @@ export async function cliOperatorDeps(
   // Resolved only when a start is written: most operations never read it, and choosing it
   // can open the store.
   const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
-  // A CLI wakes no runs: a server, a wake pass or a resume continues an answered pause.
+  // A CLI wakes no runs, so an answer reports whether a waker on the install does.
   const hostWaking = 'wakes_none';
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),

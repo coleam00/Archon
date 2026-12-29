@@ -53,7 +53,7 @@ forge:
   operations:
     - pr.view
     - pr.create
-    - pr.edit-body
+    - pr.edit
     - pr.ready
     - pr.draft
     - pr.files

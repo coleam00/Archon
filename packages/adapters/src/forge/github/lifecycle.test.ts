@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { runForgeMutationConformance } from '@archon/forge/conformance';
+import {
+  runForgeMutationConformance,
+  type ForgeMutationConformanceCase,
+} from '@archon/forge/conformance';
 import {
   contentDigest,
   forgeResponseSchema,
@@ -188,13 +191,13 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     });
 
     const edited = await run(
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'A new body' },
+      { operationId: 'edit', op: 'pr.edit', ref, headRevision: 'headsha', body: 'A new body' },
       github
     );
     expect(edited).toMatchObject({
       ok: true,
       result: {
-        op: 'pr.edit-body',
+        op: 'pr.edit',
         value: { outcome: 'applied', changed: true, bodyDigest: contentDigest('A new body') },
       },
     });
@@ -231,13 +234,13 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
   test('applied with changed false: an already-current write submits nothing', async () => {
     const github = fakeGitHub({ pull: pull({ body: 'same', draft: false }) });
     const edited = await run(
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'same' },
+      { operationId: 'edit', op: 'pr.edit', ref, headRevision: 'headsha', body: 'same' },
       github
     );
     expect(edited).toMatchObject({
       ok: true,
       result: {
-        op: 'pr.edit-body',
+        op: 'pr.edit',
         value: { outcome: 'applied', changed: false, bodyDigest: contentDigest('same') },
       },
     });
@@ -300,13 +303,13 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     const sent = 'A new body  \nwith trailing spaces  ';
     const stored = 'A new body\nwith trailing spaces';
     const edited = await run(
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: sent },
+      { operationId: 'edit', op: 'pr.edit', ref, headRevision: 'headsha', body: sent },
       fakeGitHub({ store: body => body.replace(/[ \t]+$/gm, '') })
     );
     expect(edited).toMatchObject({
       ok: true,
       result: {
-        op: 'pr.edit-body',
+        op: 'pr.edit',
         value: { outcome: 'applied', changed: true, bodyDigest: contentDigest(stored) },
       },
     });
@@ -335,9 +338,15 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
   test.each([
     ['pr.create', create, 'pull request 7 may exist'],
     [
-      'pr.edit-body',
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'A new body' } as const,
-      'the pull request body may have changed',
+      'pr.edit',
+      {
+        operationId: 'edit',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'headsha',
+        body: 'A new body',
+      } as const,
+      'the pull request title or body may have changed',
     ],
     [
       'pr.close',
@@ -385,12 +394,12 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     });
 
     const server = await run(
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'A new body' },
+      { operationId: 'edit', op: 'pr.edit', ref, headRevision: 'headsha', body: 'A new body' },
       fakeGitHub({ status: (_url, method) => (method === 'PATCH' ? 503 : undefined) })
     );
     expect(server).toMatchObject({
       ok: false,
-      mutation: { op: 'pr.edit-body', outcome: 'outcome_unknown' },
+      mutation: { op: 'pr.edit', outcome: 'outcome_unknown' },
     });
   });
 
@@ -474,12 +483,128 @@ describe('the canonical comment is one comment across rounds', () => {
   });
 });
 
+describe('GitHub pull request edit', () => {
+  const edit = { operationId: 'edit', op: 'pr.edit', ref, headRevision: 'headsha' } as const;
+
+  /** Send `request`, keeping each PATCH payload; `patched` runs once GitHub took the write. */
+  async function send(
+    request: ForgeMutationRequest,
+    github: ReturnType<typeof fakeGitHub>,
+    patched?: () => void
+  ) {
+    const writes: unknown[] = [];
+    const response = await run(request, {
+      ...github,
+      fetch: async (input, init) => {
+        const answer = await github.fetch(input, init);
+        if (init?.method === 'PATCH') {
+          writes.push(JSON.parse(String(init.body)));
+          patched?.();
+        }
+        return answer;
+      },
+    });
+    return { response, writes };
+  }
+
+  test('changes title and body in one update', async () => {
+    const texts = { title: 'What landed', body: 'The whole change' };
+    // One text already current: the other still has to be written.
+    for (const stored of [{}, { title: texts.title }, { body: texts.body }]) {
+      const { response, writes } = await send(
+        { ...edit, ...texts },
+        fakeGitHub({ pull: pull(stored) })
+      );
+      expect(response).toMatchObject({
+        ok: true,
+        result: {
+          op: 'pr.edit',
+          value: {
+            outcome: 'applied',
+            changed: true,
+            pr: { head_revision: 'headsha' },
+            titleDigest: contentDigest(texts.title),
+            bodyDigest: contentDigest(texts.body),
+          },
+        },
+      });
+      expect(writes).toEqual([texts]);
+    }
+  });
+
+  test('a title alone leaves the body as it is', async () => {
+    const github = fakeGitHub();
+    const { response, writes } = await send({ ...edit, title: 'What landed' }, github);
+    expect(response).toMatchObject({
+      ok: true,
+      result: { value: { changed: true, bodyDigest: contentDigest('A body') } },
+    });
+    expect(writes).toEqual([{ title: 'What landed' }]);
+    expect(github.state).toMatchObject({ title: 'What landed', body: 'A body' });
+  });
+
+  test('refuses text written for another head, even text that is already stored', async () => {
+    for (const title of ['What landed', 'A title']) {
+      const { response, writes } = await send(
+        { ...edit, headRevision: 'oldsha', title },
+        fakeGitHub()
+      );
+      expect(response).toMatchObject({
+        ok: false,
+        error: { kind: 'conflict', message: expect.stringMatching(/headsha.*oldsha/) },
+        mutation: { op: 'pr.edit', outcome: 'refused', observed: { head_revision: 'headsha' } },
+      });
+      expect(writes).toEqual([]);
+    }
+  });
+
+  test('waits for GitHub to report a head that was just pushed', async () => {
+    const github = fakeGitHub({ pull: pull({ head: { ...pull().head, sha: 'oldsha' } }) });
+    const waits: number[] = [];
+    const response = await handleGithubOperation(
+      { ...edit, title: 'What landed' },
+      {
+        token: 'token',
+        fetch: github.fetch,
+        sleep: async ms => {
+          waits.push(ms);
+          if (waits.length === 2) github.state.head.sha = 'headsha';
+        },
+      }
+    );
+    expect(response).toMatchObject({
+      ok: true,
+      result: { value: { changed: true, pr: { head_revision: 'headsha' } } },
+    });
+    expect(waits).toHaveLength(2);
+    expect(github.calls.filter(call => call.method === 'PATCH')).toHaveLength(1);
+  });
+
+  test('a head that moved during the edit is a verification failure', async () => {
+    const github = fakeGitHub();
+    const { response } = await send({ ...edit, title: 'What landed' }, github, () => {
+      github.state.head.sha = 'newsha';
+    });
+    expect(response).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('newsha') },
+      mutation: { outcome: 'verification_failed', observed: { head_revision: 'newsha' } },
+    });
+  });
+});
+
 test('passes the public mutation conformance kit for every outcome', async () => {
   const cases = [
     {
       name: 'applied',
       github: fakeGitHub(),
-      request: { operationId: 'c-applied', op: 'pr.edit-body', ref, body: 'next' },
+      request: {
+        operationId: 'c-applied',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'headsha',
+        body: 'next',
+      },
       expectedOutcome: 'applied' as const,
     },
     {
@@ -487,7 +612,13 @@ test('passes the public mutation conformance kit for every outcome', async () =>
       github: fakeGitHub({
         status: (_url: string, method: string) => (method === 'PATCH' ? 403 : undefined),
       }),
-      request: { operationId: 'c-refused', op: 'pr.edit-body', ref, body: 'next' },
+      request: {
+        operationId: 'c-refused',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'headsha',
+        body: 'next',
+      },
       expectedOutcome: 'refused' as const,
     },
     {
@@ -501,15 +632,66 @@ test('passes the public mutation conformance kit for every outcome', async () =>
       github: fakeGitHub({
         status: (_url: string, method: string) => (method === 'PATCH' ? 502 : undefined),
       }),
-      request: { operationId: 'c-unknown', op: 'pr.edit-body', ref, body: 'next' },
+      request: {
+        operationId: 'c-unknown',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'headsha',
+        body: 'next',
+      },
       expectedOutcome: 'outcome_unknown' as const,
     },
-  ] satisfies {
-    name: string;
-    github: ReturnType<typeof fakeGitHub>;
-    request: ForgeMutationRequest;
-    expectedOutcome: string;
-  }[];
+    {
+      name: 'title and body applied',
+      github: fakeGitHub(),
+      request: {
+        operationId: 'c-both',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'headsha',
+        title: 'next title',
+        body: 'next',
+      },
+      expectedOutcome: 'applied' as const,
+    },
+    {
+      name: 'title only applied',
+      github: fakeGitHub(),
+      request: {
+        operationId: 'c-title',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'headsha',
+        title: 'next title',
+      },
+      expectedOutcome: 'applied' as const,
+    },
+    {
+      name: 'edit for another head refused',
+      github: fakeGitHub(),
+      request: {
+        operationId: 'c-moved',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'oldsha',
+        title: 'next title',
+      },
+      expectedOutcome: 'refused' as const,
+      expectedError: { kind: 'conflict' as const },
+    },
+    {
+      name: 'title not stored',
+      github: fakeGitHub({ lose: true }),
+      request: {
+        operationId: 'c-lost-title',
+        op: 'pr.edit',
+        ref,
+        headRevision: 'headsha',
+        title: 'next title',
+      },
+      expectedOutcome: 'verification_failed' as const,
+    },
+  ] satisfies (ForgeMutationConformanceCase & { github: ReturnType<typeof fakeGitHub> })[];
 
   const failures = await runForgeMutationConformance(
     async request => {
@@ -518,7 +700,7 @@ test('passes the public mutation conformance kit for every outcome', async () =>
       return run(request, fixture.github);
     },
     githubPluginMetadata,
-    cases.map(({ name, request, expectedOutcome }) => ({ name, request, expectedOutcome }))
+    cases
   );
   expect(failures).toEqual([]);
 });
@@ -1162,7 +1344,7 @@ test('a mutation GitHub answers 502 is sent once and keeps its unknown outcome',
     status: (_url: string, method: string) => (method === 'PATCH' ? 502 : undefined),
   });
   const response = await handleGithubOperation(
-    { operationId: 'edit', op: 'pr.edit-body', ref, body: 'next' },
+    { operationId: 'edit', op: 'pr.edit', ref, headRevision: 'headsha', body: 'next' },
     { token: 'token', fetch: github.fetch }
   );
   expect(response).toMatchObject({

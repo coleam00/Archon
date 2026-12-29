@@ -81,11 +81,11 @@ function resolveOutputRef(
 ): string {
   const nodeOutput = nodeOutputs.get(nodeId);
   if (!nodeOutput) {
-    // A `.field` ref that resolves to no output (a typo, or a real node that hasn't
-    // run before this reference) fails the consuming node loudly, matching
-    // `resolveNodeOutputField`'s strict no-silent-drop posture (and
-    // `substituteNodeOutputRefs` in dag/references). A whole-text `$id.output` stays
-    // lenient ('').
+    // The loader refuses a typo and a node that is not upstream, so only a definition that
+    // skipped it, or a run admitted before that rule, gets here. A `.field` ref fails the
+    // consuming node loudly, matching `resolveNodeOutputField`'s strict no-silent-drop
+    // posture (and `substituteNodeOutputRefs` in dag/references). A whole-text
+    // `$id.output` stays lenient ('').
     if (field) {
       throw new OutputRefError(nodeId, field, 'unknown-node', {
         reference,

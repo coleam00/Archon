@@ -227,7 +227,7 @@ export function startWorkflowContinuationScheduler(
             return [error instanceof Error ? error.message : String(error)];
           }
         )
-        // The record attention reads to tell that a waker passes (`wakerAbsence`).
+        // The record that tells every reader a waker passes (`wakerStanding`).
         .then(errors => recordWakePass('watch', errors.length === 0, errors))
         .catch((error: unknown) => {
           log.warn({ err: error }, 'workflow_continuation_pass_record_failed');

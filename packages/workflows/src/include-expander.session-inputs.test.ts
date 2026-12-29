@@ -39,7 +39,7 @@ function parse(nodes: unknown[], declared: unknown = inputs, configured?: Readon
   return parseWorkflow(
     JSON.stringify({ name: 'block', description: 'Block', inputs: declared, nodes }),
     'block.yaml',
-    configured
+    { configuredEnvNames: configured }
   );
 }
 
