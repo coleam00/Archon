@@ -21,6 +21,15 @@ export const aboutIs =
     JSON.stringify(waitAboutColumns(wait.about)) === JSON.stringify(waitAboutColumns(about));
 
 /**
+ * Whether a wait is about this branch and, when a commit is given, counts from that commit. A
+ * read that names no commit is of the head, which every wait about the branch names.
+ */
+export const onBranch =
+  (branch: string, sinceCommit?: string): WaitTest =>
+  wait =>
+    aboutIs({ branch })(wait) && (sinceCommit === undefined || wait.sinceCommit === sinceCommit);
+
+/**
  * Whether a wait is on this pull request: it names it as its subject, or, naming none, the
  * number ends the key of its item. How the number is read from the key is the binding's own
  * mapping, which only the plugin knows; any prefix-and-number mapping leaves it at the end.
@@ -38,7 +47,7 @@ function waitTest(change: SourceChange): WaitTest | undefined {
     case 'commit':
       return aboutIs(change.revision);
     case 'branch':
-      return aboutIs({ branch: change.branch });
+      return onBranch(change.branch);
     case 'pr':
       return onPullRequest(change.number);
     case 'label':

@@ -349,7 +349,8 @@ function matchesOverview(
 }
 
 /**
- * The commit a `checks.commit` answer reads must be the one asked for. A named branch is
+ * The commit a `checks.commit` answer reads must be the one asked for. Which commit of a
+ * branch answers is the plugin's to say. A named branch is
  * echoed and carries its required set, so a plugin that ignores the branch form cannot
  * answer with a check set nothing can settle against.
  */

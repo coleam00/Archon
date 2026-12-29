@@ -13,6 +13,7 @@
  * `output_format`.
  */
 import { z } from 'zod';
+import { gitObjectIdSchema } from './checkout-observation';
 import type { AuthoredDagNode } from './dag-node';
 import { isExecNode } from './node-guards';
 
@@ -22,7 +23,7 @@ export const ITEM_WAITS_DESCRIPTION = [
   'What happens after: this run ends, and nothing of it keeps running. Each wait opens on the item the run is for.',
   'When an event a binding maps to one of them arrives with exactly the `about` value you named, the set is met and the next stage starts on the item.',
   'An event about any other value (an older commit, say) starts nothing.',
-  "A wait about a branch, `{ branch: <name> }`, is met instead the first time that branch's head has settled green, whatever commit the head is then.",
+  'A wait about a branch, `{ branch: <name> }`, is met instead the first time that branch has settled green: at its head, or, when you name the commit it was red at as `since_commit`, at the newest commit since that one whose checks have finished.',
   'Name the issue or pull request the event will be about as `subject` when the event names one: a review names its pull request, while checks name only a commit.',
   'The waits are alternatives: the first one met closes them all.',
   'When the set is still open past the time of any of them, the item is listed for an operator as overdue, naming what it waits for.',
@@ -34,10 +35,10 @@ const WAIT_EVENT_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
 /**
  * What a wait is about: the exact value its event will carry (a commit id, as a string), or
- * a branch, met the first time the branch's head has settled green, whatever commit it is
- * then. A wake resolves to the same type, so a wait and an event are compared as one value
- * (`sameWaitAbout`); the store keeps it as the `about` and `about_kind` columns
- * (`waitAboutColumns`, `waitAboutOf`).
+ * a branch, met the first time the branch has settled green, whatever commit that is; the
+ * wait's `since_commit` says which commits count. A wake resolves to the same type, so a wait
+ * and an event are compared as one value (`sameWaitAbout`); the store keeps it as the `about`
+ * and `about_kind` columns (`waitAboutColumns`, `waitAboutOf`).
  */
 export const itemWaitAboutSchema = z
   .union([
@@ -50,7 +51,7 @@ export const itemWaitAboutSchema = z
     }),
   ])
   .describe(
-    "The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then."
+    "The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count."
   );
 export type ItemWaitAbout = z.infer<typeof itemWaitAboutSchema>;
 
@@ -121,6 +122,14 @@ const waitFields = {
     .describe(
       "The issue or pull request the event will be about, e.g. { kind: 'pr', number: 34 } for a review on pull request 34, also when this item is an issue. Only an event about this subject meets the wait. null when the event names no issue or pull request, as checks on a commit or a branch do; a wait about a branch names none."
     ),
+  // Beside `about`, not in it: `about` is what an event is compared with, and an event names
+  // only the branch. Read as null when omitted, as `subject` is.
+  since_commit: gitObjectIdSchema
+    .nullable()
+    .default(null)
+    .describe(
+      'For a wait about a branch: the full commit id the branch was red at. The wait is then met when the newest commit since that one whose checks have finished is green, also while a newer one still runs. null when only a green head may meet it, and for a wait about anything but a branch.'
+    ),
   within_minutes: z
     .number()
     .int()
@@ -131,12 +140,13 @@ const waitFields = {
 };
 
 /**
- * Why a set of waits disagrees, by path: each event is named once in a set, and a wait about
- * a branch names no subject. A branch's event names none, and an event that names none meets
- * only a wait that names none, so such a wait could never be met.
+ * Why a set of waits disagrees, by path: each event is named once in a set, only a wait about
+ * a branch counts from a commit, and such a wait names no subject. A branch's event names
+ * none, and an event that names none meets only a wait that names none, so a branch wait with
+ * a subject could never be met.
  */
 function refineWaits(
-  waits: readonly Pick<ItemWait, 'event' | 'about' | 'subject'>[],
+  waits: readonly Pick<ItemWait, 'event' | 'about' | 'subject' | 'since_commit'>[],
   ctx: z.RefinementCtx
 ): void {
   const seen = new Set<string>();
@@ -146,6 +156,12 @@ function refineWaits(
         code: 'custom',
         path: [index, 'subject'],
         message: 'must be null for a wait about a branch: a branch names no issue or pull request',
+      });
+    if (typeof wait.about === 'string' && wait.since_commit !== null)
+      ctx.addIssue({
+        code: 'custom',
+        path: [index, 'since_commit'],
+        message: 'must be null for a wait that is not about a branch',
       });
     if (seen.has(wait.event))
       ctx.addIssue({
@@ -185,7 +201,8 @@ const ITEM_WAITS_JSON_SCHEMAS = {
  * A fresh copy of the waits property's JSON Schema for `node`, so no two nodes share one
  * object. A model answers every node but a bash or script one, and gets every property
  * required, because a provider in OpenAI strict mode refuses an optional one. A bash or
- * script node is checked against what the parser reads, where `subject` may be omitted.
+ * script node is checked against what the parser reads, where `subject` and
+ * `since_commit` may be omitted.
  */
 export function itemWaitsJsonSchema(node: AuthoredDagNode): Record<string, unknown> {
   return structuredClone(ITEM_WAITS_JSON_SCHEMAS[isExecNode(node) ? 'input' : 'output']) as Record<
@@ -219,6 +236,8 @@ export interface StoredItemWait {
   event: string;
   about: ItemWaitAbout;
   subject: ItemWaitSubject | null;
+  /** The commit a wait about a branch counts from: green there or at a newer one meets it. */
+  sinceCommit: string | null;
   openedAt: string;
   /** `openedAt` plus the wait's `within_minutes`: past it, an open wait is overdue. */
   deadlineAt: string;
