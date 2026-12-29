@@ -2,6 +2,7 @@
  * Chat project commands: /remove-project, /setproject and /detach-project. A project is
  * registered and moved through the `projectAdd` and `projectMove` operations.
  */
+import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
@@ -115,11 +116,20 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
  * The argument is a project id or exact name (resolveProjectReference); a name
  * two projects share, or a project whose stored path is not absolute, is refused. Updates by the DB primary key
  * (conversation.id), never the platform conversation id.
+ *
+ * On a surface with `projectChoice` no later message reads this conversation, so the command
+ * refuses before any write instead of reporting a choice that has no effect.
  */
 export async function handleSetProject(
   message: string,
-  conversation: Conversation
+  conversation: Conversation,
+  surface: WorkflowCommandSurface
 ): Promise<ReplyText> {
+  if (surface.projectChoice !== undefined) {
+    return {
+      message: `\`/setproject\` cannot choose a project here, and nothing was changed. ${surface.projectChoice}`,
+    };
+  }
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
     return { message: 'Usage: /setproject <id|name>' };

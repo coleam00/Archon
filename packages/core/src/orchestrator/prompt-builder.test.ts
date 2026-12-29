@@ -14,6 +14,7 @@ import {
 import { join, resolve } from 'node:path';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import type { Codebase, Conversation } from '../types';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
 /** The operator's chat, and a member who is not an admin. */
@@ -197,6 +198,30 @@ describe('buildOrchestratorSystemAppend', () => {
       ],
     },
   ];
+
+  test.each([
+    ['tools', null],
+    ['tools', 'cb-1'],
+    ['cli', null],
+    ['cli', 'cb-1'],
+  ] as const)(
+    'on the %s channel with project %s, offers /setproject only where the choice lasts',
+    async (channel, codebaseId) => {
+      const { projectChoice } = CLI_WORKFLOW_SURFACE;
+      const render = (audience: PromptAudience): Promise<string> =>
+        buildOrchestratorSystemAppend(
+          makeConversation(codebaseId),
+          codebases,
+          workflows,
+          channel,
+          audience
+        );
+      const oneMessage = await render({ ...OPERATOR, projectChoice });
+      expect(oneMessage).not.toContain('/setproject');
+      expect(oneMessage.split(projectChoice)).toHaveLength(2);
+      expect(await render(OPERATOR)).toContain('/setproject <name>');
+    }
+  );
 
   test("names the conversation's id as the scope of its saved sessions, on every channel", async () => {
     for (const channel of ['cli', 'tools'] as const)

@@ -122,6 +122,7 @@ export interface IWorkflowPlatform {
   /**
    * Optional: how an operator chooses the project, as whole sentences, on a surface where every
    * message opens a new conversation, so neither a reply nor `/setproject` can choose it.
+   * Replies to any message and the assistant's prompt show it, so it cannot refer to "this" command.
    * Absent means the conversation persists and both work.
    */
   readonly projectChoice?: string;
@@ -187,7 +188,8 @@ export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
   // `archon chat` takes chat commands in the chat grammar.
   formatWorkflowChatCommand: command => `/workflow ${command}`,
   projectChoice:
-    'Run the same `archon chat` command again with `--project <id|name|key>`. ' +
+    'Each `archon chat` call is a new conversation, so name the project on the call that needs it: ' +
+    '`archon chat --project <id|name|key> "<message>"`. ' +
     '`archon project list` shows the registered projects, and ' +
     '`archon project add --path <dir>` registers one.',
 };

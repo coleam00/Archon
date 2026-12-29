@@ -84,6 +84,18 @@ describe('CommandHandler', () => {
         expect(message).toContain('`/workflow list` or `/workflow ls`');
       });
 
+      test('in CLI chat, says how to choose the project instead of offering /setproject', async () => {
+        const { message } = await handleCommand(
+          baseConversation,
+          '/help',
+          operator,
+          CLI_WORKFLOW_SURFACE
+        );
+
+        expect(message).not.toContain('/setproject');
+        expect(message).toContain(`**Projects**\n- ${CLI_WORKFLOW_SURFACE.projectChoice}\n`);
+      });
+
       test('shows a command in the workflows group under its own name', () => {
         const { message } = helpCommand(
           { formatWorkflowChatCommand: c => `/archon-workflow ${c}` },

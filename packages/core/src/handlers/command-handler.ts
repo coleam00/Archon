@@ -74,7 +74,8 @@ async function projectReply(reply: Promise<ReplyText>): Promise<CommandReply> {
 /**
  * Every chat command the router accepts, in `/help` order within each group.
  * Routing, dispatch and `/help` read this table, so a command added here is
- * routed, run and advertised at once.
+ * routed, run and advertised at once. `/help` leaves out a `choosesProject` command on a
+ * surface where it can choose nothing.
  */
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
@@ -99,11 +100,13 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     args: '<id|name>',
     summary: 'Bind this conversation to a registered project',
     group: 'projects',
+    choosesProject: true,
     phase: 'conversation',
     // Takes the full Conversation: it updates by the DB primary key
     // (conversation.id, not the platform conversation id) and needs the prior
     // cwd/isolation state for the detach note.
-    handler: ({ message, conversation }) => projectReply(handleSetProject(message, conversation)),
+    handler: ({ message, conversation, surface }) =>
+      projectReply(handleSetProject(message, conversation, surface)),
   },
   {
     name: 'detach-project',

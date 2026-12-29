@@ -22,6 +22,11 @@ export interface ChatCommandHelp {
   readonly args?: string;
   readonly summary: string;
   readonly group: 'workflows' | 'projects' | 'session';
+  /**
+   * The command chooses the conversation's project. A surface with `projectChoice` keeps no
+   * such choice, so its `/help` leaves the command out and shows `projectChoice` instead.
+   */
+  readonly choosesProject?: true;
 }
 
 /** One line of `/help`'s command lists: every way to type the command, and what it does. */
@@ -34,8 +39,9 @@ export interface HelpEntry {
 /**
  * The commands `/help` lists, spelled for `surface`: each top-level command in
  * `commands` (the chat command table in command-handler.ts) with its arguments,
- * and each `WORKFLOW_SUBCOMMANDS` verb with its aliases, in `/help` order. The
- * commands reference page is checked against this list.
+ * and each `WORKFLOW_SUBCOMMANDS` verb with its aliases, in `/help` order. A surface
+ * with `projectChoice` gets no `choosesProject` command. The commands reference page is
+ * checked against the list of a surface without it.
  */
 export function helpEntries(
   surface: WorkflowCommandSurface,
@@ -45,7 +51,9 @@ export function helpEntries(
     name === WORKFLOW_COMMAND
       ? spellWorkflowChatCommand(surface, args ?? '')
       : `/${name}${args ? ` ${args}` : ''}`;
-  const top = commands.map(c => ({ spellings: [usage(c)], summary: c.summary, group: c.group }));
+  const top = commands
+    .filter(c => !(c.choosesProject && surface.projectChoice !== undefined))
+    .map(c => ({ spellings: [usage(c)], summary: c.summary, group: c.group }));
   return [
     ...top.filter(e => e.group === 'workflows'),
     ...WORKFLOW_SUBCOMMANDS.map(s => ({
@@ -64,7 +72,7 @@ export function formatSpellings(spellings: readonly string[]): string {
 
 /**
  * `/help`. The command lists render from `helpEntries`, so help names every
- * command the router accepts and every `/workflow` subcommand. The run-control
+ * command that works on `surface` and every `/workflow` subcommand. The run-control
  * list renders from the removed-command tables, so it names each CLI command a
  * removed chat command points to, with this conversation's id where one takes it.
  */
@@ -78,6 +86,8 @@ export function helpCommand(
     entries
       .filter(e => e.group === group)
       .map(e => `- ${formatSpellings(e.spellings)} — ${e.summary}`);
+  const projectLines = groupLines('projects');
+  if (surface.projectChoice !== undefined) projectLines.unshift(`- ${surface.projectChoice}`);
   const runControlLines = [...REMOVED_WORKFLOW_SUBCOMMANDS, ...REMOVED_CHAT_COMMANDS]
     .flatMap(removed => insteadIn(removed, conversationId))
     .map(command => `- \`${command}\``);
@@ -98,7 +108,7 @@ Talk naturally — the orchestrator routes your requests to the right workflow a
 ${groupLines('workflows').join('\n')}
 
 **Projects**
-${groupLines('projects').join('\n')}
+${projectLines.join('\n')}
 
 **Session**
 ${groupLines('session').join('\n')}
