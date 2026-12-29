@@ -178,7 +178,8 @@ export type PackCopy = z.infer<typeof packCopySchema>;
 /**
  * One setting the pack declares (`.pack/pack.yaml` `inputs:`) and what this project sets it
  * to. `value` is the project's own value from its settings file for the pack, null when it
- * sets none and the `default` applies, or when `settingsFile.read` is false. Values are text, as every workflow input is.
+ * sets none and the `default` applies, or when `settingsFile.read` is false. Values are text,
+ * as every workflow input is.
  */
 const packGraphSettingSchema = z.object({
   name: z.string(),
