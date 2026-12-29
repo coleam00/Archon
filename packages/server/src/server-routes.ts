@@ -21,11 +21,11 @@ import type { Context } from 'hono';
 import { withClientAddress } from './auth/client-address';
 import {
   asOAuthRateLimit,
-  clientAdmissionEndpoint,
   forMcpOAuth,
   isOAuthProviderPath,
   MCP_OAUTH_OFF_HINTS,
   type McpOAuth,
+  oauthClientEndpoint,
   withoutWithheldMetadata,
 } from './auth/mcp-oauth';
 import { withLoggedRefusal } from './auth/mcp-oauth-refusals';
@@ -126,11 +126,13 @@ export function mountWebAuth(app: OpenAPIHono): void {
   app.on(['POST', 'GET'], '/api/auth/*', async (c, next) => {
     if (isArchonOwnedAuthPath(c.req.path)) return next();
     const request = forBetterAuth(c, oauth);
-    if (oauth.kind === 'off' || !isOAuthProviderPath(c.req.path)) return webAuth.handler(request);
-    // A refused registration, the only limited path, answers in OAuth's error shape.
-    const answer = async (asked: Request): Promise<Response> =>
-      asOAuthRateLimit(await webAuth.handler(asked));
-    const endpoint = clientAdmissionEndpoint(c.req.path);
+    if (oauth.kind === 'off') return webAuth.handler(request);
+    const answer = async (asked: Request): Promise<Response> => {
+      const response = await webAuth.handler(asked);
+      // A refused registration, the only limited provider path, answers in OAuth's error shape.
+      return isOAuthProviderPath(c.req.path) ? asOAuthRateLimit(response) : response;
+    };
+    const endpoint = oauthClientEndpoint(c.req.path);
     return endpoint ? withLoggedRefusal(endpoint, request, answer) : answer(request);
   });
   getLog().info('web_auth.handler_registered');
