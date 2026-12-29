@@ -343,8 +343,9 @@ function Marketplace({ installed }: { installed: InstalledPlugins | undefined })
   );
 }
 
-const lowerIds = (plugins: readonly { id: string }[] = []): Set<string> =>
-  new Set(plugins.map(({ id }) => id.toLowerCase()));
+function byLowerId<T extends { id: string }>(plugins: readonly T[] = []): Map<string, T> {
+  return new Map(plugins.map(plugin => [plugin.id.toLowerCase(), plugin]));
+}
 
 function MarketplaceList({
   plugins,
@@ -354,8 +355,8 @@ function MarketplaceList({
   installed: InstalledPlugins | undefined;
 }): ReactElement {
   if (plugins.length === 0) return <Note>No plugin matches.</Note>;
-  const usable = lowerIds(installed?.plugins);
-  const broken = lowerIds(installed?.broken);
+  const usable = byLowerId(installed?.plugins);
+  const broken = byLowerId(installed?.broken);
   return (
     <ul className="grid gap-3 lg:grid-cols-2">
       {plugins.map(plugin => (
@@ -375,7 +376,7 @@ function MarketplaceList({
           </p>
           <InstallLine
             plugin={plugin}
-            installed={usable.has(plugin.id.toLowerCase())}
+            installed={usable.get(plugin.id.toLowerCase())}
             broken={broken.has(plugin.id.toLowerCase())}
             known={installed !== undefined}
           />
@@ -392,12 +393,20 @@ function InstallLine({
   known,
 }: {
   plugin: Listed;
-  installed: boolean;
+  /** What is installed under the listed id, which can also be a pack from a folder. */
+  installed: Installed | undefined;
   broken: boolean;
   /** Whether the installed plugins were read. Until then an install could be refused. */
   known: boolean;
 }): ReactElement | null {
   if (!known) return null;
+  if (installed?.folder)
+    return (
+      <Note>
+        Not installed: a pack from a folder has this id. To install this one, remove that pack
+        first: archon plugin remove {installed.id}
+      </Note>
+    );
   if (installed) return <Note>Installed</Note>;
   if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
   if (!plugin.compatible)

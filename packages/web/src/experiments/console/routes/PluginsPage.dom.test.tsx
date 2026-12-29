@@ -133,6 +133,21 @@ test('a pack from a folder shows its folder and files, and nothing of GitHub', a
   expect(commands(root)).toEqual(['archon plugin update acme/edited']);
 });
 
+test('a listed plugin does not read as installed when a pack from a folder has its id', async () => {
+  const folder = { path: '/packs/kit', digest: 'd'.repeat(40) };
+  const root = await page(
+    { plugins: [plugin('acme/kit', { tag: null, commit: null, folder }), plugin('acme/tool')] },
+    [listed('Acme/kit'), listed('acme/tool')]
+  );
+  const card = (id: string): string =>
+    [...root.querySelectorAll('li')].find(li => li.textContent?.includes(`About ${id}`))
+      ?.textContent ?? '';
+  expect(card('Acme/kit')).toContain('Not installed: a pack from a folder has this id');
+  expect(card('Acme/kit')).toContain('archon plugin remove acme/kit');
+  expect(card('acme/tool')).toEndWith('Installed');
+  expect(commands(root)).toEqual([]);
+});
+
 test('the marketplace offers an install only where it fits', async () => {
   const root = await page(
     {
