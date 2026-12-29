@@ -15,7 +15,7 @@ import {
 import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import { GITHUB_COM_HOST, parseGitHubHost } from '@archon/git';
 import {
-  resolveUserGithubIdentityEnv,
+  resolveUserGithubIdentity,
   resolveWorkflowGithubEnvironment,
   type WorkflowGithubDeps,
 } from '@archon/workflows/run-credential-env';
@@ -92,9 +92,10 @@ export function projectCredentialEnv(
   return async (codebase, userId, source) => {
     if (source.plugin.metadata.forge !== 'github') return env;
     const host = deps();
-    // The user's token, '' for the scrub, or undefined when no per-user identity applies.
-    const token = (await resolveUserGithubIdentityEnv(host, userId)).GH_TOKEN;
-    if (token !== undefined) {
+    const identity = await resolveUserGithubIdentity(host, userId);
+    if (identity.kind !== 'none') {
+      // The user's token, or '' for the scrub.
+      const token = identity.env.GH_TOKEN;
       const githubCom =
         parseGitHubHost(`https://${source.repository}`)?.host === GITHUB_COM_HOST.host;
       return Object.fromEntries(source.names.map(name => [name, githubCom ? token : '']));

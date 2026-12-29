@@ -106,6 +106,7 @@ export const mockGetCurrentBranchStrict = mock(
   async (): Promise<string | null> => 'feature/adopted'
 );
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),

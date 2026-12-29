@@ -30,6 +30,10 @@ export interface RequirementContext {
   githubConnected: boolean;
 }
 
+/** The step that connects a user's GitHub identity, as a clause every message can embed. */
+export const CONNECT_GITHUB_STEP =
+  'connect GitHub (CLI: `archon auth github`, or the Web UI Settings page)';
+
 /**
  * Thrown when a declared requirement is unmet. `message` is user-facing and
  * actionable (it names the connect step). Callers surface `message` to the
@@ -39,7 +43,7 @@ export class WorkflowRequirementError extends Error {
   constructor(public readonly requirement: WorkflowRequirement) {
     super(
       `This workflow requires a connected ${requirement} identity, but you haven't connected yours. ` +
-        'Connect GitHub (CLI: `archon auth github`, or the Web UI Settings page) and re-invoke. No worktree was created and no AI cost was incurred.'
+        `To run it, ${CONNECT_GITHUB_STEP} and re-invoke. No worktree was created and no AI cost was incurred.`
     );
     this.name = 'WorkflowRequirementError';
   }

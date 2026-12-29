@@ -14,7 +14,8 @@ import {
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
-import { prepareLaunchBase, remoteReadEnv } from './launch-base';
+import { prepareLaunchBase } from './launch-base';
+import { type RemoteReadIdentity, remoteReadIdentity } from './remote-read';
 
 type Lane = PreparedWorkflowLaunch['execution']['isolation'];
 
@@ -47,7 +48,7 @@ export function operatorBase(
  * definitions read from another branch. A missing branch, or an in-place or container start
  * on an item that has one, refuses the start here.
  *
- * `remoteEnv` reads the remote as the run's own user, for every remote read before the first
+ * `remoteIdentity` reads the remote as the run's own user, for every remote read before the first
  * node: the landing check, `definitionsStartCommit` and the worktree cut. It is resolved at
  * most once: when one of the first two reads the remote, or when a worktree is about to be
  * cut. It can hold a token, so it stays in memory: never on the stored lane, never in a log.
@@ -61,13 +62,14 @@ export async function landingLane(
   lane: Lane;
   baseOverride?: string;
   landing: BranchName | undefined;
-  remoteEnv: () => Promise<NodeJS.ProcessEnv>;
+  remoteIdentity: () => Promise<RemoteReadIdentity>;
 }> {
-  let userEnv: Promise<NodeJS.ProcessEnv> | undefined;
-  const remoteEnv = () =>
-    (userEnv ??= remoteReadEnv(host.deps, codebase, run.user_id ?? undefined));
+  let runUser: Promise<RemoteReadIdentity> | undefined;
+  const remoteIdentity = () =>
+    (runUser ??= remoteReadIdentity(host.deps, codebase, run.user_id ?? undefined));
   const explicit = operatorBase(readResourceStartOrigin(run.metadata)?.bindingId, prepared);
-  if (explicit) return { lane: prepared, baseOverride: explicit, landing: undefined, remoteEnv };
+  if (explicit)
+    return { lane: prepared, baseOverride: explicit, landing: undefined, remoteIdentity };
   let landing: string | undefined;
   if (run.item_id) {
     const item = await host.deps.store.getItem(run.item_id);
@@ -77,18 +79,19 @@ export async function landingLane(
       // A hand-off lane is a worktree lane, so only an in-place or container start is refused.
       inPlace: prepared.kind !== 'worktree',
       checkedLanding: prepared.landing,
-      remoteEnv,
+      remoteIdentity,
     });
     landing = base?.branch;
   }
-  if (prepared.kind !== 'worktree') return { lane: prepared, landing: undefined, remoteEnv };
+  if (prepared.kind !== 'worktree') return { lane: prepared, landing: undefined, remoteIdentity };
   const { baseOverride, ...lane } = prepared;
-  if (landing) return { lane, baseOverride: landing, landing: toBranchName(landing), remoteEnv };
+  if (landing)
+    return { lane, baseOverride: landing, landing: toBranchName(landing), remoteIdentity };
   return {
     lane: prepared,
     ...(baseOverride ? { baseOverride } : {}),
     landing: undefined,
-    remoteEnv,
+    remoteIdentity,
   };
 }
 
