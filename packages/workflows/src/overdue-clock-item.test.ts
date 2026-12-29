@@ -25,7 +25,7 @@ test('an overdue clock time names its time and zone, and what starts it when not
   expect(item.pausedAt).toBe('2026-12-29T07:00:00.000Z');
   expect(lines).toEqual([
     'weekday-report: 08:00 (Europe/Stockholm) on 2026-12-29 has not started',
-    'nothing that starts clock times runs. Start it: archon workflow wake schedule install, or archon serve',
+    'nothing that starts clock times runs. Start it: archon workflow wake schedule install or archon serve',
   ]);
 });
 

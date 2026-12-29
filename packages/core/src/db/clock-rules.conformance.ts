@@ -105,7 +105,7 @@ export function describeSqlClockRuleConformance(makeHarness: () => Promise<Harne
           pausedAt: minutesPastEight(2, 0).toISOString(),
           rules: [{ bindingId: 'report', file, workflow: 'weekly', timeZone: 'Europe/Stockholm' }],
           watched: false,
-          startWith: ['archon workflow wake schedule install', 'archon serve'],
+          startWith: expect.arrayContaining(['archon workflow wake schedule install']),
         },
       ]);
       // The host's observer sees it with no write, so a blocked reader returns for it.

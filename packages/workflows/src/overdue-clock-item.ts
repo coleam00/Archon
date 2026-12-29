@@ -4,6 +4,7 @@
  */
 import { OVERDUE_CLOCK_REF } from './attention-item-refs';
 import type { AttentionQueueItem } from './attention-queue-item';
+import { wakerCommandsText } from './no-waker-item';
 import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
 
 export type OverdueClockQueueItem = Extract<AttentionQueueItem, { kind: 'overdue_clock' }>;
@@ -45,6 +46,6 @@ export function overdueClockLines({ rules, watched, startWith }: OverdueClockQue
           'if that names no problem, restart a watcher that runs an older Archon',
           `archon serve starts only the times of rules on the hosts it drains; the wake job starts every rule: ${WAKE_SCHEDULE_INSTALL_COMMAND}`,
         ]
-      : [`nothing that starts clock times runs. Start it: ${startWith.join(', or ')}`]),
+      : [`nothing that starts clock times runs. Start it: ${wakerCommandsText(startWith)}`]),
   ];
 }
