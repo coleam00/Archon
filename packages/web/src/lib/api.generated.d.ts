@@ -68,7 +68,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDeviceStartResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -126,7 +126,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDevicePollResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -178,7 +178,7 @@ export interface paths {
             'application/json': components['schemas']['GithubConnectionStatus'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -210,7 +210,7 @@ export interface paths {
             'application/json': components['schemas']['GithubDisconnectResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -305,7 +305,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -357,7 +357,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeyDeleteResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -434,7 +434,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -503,7 +503,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderOAuthPollResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;

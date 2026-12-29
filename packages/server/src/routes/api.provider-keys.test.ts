@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
+import { useProxyHeader } from '../test-support/proxy-identity';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
@@ -308,6 +309,8 @@ function resetState(): void {
   mockPollOAuth.mockClear();
   mockGetAgentProvider.mockClear();
 }
+
+useProxyHeader();
 
 describe('GET /api/auth/providers', () => {
   beforeEach(resetState);

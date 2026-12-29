@@ -8,9 +8,6 @@ import {
   unknownProjectRefusalSchema,
 } from '@archon/core/operations/run-target';
 import { createLogger } from '@archon/paths';
-// Imported from the pure config module rather than the barrel: route tests mock
-// '../auth', and the header name must stay the real implementation under them.
-import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
 import { errorSchema, type ErrorResponse } from './schemas/common.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -28,9 +25,9 @@ export function jsonError(description: string): {
   return { content: { 'application/json': { schema: errorSchema } }, description };
 }
 
-/** The identity routes' 401, named after the default trusted header. */
+/** The identity routes' 401. */
 export const WEB_AUTH_REQUIRED = jsonError(
-  `Web auth required (${DEFAULT_WEB_AUTH_HEADER} header missing)`
+  'Web auth required (no signed-in user and no configured proxy identity header)'
 );
 
 export type RefusalStatus = 400 | 403 | 404 | 409 | 500;
