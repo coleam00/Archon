@@ -126,7 +126,8 @@ nodes:
 
 - Write both rule files yourself, as above but without `schedule`. `weekday-8.json` has `"isolation": { "kind": "in-place" }`. `pack bindings` cannot make them for you: it adds a hash to each file name.
 - The [delivery id](#fire-a-rule-from-a-script) makes each morning start once, also when you resume a failed `start`.
-- Fire `weekday-8.json` once to begin. To end the chain, abandon the waiting run.
+- Fire `weekday-8.json` once to begin. To end the chain, abandon the waiting run. To begin again, fire it without a delivery id: the id of an abandoned run starts nothing, although the reply says `admitted`.
+- Let the clock only start other workflows. When it fails after it has started its successor, attention does not show it.
 - It needs a [waker](/guides/starts/#who-starts-the-work). If none runs at 8, the work starts when one does.
 
 ### Rules without a timer

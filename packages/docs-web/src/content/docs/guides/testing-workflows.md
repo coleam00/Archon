@@ -113,3 +113,5 @@ A fixture that never failed proves little. Break the workflow once, for example 
 ## Try it for real
 
 `archon workflow try --workflow <name> --project <project> --source .` starts a real run with the workflow files of this directory, committed or not. This one calls models and costs money.
+
+`state` and `notice()` do not work in a dry run. To test them for free, as well as fan-outs and timed waits, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.
