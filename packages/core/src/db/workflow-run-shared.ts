@@ -170,6 +170,25 @@ export async function checkoutRefusal(
   );
 }
 
+/**
+ * When a run ended, however long ago it started: how old it is for the old-run sweep
+ * (`runDeleteOld`) and run-file retention, and what the ended-run list's window is about.
+ * Every terminal write records `completed_at` and a resume clears it, so an ended run's
+ * `completed_at` is never before its latest start; a row with none (one that has not ended, or
+ * an older writer's) is measured from its latest start, the later of `started_at` and
+ * `active_phase_started_at`. A CASE rather than GREATEST or SQLite's scalar MAX: both dialects
+ * accept it, and a NULL `active_phase_started_at` falls to `started_at`. The file store's
+ * `endedAt` states the same rule in TypeScript; the store conformance case 'cleanup ages %s runs
+ * by when they ended, and older writers by their latest start' holds the two together on SQLite,
+ * PostgreSQL and the file store. `idx_workflow_runs_ended_failed` and `_ended_named` index this
+ * expression, so it cannot change without them (sqlite-migrations.test.ts).
+ */
+export function runEndedAt(alias?: string): string {
+  const column = (name: string): string => (alias === undefined ? name : `${alias}.${name}`);
+  const [resumed, started] = [column('active_phase_started_at'), column('started_at')];
+  return `COALESCE(${column('completed_at')}, CASE WHEN ${resumed} > ${started} THEN ${resumed} ELSE ${started} END)`;
+}
+
 /** SQL fragment reading an integer from a JSON column at a dotted key path. */
 export function jsonIntExtract(col: string, path: string): string {
   return `CAST(${getDialect().jsonText(col, path)} AS INTEGER)`;

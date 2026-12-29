@@ -32,6 +32,7 @@ import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-co
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import * as codebaseDb from '../db/codebases';
 import { registerFolder } from '../handlers/clone';
+import { installNoWakerItems } from '../operations/attention-queue';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
 import { drainResourceStartHost, startReceiptBindings } from './resource-start-host';
@@ -1156,6 +1157,10 @@ test('a start a fault stopped keeps the reason and is listed, until a later drai
     starts: [{ ...start, receiptId: receipts[0], reason }],
     drainWith: 'archon trigger drain --host host',
   });
+  // With no waker running, `no_waker` lists only the other one: each start is listed once.
+  expect(await installNoWakerItems(store, 'wakes_none')).toMatchObject([
+    { starts: [{ ...start, receiptId: receipts[1], reason: null }] },
+  ]);
 
   // A failed drain of the host lists its starts in the same one item.
   await withBusyTriggers(() => setupped.pass().catch(() => undefined));

@@ -214,6 +214,11 @@ export function getForgeReadCachePath(archonHome: string = getArchonHome()): str
   return join(archonHome, 'cache', 'forge');
 }
 
+/** Where `archon docs` writes its version's documentation (`<ARCHON_HOME>/cache/docs`), one folder per version. */
+export function getDocsCachePath(archonHome: string = getArchonHome()): string {
+  return join(archonHome, 'cache', 'docs');
+}
+
 /** Path to the compiled CLI discovery manifest (`<ARCHON_HOME>/install.json`). */
 export function getInstallManifestPath(): string {
   return join(getArchonHome(), 'install.json');

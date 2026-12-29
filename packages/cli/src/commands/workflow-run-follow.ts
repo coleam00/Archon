@@ -41,6 +41,7 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
+import { followWakeEnv } from '../utils/follow-wake';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { capacityWaitLines, readCapacityWaitNow } from './capacity-wait-text';
@@ -224,7 +225,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
     await spawnDetachedCli(
       [...archonCliInvocation(), 'workflow', 'wake'],
       cwd,
-      detachedChildEnv(false),
+      { ...detachedChildEnv(false), ...followWakeEnv },
       join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
     );
     return false;

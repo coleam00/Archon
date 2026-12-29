@@ -307,10 +307,6 @@ mock.module('../db/operator-tokens', () => ({
   mintTurnCredential: mockMintTurnCredential,
   revokeTurnCredential: mockRevokeTurnCredential,
 }));
-mock.module('../utils/error-formatter', () => ({
-  classifyAndFormatError: mock((err: Error) => `Error: ${err.message}`),
-}));
-
 mock.module('../utils/error', () => ({
   toError: mock((e: unknown) => (e instanceof Error ? e : new Error(String(e)))),
 }));

@@ -107,6 +107,8 @@ Archon uses structured logging (Pino) with explicit rules about what is and is n
 - Error messages and types (for debugging)
 - Unauthorized access attempts (with masked user IDs, e.g., `abc***`)
 
+**Errors shown in chat:** a chat error keeps its own words, with every credential Archon knows shown as `[REDACTED]`: stored AI credentials, credentials in its environment, and the project's variables (a value under 8 characters only when the variable's name says it is a secret). A key only a provider's own login knows appears as the vendor wrote it, usually left out or mostly masked. On a GitHub thread, which anyone may be able to read, a key in a [published format](/adapters/github/#usage) is masked too, also when Archon does not know it. The full error is in the server log, which masks [less than chat does](/reference/cli/#logs): a project variable, or the credential a chat turn gives its assistant, stands there in clear when an error repeats it. Treat the log as sensitive.
+
 **Log levels:**
 - Server and `archon serve`: `info` (operational events only)
 - Other CLI commands: `warn` (warnings and errors), on stderr
@@ -181,7 +183,7 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 **Stored AI credentials:**
 - AI credentials belong to the install, stored by vendor and name. Runs, chat turns and conversation titles spend their project's default for the vendor, else the install's; the user who starts them does not choose. A default whose credential was removed, or stored credentials with no default, refuse rather than fall back; a title is then skipped. A delivered stored credential takes precedence over installation and project authentication settings; with nothing stored for a vendor, the provider's native precedence applies.
 - Credentials are encrypted at rest with **AES-256-GCM** using an auto-provisioned key (`~/.archon/credential-key`) or an explicit `TOKEN_ENCRYPTION_KEY` on managed installs. They are never logged and **never returned by any endpoint**: responses carry only vendor, name and kind. See [AI Provider Credentials](/reference/api/#ai-provider-credentials).
-- Storing and removing a credential (`/api/auth/providers/*`) and setting a default (`credentialUse`) are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. Reading the catalog (`GET /api/auth/providers`) and the list of credentials and defaults (`credentialList`) is open to anyone who reaches the install. The model-config routes (`/api/config/*`, including `tiers`) carry no secrets and work without an identity on solo installs. They follow the general API authentication gate when it is enabled. Credential routes require identity even when that gate is off.
+- Storing and removing a credential (`/api/auth/providers/*`) and setting a default (`credentialUse`) are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. Reading the catalog (`GET /api/auth/providers`) and the list of credentials and defaults (`credentialList`) is open to anyone who reaches the install. The same rule covers what else applies to everyone: setting and removing a project's variables (`/api/codebases/{id}/env`) and changing the install's model settings (`PATCH /api/config/*`). It holds even when the general API authentication gate is off. A user's own preferences (`/api/auth/me/ai-prefs/*`) stay theirs to change, and an install without distinct users acts as the operator.
 
 ### Target repo `.env` isolation
 
@@ -353,6 +355,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runPause` | `archon workflow pause` | `POST /api/run/pause` | The run's starter or an admin |
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
+| `runListEnded` | `archon workflow runs` | `POST /api/run/list-ended` | Anyone who reaches the install |
 | `runEndTurn` | `archon workflow end-turn` | `POST /api/run/end-turn` | The run's starter or an admin |
 | `runReleaseContainer` | `archon workflow release-container` | `POST /api/run/release-container` | The run's starter or an admin |
 | `nodeSessionReset` | `archon workflow reset-sessions` | `POST /api/node-session/reset` | Whoever may reach the conversation |

@@ -1,5 +1,6 @@
 /** How a `drain_failed` queue item (`drain-failed-items.ts`) reads as text, for `attention-text.ts`. */
 import type { DrainFailedQueueItem } from './attention-queue';
+import { damagedReceiptText } from './drain-failed-items';
 
 /**
  * A host that could not start what waits there: since when its drain fails and why, when it does,
@@ -21,7 +22,7 @@ export function drainFailedLines({ host, starts, drainWith }: DrainFailedQueueIt
           ]
         : []
     ),
-    ...documents.map(path => `receipt document ${path} does not read; repair or remove it`),
+    ...documents.map(damagedReceiptText),
     `${waiting === 0 ? '' : `${waiting === 1 ? '1 start waits' : `${String(waiting)} starts wait`} on host ${host.hostId} for the next drain or wake pass; `}once what the cause names is fixed, drain it again: ${drainWith}`,
   ];
 }

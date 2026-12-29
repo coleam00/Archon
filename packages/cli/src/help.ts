@@ -251,9 +251,16 @@ function selectorOf(name: OperatorOperationName): { flag: string; mode: string }
   return { flag, mode: `with --${flag} or --data-file` };
 }
 
-/** The rows `mode` accepts: every flag a row's spec names is one the mode reads. */
+/**
+ * The rows `mode` accepts: every flag a row's spec names is one the mode reads. An operation
+ * takes the global flags only as every command does, so a command's own account of one
+ * (`workflow runs --verbose`) is not a row of the operations beside it.
+ */
 function acceptedBy(mode: CommandMode, rows: FlagHelp[]): FlagHelp[] {
-  return rows.filter(row => flagsIn(row.spec).every(flag => mode.flags.has(flag)));
+  const globals: readonly string[] = mode.kind === 'operation' ? GLOBAL_FLAGS : [];
+  return rows.filter(row =>
+    flagsIn(row.spec).every(flag => mode.flags.has(flag) && !globals.includes(flag))
+  );
 }
 
 /**

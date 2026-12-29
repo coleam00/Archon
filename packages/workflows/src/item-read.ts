@@ -221,6 +221,8 @@ export const itemOpenWaitSchema = z.object({
   event: z.string(),
   about: itemWaitAboutSchema,
   subject: itemWaitSubjectSchema.nullable(),
+  /** The commit a wait about a branch counts from; null when it names none. */
+  sinceCommit: z.string().nullable(),
   workflow: z.string(),
   runId: z.string(),
   waitingSince: z.string().datetime(),
@@ -669,6 +671,7 @@ export async function placeItem(
     event: wait.event,
     about: wait.about,
     subject: wait.subject,
+    sinceCommit: wait.sinceCommit,
     workflow: wait.workflowName,
     runId: wait.runId,
     waitingSince: wait.openedAt,

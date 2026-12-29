@@ -21,7 +21,7 @@ import * as userDb from '@archon/core/db/users';
 import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
-import { redactCredentialText, redactCredentialValues } from '@archon/paths/credential-redaction';
+import { redactCredentialText, redactPublicText } from '@archon/paths/credential-redaction';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
 import { getLog } from './log';
@@ -196,10 +196,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     message: string,
     _metadata?: MessageMetadata
   ): Promise<void> {
-    await this.comments.send(
-      conversationId,
-      await hideServerPaths(redactCredentialValues(message))
-    );
+    await this.comments.send(conversationId, await hideServerPaths(redactPublicText(message)));
   }
 
   /**

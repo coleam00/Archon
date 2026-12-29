@@ -59,7 +59,7 @@ export const attachmentCommands = {
     check: {
       args: '<folder|owner/repo[/path][@tag]> [--json]',
       description:
-        'For publishers: whether a plugin can be installed, on which platforms, and what to fix',
+        'For publishers: whether a plugin can be installed, on which platforms, and what to fix.\nIt never starts the plugin, so a pass does not prove that it runs',
       prints:
         'the plugin, its platforms, problems and warnings;\nwith --json, { installable, ... } with the same facts',
     },
@@ -84,8 +84,9 @@ export const attachmentCommands = {
         'the files its receipt lists, and the receipt; when the receipt does not read, only the receipt',
     },
     copy: {
-      args: '<id>',
-      description: "Copy an installed workflow pack into this project's .archon/workflows/",
+      args: '<id|bundled-pack>',
+      description:
+        "Copy an installed or bundled workflow pack into this project's .archon/workflows/",
       prints: 'where the copy is; it refuses a folder already there',
     },
     list: {

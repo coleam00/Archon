@@ -402,8 +402,10 @@ describe('Pi native credentials', () => {
       server = Bun.serve({
         port: 0,
         fetch(request) {
-          authorizations.push(request.headers.get('authorization'));
-          return Response.json({ error: { message: 'fixture rejection' } }, { status: 401 });
+          const authorization = request.headers.get('authorization');
+          authorizations.push(authorization);
+          const message = `fixture rejection of ${authorization}`;
+          return Response.json({ error: { message } }, { status: 401 });
         },
       });
       pin = spyOn(ModelRuntime.prototype, 'setRuntimeApiKey');
@@ -434,6 +436,23 @@ describe('Pi native credentials', () => {
         model: 'local/model',
       }));
     };
+
+    test.each(['auth.json', 'models.json'])(
+      "a backend error that echoes a key from Pi's own %s is masked",
+      async file => {
+        const key = `echoed-from-${file}`;
+        localProvider(file === 'models.json' ? key : undefined);
+        if (file === 'auth.json')
+          writeFileSync(join(root, file), JSON.stringify({ local: { type: 'api_key', key } }));
+        const chunks = await Array.fromAsync(
+          new PiProvider().sendQuery('test', root, undefined, { model: 'local/model' })
+        );
+        expect(authorizations).toEqual([`Bearer ${key}`]);
+        const failed = JSON.stringify(chunks.find(chunk => chunk.type === 'result'));
+        expect(failed).toContain('fixture rejection of Bearer [REDACTED]');
+        expect(JSON.stringify(chunks)).not.toContain(key);
+      }
+    );
 
     test('a node runs a models.json key command once, and doctor runs it once', async () => {
       const runs = join(root, 'runs');

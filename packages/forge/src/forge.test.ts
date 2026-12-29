@@ -77,6 +77,12 @@ describe('settled checks', () => {
       { runsPending: true, required: done.required },
       null,
     ],
+    [
+      'a branch commit whose newest run was cancelled',
+      summary('green', { green: 1 }),
+      { ...done, runsCancelled: true },
+      null,
+    ],
   ] as const)('%s', (_name, checks, runs, expected) => {
     expect(settledChecks({ summary: checks, ...runs })).toBe(expected);
   });

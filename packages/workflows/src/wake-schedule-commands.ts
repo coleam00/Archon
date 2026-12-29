@@ -1,10 +1,14 @@
 /**
- * The `archon` arguments of the wake-job commands: the one owner of their spelling. Every
+ * The `archon` arguments of the wake commands: the one owner of their spelling. Every
  * surface that prints or runs one derives it from here: the engine's `no_waker` advice,
- * core's quiet-check advice, and the CLI's schedule refusals, repairs and `archon update`.
+ * core's quiet-check advice, and the CLI's schedule refusals, repairs, `archon update` and the
+ * sentence a watch started by hand ends with.
  * The engine owns them because the engine and core both print them and neither may import
  * the CLI.
  */
+
+/** The recurring waker: what the wake job runs, and what an operator runs by hand. */
+export const WAKE_WATCH_ARGS: readonly string[] = ['workflow', 'wake', '--watch'];
 
 const WAKE_SCHEDULE = ['workflow', 'wake', 'schedule'] as const;
 

@@ -23,6 +23,7 @@ import {
   archonCommand,
   WAKE_SCHEDULE_INSTALL_COMMAND,
   WAKE_SCHEDULE_REMOVE_ARGS,
+  WAKE_WATCH_ARGS,
   wakeScheduleInstallArgs,
 } from '@archon/workflows/wake-schedule-commands';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
@@ -70,7 +71,7 @@ export function workflowWakeScheduleConfig(
   const [executable, ...prefix] = scheduledCliProgramArguments();
   return {
     id,
-    programArguments: [executable, ...prefix, 'workflow', 'wake', '--watch', '--json'],
+    programArguments: [executable, ...prefix, ...WAKE_WATCH_ARGS, '--json'],
     // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
     workingDirectory: archonHomeIdentity(archonHome),
     archonHome,

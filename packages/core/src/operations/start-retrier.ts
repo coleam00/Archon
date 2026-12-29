@@ -14,7 +14,7 @@ import {
   serverDrainedHosts,
   type RecordedHostsStore,
 } from '../workflows/trigger-host';
-import { wakerAbsence } from '../workflows/wake-last-pass';
+import { wakerStanding } from '../workflows/wake-last-pass';
 import type { HostWakingDeps } from './answer-continuation';
 import { installWakerCommands } from './attention-queue';
 
@@ -52,7 +52,10 @@ export async function startRetrier(
     // No waker of this install would try it, so none is offered.
     if (!(await drainsHere(store, hostId))) return { by: 'nothing', command };
     if (await watcherDrains(store, hostId)) return { by: 'running_process', command };
-    const by = (await wakerAbsence(new Date())).absent ? 'nothing' : 'unknown';
+    // Even `present` is not proof here: a server's passes write that record too, and it drains
+    // only its own hosts. `watcherDrains` is what proves a drain of this one.
+    const { standing } = await wakerStanding(new Date());
+    const by = standing === 'absent' ? 'nothing' : 'unknown';
     return { by, command, wakeWith: await installWakerCommands(deps.hostWaking) };
   } catch (error) {
     // The host file or the wakers' records do not read, or nothing kept names the host and the

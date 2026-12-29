@@ -689,6 +689,12 @@ export interface IResourceStartStore
    */
   listUsageLimitedStarts(): Promise<UsageLimitedStart[]>;
   /**
+   * The ids of the queued requests their host's next drain would admit now, in no particular
+   * order: admission's own decision, so a request anything holds, an unfinished run among them,
+   * is not one.
+   */
+  listDrainableStarts(): Promise<string[]>;
+  /**
    * The queued requests whose stored launch does not read, oldest first. Admission keeps
    * queue order, so each holds every request queued behind it on its resource and host until
    * it is withdrawn. A store that parses every request when it reads it has none.

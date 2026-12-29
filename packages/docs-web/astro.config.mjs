@@ -2,6 +2,7 @@ import { defineConfig } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import starlightLlmsTxt from 'starlight-llms-txt';
+import sidebar from './src/content/sidebar.json' with { type: 'json' };
 
 // Preserve old entry bookmarks without claiming that an author republished their pack.
 // The former listing redirects to the GitHub topic index.
@@ -89,34 +90,11 @@ export default defineConfig({
         { label: '🗺️  Roadmap', link: '/roadmap/' },
         { label: '🎨  Brand', link: '/brand/' },
         { label: 'Plugins', link: '/plugins/' },
-        {
-          label: 'Getting Started',
-          items: [{ autogenerate: { directory: 'getting-started' } }],
-        },
-        {
-          label: 'Upgrading',
-          items: [{ autogenerate: { directory: 'upgrading' } }],
-        },
-        {
-          label: 'Guides',
-          items: [{ autogenerate: { directory: 'guides' } }],
-        },
-        {
-          label: 'Adapters',
-          items: [{ autogenerate: { directory: 'adapters' } }],
-        },
-        {
-          label: 'Deployment',
-          items: [{ autogenerate: { directory: 'deployment' } }],
-        },
-        {
-          label: 'Reference',
-          items: [{ autogenerate: { directory: 'reference' } }],
-        },
-        {
-          label: 'Contributing',
-          items: [{ autogenerate: { directory: 'contributing' } }],
-        },
+        // The groups `archon docs` serves are these: the CLI reads the same file.
+        ...sidebar.map(({ label, directory }) => ({
+          label,
+          items: [{ autogenerate: { directory } }],
+        })),
       ],
       customCss: ['./src/styles/custom.css'],
       routeMiddleware: './src/starlightRouteData.ts',
