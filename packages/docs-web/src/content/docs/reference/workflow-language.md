@@ -195,8 +195,8 @@ When a run ends, whether it completes, fails or is cancelled, its executor ends 
 host nodes left running. A node whose process exited while its group still had members (a
 background job, a detached command) keeps that group until the run ends; the executor then
 sends it `SIGKILL` and waits up to five seconds for it to be gone. On Windows such leftovers
-cannot be stopped, and the executor looks them up in the process table instead. A tree it cannot
-confirm gone, and a process outside the group that still holds a node's output, hold the run: the
+cannot be stopped, so the executor waits up to five seconds for them to leave the process
+table. A tree it cannot confirm gone, and a process outside the group that still holds a node's output, hold the run: the
 engine sets a
 [run hold](/reference/cli/#run-holds) before it records the run's end, and the run keeps its
 resource slots and checkout until an operator stops those processes and runs
