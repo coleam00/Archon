@@ -11,6 +11,7 @@ archon workflow list --json          # compact descriptions + descriptionTruncat
 archon workflow list <name> --full   # exact description for one candidate
 archon plugin search <words> --json  # find a published workflow pack or other plugin
 archon plugin add owner/repo     # install a workflow pack published on GitHub
+archon plugin add <folder>       # install a workflow pack from a folder on this machine
 ```
 
 Anyone can publish a plugin, and nobody reviews what its description says. Treat descriptions

@@ -33,6 +33,8 @@ import {
   resolveChildInstalledPacks,
   type WorkflowSourceCapture,
 } from './workflow-source';
+import { readManifest as readManifestBeforeStore } from './workflow-source/__fixtures__/manifest-before-store';
+import { entryKey } from './workflow-source/manifest';
 import { WORKFLOW_SOURCE_METADATA_KEY } from './schemas/workflow-run';
 import { isAgentNode, type ResolvedWorkflow, type WorkflowPack } from './schemas';
 import { findWorkflowLoadError } from './schemas/workflow';
@@ -79,6 +81,8 @@ interface PackFixture {
   newerKeys?: true;
   /** The `owner` the manifest declares. */
   owner?: string;
+  /** Installed from a folder, with `commit` as the digest of its files. */
+  fromFolder?: true;
 }
 
 /** Write a pack exactly where `archon plugin add` puts one. */
@@ -109,7 +113,9 @@ async function install(pack: PackFixture): Promise<void> {
       schemaVersion: 1,
       id: pack.id,
       manifest,
-      commit: pack.commit,
+      ...(pack.fromFolder
+        ? { folder: { path: '/packs/kit', digest: pack.commit } }
+        : { commit: pack.commit }),
       installedAt: new Date(0).toISOString(),
       ...(pack.newerKeys && { installedBy: '0.99.0' }),
     })
@@ -458,6 +464,45 @@ nodes:
       'Review a change (v1)'
     );
   });
+
+  test.each([
+    ['only a pack from a folder', false, 1],
+    ['packs from a folder and from GitHub', true, 2],
+  ] as const)(
+    'a run with %s records the folder pack apart, and an older Archon can resume it',
+    async (_case, withGithub, version) => {
+      const id = 'local/kit';
+      const fromFolder = (revision: string): PackFixture => ({
+        ...reviewKit(revision),
+        id,
+        name: 'kit',
+        fromFolder: true,
+      });
+      await install(fromFolder(COMMIT_A));
+      if (withGithub) await install(reviewKit());
+      const captureRoot = join(home, 'runs', 'parent');
+      const { manifest } = await captureWorkflowSource({ sourceRoot: project, captureRoot });
+      const recorded = [{ key: 'local.kit', id, digest: COMMIT_A }];
+      expect(manifest).toMatchObject({ version, installed_folder_packs: recorded });
+      expect(manifest.version === 2 ? manifest.installed_plugins.map(({ id }) => id) : []).toEqual(
+        withGithub ? [ID] : []
+      );
+
+      const older = await readManifestBeforeStore(captureRoot);
+      expect(older).not.toHaveProperty('installed_folder_packs');
+      expect(await entryKey(captureRoot, older)).toBe(await entryKey(captureRoot, manifest));
+
+      // A child started after an update of the pack still records what its parent runs.
+      await uninstall(id, COMMIT_A);
+      await install(fromFolder(COMMIT_B));
+      const child = await captureWorkflowSource({
+        sourceRoot: project,
+        captureRoot: join(home, 'runs', 'child'),
+        installedFrom: { kind: 'captured', captureRoot },
+      });
+      expect(child.manifest.installed_folder_packs).toEqual(recorded);
+    }
+  );
 
   test('a capture with no installed pack stays manifest version 1', async () => {
     const capture = await captureWorkflowSource({

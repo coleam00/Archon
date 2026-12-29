@@ -9722,7 +9722,7 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          /** @description Also ask GitHub what an update would install for each plugin */
+          /** @description Also ask GitHub, or the folder a pack was installed from, what an update would install for each plugin */
           updates?: 'true' | 'false';
         };
         header?: never;
@@ -26310,7 +26310,11 @@ export interface components {
         kind: string;
         name: string;
         tag: string | null;
-        commit: string;
+        commit: string | null;
+        folder?: {
+          path: string;
+          digest: string;
+        };
         archon: string | null;
         update?:
           | {
@@ -26321,14 +26325,16 @@ export interface components {
               /** @enum {string} */
               state: 'available';
               tag?: string;
-              commit: string;
+              commit?: string;
+              folder?: string;
             }
           | {
               /** @enum {string} */
               state: 'blocked';
               reason: string;
               tag?: string;
-              commit: string;
+              commit?: string;
+              folder?: string;
             }
           | {
               /** @enum {string} */

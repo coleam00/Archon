@@ -1475,12 +1475,14 @@ Commands:
   plugin check <folder|owner/repo[/path][@tag]> [--json]
                              For publishers: whether a plugin can be installed, on which platforms, and what to fix.
                              It never starts the plugin, so a pass does not prove that it runs
-  plugin add <owner/repo[/path][@tag]>
-                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
-  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch
+  plugin add <folder|owner/repo[/path][@tag]>
+                             Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),
+                             or a workflow pack from a folder on this machine, as the folder is now
+  plugin update <id>[@tag]   Reinstall an installed plugin at a tag, or its latest release or default branch;
+                             a pack from a folder, as the folder is now
   plugin remove <id>         Delete the files an installed plugin wrote
   plugin copy <id|bundled-pack> Copy an installed or bundled workflow pack into this project's .archon/workflows/
-  plugin list [--json]       Show installed plugins with tag and commit
+  plugin list [--json]       Show installed plugins with tag and commit, or the folder a pack came from
   doctor [--json]            Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes
                              each subscription login stored in Archon that has expired or expires within five minutes and
                              saves the new grant, and when it checks Pi it runs the key commands Pi is configured with
@@ -1638,7 +1640,7 @@ Examples:
 it('provider and plugin add help exposes the supported commands and plugin example', () => {
   expect(renderHelp('provider', 'add')).toContain('provider add <id...>');
   const plugin = renderHelp('plugin', 'add');
-  expect(plugin).toContain('plugin add <owner/repo[/path][@tag]>');
+  expect(plugin).toContain('plugin add <folder|owner/repo[/path][@tag]>');
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 

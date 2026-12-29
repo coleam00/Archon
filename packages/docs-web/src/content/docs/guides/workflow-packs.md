@@ -59,6 +59,7 @@ archon workflow run --workflow acme/review-kit:review --project my-app --input c
 ```
 
 - Only the entrypoints of a pack can be run. Its other workflows are internal.
+- A pack in a folder on this machine installs too: `archon plugin add ../review-kit`. Its manifest must name its [`owner`](/guides/publishing-plugins/#the-manifest). `archon plugin update <id>` then installs the folder as it is now.
 - An installed pack is read-only. `archon plugin update <id>` takes a newer version; a run in progress keeps the one it started with.
 - To change it, `archon plugin copy <id>` makes a copy in this project's `.archon/workflows/`. The copy runs under plain names, and updates no longer reach it.
 - If the pack ships a skill for your agent, `archon skill add --pack <id>` adds it to a project.

@@ -3,7 +3,7 @@ import { readdir, readFile, stat, writeFile } from 'fs/promises';
 import { join, sep } from 'path';
 import { z } from 'zod';
 import { workflowSourceConfigSchema } from '../schemas/workflow-run';
-import { installedPluginRecordSchema } from './installed-packs';
+import { installedFolderPackRecordSchema, installedPluginRecordSchema } from './installed-packs';
 import { WorkflowSourceIntegrityError, isSystemError, sourceReadError } from './integrity';
 import {
   BUNDLED_SCOPE_DIR,
@@ -67,11 +67,16 @@ const manifestFields = {
    * every version computes.
    */
   unavailable_pack_files: z.array(z.object({ path: z.string(), error: z.string() })).optional(),
+  /**
+   * The captured packs that were installed from a folder. Here and not in `installed_plugins`,
+   * whose records need a commit: an older Archon would refuse the whole manifest.
+   */
+  installed_folder_packs: z.array(installedFolderPackRecordSchema).optional(),
 };
 
 /**
- * Version 2 is written only when installed packs were captured, and records the plugin
- * and commit each came from. A capture without packs stays version 1, so an older
+ * Version 2 is written only when packs installed from GitHub were captured, and records the
+ * plugin and commit each came from. A capture without them stays version 1, so an older
  * Archon can still resume it.
  */
 export const workflowSourceManifestSchema = z.discriminatedUnion('version', [
@@ -106,8 +111,15 @@ export interface WorkflowSourceCapture {
  *
  * Fields that describe one capture rather than what it executes are left out: when it was
  * taken, the authoring directory it came from, the Archon that took it, and the workflow an
- * older build stamped on it. The run row records its own origin and capture time. Fields
- * are removed by name, so a field added to the manifest later separates entries until
+ * older build stamped on it. The run row records its own origin and capture time.
+ *
+ * `installed_folder_packs` is left out for an older Archon: it drops the field when it parses the
+ * manifest, and a key made with it would stop that Archon from resuming the run. The packs'
+ * bytes and modes are in the key already, so the digest tells no two entries apart, with one
+ * exception: a capture never holds `.env` files, so two installs that differ only there share an
+ * entry, and with it the digest recorded first.
+ *
+ * Fields are removed by name, so a field added to the manifest later separates entries until
  * someone decides it may be shared.
  *
  * `manifest` is the one the caller already read from `root`, so the key and the caller's
@@ -119,6 +131,7 @@ export async function entryKey(root: string, manifest: WorkflowSourceManifest): 
     origin: _origin,
     engine_version: _engineVersion,
     workflow_name: _workflowName,
+    installed_folder_packs: _installedFolderPacks,
     ...shared
   } = manifest;
   const hash = createHash('sha256').update(JSON.stringify(shared));

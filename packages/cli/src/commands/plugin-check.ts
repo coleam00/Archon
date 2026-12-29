@@ -4,14 +4,7 @@
  * the two cannot disagree. It installs nothing and never starts the plugin's executable, so
  * the handshake an install makes with it is not covered.
  */
-import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
-import {
-  describeIssues,
-  PLUGIN_MANIFEST_FILE,
-  pluginManifestSchema,
-  type PluginManifest,
-} from '@archon/plugin-manifest';
+import type { PluginManifest } from '@archon/plugin-manifest';
 import {
   acceptsArchon,
   pluginAssets,
@@ -26,13 +19,22 @@ import {
   type PluginCommandEnvironment,
   type PluginEnvironment,
 } from '@archon/core/plugins/common';
-import { verifyPackFolder, verifyPublishedPack } from './plugin-pack';
+import {
+  folderIdentity,
+  inTemporaryDirectory,
+  readFolderManifest,
+  stagePackFolder,
+  verifyPublishedPack,
+} from '@archon/core/plugins/pack-source';
 import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
+import { targetFolder } from '../utils/plugin-target';
 import type { PlainExit } from '../utils/exit-codes';
 
 export interface PluginCheck {
   /** The plugin id, or the folder that was checked. */
   target: string;
+  /** The id the pack in a folder installs as; absent for a plugin on GitHub. */
+  id?: string;
   kind: PluginManifest['kind'];
   name: string;
   /** The published version that was checked; absent for a folder. */
@@ -127,39 +129,23 @@ async function checkPublished(target: string, env: PluginEnvironment): Promise<P
 }
 
 async function checkFolder(folder: string, env: PluginEnvironment): Promise<PluginCheck> {
-  const file = join(folder, PLUGIN_MANIFEST_FILE);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await readFile(file, 'utf8'));
-  } catch (error) {
-    throw new Error(`Cannot read ${file}: ${(error as Error).message}`, { cause: error });
-  }
-  const parsed = pluginManifestSchema.safeParse(raw);
-  if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
-  const manifest = parsed.data;
-  if (manifest.kind === 'workflow-pack') await verifyPackFolder(folder);
-  return {
-    target: folder,
-    kind: manifest.kind,
-    name: manifest.name,
-    ...versionFindings(folder, manifest, env.archonVersion),
-  };
+  const manifest = await readFolderManifest(folder);
+  const identity = folderIdentity(manifest);
+  const { problems, warnings } = versionFindings(folder, manifest, env.archonVersion);
+  const check = { target: folder, kind: manifest.kind, name: manifest.name, warnings };
+  if ('refusal' in identity) return { ...check, problems: [identity.refusal, ...problems] };
+  const { id } = await inTemporaryDirectory(staging => stagePackFolder(folder, staging));
+  return { ...check, id, problems };
 }
 
 /** What the check of a sound plugin leaves to the publisher. */
-function nextStep({ kind, commit }: PluginCheck): string {
-  if (commit !== undefined)
-    return kind === 'workflow-pack'
-      ? 'Can be installed.'
-      : 'Can be installed on these platforms. The executable was not started: install it once to see that it answers.';
+function nextStep({ id, kind }: PluginCheck): string {
+  if (id !== undefined)
+    return `Can be installed as ${id}: archon plugin add <folder>. Check its workflows with archon validate workflows --workflow-source <folder>, and check it again once it is on GitHub.`;
   return kind === 'workflow-pack'
-    ? 'The files are sound. Check the workflows with archon validate workflows --workflow-source <folder>, and check it again once it is on GitHub.'
-    : 'The manifest is sound. Check it again once the release is on GitHub: archon plugin check <owner/repo[/path]>';
+    ? 'Can be installed.'
+    : 'Can be installed on these platforms. The executable was not started: install it once to see that it answers.';
 }
-
-/** A folder is named by a path, `.` or `./x` or absolute; anything else is a GitHub plugin. */
-const isFolder = (target: string): boolean =>
-  /^\.{1,2}(?:[\\/]|$)/.test(target) || isAbsolute(target);
 
 /** Returns the exit code: 1 when an install would be refused. */
 export async function checkPlugin(
@@ -167,9 +153,9 @@ export async function checkPlugin(
   env: PluginCommandEnvironment,
   { json = false }: { json?: boolean } = {}
 ): Promise<PlainExit> {
-  const check = isFolder(target)
-    ? await checkFolder(resolve(env.projectDir, target), env)
-    : await checkPublished(target, env);
+  const folder = await targetFolder(target, env.projectDir);
+  const check =
+    folder === undefined ? await checkPublished(target, env) : await checkFolder(folder, env);
   const installable = check.problems.length === 0;
   if (json) {
     await writeJsonLine({ installable, ...check });

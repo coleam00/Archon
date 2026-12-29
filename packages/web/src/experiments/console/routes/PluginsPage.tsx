@@ -73,7 +73,14 @@ export function PluginsPage(): ReactElement {
 }
 
 /** An update answer belongs to the version it was asked for, not to one installed since. */
-const versionKey = ({ id, tag, commit }: Installed): string => `${id}@${tag ?? ''}#${commit}`;
+const versionKey = ({ id, tag, commit, folder }: Installed): string =>
+  `${id}@${tag ?? ''}#${folder?.digest ?? commit ?? ''}`;
+
+/** What is installed: a tag or a commit, or a folder's files, whose digest is not a commit. */
+function versionLabel({ tag, commit, folder }: Installed): string {
+  if (folder) return `files ${folder.digest.slice(0, 12)}`;
+  return tag ?? commit?.slice(0, 12) ?? '';
+}
 
 const BUTTON =
   'shrink-0 rounded-md border border-border bg-surface px-2.5 py-1 text-console-13 text-text-primary transition-colors duration-150 ease-out hover:bg-surface-hover';
@@ -161,11 +168,18 @@ function InstalledList({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-console-14 font-semibold text-text-primary">{plugin.name}</span>
             <Tag>{plugin.kind}</Tag>
+            {plugin.folder && <Tag>From a folder</Tag>}
             <span className="font-mono text-console-12 text-text-tertiary">
-              {plugin.tag ?? plugin.commit.slice(0, 12)}
+              {versionLabel(plugin)}
             </span>
           </div>
-          <PluginId id={plugin.id} />
+          {plugin.folder ? (
+            <p className="font-mono text-console-12 text-text-tertiary [overflow-wrap:anywhere]">
+              {plugin.id} from {plugin.folder.path}
+            </p>
+          ) : (
+            <PluginId id={plugin.id} />
+          )}
           <UpdateLine plugin={plugin} update={updateOf(plugin)} checking={checking} />
         </li>
       ))}
@@ -221,6 +235,16 @@ function PluginId({ id }: { id: string }): ReactElement {
   );
 }
 
+function blockedLabel(
+  { tag, commit, folder }: Extract<Update, { state: 'blocked' }>,
+  installed: Installed['commit']
+): string {
+  if (folder !== undefined) return "Can't update from the folder";
+  return commit === installed
+    ? 'The installed version does not accept this Archon'
+    : `Can't update to ${tag ?? commit?.slice(0, 12)}`;
+}
+
 function UpdateLine({
   plugin: { id, commit },
   update,
@@ -244,7 +268,9 @@ function UpdateLine({
       return (
         <div className="flex flex-col gap-2">
           <p className="text-console-13 text-text-primary">
-            An update installs {update.tag ?? update.commit.slice(0, 12)}
+            {update.folder === undefined
+              ? `An update installs ${update.tag ?? update.commit?.slice(0, 12)}`
+              : 'The folder has changed. An update installs its files as they are now'}
           </p>
           <Command command={`archon plugin update ${id}`} />
         </div>
@@ -252,10 +278,7 @@ function UpdateLine({
     case 'blocked':
       return (
         <p className="text-console-13 text-warning [overflow-wrap:anywhere]">
-          {update.commit === commit
-            ? 'The installed version does not accept this Archon'
-            : `Can't update to ${update.tag ?? update.commit.slice(0, 12)}`}
-          : {update.reason}
+          {blockedLabel(update, commit)}: {update.reason}
         </p>
       );
     case 'unknown':
