@@ -67,7 +67,7 @@ Commands resolve by **filename without extension**. Project, global, and bundled
 
 ## Load Priority
 
-1. **Bundled defaults** (lowest priority) -- the `archon-*` workflows/commands embedded in the Archon binary.
+1. **Bundled defaults** (lowest priority) -- the `sdlc-*` workflows and their commands embedded in the Archon binary.
 2. **Global / home-scoped** -- `~/.archon/workflows/`, `~/.archon/commands/`, `~/.archon/scripts/` (override bundled by filename).
 3. **Repo-specific** -- `<repoRoot>/.archon/workflows/`, `<repoRoot>/.archon/commands/`, `<repoRoot>/.archon/scripts/` (override global by filename).
 

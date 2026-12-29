@@ -434,7 +434,7 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run --workflow <name
 **Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. A run started for the existing project works in its registered checkout or a worktree cut from it, whatever directory you start it from:
 
 ```bash
-archon workflow run --workflow archon-investigate --project owner/repo
+archon workflow run --workflow investigate --project owner/repo
 ```
 
 Use `archon project list` to find the registered name or ID. `--no-worktree` runs in the registered checkout, not in the separate clone. See [workflow run](/reference/cli/#workflow-run). Removing a worktree or changing the branch name does not resolve a registration refusal.

@@ -89,7 +89,7 @@ parallel checkouts. A run started for the existing project works in its register
 or a worktree cut from it, whatever directory you start it from:
 
 ```bash
-archon workflow run --workflow archon-investigate --project owner/repo
+archon workflow run --workflow investigate --project owner/repo
 ```
 
 Find the registered name or ID with `archon project list`. `--no-worktree` runs in the

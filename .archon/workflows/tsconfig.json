@@ -6,5 +6,5 @@
     "tsBuildInfoFile": "../../scripts/.tsbuild/pack-workflows.tsbuildinfo"
   },
   "files": ["../../packages/script-api/src/archon-script.d.ts"],
-  "include": ["*/.shared/**/*.ts", "*/*/scripts/**/*.ts"]
+  "include": ["*/.shared/**/*.ts", "*/*/scripts/**/*.ts", "*/*/*.test.ts"]
 }

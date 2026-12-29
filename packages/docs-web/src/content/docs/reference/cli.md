@@ -74,7 +74,7 @@ The Script runtimes check warns when a discovered workflow has a `bun` or `uv` s
 
 The Project repositories check asks each project's forge, through its plugin and with the project's credential, where the recorded remote leads now. It warns when the forge answers with another repository, and prints the [`project rename`](#project-rename) command that makes the project follow it, or names the project that blocks it. It changes nothing itself, and a difference in letter case alone is no move. What it could not ask is one skipped row with the reason for each project: no plugin or no [`repo.identity`](/reference/forge/) for the forge, a missing or refused credential, a repository that is deleted or not visible to the credential, or no answer in time. Folder projects and projects with no recorded remote are left out. See [A repository was renamed or transferred](/reference/troubleshooting/#a-repository-was-renamed-or-transferred).
 
-Doctor does not check forge access for the bundled SDLC pack. The engine checks it when a run of a pack workflow starts, and [`archon forge check`](/reference/forge/#check-forge-access-before-a-run-spends) answers the same question without starting one. See [Use the forge path in the SDLC pack](/reference/forge/#use-the-forge-path-in-the-sdlc-pack).
+Doctor does not check forge access for the bundled SDLC reference pack. The engine checks it when a run of a pack workflow starts, and [`archon forge check`](/reference/forge/#check-forge-access-before-a-run-spends) answers the same question without starting one. See [Use the forge path in the SDLC reference pack](/reference/forge/#use-the-forge-path-in-the-sdlc-reference-pack).
 
 Without a resolved default provider, doctor checks discoverable workflows using the runtime provider resolver. If a workflow needs a default, doctor fails and names `archon ai default <provider>` and `archon setup`. Workflows that explicitly select their providers remain supported without a default. When every workflow file loads and no workflow needs a provider (including an empty workflow set), a healthy empty provider inventory is skipped. Otherwise, no registered providers fails and prints `archon provider add <claude|codex|pi>`. The Workflow files check discovers workflows whether or not a default provider is set and fails naming each file that does not load. Broken installed plugins still fail. Stale maintained plugins fail with their installed and CLI versions and the reinstall command.
 
@@ -561,7 +561,7 @@ archon skill add /path/to/project
 ```
 
 The unified skill covers running and watching workflows, answering runs that need a
-decision, driving the SDLC pack's queues, setup and configuration, authoring, and
+decision, driving the bundled reference pack, setup and configuration, authoring, and
 prompt guidance. It is also installed automatically during
 `archon setup`.
 
@@ -724,7 +724,7 @@ archon workflow list --cwd /path/to/repo
 archon workflow list --cwd /path/to/repo --json
 
 # Exact, untouched description for one candidate
-archon workflow list archon-review --full --json
+archon workflow list sdlc-review --full --json
 ```
 
 Discovers flat, one-level grouped, and `<pack>/[<group>/]<workflow>/` packaged layouts from `.archon/workflows/` and `~/.archon/workflows/`, plus bundled defaults. See [Global Workflows](/guides/global-workflows/).
@@ -864,11 +864,11 @@ Start a run through the `runStart` operation, as the console, [`POST /api/run/st
 
 ```bash
 # Start a run in a registered project and follow it
-archon workflow run --workflow archon-investigate --project my-app \
+archon workflow run --workflow investigate --project my-app \
   --message "Why does the export job time out?"
 
 # Work in a worktree on a named branch
-archon workflow run --workflow archon-plan --project my-app --branch feature-x --message "Add caching"
+archon workflow run --workflow build-change --project my-app --branch feature-x --message "Add caching"
 
 # Supply a workflow's declared inputs (one flag per input)
 archon workflow run --workflow review-block --project my-app \
@@ -887,11 +887,11 @@ archon workflow run --workflow issue-to-pr --project my-app \
   --config ./config.minimax.yaml --model large=openai/gpt-5.6 --message "fix #2482"
 
 # Return at once with the run id, then wait for the run elsewhere
-archon workflow run --workflow archon-investigate --project my-app --no-follow --json
+archon workflow run --workflow investigate --project my-app --no-follow --json
 archon workflow wait <run-id>
 
 # Continue the exact estate left by an ended run
-archon workflow run --workflow archon-ship --project my-app \
+archon workflow run --workflow build-change --project my-app \
   --adopt 6d5066ca-47b4-4ee8-8d1d-2f3db8039190 --message "finish the delivery"
 ```
 
@@ -1049,7 +1049,7 @@ cut-from, so pairing the two flags splits them:
 
 ```bash
 # Branch off release/2.0, but open the PR against dev
-archon workflow run --workflow archon-implement --project my-app \
+archon workflow run --workflow build-change --project my-app \
   --from origin/release/2.0 --base dev --message "Backport the fix"
 ```
 
@@ -1089,7 +1089,7 @@ Every node in the new run uses that selected checkout, including bash/script del
 #### Workflow name matching
 
 `workflow run`, the workflow query commands and the chat adapters require an exact,
-case-sensitive workflow name. Use `archon-review`, not `review` or `Archon-Review`.
+case-sensitive workflow name. Use `sdlc-review`, not `review` or `Sdlc-Review`.
 Qualified installed names such as `owner/plugin:entrypoint` must also match exactly.
 The same rule applies to YAML `workflow:` and `include:` targets, composed fan-outs,
 resource starts and run continuation.
@@ -1100,7 +1100,7 @@ On a miss, CLI and chat errors suggest nearby names without selecting one:
 Workflow 'review' not found.
 
 Did you mean:
-  - archon-review
+  - sdlc-review
   - custom-review
 ```
 
@@ -1120,7 +1120,7 @@ Start a run, as [`workflow run`](#workflow-run) does, of a workflow read from a 
 
 ```bash
 # Author in ~/dev/archon (uncommitted), run against a clean checkout of another project
-archon workflow try --workflow archon-implement --project archon-target \
+archon workflow try --workflow build-change --project archon-target \
   --source ~/dev/archon --message "implement the plan"
 ```
 
@@ -1174,27 +1174,28 @@ It takes `--message`, `--input`, `--input-file`, `--model` and `--config` as [`w
 
 ```bash
 cat > stubs.yaml <<'YAML'
-classify:
-  issue_type: bug
-  severity: high
-investigate: "Root cause: stale cache"
+triage:
+  outcome: build
+  summary: The cause is clear and the fix is small.
+  report: /tmp/triage.md
+  asks: []
 YAML
 
-archon workflow dry-run archon-triage --cwd /path/to/repo \
-  --stubs stubs.yaml --message "Issue #2100"
+archon workflow dry-run sdlc-triage --cwd /path/to/repo \
+  --input issue=2100 --stubs stubs.yaml
 
 # One complete JSON document, safe to pipe in CI
-archon workflow dry-run archon-triage --cwd /path/to/repo \
-  --stubs stubs.yaml --json | jq '.trace, .outcome, .authoredOutcome'
+archon workflow dry-run sdlc-triage --cwd /path/to/repo \
+  --input issue=2100 --stubs stubs.yaml --json | jq '.trace, .outcome, .completedOutcome'
 ```
 
 Generate a starting stub file when a composed workflow has many nodes, then keep the values that drive the path you want to test and manually add any required child-workflow stubs:
 
 ```bash
-archon workflow dry-run archon-deliver --cwd /path/to/repo --stubs-init stubs.yaml
+archon workflow dry-run build-change --cwd /path/to/repo --stubs-init stubs.yaml
 
 # After editing the generated YAML and adding required child-workflow stubs:
-archon workflow dry-run archon-deliver --cwd /path/to/repo --stubs stubs.yaml --default-stubs
+archon workflow dry-run build-change --cwd /path/to/repo --stubs stubs.yaml --default-stubs
 ```
 
 The scaffold is derived from the already-expanded workflow, so included top-level nodes use their flattened ids (for example, `review__classify`). Body nodes of a `loop_group` keep their bare ids even inside an included block; only the group node gets the `<includeId>__` prefix. The scaffold omits runtime `workflow:` nodes, including fan-outs. Add those entries manually: use the node's YAML `id` for a top-level child and prefix it with the enclosing include id for an included child (for example, `review__review-each`). Nested includes add each enclosing prefix in order (for example, `delivery__review__review-each`). Structured `output_format` values are emitted as YAML objects with native booleans, numbers, arrays, and nested required properties. Loop completion fields are generated as `true`. If Archon cannot prove that a generated value satisfies its JSON Schema, scaffold generation fails before creating the file.
@@ -5682,7 +5683,7 @@ archon pack bindings <pack> \
 
 Only `--repo` is required. `--host`, `--run-as`, `--cwd` and `--out` each have a default on one machine, and the command prints every value it chose, one line per defaulted flag (`--json` carries them as `defaulted`, keyed `host`, `runAs`, `cwd` and `out`, each `{ "value", "from" }`). A flag you pass always wins.
 
-- `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an installed pack. It is discovered from `--cwd` as a run there would find it, so a project's copy of a pack wins over the bundled one. With `--workflow-source`, it is discovered from there instead, including [a pack's own folder](#a-pack-folder-as-the-source). The output names the copy it read and any other copy in reach, as `pack graph` does; `--json` carries them as `loaded` and `otherCopies`.
+- `<pack>` is the pack's folder name (`sdlc-reference`), or `<owner>.<name>` for an installed pack. It is discovered from `--cwd` as a run there would find it, so a project's copy of a pack wins over the bundled one. With `--workflow-source`, it is discovered from there instead, including [a pack's own folder](#a-pack-folder-as-the-source). The output names the copy it read and any other copy in reach, as `pack graph` does; `--json` carries them as `loaded` and `otherCopies`.
 - `--repo` is the repository the bindings act on, such as `github.com/acme/widgets`.
 - `--host` is the execution host the starts are assigned to: the server's trigger host, or the host you pass to `trigger drain`. The default is [the install's trigger host](/guides/workflow-triggers/#the-installs-trigger-host): `ARCHON_TRIGGER_HOST` when this install sets it (in the environment or `~/.archon/.env`), and otherwise the host kept in `ARCHON_HOME/trigger-host.json`, written on first use. The server, the install's own starts and every drain read the same host, so a server started with no setting runs the starts these bindings write, and they share one queue per resource with hand starts. A host ID is a label each binding carries: `trigger fire` drains the host its file names, and a run end drains every host this install serves.
 - `--run-as` is the Archon user the runs act as. The default is your user, the one `archon trigger whoami` prints, created on first use. Under `--dry-run` there is no default: pass it. The command does not check that an explicit user exists; `trigger schedule install` and a webhook delivery do.
@@ -5763,15 +5764,15 @@ A machine-local difference, such as running more check runs at once on a larger 
 
 ```bash
 # In a checkout of acme/widgets: every other value is defaulted and printed
-archon pack bindings sdlc --repo github.com/acme/widgets
+archon pack bindings sdlc-reference --repo github.com/acme/widgets
 
 # Every value named, for a host and checkout other than this one
-archon pack bindings sdlc --repo github.com/acme/widgets --host build-host-1 \
+archon pack bindings sdlc-reference --repo github.com/acme/widgets --host build-host-1 \
   --run-as 2a568f73-e217-40ca-b17d-a784d19fd43a --cwd /srv/archon/widgets --out /srv/archon/bindings
-# the build-queue path the command printed; another repository's file names a different one
-BINDING=/srv/archon/bindings/sdlc-acme-widgets-build-queue-0297fdfa94d5.json
-archon trigger fire --binding "$BINDING"
-archon trigger schedule install --binding "$BINDING"
+
+# For a pack that declares a timer: the timer file's path, as the command printed it
+archon trigger fire --binding <file>
+archon trigger schedule install --binding <file>
 ```
 
 ### `forge`
@@ -5782,7 +5783,7 @@ archon trigger schedule install --binding "$BINDING"
 
 A Bun `script:` node calls these operations through `forge(op, request)` from the `archon:script` module; see [`script types`](#script-types).
 
-See [Forge operations](/reference/forge/) for request shapes, plugin configuration, credentials and audit behavior. The bundled SDLC pack reaches the forge only through a plugin that implements every operation it needs. See [Use the forge path in the SDLC pack](/reference/forge/#use-the-forge-path-in-the-sdlc-pack).
+See [Forge operations](/reference/forge/) for request shapes, plugin configuration, credentials and audit behavior. The bundled SDLC reference pack reaches the forge only through a plugin that implements every operation it needs. See [Use the forge path in the SDLC reference pack](/reference/forge/#use-the-forge-path-in-the-sdlc-reference-pack).
 
 ## Global options
 
@@ -5861,7 +5862,7 @@ Registering a second clone of an already-registered remote is refused with the r
 
 ```bash
 archon project list
-archon workflow run --workflow archon-investigate --project owner/repo --message "Investigate the failing build"
+archon workflow run --workflow investigate --project owner/repo --message "Investigate the failing build"
 ```
 
 A new project whose name or storage folder is already taken by a different path registers under the first free suffixed name, such as `_local/api-2` or `my-app-2` for a folder project. This also applies to `project add`, by path or by URL. Existing project names and storage stay unchanged, so projects that an older version registered into one storage folder keep sharing it.

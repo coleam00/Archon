@@ -388,7 +388,7 @@ runs. The list, detail, and dashboard run endpoints preserve both fields.
 ```bash
 curl -X POST http://localhost:3090/api/run/start \
   -H "Content-Type: application/json" \
-  -d '{"workflow": "archon-investigate", "project": "my-project",
+  -d '{"workflow": "investigate", "project": "my-project",
        "message": "Why does login fail after a password reset?"}'
 ```
 
@@ -418,7 +418,7 @@ the run records it as `pr_head`. It takes no `branch`, `from`, `base`, `noWorktr
 The answer names the run once its start was admitted or queued:
 
 ```json
-{ "receiptId": "<receipt-id>", "workflowName": "archon-investigate", "status": "admitted",
+{ "receiptId": "<receipt-id>", "workflowName": "investigate", "status": "admitted",
   "runId": "<run-id>", "start": { "receiptId": "<receipt-id>", "outcome": "matched", "bindings": [] } }
 ```
 
@@ -1274,7 +1274,7 @@ curl http://localhost:3090/api/conversations/$CONV_ID/messages
 # 1. Start the workflow; the response carries the run's id, or why it did not start
 RUN_ID=$(curl -s -X POST http://localhost:3090/api/run/start \
   -H "Content-Type: application/json" \
-  -d '{"workflow": "archon-investigate", "project": "your-project",
+  -d '{"workflow": "investigate", "project": "your-project",
        "message": "Why does login fail after a password reset?"}' | jq -r '.runId')
 
 # 2. Read the run and its events

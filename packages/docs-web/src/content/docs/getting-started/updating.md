@@ -336,7 +336,9 @@ above).
 
    - **The bundled SDLC pack** ships inside Archon, so updating Archon updated
      it. A copy of it in a project's `.archon/workflows/` does not change; update
-     that copy yourself.
+     that copy yourself. The older `sdlc` pack was bundled up to 0.21; see
+     [The old sdlc pack](/getting-started/sdlc-factory/#the-old-sdlc-pack) to
+     keep it.
    - **An installed pack** (`archon plugin add`) declares the Archon versions it
      supports as the `compatibility.archon` range in its `archon-plugin.json`.
      `archon plugin list` shows each installed pack's range. Update it with the
@@ -381,7 +383,7 @@ above).
    archon pack bindings <pack> --repo <host>/<owner>/<name> [<the same flags>] --apply
    ```
 
-   `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an
+   `<pack>` is the pack's folder name (`sdlc-reference`), or `<owner>.<name>` for an
    installed pack; the output names the copy it read. A file belongs to the
    apply when its `pack` field names the same pack and repository. The apply:
 
