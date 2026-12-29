@@ -62,6 +62,7 @@ import {
 } from '@archon/plugin-manifest';
 import { access, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { PlainExit } from '../utils/exit-codes';
 
 // =============================================================================
 // Output formatting
@@ -124,7 +125,7 @@ export async function validateWorkflowsCommand(
   pluginRoot: string = cwd,
   source?: string,
   userAiPrefs?: ValidationConfig['userAiPrefs']
-): Promise<number> {
+): Promise<PlainExit> {
   const { results, workflowEntries } = await collectWorkflowResults(
     cwd,
     source,
@@ -661,7 +662,7 @@ export async function validateCommandsCommand(
   cwd: string,
   name?: string,
   jsonOutput?: boolean
-): Promise<number> {
+): Promise<PlainExit> {
   const config = workflowValidationConfig(await loadConfig(cwd));
 
   if (name) {

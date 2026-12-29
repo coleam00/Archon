@@ -3,8 +3,9 @@ import type {
   ResourceStartRunMetadata,
   resourceStartRequestStatusSchema,
 } from '../schemas/resource-start';
+import { itemActFields, type ItemAct } from '../schemas/item-act';
 import type { WithdrawnItemStart } from '../schemas/item-held-start';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 type RequestStatus = z.infer<typeof resourceStartRequestStatusSchema>;
 
@@ -20,7 +21,7 @@ export type QueuedWithdrawal =
   | { status: RequestStatus; origin: ResourceStartRunMetadata | null };
 
 /**
- * Whether a binding's start was withdrawn: before it was prepared, which only the binding
+ * Whether a binding's start was withdrawn: unprepared or refused, which only the binding
  * records (`withdrawnAt`), or once queued, which its request does.
  */
 export function startWithdrawn(binding: {
@@ -28,6 +29,30 @@ export function startWithdrawn(binding: {
   requestStatus: RequestStatus | null;
 }): boolean {
   return binding.withdrawnAt != null || binding.requestStatus === 'withdrawn';
+}
+
+/** Who withdrew a binding's start, through which surface and when, as its binding records it. */
+export const startWithdrawalSchema = z.object(itemActFields);
+export type StartWithdrawal = z.infer<typeof startWithdrawalSchema>;
+
+/** Whether and by whom a binding's start was withdrawn, on its inspection. */
+export interface StartWithdrawn {
+  /** The start was withdrawn before it ran (`startWithdrawn`). */
+  withdrawn: boolean;
+  /**
+   * Who withdrew it, when its binding records it: a start withdrawn from its queue is recorded on
+   * its request, which names nobody, and one an older binary withdrew named nobody either.
+   */
+  withdrawal?: StartWithdrawal;
+}
+
+/** A binding's start to withdraw, in the phase the caller read it in, and who withdraws it. */
+export interface BindingWithdrawal {
+  receiptId: string;
+  bindingId: string;
+  /** `unprepared`: nobody has prepared it. `refused`: its refusal is recorded, and not retried. */
+  from: 'unprepared' | 'refused';
+  act: ItemAct;
 }
 
 /** Withdrawing a start that has not run (`archon trigger withdraw`), and reading those withdrawn. */
@@ -39,12 +64,15 @@ export interface IStartWithdrawalStore {
    */
   withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal | null>;
   /**
-   * Withdraw a binding's start nobody has prepared, compared and set in one write: false when
-   * it is not claimable, because a process is preparing it, it was prepared or it ended.
+   * Withdraw a binding's start while it is still in the phase `from` names, compared and set in
+   * one write: false when it left it, because a process took it, it was prepared, refused or
+   * withdrawn, or its refusal was retried. A refused start keeps its refusal, and a retry of it
+   * is refused from then on (`RefusedStartWithdrawnError`). Whether it stops an item is the
+   * caller's to ask first (`refusedStartStanding`).
    */
-  withdrawUnpreparedStart(input: { receiptId: string; bindingId: string }): Promise<boolean>;
+  withdrawStartBinding(input: BindingWithdrawal): Promise<boolean>;
   /**
-   * The starts on item `itemId` that were withdrawn, unprepared or queued, oldest first. A
+   * The starts on item `itemId` that were withdrawn, oldest first. A
    * store without items returns none.
    */
   listWithdrawnItemStarts(itemId: string): Promise<WithdrawnItemStart[]>;

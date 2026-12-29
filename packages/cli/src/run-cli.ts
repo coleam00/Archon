@@ -6,7 +6,13 @@
  */
 import { writeJsonLine } from './utils/stdout';
 import { rejectFlags } from './dispatch-guards';
-import { resolveCliExitCode } from './utils/workflow-exit-code';
+import {
+  commandExit,
+  resolveCliExitCode,
+  type CliExit,
+  type PlainExit,
+  type RunFailedExit,
+} from './utils/exit-codes';
 import { trackerExit } from './utils/tracker-exit';
 import { parseArgs } from 'util';
 import { cliArgOptionsServing } from './args';
@@ -118,14 +124,14 @@ export async function runCli(
 }
 
 /** Bare `archon`: show the help index and exit successfully. */
-async function printIndexHelp(): Promise<number> {
+async function printIndexHelp(): Promise<PlainExit> {
   refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
   await printUsageFor();
   await shutdownTelemetry();
   return 0;
 }
 
-async function runVersionRequest(): Promise<number> {
+async function runVersionRequest(): Promise<PlainExit> {
   try {
     refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
     const { versionCommand } = await import('./commands/version');
@@ -220,7 +226,7 @@ async function runParsedCommand(
   args: readonly string[],
   { inheritedEnv, forgeTrustedEnv }: CliEnv,
   operations: CliOperations
-): Promise<number> {
+): Promise<CliExit | RunFailedExit> {
   const command = positionals[0];
   const subcommand = positionals[1];
   const json = values.json as boolean | undefined;
@@ -306,7 +312,7 @@ function takeTurnCredential(
 async function resolveCaller(
   token: string | undefined,
   json: boolean | undefined
-): Promise<CliCaller | number> {
+): Promise<CliCaller | PlainExit> {
   if (token === undefined) return OPERATOR_CALLER;
   if (await usesDatabaseStore()) {
     markDatabaseRouteLoaded();
@@ -356,7 +362,7 @@ function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string 
   );
 }
 
-async function reportCommandError(err: Error, json: boolean | undefined): Promise<number> {
+async function reportCommandError(err: Error, json: boolean | undefined): Promise<RunFailedExit> {
   // A detached child reports its run's own failure with a reserved status so its
   // launcher can tell that apart from a child that died before the run started.
   const exitCode = resolveCliExitCode(err);
@@ -393,18 +399,18 @@ async function assertFileStoreIfNeeded({
 }
 
 /** Routes the commands that run before the project gate, then gates and routes the rest. */
-async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext): Promise<number> {
+async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext): Promise<CliExit> {
   const { command, subcommand } = ctx;
   // First: every route below, the early ones included, is one a member may not reach.
   const refusal = memberRefusal(operations, ctx);
   if (refusal !== undefined) return await fail(ctx.json, refusal);
   await assertFileStoreIfNeeded(ctx);
 
-  if (command === 'forge') return await routes.runForge(ctx);
+  if (command === 'forge') return commandExit('forge', await routes.runForge(ctx));
   if (command === 'script') return await routes.runScript(ctx);
   if (command === 'workflow' && subcommand === 'wake') {
     const { runWorkflowContinuation } = await import('./routes/workflow-continuation');
-    return await runWorkflowContinuation(ctx);
+    return commandExit('workflow wake', await runWorkflowContinuation(ctx));
   }
   if (command === 'continue') return await routes.runRemovedContinue(ctx);
   if (command === 'provider') return await routes.runProvider(ctx);
@@ -438,7 +444,7 @@ function ungatedWorkflowRoute({
   command,
   subcommand,
   ...ctx
-}: CliRouteContext): (() => Promise<number>) | undefined {
+}: CliRouteContext): (() => Promise<CliExit>) | undefined {
   const route = { command, subcommand, ...ctx };
   if (command === 'workflow' && subcommand === 'run' && ctx.values['internal-resume-run'])
     return async () => {
@@ -523,7 +529,7 @@ function requiresGitRepo(
 async function resolveEffectiveCwd(
   ctx: CliRouteContext,
   operations: CliOperations
-): Promise<string | number> {
+): Promise<string | PlainExit> {
   const { command, subcommand, values, cwd, json } = ctx;
   if (!requiresGitRepo(ctx, operations)) return cwd;
   if (isByIdRead(ctx)) {
@@ -549,7 +555,7 @@ async function resolveEffectiveCwd(
 async function resolveRegisteredCwd(
   ctx: CliRouteContext,
   realCwd: string
-): Promise<string | number> {
+): Promise<string | PlainExit> {
   const databaseLookup = await usesDatabaseStore();
   try {
     if (databaseLookup) markDatabaseRouteLoaded();
@@ -574,7 +580,7 @@ async function resolveRegisteredCwd(
 }
 
 /** A short prefix read where the gate finds no project to resolve it in. */
-async function refuseShortRunId(ctx: CliRouteContext): Promise<number> {
+async function refuseShortRunId(ctx: CliRouteContext): Promise<PlainExit> {
   const { shortRunIdNeedsProject } = await import('./commands/workflow-shared');
   return await fail(ctx.json, `Error: ${shortRunIdNeedsProject(ctx.positionals[2] ?? '')}`);
 }
@@ -584,7 +590,7 @@ async function fallBackToRepoRoot(
   { command, subcommand, json }: CliRouteContext,
   realCwd: string,
   error: Error
-): Promise<string | number> {
+): Promise<string | PlainExit> {
   if (command === 'validate' || (command === 'workflow' && subcommand === 'list')) {
     const { findRepoRoot } = await import('@archon/git');
     const repoRoot = await findRepoRoot(realCwd);
@@ -596,7 +602,7 @@ async function fallBackToRepoRoot(
 async function dispatchGatedCommand(
   operations: CliOperations,
   ctx: CliRouteContext
-): Promise<number> {
+): Promise<CliExit> {
   const { command, subcommand } = ctx;
   // Every operator operation is routed from its entry's CLI address, ahead of the commands,
   // each over a workflow host it builds.
@@ -607,9 +613,9 @@ async function dispatchGatedCommand(
   }
   switch (command) {
     case 'state':
-      return await routes.runState(ctx);
+      return commandExit('state', await routes.runState(ctx));
     case 'metrics':
-      return await routes.runMetrics(ctx);
+      return commandExit('metrics', await routes.runMetrics(ctx));
     case 'home':
       return await routes.runHome(ctx);
     case 'tracker':
@@ -625,7 +631,7 @@ async function dispatchGatedCommand(
     case 'help':
       return await routes.runHelp(ctx);
     case 'chat':
-      return await routes.runChat(ctx);
+      return commandExit('chat', await routes.runChat(ctx));
     case 'setup':
       return await routes.runSetup(ctx);
     case 'workflow': {
@@ -646,11 +652,14 @@ async function dispatchGatedCommand(
         case 'logs':
           return await workflowRoutes.runWorkflowLogs(route);
         case 'wait':
-          return await workflowRoutes.runWorkflowWait(route);
+          return commandExit('workflow wait', await workflowRoutes.runWorkflowWait(route));
         case 'runs':
           return await workflowRoutes.runWorkflowRuns(route);
         case 'attention':
-          return await workflowRoutes.runWorkflowAttention(route);
+          return commandExit(
+            'workflow attention',
+            await workflowRoutes.runWorkflowAttention(route)
+          );
         case 'event':
           return await workflowRoutes.runWorkflowEvent(route);
         case 'notice':

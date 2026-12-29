@@ -16,6 +16,7 @@ import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { writeJsonLine } from '../utils/stdout';
 import { KEPT_REASONS, UNLOCATED_REASONS, formatBytes } from './run-cleanup-operation-text';
+import type { PlainExit } from '../utils/exit-codes';
 
 const STORE_NAMES: Record<HomeReport['store']['kind'], string> = {
   files: 'file store',
@@ -113,7 +114,7 @@ function render(report: HomeReport): void {
 export async function homeStatusCommand(
   inspection: StoreInspection,
   options: { json: boolean }
-): Promise<number> {
+): Promise<PlainExit> {
   const report = await readHomeReport(inspection);
   if (options.json) await writeJsonLine(report);
   else {

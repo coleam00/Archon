@@ -3,7 +3,7 @@ import {
   DETACHED_RUN_FAILED_EXIT_CODE,
   resolveCliExitCode,
   WorkflowRunFailedError,
-} from './workflow-exit-code';
+} from './exit-codes';
 
 /**
  * The launcher/child exit-status protocol behind the startup window. The window can only

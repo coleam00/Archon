@@ -1033,9 +1033,18 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_o
 -- The pull request a `checkout: pr-head` binding starts on, kept beside `intent` for the
 -- same reason.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS checkout_pr TEXT;
--- When an operator withdrew a start nobody had prepared (`trigger withdraw`). Its
--- preparation_status is 'complete' then, the one status no binary claims, refuses or retries.
+-- When an operator withdrew a start that nobody had prepared, or that was refused and stopped no
+-- item (`trigger withdraw`). Its preparation_status is 'complete' then, the one status no binary
+-- claims, refuses or retries; a refused one keeps its refusal and preparation_error.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMP WITH TIME ZONE;
+-- Who withdrew it, as an ask's closed_* columns say who closed it. withdrawn_via is NULL on a
+-- start an older binary withdrew, which recorded nobody.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_via TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_declared TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_user_id TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_proof TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_run_id TEXT;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_node_path TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -1798,7 +1807,7 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
 CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
   ON remote_agent_start_receipt_bindings(((checkout_from::jsonb)->>'runId'))
   WHERE (checkout_from::jsonb)->>'runId' IS NOT NULL;
--- The starts withdrawn before they were prepared (an item's withdrawn starts): few, so the
+-- The starts withdrawn unprepared or refused (an item's withdrawn starts): few, so the
 -- rows are the index.
 CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn
   ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL;

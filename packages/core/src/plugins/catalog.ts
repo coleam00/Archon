@@ -3,7 +3,6 @@
  * console. Install and update never read the catalog: they resolve from GitHub, so they work
  * when archon.diy does not.
  */
-import { describeIssues } from '@archon/plugin-manifest';
 import {
   PLUGIN_CATALOG_URL,
   pluginCatalogSchema,
@@ -11,30 +10,18 @@ import {
   type PluginCatalog,
 } from '@archon/plugin-manifest/catalog';
 import { acceptsArchon } from '@archon/plugin-manifest/release';
+import { readSiteJson } from '../utils/site-json';
 import type { PluginEnvironment } from './common';
 
-const FETCH_TIMEOUT_MS = 15_000;
-
 async function fetchCatalog(url: string): Promise<PluginCatalog> {
-  let body: unknown;
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    body = await response.json();
+    return await readSiteJson('the plugin catalog', url, pluginCatalogSchema);
   } catch (error) {
     throw new Error(
-      `Could not read the plugin catalog ${url}: ${(error as Error).message}. ` +
-        'archon plugin add <owner/repo[/path]> works without it.',
+      `${(error as Error).message}. archon plugin add <owner/repo[/path]> works without it.`,
       { cause: error }
     );
   }
-  const parsed = pluginCatalogSchema.safeParse(body);
-  if (!parsed.success) {
-    throw new Error(
-      `This Archon cannot read the plugin catalog ${url}: ${describeIssues(parsed.error)}`
-    );
-  }
-  return parsed.data;
 }
 
 /** Official plugins first, then the most recently updated. */

@@ -5,12 +5,13 @@ import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { replacePlugin } from './plugin-install';
 import { reportInstalled } from './plugin-telemetry';
+import type { PlainExit } from '../utils/exit-codes';
 
 export async function providerCommand(
   subcommand: string | undefined,
   ids: readonly string[],
   env: PluginEnvironment
-): Promise<number> {
+): Promise<PlainExit> {
   try {
     if (!isAttachmentVerb('provider', subcommand) || ids.length === 0) {
       throw new Error(attachmentUsage('provider'));

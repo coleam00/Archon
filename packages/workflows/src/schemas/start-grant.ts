@@ -105,12 +105,15 @@ export interface IStartGrantStore {
   ): Promise<{ receiptId: string }>;
   /**
    * Where the refusal of binding `bindingId` on receipt `receiptId` stands on its item
-   * (`refusalStanding`), placed as `listRefusedStarts` places it, with the item's id and key;
-   * null when no refusal is recorded so or its item does not resolve. A store without items
-   * returns null.
+   * (`refusalStanding`), placed as `listRefusedStarts` places it, with its item; null when no
+   * refusal is recorded so, it names no item, or its item does not resolve. A project lookup that
+   * fails throws, so a failure never reads as "on no item". A store without items returns null.
    */
   refusedStartStanding(
     receiptId: string,
     bindingId: string
-  ): Promise<{ item: { id: string; key: string }; standing: RefusalStanding } | null>;
+  ): Promise<{
+    item: { id: string; projectKey: string; key: string };
+    standing: RefusalStanding;
+  } | null>;
 }

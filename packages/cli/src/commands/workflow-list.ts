@@ -13,6 +13,7 @@ import type {
 import { createCliCommandHost } from '../utils/command-host';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { resolveDryRunEnvironment } from './workflow-dry-run';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * Load workflows from the DISCOVERY root with standardized error handling.
@@ -137,7 +138,7 @@ export async function workflowTestCommand(
   invokingCwd: string,
   target: string | undefined,
   options: { json?: boolean } = {}
-): Promise<number> {
+): Promise<PlainExit> {
   const { resolveDiscoveryCwd } = await import('../utils/project-cwd');
   const cwd = await resolveDiscoveryCwd(invokingCwd);
   if (options.json) await reportUnavailablePlugins();

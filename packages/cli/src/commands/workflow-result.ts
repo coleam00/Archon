@@ -11,6 +11,7 @@ import { runResultOf } from '@archon/workflows/run-result-document';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { assertInheritedWorkflowCodebase } from './workflow-shared';
+import type { PlainExit } from '../utils/exit-codes';
 
 type Refusal = 'not_found' | 'no_project' | 'other_project';
 
@@ -26,7 +27,7 @@ async function refuse(
   runId: string,
   error: Refusal,
   about = runId
-): Promise<number> {
+): Promise<PlainExit> {
   if (json) await writeJsonLine({ ok: false, runId, error });
   else await writeStderr(`Error: ${about}: ${REFUSALS[error]}\n`);
   return 1;
@@ -42,7 +43,7 @@ export async function workflowResultCommand(
   runId: string,
   projectOf: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const { store } = host.deps;
   // Full ids only: a prefix would resolve in the directory's project, not the run's.
   const caller = await store.getWorkflowRun(projectOf);

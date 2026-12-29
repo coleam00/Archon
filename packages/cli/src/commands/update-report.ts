@@ -3,6 +3,7 @@
  * Homebrew install, the refusal for a Docker install, and their text form. `--json` prints the same
  * objects; nothing stores them.
  */
+import { UPGRADING_URL, type UpgradingPage } from '@archon/paths/upgrading-pages';
 
 export type StepStatus = 'done' | 'failed' | 'skipped' | 'planned';
 
@@ -51,6 +52,14 @@ export interface InstallHold {
  */
 export type Restart = { kind: 'serve'; pid: number; port: number } | { kind: 'hand-started' };
 
+/**
+ * The upgrading pages of the releases an update crosses, oldest first; empty when it crosses
+ * none. `unavailable` when they could not be looked up, which does not stop the update.
+ */
+export type CrossedPages =
+  | { status: 'read'; pages: UpgradingPage[] }
+  | { status: 'unavailable'; reason: string };
+
 interface ReportBase {
   ok: boolean;
   dryRun: boolean;
@@ -60,6 +69,8 @@ interface ReportBase {
   target: string | null;
   /** `--ref`, the upstream of the checkout's branch, or the release tag. */
   targetRef: string | null;
+  /** The upgrading pages to read before this update; null when the target did not resolve. */
+  upgrading: CrossedPages | null;
   hold: {
     /** The install hold set before this update; it is never withdrawn here. */
     before: InstallHold | null;
@@ -104,10 +115,12 @@ export type UpdateReport = SourceReport | ReleaseReport | HomebrewReport;
 /** The install kinds `archon update` refuses. */
 export type RefusedKind = 'docker';
 
-/** A Docker install: nothing was read or changed. */
+/** A Docker install: the install was not opened and nothing was changed. */
 export interface UpdateRefusal {
   ok: false;
   installKind: RefusedKind;
+  /** The upgrading pages from the running version to the latest release. */
+  upgrading: CrossedPages;
   /** The commands that update this kind of install, in order. */
   instead: string[];
   message: string;
@@ -116,10 +129,11 @@ export interface UpdateRefusal {
 export type UpdateResult = UpdateReport | UpdateRefusal;
 
 /** What to run on an install `archon update` does not update. */
-export function refusal(installKind: RefusedKind): UpdateRefusal {
+export function refusal(installKind: RefusedKind, upgrading: CrossedPages): UpdateRefusal {
   return {
     ok: false,
     installKind,
+    upgrading,
     instead: [
       'docker compose pull && docker compose up -d   # Compose, from the directory with your docker-compose.yml',
       'docker pull ghcr.io/coleam00/archon:latest   # docker run: then remove the container and run it again with the same options',
@@ -135,9 +149,28 @@ function restartLine(restart: Restart): string {
     : 'archon processes you started by hand, such as `workflow wake --watch` or `workflow attention --watch`, keep the code they loaded: restart them.';
 }
 
+/** The pages as text, the same wherever the update names them; no lines when there is nothing to say. */
+export function upgradingLines(upgrading: CrossedPages | null): string[] {
+  if (upgrading === null) return [];
+  if (upgrading.status === 'unavailable')
+    return [
+      `Could not look up the upgrading pages this update crosses (${upgrading.reason}). ${UPGRADING_URL} lists them.`,
+    ];
+  if (upgrading.pages.length === 0) return [];
+  return [
+    'This update crosses releases with an upgrading page. Read each page before updating, oldest first:',
+    ...upgrading.pages.map(({ version, url }) => `  ${version}  ${url}`),
+  ];
+}
+
 export function renderResult(result: UpdateResult): string {
   if ('instead' in result)
-    return [result.message, 'Run instead:', ...result.instead.map(line => `  ${line}`)].join('\n');
+    return [
+      result.message,
+      ...upgradingLines(result.upgrading),
+      'Run instead:',
+      ...result.instead.map(line => `  ${line}`),
+    ].join('\n');
   const mark: Record<StepStatus, string> = {
     done: 'ok',
     failed: 'FAILED',
@@ -145,7 +178,10 @@ export function renderResult(result: UpdateResult): string {
     planned: 'plan',
   };
   const subject = result.installKind === 'source' ? result.checkout : result.executable;
-  const lines = [`Archon update of ${subject}${result.dryRun ? ' (dry run)' : ''}`];
+  const lines = [
+    `Archon update of ${subject}${result.dryRun ? ' (dry run)' : ''}`,
+    ...upgradingLines(result.upgrading),
+  ];
   for (const entry of result.steps) {
     lines.push(`  ${mark[entry.status].padEnd(8)}${entry.name}: ${entry.summary}`);
     if (entry.status === 'failed' && entry.output)

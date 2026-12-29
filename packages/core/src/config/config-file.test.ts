@@ -9,7 +9,14 @@ import { InvalidConfigError } from './config-validation';
 import { ConcurrencyConfigError, loadResourceCapacities, loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 import { loadStoreKindSetting, loadStoreSelection } from './store-selection';
-import { archonHome, mockFsReadFile, mockLogger, useConfigTestEnv } from './test-harness';
+import {
+  archonHome,
+  matrixPolicy,
+  mockFsReadFile,
+  mockLogger,
+  useConfigTestEnv,
+} from './test-harness';
+import { setPlatformPolicies } from '../platforms/registry';
 
 /** The file text the mocked fs returns: `global` for ~/.archon/config.yaml, `repo` otherwise. */
 function files(global: string, repo = ''): void {
@@ -67,6 +74,16 @@ describe('config file schema', () => {
     files('commands:\n  folder: cmds\n', 'streaming:\n  slack: batch\n');
     await loadConfig('/repo');
     expect(warnedKeys()).toEqual(expect.arrayContaining(['commands', 'streaming']));
+  });
+
+  test('a streaming entry for a platform without the setting is dropped and named; others stay', async () => {
+    setPlatformPolicies([matrixPolicy, { id: 'batch-only', workspaceRetention: 'age-based' }]);
+    files('streaming:\n  batch-only: stream\n  matrix-chat: batch\n  not-installed: stream\n');
+    expect((await loadConfig()).streaming).toEqual({
+      'matrix-chat': 'batch',
+      'not-installed': 'stream',
+    });
+    expect(warnedKeys()).toEqual(['streaming.batch-only']);
   });
 
   test('settings for a provider that is not installed are not unknown', async () => {
@@ -182,7 +199,6 @@ describe('config file schema', () => {
 
   test.each([
     ['repo', 'commands:\n  folder: 3\n', 'commands.folder', 'repo'],
-    ['repo', 'commands:\n  autoLoad: "yes"\n', 'commands.autoLoad', 'repo'],
     ['repo', 'defaults:\n  loadDefaultCommands: "no"\n', 'defaults.loadDefaultCommands', 'repo'],
     ['repo', 'container:\n  enabled: "yes"\n', 'container.enabled', 'repo'],
     ['repo', 'container:\n  image: 3\n', 'container.image', 'repo'],

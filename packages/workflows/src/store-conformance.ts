@@ -22,6 +22,7 @@ import { describeGatesAndTerminalsConformance } from './store-conformance/gates-
 import { describeListingConformance } from './store-conformance/listing';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
 import { describeOpenRestartConformance } from './store-conformance/open-restarts';
+import { describeStartWithdrawalConformance } from './store-conformance/start-withdrawal';
 import { describePausesAndWaitsConformance } from './store-conformance/pauses-and-waits';
 import { describeResumeReductionConformance } from './store-conformance/resume-reduction';
 import { describeRunHoldConformance } from './store-conformance/run-holds';
@@ -79,6 +80,7 @@ export function describeWorkflowStoreConformance(
     describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
     describeOpenRestartConformance(current);
+    describeStartWithdrawalConformance(current);
     describeEventFeedConformance(current);
     describePausesAndWaitsConformance(current);
     describeSourceReleaseConformance(() => harness.store);

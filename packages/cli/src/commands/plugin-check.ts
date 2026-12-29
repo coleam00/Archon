@@ -28,6 +28,7 @@ import {
 } from '@archon/core/plugins/common';
 import { verifyPackFolder, verifyPublishedPack } from './plugin-pack';
 import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
+import type { PlainExit } from '../utils/exit-codes';
 
 export interface PluginCheck {
   /** The plugin id, or the folder that was checked. */
@@ -165,7 +166,7 @@ export async function checkPlugin(
   target: string,
   env: PluginCommandEnvironment,
   { json = false }: { json?: boolean } = {}
-): Promise<number> {
+): Promise<PlainExit> {
   const check = isFolder(target)
     ? await checkFolder(resolve(env.projectDir, target), env)
     : await checkPublished(target, env);
