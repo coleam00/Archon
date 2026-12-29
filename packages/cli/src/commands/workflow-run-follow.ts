@@ -145,8 +145,8 @@ async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<voi
 }
 
 /**
- * Says, once per capacity wait, which full resource a refused run waits for, as `workflow get`
- * does. The store is read once per refusal, not at every poll, so a read that failed or found room
+ * Says, once per capacity wait, which resource a refused run waits for and which runs keep it out,
+ * as `workflow get` does. The store is read once per refusal, not at every poll, so a read that failed or found room
  * is tried again after the next one. The engine records the retry time last, so a refusal without
  * one is not complete yet. On stderr: stdout carries the transcript.
  */
@@ -174,7 +174,7 @@ function sayCapacityWaits(host: Follow): (run: WorkflowRun) => Promise<void> {
  * retry time on a run whose pass it refused, so a new time is a new attempt. A usage-limit wait
  * that a switch of credential default released before its reset is attempted then, and again at
  * the reset, in case the early pass recorded nothing. A usage-limit wait is announced when first
- * seen, once per wait, and so is a full resource it waits for (`sayCapacityWaits`). A paused run
+ * seen, once per wait, and so is a resource it waits for (`sayCapacityWaits`). A paused run
  * asked to stop has not ended either: its executor records that.
  */
 function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {

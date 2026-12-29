@@ -174,6 +174,7 @@ bindings:
           limit: number;
           source: string;
           holders: unknown[];
+          waiters: unknown[];
           queued: unknown[];
         }[];
       };
@@ -208,6 +209,7 @@ bindings:
         limit: 1,
         source: 'start',
         holders: [],
+        waiters: [],
         queued: [],
       },
     ]);

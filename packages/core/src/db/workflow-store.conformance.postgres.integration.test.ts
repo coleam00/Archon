@@ -81,7 +81,7 @@ import {
   wakeReceipt,
 } from './item-waits.conformance';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
-import { liveAdmissionRunsSql } from './resource-slots';
+import { liveAdmissionRunsSql } from './live-admission-runs';
 import { getSchemaSQL } from './bundled-schema';
 import { endPgPool } from '../test/end-pg-pool';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';

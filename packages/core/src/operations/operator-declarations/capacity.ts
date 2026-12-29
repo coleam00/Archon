@@ -18,7 +18,8 @@ export const capacityDeclarations = declareOperations({
     },
     http: {
       method: 'get',
-      summary: "List each resource's limit, where it comes from, its holders and its queue",
+      summary:
+        "List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue",
       failure: 'Failed to list capacity',
     },
   },

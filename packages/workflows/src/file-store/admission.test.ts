@@ -1542,6 +1542,8 @@ test.each(
       expect((await store.getWorkflowRun(holder.launch.run.id))?.metadata.capacity_wait).toEqual(
         existingWait
       );
+    const [slot] = await store.listResourceSlots({ resources: ['resource'] });
+    expect(slot?.waiters.map(waiter => waiter.runId)).toEqual([holder.launch.run.id]);
     const incoming = intent();
     incoming.launch.execution.cwd = '/incoming';
     if (operation === 'drain')

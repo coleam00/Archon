@@ -91,6 +91,37 @@ export function describeSqlAdmissionReportConformance(
     }
   });
 
+  test('the slot read lists a waiting run without waiting on admission', async () => {
+    const harness = await makeHarness();
+    const { store } = harness;
+    try {
+      const [paused, holder] = [start(), start()];
+      const id = paused.launch.run.id;
+      const due = {
+        owner: 'node',
+        nodeId: 'pause',
+        kind: 'time',
+        pauseId: 'pause-1',
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        resumeAt: '2026-01-01T00:00:01.000Z',
+      } as const;
+      await store.admitResourceStart(paused);
+      await store.claimPendingWorkflowRun(id);
+      await store.pauseWorkflowRunForWait(id, due, { kind: 'started', stepName: 'pause' });
+      await store.releasePausedRunSlot(id, deadlineWaitCursor(due));
+      await store.admitResourceStart(holder);
+      await expect(store.resumeWorkflowRun(id, deadlineWaitCursor(due))).rejects.toThrow();
+
+      const slots = await store.listResourceSlots();
+      expect(slots).toMatchObject([
+        { holders: [{ runId: holder.launch.run.id }], waiters: [{ runId: id }] },
+      ]);
+      expect(await readWhileAdmissionHeld(harness, () => store.listResourceSlots())).toEqual(slots);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test('the usage-limited report reads without waiting on admission', async () => {
     const harness = await makeHarness();
     const { store } = harness;

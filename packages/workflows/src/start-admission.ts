@@ -152,34 +152,42 @@ function slotHolder(facts: StartFacts, start: ResourceFacts | undefined): StartB
 }
 
 /**
- * What keeps an admitted failed or paused run from taking its slot back. A paused run that
- * still holds its slot keeps it. A paused run that gave its slot back never lost its
- * admission, so it waits only for holders and for waiters refused before it, never for queued
- * new starts. A failed run's claim ended, so its resume is a new decision and must not pass
- * any promised work: a waiter the slot cannot also fit, or a queued request of any host that
- * could run.
+ * What keeps an admitted failed or paused run from taking its slot back: a run
+ * (`resumeRunHolder`), or for a failed run a queued request of any host that could run. A
+ * failed run's claim ended, so its resume is a new decision and must not pass promised work. A
+ * paused run never lost its admission, so it never waits for queued new starts.
  */
 function resumeSlotHolder({ slot, run }: ResumeFacts): ResourceBlocker | null {
   if (slot.queueError) throw slot.queueError;
+  const blocker = resumeRunHolder(slot, run);
+  if (blocker || run.status === 'paused' || slot.holders.some(holder => holder.id === run.id))
+    return blocker;
+  const queued = runnableQueue(slot)[0];
+  return queued ? { kind: 'request', id: queued.id } : null;
+}
+
+/**
+ * The run that keeps an admitted failed or paused run from taking its slot back, or null when
+ * none does. A run that still holds its slot keeps it. Otherwise it waits for the other holders
+ * and for the waiters ahead of it, when together they fill the slot: for a paused run those
+ * refused before it, for a failed run every one.
+ */
+export function resumeRunHolder(
+  slot: Pick<ResourceSlotOccupancy, 'capacity' | 'holders' | 'waiters'>,
+  run: ResumeFacts['run']
+): ResourceBlocker | null {
   const others = slot.holders.filter(holder => holder.id !== run.id);
   if (others[0] && others.length >= slot.capacity) return { kind: 'run', id: others[0].id };
   if (others.length < slot.holders.length) return null;
-  if (run.status === 'paused') {
-    const own = readCapacityWait(run.metadata);
-    const ahead = slot.waiters.filter(
-      waiter =>
-        waiter.id !== run.id &&
-        (own === undefined || compareCapacityWaiters(waiter, { id: run.id, ...own }) < 0)
-    );
-    return ahead[0] && others.length + ahead.length >= slot.capacity
-      ? { kind: 'run', id: ahead[0].id }
-      : null;
-  }
-  const waiter = slot.waiters[0];
-  if (waiter && others.length + slot.waiters.length >= slot.capacity)
-    return { kind: 'run', id: waiter.id };
-  const queued = runnableQueue(slot)[0];
-  return queued ? { kind: 'request', id: queued.id } : null;
+  const own = run.status === 'paused' ? readCapacityWait(run.metadata) : undefined;
+  const ahead = slot.waiters.filter(
+    waiter =>
+      waiter.id !== run.id &&
+      (own === undefined || compareCapacityWaiters(waiter, { id: run.id, ...own }) < 0)
+  );
+  return ahead[0] && others.length + ahead.length >= slot.capacity
+    ? { kind: 'run', id: ahead[0].id }
+    : null;
 }
 
 /**
