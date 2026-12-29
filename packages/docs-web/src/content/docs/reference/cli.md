@@ -1714,7 +1714,8 @@ already JSONL and a live stream cannot satisfy the CLI's one-document JSON contr
 
 `--format text` reads the same transcript, with the same snapshot and follow behaviour,
 and prints it for a person instead: workflow start, resume, completion and failure; what the
-start had to [tell the operator](/getting-started/operate/#notices-what-the-work-did), as `Notice:`; node
+start had to [tell the operator](/getting-started/operate/#notices-what-the-work-did) and any
+worktree a completed run kept with the reason, as `Notice:`; node
 start, completion with its duration, failure and skip with its cause; and each subprocess's retained output with its exit code. Each node is named
 by its node id, and a command node's start line also names its command.
 

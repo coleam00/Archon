@@ -130,7 +130,6 @@ export function dagCall(index = 0): Parameters<ExecuteDagWorkflow>[0] | undefine
 
 mock.module('../logger', () => ({
   logNotice: mock(async () => undefined),
-  logStartNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => undefined),
   logWorkflowResume: mock(async () => undefined),
   logWorkflowError: mock(async () => undefined),

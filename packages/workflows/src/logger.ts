@@ -298,15 +298,6 @@ export async function logNotice(
   await logWorkflowEvent(logDir, workflowRunId, { type: 'notice', content: text });
 }
 
-/** Record in full what the engine tells the operator as the run starts. */
-export async function logStartNotice(
-  logDir: string,
-  workflowRunId: string,
-  text: string
-): Promise<void> {
-  await logNotice(logDir, workflowRunId, text);
-}
-
 /**
  * Record one provider event in the run's log: the envelope the store row carries, framed
  * by the log's own `workflow_id`, `ts` and `step`. The line parses with
