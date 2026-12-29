@@ -270,6 +270,7 @@ as a typed condition reference. A failed body node fails the group immediately.
 
 ```yaml
 - id: refuse
+  depends_on: [classify]
   cancel: "This workflow handles bugs only."
   when: "$classify.output.type != 'BUG'"
 ```
