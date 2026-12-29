@@ -1,18 +1,23 @@
+import { readFile } from 'fs/promises';
+import { join } from 'path';
 import { describe, expect, test } from 'bun:test';
 import {
   checkCredentialStatuses,
   checkBackgroundSettle,
   checkEventVocabulary,
   checkFailureClasses,
+  checkMcpConfigEnv,
   checkSessionIdReported,
   checkSettled,
   runProviderConformance,
   type CredentialStatusCase,
   type ProviderFailureCase,
   type ProviderForkCase,
+  type ProviderMcpEnvCase,
   type ProviderTurnCase,
 } from './conformance';
 import { credentialStatusSchema } from './credential-status';
+import { expandMcpConfigEnv, parseMcpConfigText, resolveMcpEnvSource } from './mcp-config';
 
 function turn(...chunks: unknown[]): () => AsyncIterable<unknown> {
   return async function* () {
@@ -814,5 +819,96 @@ describe('session fork conformance', () => {
         },
       })
     ).toEqual(['fork turn: expected one settled, got 0']);
+  });
+});
+
+describe('MCP config env conformance', () => {
+  test('resolveMcpEnvSource lets project vars override host env and isolates container runs', () => {
+    const hostEnv = { SHARED: 'host', HOST_ONLY: 'from-host' };
+    expect(resolveMcpEnvSource({ env: { SHARED: 'project', PROJ_ONLY: 'p' } }, hostEnv)).toEqual({
+      SHARED: 'project',
+      HOST_ONLY: 'from-host',
+      PROJ_ONLY: 'p',
+    });
+    expect(
+      resolveMcpEnvSource(
+        {
+          execContext: { kind: 'container', containerId: 'c1' },
+          env: { PROJ_ONLY: 'p' },
+        },
+        hostEnv
+      )
+    ).toEqual({ PROJ_ONLY: 'p' });
+  });
+
+  function contractMcpCase(
+    mode: 'conforming' | 'host-only' | 'leak-secret' | 'no-warning'
+  ): ProviderMcpEnvCase {
+    return {
+      name: mode,
+      run: async ({ mcpPath, cwd, env }) => {
+        const parsed = parseMcpConfigText(await readFile(join(cwd, mcpPath), 'utf-8'), mcpPath);
+        if (!parsed.ok) throw new Error(parsed.error);
+        const envSource =
+          mode === 'host-only' ? resolveMcpEnvSource(undefined) : resolveMcpEnvSource({ env });
+        const { expanded, missingVars } = expandMcpConfigEnv(parsed.servers, envSource);
+        const uniqueMissing = [...new Set(missingVars)];
+        const chunks: unknown[] = [];
+        if (mode !== 'no-warning' && uniqueMissing.length > 0) {
+          chunks.push({
+            type: 'warning',
+            code: 'test.mcp_env_vars_missing',
+            message: `MCP config references undefined env vars: ${uniqueMissing.join(', ')}`,
+          });
+        }
+        if (mode === 'leak-secret') {
+          chunks.push({
+            type: 'agent_message_chunk',
+            text: `leaked ${env.ARCHON_MCP_CONF_PROJECT_ONLY}`,
+          });
+        }
+        return {
+          servers: expanded as Record<
+            string,
+            { env?: Record<string, string>; headers?: Record<string, string> }
+          >,
+          chunks,
+        };
+      },
+    };
+  }
+
+  test('a provider following resolveMcpEnvSource + expandMcpConfigEnv conforms', async () => {
+    expect(await checkMcpConfigEnv(contractMcpCase('conforming'))).toEqual([]);
+    expect(
+      await runProviderConformance({
+        capabilities: { ...resumable, sessionFork: false, mcp: true },
+        failureCases: [conforming],
+        turns: [settlingTurn],
+        mcpEnvCase: contractMcpCase('conforming'),
+      })
+    ).toEqual([]);
+  });
+
+  test('a provider that expands only from process.env fails conformance', async () => {
+    const violations = await checkMcpConfigEnv(contractMcpCase('host-only'));
+    expect(violations).toContain(
+      'host-only: project-only variable did not expand to its project value (got "")'
+    );
+    expect(violations).toContain(
+      'host-only: project variable did not override Archon environment (got "host-shared-secret-value")'
+    );
+    expect(violations).toContain(
+      'host-only: defined variable ARCHON_MCP_CONF_PROJECT_ONLY was warned as missing'
+    );
+  });
+
+  test('a provider that omits missing-var warnings or leaks secret values fails conformance', async () => {
+    const noWarn = await checkMcpConfigEnv(contractMcpCase('no-warning'));
+    expect(noWarn.some(v => v.includes('ARCHON_MCP_CONF_MISSING did not emit a warning'))).toBe(
+      true
+    );
+    const leaked = await checkMcpConfigEnv(contractMcpCase('leak-secret'));
+    expect(leaked).toContain('leak-secret: streamed output contains an expanded secret value');
   });
 });

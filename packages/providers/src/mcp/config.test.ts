@@ -222,4 +222,60 @@ describe('loadMcpConfig', () => {
     delete process.env.TEST_HOST_1612;
     delete process.env.TEST_PORT_1612;
   });
+
+  test('request env overrides process.env and supplies project-only vars', async () => {
+    process.env.TEST_MCP_SHARED_8589 = 'from-host';
+    delete process.env.TEST_MCP_PROJECT_8589;
+    try {
+      const config = {
+        svc: {
+          command: 'npx',
+          env: {
+            SHARED: '$TEST_MCP_SHARED_8589',
+            PROJECT: '$TEST_MCP_PROJECT_8589',
+          },
+        },
+      };
+      await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
+
+      const result = await loadMcpConfig('mcp.json', testDir, {
+        env: {
+          TEST_MCP_SHARED_8589: 'from-project',
+          TEST_MCP_PROJECT_8589: 'project-only',
+        },
+      });
+      const server = result.servers.svc as Record<string, unknown>;
+      expect(server.env).toEqual({ SHARED: 'from-project', PROJECT: 'project-only' });
+      expect(result.missingVars).toEqual([]);
+    } finally {
+      delete process.env.TEST_MCP_SHARED_8589;
+      delete process.env.TEST_MCP_PROJECT_8589;
+    }
+  });
+
+  test('container execContext excludes process.env and expands only request env', async () => {
+    process.env.TEST_MCP_HOST_CANARY_8589 = 'host-secret';
+    try {
+      const config = {
+        svc: {
+          command: 'npx',
+          env: {
+            HOST: '$TEST_MCP_HOST_CANARY_8589',
+            PROJECT: '$TEST_MCP_CONTAINER_VAR_8589',
+          },
+        },
+      };
+      await writeFile(join(testDir, 'mcp.json'), JSON.stringify(config));
+
+      const result = await loadMcpConfig('mcp.json', testDir, {
+        execContext: { kind: 'container', containerId: 'c1' },
+        env: { TEST_MCP_CONTAINER_VAR_8589: 'container-secret' },
+      });
+      const server = result.servers.svc as Record<string, unknown>;
+      expect(server.env).toEqual({ HOST: '', PROJECT: 'container-secret' });
+      expect(result.missingVars).toEqual(['TEST_MCP_HOST_CANARY_8589']);
+    } finally {
+      delete process.env.TEST_MCP_HOST_CANARY_8589;
+    }
+  });
 });

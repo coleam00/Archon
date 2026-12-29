@@ -3623,6 +3623,55 @@ describe('provider contract', () => {
           return client.sendQuery('test', '/workspace', 's', { forkSession: true });
         },
       },
+      mcpEnvCase: remote
+        ? undefined
+        : {
+            name: 'claude mcp env expansion',
+            run: async ({ mcpPath, cwd, env }) => {
+              let capturedServers:
+                | Record<string, { env?: Record<string, string>; headers?: Record<string, string> }>
+                | undefined;
+              mockQuery.mockImplementation(args => {
+                capturedServers = args.options?.mcpServers as typeof capturedServers;
+                return Object.assign(
+                  (async function* () {
+                    yield {
+                      type: 'system',
+                      subtype: 'init',
+                      session_id: 's-mcp',
+                      mcp_servers: [
+                        { name: 'stdio', status: 'connected' },
+                        { name: 'http', status: 'connected' },
+                      ],
+                    };
+                    yield {
+                      type: 'result',
+                      subtype: 'success',
+                      is_error: false,
+                      session_id: 's-mcp',
+                    };
+                    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
+                  })(),
+                  {
+                    initializationResult: async () => ({}),
+                    mcpServerStatus: async () => [
+                      { name: 'stdio', status: 'connected' },
+                      { name: 'http', status: 'connected' },
+                    ],
+                    close: () => {},
+                  }
+                );
+              });
+              const chunks: unknown[] = [];
+              for await (const chunk of client.sendQuery('test', cwd, undefined, {
+                env,
+                nodeConfig: { nodeId: 'mcp-conformance', mcp: mcpPath },
+              })) {
+                chunks.push(chunk);
+              }
+              return { servers: capturedServers ?? {}, chunks };
+            },
+          },
       toolTurn: {
         name: 'tool turn with an interrupted call',
         run: () => {

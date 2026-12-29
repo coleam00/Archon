@@ -527,7 +527,8 @@ async function* buildQueryOptions(
             env,
             execContext: requestOptions.execContext,
           })
-        )
+        ),
+      requestOptions
     );
     pluginScope = applied.pluginScope;
     for (const warning of applied.warnings) {

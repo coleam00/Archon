@@ -2639,6 +2639,38 @@ describe('CodexProvider', () => {
               forkSession: true,
             }),
         },
+        mcpEnvCase: remote
+          ? undefined
+          : {
+              name: 'codex mcp env expansion',
+              run: async ({ mcpPath, cwd, env }) => {
+                const { provider, server } = providerWith();
+                const chunks: unknown[] = [];
+                for await (const chunk of provider.sendQuery('p', cwd, undefined, {
+                  env,
+                  nodeConfig: { nodeId: 'mcp-conformance', mcp: mcpPath },
+                })) {
+                  chunks.push(chunk);
+                }
+                const started = paramsOf(server, 'thread/start');
+                const config = started?.config as
+                  | {
+                      mcp_servers?: Record<
+                        string,
+                        { env?: Record<string, string>; http_headers?: Record<string, string> }
+                      >;
+                    }
+                  | undefined;
+                const servers: Record<
+                  string,
+                  { env?: Record<string, string>; headers?: Record<string, string> } | undefined
+                > = {};
+                for (const [name, entry] of Object.entries(config?.mcp_servers ?? {})) {
+                  servers[name] = { env: entry.env, headers: entry.http_headers };
+                }
+                return { servers, chunks };
+              },
+            },
         toolTurn: {
           name: 'tool turn',
           // The turn completes while a second command still runs: the provider closes it.

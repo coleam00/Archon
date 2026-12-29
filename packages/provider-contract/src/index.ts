@@ -169,9 +169,13 @@ export {
 export { buildProviderSubprocessEnv } from './agent-provider';
 
 export {
+  expandMcpConfigEnv,
   mcpServerMap,
   parseMcpConfigText,
+  resolveMcpEnvSource,
   type CheckedMcpServer,
+  type McpEnvRequest,
+  type McpEnvSource,
   type McpServerMap,
 } from './mcp-config';
 

@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { awaitingTurnSettlement } from './settled';
 import { providerChunkSchema, subtaskTerminalStatusSchema, type ProviderChunk } from './events';
 import type { ProviderCapabilities } from './capabilities';
@@ -503,10 +506,188 @@ export async function checkCredentialStatuses(
   return violations;
 }
 
+/**
+ * Exercises MCP config variable expansion for a provider that declares `mcp`.
+ * Given a temporary MCP config path, its directory, and the request's project
+ * variables, runs a turn and returns the expanded server env/headers delivered
+ * to the provider's runtime plus every chunk streamed by the turn.
+ */
+export interface ProviderMcpEnvCase {
+  name: string;
+  run: (input: { mcpPath: string; cwd: string; env: Record<string, string> }) => Promise<{
+    servers: Record<
+      string,
+      { env?: Record<string, string>; headers?: Record<string, string> } | undefined
+    >;
+    chunks: readonly unknown[];
+  }>;
+}
+
+const MCP_ENV_CONFORMANCE_VARS = {
+  projectOnly: 'ARCHON_MCP_CONF_PROJECT_ONLY',
+  shared: 'ARCHON_MCP_CONF_SHARED',
+  hostOnly: 'ARCHON_MCP_CONF_HOST_ONLY',
+  missing: 'ARCHON_MCP_CONF_MISSING',
+  otherProject: 'ARCHON_MCP_CONF_OTHER_PROJECT',
+} as const;
+
+const MCP_ENV_CONFORMANCE_VALUES = {
+  projectOnly: 'project-only-secret-value',
+  projectShared: 'project-override-secret-value',
+  hostShared: 'host-shared-secret-value',
+  hostOnly: 'host-only-secret-value',
+} as const;
+
+function checkMcpExpandedValues(
+  caseName: string,
+  servers: Record<
+    string,
+    { env?: Record<string, string>; headers?: Record<string, string> } | undefined
+  >
+): string[] {
+  const stdioEnv = servers.stdio?.env;
+  const httpHeaders = servers.http?.headers;
+  const expectedAuth = `Bearer ${MCP_ENV_CONFORMANCE_VALUES.projectOnly}`;
+  const assertions: [string | undefined, string, string][] = [
+    [
+      stdioEnv?.PROJECT_ONLY,
+      MCP_ENV_CONFORMANCE_VALUES.projectOnly,
+      'project-only variable did not expand to its project value',
+    ],
+    [
+      stdioEnv?.OVERRIDE,
+      MCP_ENV_CONFORMANCE_VALUES.projectShared,
+      'project variable did not override Archon environment',
+    ],
+    [
+      stdioEnv?.HOST_ONLY,
+      MCP_ENV_CONFORMANCE_VALUES.hostOnly,
+      'host environment variable did not expand',
+    ],
+    [stdioEnv?.MISSING, '', 'undefined variable did not expand to empty string'],
+    [stdioEnv?.OTHER_PROJECT, '', "another project's variable did not stay empty"],
+    [httpHeaders?.Authorization, expectedAuth, 'project-only variable in header did not expand'],
+    [
+      httpHeaders?.['X-Override'],
+      MCP_ENV_CONFORMANCE_VALUES.projectShared,
+      'project variable in header did not override Archon environment',
+    ],
+  ];
+  return assertions
+    .filter(([actual, expected]) => actual !== expected)
+    .map(([actual, _expected, reason]) => `${caseName}: ${reason} (got ${JSON.stringify(actual)})`);
+}
+
+function checkMcpWarningsAndSecrets(caseName: string, chunks: readonly unknown[]): string[] {
+  const violations: string[] = [];
+  const warningMessages = chunks
+    .filter(
+      (chunk): chunk is { type: 'warning'; message: string } =>
+        typeof chunk === 'object' &&
+        chunk !== null &&
+        (chunk as { type?: unknown }).type === 'warning' &&
+        typeof (chunk as { message?: unknown }).message === 'string'
+    )
+    .map(chunk => chunk.message)
+    .join('\n');
+
+  for (const expectedMissing of [
+    MCP_ENV_CONFORMANCE_VARS.missing,
+    MCP_ENV_CONFORMANCE_VARS.otherProject,
+  ]) {
+    if (!warningMessages.includes(expectedMissing)) {
+      violations.push(`${caseName}: missing variable ${expectedMissing} did not emit a warning`);
+    }
+  }
+  for (const definedVar of [
+    MCP_ENV_CONFORMANCE_VARS.projectOnly,
+    MCP_ENV_CONFORMANCE_VARS.shared,
+    MCP_ENV_CONFORMANCE_VARS.hostOnly,
+  ]) {
+    if (warningMessages.includes(definedVar)) {
+      violations.push(`${caseName}: defined variable ${definedVar} was warned as missing`);
+    }
+  }
+
+  const serializedChunks = JSON.stringify(chunks);
+  if (Object.values(MCP_ENV_CONFORMANCE_VALUES).some(secret => serializedChunks.includes(secret))) {
+    violations.push(`${caseName}: streamed output contains an expanded secret value`);
+  }
+  return violations;
+}
+
+/**
+ * Every provider that supports `mcp:` expands MCP config variables using the same
+ * precedence rule: project variables override Archon's environment, Archon's
+ * environment fills in the rest, undefined and other-project variables become empty
+ * strings with a warning, and no secret value ever appears in streamed output.
+ */
+export async function checkMcpConfigEnv(mcpCase: ProviderMcpEnvCase): Promise<string[]> {
+  const tempDir = await mkdtemp(join(tmpdir(), 'archon-mcp-conformance-'));
+  const mcpPath = 'mcp.json';
+  const saved: Record<string, string | undefined> = {};
+  for (const key of Object.values(MCP_ENV_CONFORMANCE_VARS)) {
+    saved[key] = process.env[key];
+  }
+  try {
+    delete process.env[MCP_ENV_CONFORMANCE_VARS.projectOnly];
+    delete process.env[MCP_ENV_CONFORMANCE_VARS.missing];
+    delete process.env[MCP_ENV_CONFORMANCE_VARS.otherProject];
+    process.env[MCP_ENV_CONFORMANCE_VARS.shared] = MCP_ENV_CONFORMANCE_VALUES.hostShared;
+    process.env[MCP_ENV_CONFORMANCE_VARS.hostOnly] = MCP_ENV_CONFORMANCE_VALUES.hostOnly;
+
+    const config = {
+      stdio: {
+        command: 'node',
+        args: ['server.js'],
+        env: {
+          PROJECT_ONLY: `$${MCP_ENV_CONFORMANCE_VARS.projectOnly}`,
+          OVERRIDE: `$${MCP_ENV_CONFORMANCE_VARS.shared}`,
+          HOST_ONLY: `$${MCP_ENV_CONFORMANCE_VARS.hostOnly}`,
+          MISSING: `$${MCP_ENV_CONFORMANCE_VARS.missing}`,
+          OTHER_PROJECT: `$${MCP_ENV_CONFORMANCE_VARS.otherProject}`,
+        },
+      },
+      http: {
+        type: 'http',
+        url: 'https://example.test/mcp',
+        headers: {
+          Authorization: `Bearer \${${MCP_ENV_CONFORMANCE_VARS.projectOnly}}`,
+          'X-Override': `$${MCP_ENV_CONFORMANCE_VARS.shared}`,
+        },
+      },
+    };
+    await writeFile(join(tempDir, mcpPath), JSON.stringify(config));
+
+    const result = await mcpCase.run({
+      mcpPath,
+      cwd: tempDir,
+      env: {
+        [MCP_ENV_CONFORMANCE_VARS.projectOnly]: MCP_ENV_CONFORMANCE_VALUES.projectOnly,
+        [MCP_ENV_CONFORMANCE_VARS.shared]: MCP_ENV_CONFORMANCE_VALUES.projectShared,
+      },
+    });
+    return [
+      ...checkMcpExpandedValues(mcpCase.name, result.servers),
+      ...checkMcpWarningsAndSecrets(mcpCase.name, result.chunks),
+    ];
+  } catch (error) {
+    return [`${mcpCase.name}: threw during MCP env check (${(error as Error).message})`];
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
 /** Everything a provider supplies to be checked. Later checks add their own fixtures here. */
 export interface ProviderConformanceSuite {
   /** The provider's declared capabilities; pass `getCapabilities()`. */
-  capabilities: Pick<ProviderCapabilities, 'sessionResume' | 'sessionFork' | 'backgroundWork'>;
+  capabilities: Pick<ProviderCapabilities, 'sessionResume' | 'sessionFork' | 'backgroundWork'> & {
+    mcp?: boolean;
+  };
   backgroundCases?: readonly ProviderBackgroundCase[];
   failureCases: readonly ProviderFailureCase[];
   /** Turns that succeed, including one whose result arrives before its work drains. */
@@ -517,6 +698,8 @@ export interface ProviderConformanceSuite {
   toolTurn?: ProviderTurnCase;
   /** A turn that forks an existing session. Required when the provider declares `sessionFork`. */
   forkTurn?: ProviderForkCase;
+  /** Exercises MCP config variable expansion. Required when the provider declares `mcp`. */
+  mcpEnvCase?: ProviderMcpEnvCase;
 }
 
 export async function runProviderConformance(suite: ProviderConformanceSuite): Promise<string[]> {
@@ -531,6 +714,7 @@ export async function runProviderConformance(suite: ProviderConformanceSuite): P
     : suite.forkTurn
       ? await checkForkedSession(suite.forkTurn)
       : ['the provider declares sessionFork but the suite has no forkTurn'];
+  const mcpViolations = suite.mcpEnvCase ? await checkMcpConfigEnv(suite.mcpEnvCase) : [];
   return [
     ...(suite.capabilities.backgroundWork === 'reported'
       ? await checkBackgroundSettle(suite.backgroundCases ?? [])
@@ -543,5 +727,6 @@ export async function runProviderConformance(suite: ProviderConformanceSuite): P
     ...(suite.toolTurn ? await checkToolTurnShape(suite.toolTurn) : []),
     ...(suite.capabilities.sessionResume ? await checkSessionIdReported(turns) : []),
     ...forkViolations,
+    ...mcpViolations,
   ];
 }
