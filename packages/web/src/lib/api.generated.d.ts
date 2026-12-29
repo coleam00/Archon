@@ -1621,7 +1621,7 @@ export interface paths {
             'application/json': components['schemas']['EnvVarMutationResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -1698,7 +1698,7 @@ export interface paths {
             'application/json': components['schemas']['EnvVarMutationResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -9915,7 +9915,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -10003,7 +10003,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
@@ -10091,7 +10091,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
+        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
         401: {
           headers: {
             [name: string]: unknown;
