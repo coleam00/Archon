@@ -117,6 +117,7 @@ test('a queued start names the run limit and the hold that keep it', () => {
     setAt: AT,
     reason: null,
     setId: null,
+    until: null,
   };
   expect(
     itemWaitsOn(placed('queued', undefined, { queued: [queued], holds: [hold] }), ['start-1'])
@@ -129,7 +130,7 @@ test('a queued start names the run limit and the hold that keep it', () => {
       ahead: 2,
       waitsFor: 'run_limit',
     },
-    { on: 'hold', id: 'install', target: { scope: 'install' } },
+    { on: 'hold', id: 'install', target: { scope: 'install' }, until: null },
   ]);
   // With no start waiting, the hold keeps nothing on the item.
   expect(itemWaitsOn(placed('running', run('running'), { holds: [hold] }), [])).toEqual([]);

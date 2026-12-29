@@ -444,6 +444,8 @@ export function createWorkflowStore(): IWorkflowStore {
     setToolCallAttention: workflowDb.setToolCallAttention,
     listHolds: holdsDb.listHolds,
     setHold: holdsDb.setHold,
+    setItemCondition: holdsDb.setItemCondition,
+    liftMetHolds: holdsDb.liftMetHolds,
     setRunHold: holdsDb.setRunHold,
     allowHold: holdsDb.allowHold,
     withdrawHold: holdsDb.withdrawHold,

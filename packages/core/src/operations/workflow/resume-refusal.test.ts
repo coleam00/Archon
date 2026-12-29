@@ -28,6 +28,7 @@ test('a hold refuses a resume until it is withdrawn, and a wake pass tries again
     setAt: '2026-12-08T09:00:00.000Z',
     reason: null,
     setId: 'set-1',
+    until: null,
   };
   const refusal = resumeRefusalOf(new StartHeldError([hold]));
   expect(refusal).toEqual({
@@ -37,8 +38,8 @@ test('a hold refuses a resume until it is withdrawn, and a wake pass tries again
   });
   if (refusal === undefined) throw new Error('Expected a refusal');
   expect(refusal.message).toContain('set by operator');
-  // A bare `archon hold withdraw` is refused: the command names the hold's scope.
-  expect(refusal.message).toContain('`archon hold withdraw --install`');
+  // A bare `archon hold withdraw` is refused: the command names the hold's scope and set.
+  expect(refusal.message).toContain('`archon hold withdraw --install --set-id set-1`');
   expect(wakeAdmission({ kind: 'refused', refusal })).toEqual({ kind: 'not-accepted' });
 });
 

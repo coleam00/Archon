@@ -343,7 +343,7 @@ export const operatorHelp: HelpGroup = {
     eventList,
     operationEntry(
       'holdSet',
-      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue'
+      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue. With --until-item, hold the --item only until that item has landed'
     ),
     operationEntry(
       'holdAllow',
@@ -443,7 +443,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--apply',
           description:
-            "Register the pack's triggers and event bindings for --repo, with a GitHub event source if the install has none, and remove those it dropped, also from --out; an event binding you removed stays out and is named; unschedule its dropped timers and reschedule changed ones. A hand-written file is never touched, and one you edited is kept and named",
+            "Register the pack's triggers and event bindings for --repo, with a GitHub event source if the install has none, and remove those it dropped, also from --out; a binding you removed stays out and is named; unschedule its dropped timers and reschedule changed ones. A hand-written file is never touched, and one you edited is kept and named",
         },
         {
           spec: '--source <id>',

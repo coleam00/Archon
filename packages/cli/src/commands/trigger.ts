@@ -53,6 +53,7 @@ import { cliRunAsUser } from '../utils/cli-run-as';
 import { type CallingNode, readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
+import { recordByHand } from './pack-apply-standing';
 import { scheduleTimer } from './trigger-schedule';
 import {
   awaitOthersPreparation,
@@ -504,7 +505,9 @@ async function scheduleTrigger(
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [file, ...rest] = args;
   if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
-  await writeJsonLine({ added: await addTriggerFile(host.deps.store, resolve(file)) });
+  const added = await addTriggerFile(host.deps.store, resolve(file));
+  await recordByHand(resolve(file));
+  await writeJsonLine({ added });
 }
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {

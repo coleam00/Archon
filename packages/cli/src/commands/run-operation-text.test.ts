@@ -246,6 +246,7 @@ test('a queued start a hold keeps names the hold and its withdrawal, with its sl
     setAt: '2026-12-22T10:00:00.000Z',
     reason: 'maintenance',
     setId: 'set-1',
+    until: null,
   };
   const request = { ...QUEUED_START.request, blockerRunStatus: 'completed' as const };
   const free = { ...QUEUED_START.slot, holders: [] };
@@ -288,6 +289,7 @@ test('a start queued behind an ended run names the run hold that keeps what the 
     setAt: '2026-12-22T10:00:00.000Z',
     reason: 'pid 7 was left running',
     setId: 'set-1',
+    until: null,
   };
   const other = { ...runHold, id: 'other', target: { scope: 'run' as const, runId: 'elsewhere' } };
   const queued = {

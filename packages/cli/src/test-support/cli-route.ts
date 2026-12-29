@@ -65,6 +65,9 @@ export const route = {
   landing: workflowRoute(runUnknownWorkflowSubcommand),
   // `hold set` and `hold withdraw` are operations only.
   hold: workflowRoute(runUnknownWorkflowSubcommand),
+  // `item end` and `isolation cleanup` are operations only.
+  item: workflowRoute(runUnknownWorkflowSubcommand),
+  isolation: workflowRoute(runUnknownWorkflowSubcommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 

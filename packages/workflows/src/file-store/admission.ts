@@ -210,6 +210,10 @@ export function createFileAdmissionStore(
     setHold: async () => {
       throw new FileStoreUnsupportedError('hold');
     },
+    setItemCondition: async () => {
+      throw new FileStoreUnsupportedError('hold');
+    },
+    liftMetHolds: async () => [],
     setRunHold: (runId, reason) =>
       commit(root, [], async () => {
         const existing = await readRunHold(root, runId);
