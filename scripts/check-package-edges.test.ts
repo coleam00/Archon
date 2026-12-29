@@ -283,7 +283,7 @@ describe('engine/pack boundary', () => {
   const packFile = '.archon/scripts/__tests__/intake.test.ts';
 
   for (const source of [
-    "import { check } from '../../../../.archon/workflows/sdlc/.shared/x.ts';",
+    "import { check } from '../../../../.archon/workflows/sdlc-reference/.shared/x.ts';",
     "const fixture = join(import.meta.dir, '../../../../.archon/workflows/p/w.yaml');",
     "const root = join(import.meta.dir, '..', '..', '..', '..', '.archon', 'workflows');",
     "const ROOT = join(import.meta.dir, '..', '..', '..', '..');\nconst script = join(ROOT, '.archon/scripts/x.ts');",
@@ -299,7 +299,7 @@ describe('engine/pack boundary', () => {
   for (const source of [
     "const workflows = join(cwd, '.archon', 'workflows');",
     "const pack = '/repo/.archon/workflows/team-pack';",
-    '// see ../../../../.archon/workflows/sdlc for the pack\nconst x = 1;',
+    '// see ../../../../.archon/workflows/sdlc-reference for the pack\nconst x = 1;',
   ]) {
     test(`accepts the engine's own discovery paths and prose: ${source}`, () => {
       expect(reaches(source, engineFile)).toEqual([]);
@@ -308,7 +308,8 @@ describe('engine/pack boundary', () => {
 
   test('only the bundling seam may resolve the container root, and nothing beneath it', () => {
     const container = "const root = new URL('../../../../.archon/workflows', import.meta.url);";
-    const beneath = "const root = new URL('../../../../.archon/workflows/sdlc', import.meta.url);";
+    const beneath =
+      "const root = new URL('../../../../.archon/workflows/sdlc-reference', import.meta.url);";
     expect(reaches(container, BUNDLED_PACK_SEAM)).toEqual([]);
     expect(reaches(beneath, BUNDLED_PACK_SEAM)).toHaveLength(1);
     expect(reaches(container, 'packages/workflows/src/defaults/other.ts')).toHaveLength(1);

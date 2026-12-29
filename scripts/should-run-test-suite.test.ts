@@ -215,8 +215,8 @@ describe('test-suite change decision', () => {
   });
 
   test.each([
-    ['.archon/workflows/sdlc/implement/commands/implement.md', 'a packaged command prompt'],
-    ['.archon/workflows/sdlc/.shared/policy/triage.md', 'a pack .shared/ document'],
+    ['.archon/workflows/sdlc-reference/builder/commands/build.md', 'a packaged command prompt'],
+    ['.archon/workflows/sdlc-reference/.shared/policy/triage.md', 'a pack .shared/ document'],
     ['.claude/skills/archon-cli/SKILL.md', 'the bundled CLI skill'],
     ['packages/docs-web/src/content/docs/reference/provider-capabilities.md', 'a generated doc'],
   ])('runs for %s, which is %s rather than prose', file => {
@@ -394,8 +394,8 @@ describe('diff mode', () => {
     git(repo, 'config', 'user.email', 'test@example.com');
     git(repo, 'config', 'user.name', 'Test');
     const base = commit(repo, 'seed.ts', 'seed');
-    mkdirSync(join(repo, '.archon/workflows/sdlc/fixtures'), { recursive: true });
-    const file = `.archon/workflows/sdlc/fixtures/${filename}`;
+    mkdirSync(join(repo, '.archon/workflows/sdlc-reference/fixtures'), { recursive: true });
+    const file = `.archon/workflows/sdlc-reference/fixtures/${filename}`;
     const head = commit(repo, file, 'fixture change');
     expect(changedFilesBetween(base, head, repo)).toEqual([file]);
     const result = runDecision(
@@ -587,7 +587,7 @@ describe('pack test selection', () => {
   const REPO_ROOT = resolve(import.meta.dir, '..');
   const runner = packRunnerInputs(REPO_ROOT);
 
-  test('derives the root scripts that run the pack shard', () => {
+  test('derives the root scripts that run the workflow fixtures', () => {
     for (const file of [
       'scripts/validate.ts',
       'scripts/repo-tests.ts',
@@ -599,10 +599,9 @@ describe('pack test selection', () => {
   });
 
   test.each([
-    '.archon/workflows/sdlc/intake/intake.yaml',
-    '.archon/workflows/sdlc/.shared/merge.ts',
-    '.archon/scripts/__tests__/merge-queue.test.ts',
-    '.archon/sdlc/policy/maintainers.json',
+    '.archon/workflows/sdlc-reference/triage/archon-triage.yaml',
+    '.archon/workflows/sdlc-reference/land/scripts/gate.ts',
+    '.archon/scripts/echo-args.js',
     '.archon/config.yaml',
     'packages/cli/src/commands/state.ts',
     'packages/workflows/src/executor.ts',
@@ -620,7 +619,6 @@ describe('pack test selection', () => {
     'scripts/should-run-test-suite.ts',
     '.archon/scripts/NOTES.md',
     '.archon/commands/NOTES.md',
-    '.archon/sdlc/NOTES.md',
   ])('skips for %s', file => {
     expect(shouldRunPackTests([file], runner)).toBe(false);
   });
@@ -654,19 +652,15 @@ describe('pack test selection', () => {
       return result.stdout;
     };
 
-    for (const mode of ['--pack-tests', '--pack-fixtures']) {
-      expect(decide('.archon/scripts/queue.ts', mode)).toBe('true');
-      expect(decide('packages/core/db.ts', mode)).toBe('false');
-    }
+    expect(decide('.archon/scripts/queue.ts', '--pack-fixtures')).toBe('true');
+    expect(decide('packages/core/db.ts', '--pack-fixtures')).toBe('false');
   });
 
   test.each([
-    ['--pack-tests', { 'pack-tests': 'true', 'pack-fixtures': 'false' }, 'true'],
-    ['--pack-tests', { 'pack-tests': 'false', 'pack-fixtures': 'true' }, 'false'],
-    ['--pack-fixtures', { 'pack-tests': 'false', 'pack-fixtures': 'true' }, 'true'],
+    ['--pack-fixtures', { 'pack-fixtures': 'true' }, 'true'],
     ['--pack-fixtures', {}, 'false'],
-    [undefined, { 'pack-tests': 'false' }, 'true'],
-    ['--workspace-tests', { 'pack-tests': 'false' }, 'true'],
+    [undefined, { 'pack-fixtures': 'false' }, 'true'],
+    ['--workspace-tests', { 'pack-fixtures': 'false' }, 'true'],
     ['--full-matrix', {}, 'true'],
     ['--windows-full-suite', {}, 'false'],
     ['--windows-full-suite', { 'windows-full-suite': 'true' }, 'true'],
@@ -687,17 +681,17 @@ describe('pack test selection', () => {
   });
 
   test('a dispatch input that is not a boolean is fatal', () => {
-    expect(() => dispatchDecision('pack-tests', { inputs: { 'pack-tests': 'yes' } })).toThrow(
+    expect(() => dispatchDecision('pack-fixtures', { inputs: { 'pack-fixtures': 'yes' } })).toThrow(
       'not a boolean'
     );
-    expect(dispatchDecision('pack-tests', { inputs: { 'pack-tests': true } })).toBe(true);
+    expect(dispatchDecision('pack-fixtures', { inputs: { 'pack-fixtures': true } })).toBe(true);
   });
 
   test('every opt-in mode has the boolean dispatch input of its name in test.yml', () => {
     const workflow = Bun.YAML.parse(
       readFileSync(resolve(REPO_ROOT, '.github/workflows/test.yml'), 'utf8')
     ) as { on: { workflow_dispatch: { inputs: Record<string, unknown> } } };
-    for (const mode of ['pack-tests', 'pack-fixtures', 'windows-full-suite', 'scheduled-tests']) {
+    for (const mode of ['pack-fixtures', 'windows-full-suite', 'scheduled-tests']) {
       expect(workflow.on.workflow_dispatch.inputs[mode]).toMatchObject({
         type: 'boolean',
         default: false,
@@ -827,12 +821,7 @@ describe('a scheduled run', () => {
   const HEAD = 'dev-head';
   const RUNS = `actions/workflows/test.yml/runs?event=schedule&head_sha=${HEAD}&status=completed`;
   const RUN_URL = 'https://github.com/coleam00/Archon/actions/runs/9';
-  const SCHEDULED_MODES: Mode[] = [
-    'windows-full-suite',
-    'scheduled-tests',
-    'pack-tests',
-    'pack-fixtures',
-  ];
+  const SCHEDULED_MODES: Mode[] = ['windows-full-suite', 'scheduled-tests', 'pack-fixtures'];
   const OTHER_MODES: Mode[] = ['suite', 'workspace', 'full-matrix', 'docker-build', 'serve-binary'];
 
   const coverage = (answer: unknown) =>

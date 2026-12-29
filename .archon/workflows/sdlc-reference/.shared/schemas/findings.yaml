@@ -1,0 +1,18 @@
+# What both reviewers return. A node uses it by name: `output_format: findings`.
+type: object
+additionalProperties: false
+properties:
+  findings:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      properties:
+        severity: { type: string, enum: [blocking, note] }
+        title: { type: string }
+        where: { type: string, description: 'path:line, or the empty string.' }
+        evidence: { type: string }
+        fix: { type: string, description: 'The smallest change that resolves it.' }
+      required: [severity, title, where, evidence, fix]
+  summary: { type: string, description: 'What you checked and what you found.' }
+required: [findings, summary]
