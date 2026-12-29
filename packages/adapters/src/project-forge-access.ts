@@ -136,7 +136,7 @@ export function publicError({ kind, message, exitCode }: ForgeError): {
 
 /**
  * A failed plugin search, as a caller of the read may see it. A config refusal names the file,
- * key and reason, never a value; any other cause stays in the caller's log.
+ * key and reason, never a value; any other cause is left out.
  */
 export function discoveryError(error: unknown): ForgeError {
   const message =

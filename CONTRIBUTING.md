@@ -7,8 +7,10 @@ Thank you for your interest in contributing to Archon!
 1. Fork the repository
 2. Clone your fork
 3. Install dependencies: `bun install`
-4. Copy `.env.example` to `.env` in the Archon checkout and configure it for the source server. This file loads after CWD env stripping, without overriding remaining process values, and before `~/.archon/.env` and `<cwd>/.archon/.env`. It is for development settings only. If any file at the checkout root whose name starts with `.env` (`.env.local`, `.envrc`, ...) names `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or a GitHub App key (`GITHUB_APP_*`), the source CLI and server refuse to start and name the file and key. Set those in `~/.archon/.env` (or `ARCHON_HOME/.env`) or export them in your shell; an export is used as is. See [environment file locations](packages/docs-web/src/content/docs/reference/configuration.md#env-file-locations) for precedence and the distinction from a target repository's `.env`.
+4. Copy `.env.example` to `.env` in the Archon checkout and configure it for the source server. This file loads after CWD env stripping, without overriding remaining process values, and before `~/.archon/.env` and `<cwd>/.archon/.env`. It is for development settings only. If any file at the checkout root whose name starts with `.env` (`.env.local`, `.envrc`, ...) names `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or a GitHub App key (`GITHUB_APP_*`), the source CLI and server refuse to start and name the file and key. Set those in `~/.archon/.env` (or `ARCHON_HOME/.env`) or export them in your shell; an export is used as is. [Environment variables](packages/docs-web/src/content/docs/reference/environment.md) says how this differs from a target repository's `.env`.
 5. Start development: `bun run dev`. It uses `~/.archon` unless `ARCHON_HOME` is set; see [Running a checkout](#running-a-checkout) before you run a branch.
+
+`bun run dev` shortens the server's log to its last lines. For the full log, run `bun --cwd packages/server run dev`. In a git worktree the server takes a port of its own between 3190 and 4089, the same one each time, and the next free one when that is taken (`worktree_port_reallocated` in the log). `PORT` overrides it and is never moved.
 
 ## Development Workflow
 
@@ -83,13 +85,11 @@ The isolation PR lookup conformance test requires `jq` on PATH to execute the pr
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,
 `format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
-`core-tests`, and `script-tests`.
+`core-tests`, `script-tests`, and `workflow-fixtures`.
 The generated group checks the Pi vendor map, the capability matrix,
-provider and chat contract schemas, API types, and the SDLC pack's generated
-workflow output types. Tests default to 20 seconds on every
+provider and chat contract schemas, and API types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
-drift, incomplete `mock.module()` factories (see "`mock.module()` merges over the real module"
-in the DX quirks guide), pack portability, the workflow persistence boundary, SDK type
+drift, incomplete `mock.module()` factories (see [Mocking modules](#mocking-modules)), pack portability, the workflow persistence boundary, SDK type
 restatements, and the operator surface check. Install the Biome
 extension for in-editor lint and formatting; disable Prettier for this repository.
 Formatting uses two spaces, single quotes, semicolons, a 100-column width, and LF line
@@ -129,14 +129,13 @@ bun run validate                            # optional local checks
 bun run validate --only generated-files     # generated artifacts
 bun run validate --only format              # formatting, also run by the staged-file hook
 bun run validate --only workflow-fixtures   # when changing a workflow or its fixtures
-bun run test --plan pack                    # when changing .archon/workflows or .archon/scripts
 ```
 
 `scripts/validate.ts` owns the check commands and CI selects them by ID.
 
 A ready pull request runs the Linux jobs its change can affect: `static` (type-check, lint,
-format, generated files, the ratchet), the Linux test jobs (`test`, `test-scripts`,
-`test-pack`), `schema-upgrade` and `postgres-parity`. A push to `dev` or `main` runs every
+format, generated files, the ratchet), the Linux test jobs (`test` and
+`test-scripts`, which also runs the workflow fixtures), `schema-upgrade` and `postgres-parity`. A push to `dev` or `main` runs every
 job on every platform, and that run is the complete verification of a merge. On Windows a push
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
 below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
@@ -150,7 +149,7 @@ for the push:
 | Job | Also runs on a pull request that changes |
 | --- | --- |
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
-| `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `test-windows`, `test-scripts-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its tests run |
 | `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
@@ -206,23 +205,36 @@ behind it, and a newer push replaces the waiting one. One `dev` run can therefor
 merges, so a merge's result is the newest finished `dev` run whose commit contains it, not
 necessarily a run of the merge commit itself.
 
-The tests under `.archon/scripts/` (the SDLC pack's script tests) and the workflow fixtures
-run in the `test-pack` job (and `test-pack-windows` when it runs, which a push does only on
-`main` and the daily schedule does on `dev`) on every push, and on a pull request that changes
-the pack or a contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
-those paths. Run them locally with `bun run test --plan pack` and
-`bun run validate --only workflow-fixtures`; a single test file runs with
-`bun run test .archon/scripts/__tests__/<file>.test.ts`. To run them in CI on a branch
-without a pull request, dispatch the Test Suite workflow with `pack-tests` or
-`pack-fixtures` set:
-`gh workflow run test.yml --ref <branch> -f pack-tests=true -f pack-fixtures=true`.
-
 Local validation has no fixed duration: tests and typed analysis dominate, and machine
 load matters. The audit for [#3985](https://github.com/coleam00/Archon/issues/3985)
 estimated the previous total at about 25 minutes under load, including fixtures and
-formatting. Workflow fixtures require explicit selection; formatting runs by default.
+formatting.
 Each validate run prints its actual elapsed time per check. A local success does not predict service, build,
 or other-platform CI results.
+
+#### Mocking modules
+
+`mock.module()` lasts for the whole process, and `mock.restore()` does not undo it. For a module
+other tests import directly, use `spyOn()`, which `mockRestore()` does undo. Never mock one module
+path in two files that share a process.
+
+Bun merges the factory over the real module: an export the factory leaves out stays real, and runs
+real code when the module gains it later. `bun run check:mock-modules`, part of lint, refuses a
+factory that leaves out a value export. Mock each one, or spread the real module on purpose:
+
+```ts
+mock.module('../db/workflows', async () => ({
+  ...(await import('../db/workflows')),
+  getWorkflowRun: mockGetWorkflowRun,
+}));
+```
+
+`scripts/mock-module-baseline.json` holds the factories that were incomplete when the check landed.
+It only shrinks: after you complete one, run `bun run check:mock-modules --write`. The check reads
+types, so an `as` cast can hide a missing key, and it does not see I/O outside `mock.module()`.
+
+Every test run refuses requests to hosts other than loopback. A file that needs the network calls
+`allowNetwork()` from `@archon/paths/test-utils`.
 
 #### How a test joins the Windows set
 
@@ -310,8 +322,8 @@ many concurrent runs, run `bun --no-env-file run scripts/bench/db-concurrency.ts
 it on one machine. It runs by hand only, on a scratch database it creates and removes; its header
 lists the flags.
 
-**SDLC workflows**: We do not accept pull requests from outside contributors
-that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
+**The SDLC reference pack**: We do not accept pull requests from outside contributors
+that change `.archon/workflows/sdlc-reference/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
 pack through pull requests that deliver an accepted issue.
 
@@ -396,8 +408,17 @@ a site with no entry.
 The `Publish` workflow checks provenance and SBOM attestations on the pushed image
 digest. Keep `provenance: mode=max` and `sbom: true` enabled.
 Build arguments are published in the attestation; secrets must use `secrets:`, whose values are excluded.
-See [Verify image attestations](packages/docs-web/src/content/docs/deployment/docker.md#verify-image-attestations)
-for the consumer inspection commands.
+To inspect them, resolve the tag to a digest first, so the image cannot change in between:
+
+```bash
+docker buildx imagetools inspect ghcr.io/coleam00/archon:latest   # copy the top-level Digest
+image='ghcr.io/coleam00/archon@sha256:<digest>'
+docker buildx imagetools inspect "$image" --format '{{ json .Provenance }}'
+docker buildx imagetools inspect "$image" --format '{{ json .SBOM }}'
+```
+
+Both results must be non-empty for each platform, and the provenance names the release commit and
+`.github/workflows/publish.yml`. The attestations are unsigned, so they do not prove the publisher.
 
 ### Commit messages
 
@@ -485,8 +506,14 @@ See [`.archon/architecture.md`](./.archon/architecture.md) for the package map, 
 
 ## Sharing workflows
 
-Publish a workflow pack from your own GitHub repository: add an `archon-plugin.json` with `"kind": "workflow-pack"` and users install it with `archon plugin add owner/repo[/path][@tag]`. The layout and manifest are described in the [installed workflow packs guide](https://archon.diy/guides/global-workflows/#installed-workflow-packs).
+Publish a workflow pack from your own GitHub repository: add an `archon-plugin.json` with `"kind": "workflow-pack"` and users install it with `archon plugin add owner/repo[/path][@tag]`. The layout and manifest are described in [Publish a workflow pack](https://archon.diy/guides/publishing-plugins/).
 
+### The plugin index
+
+[archon.diy/plugins](https://archon.diy/plugins/) is rebuilt daily from public repositories with the topic `archon-plugin`, reading manifests from the default branch. An invalid manifest is skipped and named in the site build log. A GitHub API failure fails the build rather than publish a partial list; a local build can use `GITHUB_TOKEN` for a higher limit. Maintainers keep two files in `packages/docs-web/`:
+
+- `plugin-denylist.json`: repositories (`owner/repo`) to leave out. This affects the listing only.
+- `plugin-official.json`: plugin ids (`owner/repo[/path]`) that the Archon team maintains. They carry the Official tag, with or without the topic.
 
 ## Questions?
 

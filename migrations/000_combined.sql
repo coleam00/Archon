@@ -85,6 +85,7 @@ COMMENT ON TABLE remote_agent_user_identities IS
 -- Table 2: Conversations
 -- ============================================================================
 
+-- A chat thread on one platform, or a run's own thread: its project, assistant and checkout.
 CREATE TABLE IF NOT EXISTS remote_agent_conversations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   platform_type VARCHAR(20) NOT NULL,
@@ -106,6 +107,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_conversations (
 -- Table 3: Sessions
 -- ============================================================================
 
+-- Provider sessions of a conversation, one of them active, so a later message resumes it.
 CREATE TABLE IF NOT EXISTS remote_agent_sessions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_id UUID REFERENCES remote_agent_conversations(id) ON DELETE CASCADE,
@@ -243,6 +245,7 @@ COMMENT ON TABLE remote_agent_workflow_node_sessions IS
 -- Table 7: Messages
 -- ============================================================================
 
+-- The messages of a conversation, kept so the console can show it again.
 CREATE TABLE IF NOT EXISTS remote_agent_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_id UUID NOT NULL REFERENCES remote_agent_conversations(id) ON DELETE CASCADE,
@@ -481,6 +484,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_credentials (
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   UNIQUE(vendor, name)
 );
+-- Which credential the install (project_key NULL) or one project spends per vendor, by name.
 CREATE TABLE IF NOT EXISTS remote_agent_credential_defaults (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   vendor VARCHAR(64) NOT NULL,
@@ -676,6 +680,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_schema_version (
 );
 ALTER TABLE remote_agent_schema_version ADD COLUMN IF NOT EXISTS schema_fingerprint TEXT;
 
+-- State documents of a project or the install: one row per revision, never updated.
 CREATE TABLE IF NOT EXISTS remote_agent_state_revisions (
   project_key TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -694,6 +699,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_state_revisions (
   PRIMARY KEY (project_key, name, revision)
 );
 
+-- One row per delivery, fire or start that arrived, unique per source, so a repeat starts nothing.
 CREATE TABLE IF NOT EXISTS remote_agent_start_receipts (
   id UUID PRIMARY KEY,
   source_instance_id TEXT NOT NULL,
@@ -708,6 +714,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_receipts (
   UNIQUE(source_instance_id, delivery_id)
 );
 
+-- What each receipt starts: one row per binding, from the recorded intent to the run or refusal.
 CREATE TABLE IF NOT EXISTS remote_agent_start_receipt_bindings (
   receipt_id UUID NOT NULL REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
   binding_id TEXT NOT NULL,
@@ -727,6 +734,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_start_receipt_bindings (
   PRIMARY KEY (receipt_id, binding_id)
 );
 
+-- A named resource and how many runs may hold it at once.
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
   resource_key TEXT PRIMARY KEY,
   capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
@@ -744,6 +752,7 @@ ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS reason TEXT;
 -- row's id is always 'install', and set_at can repeat. NULL on a row an older binary wrote.
 ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS set_id TEXT;
 
+-- Who holds a slot of a resource now, with the process that owns the holder.
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   resource_key TEXT NOT NULL REFERENCES remote_agent_resource_slots(resource_key),
   holder_kind VARCHAR(10) NOT NULL CHECK (holder_kind IN ('run', 'attempt')),
@@ -756,6 +765,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   PRIMARY KEY (resource_key, holder_kind, holder_id)
 );
 
+-- Starts that wait for a slot, a checkout, a hold or the run limit, with their prepared launch.
 CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
   id UUID PRIMARY KEY,
   queue_position BIGSERIAL NOT NULL UNIQUE,
@@ -1162,6 +1172,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_end_runs (
 -- item after the refusal row was written. run_id has no foreign key, so run cleanup keeps
 -- the row.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_seen_recorded BOOLEAN;
+-- The runs a refused start saw on its items, copied in the transaction that records the refusal.
 CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
   receipt_id UUID NOT NULL,
   binding_id TEXT NOT NULL,
@@ -1245,6 +1256,7 @@ SELECT set_config('archon.item_run_configs_new',
          AND 'remote_agent_item_run_configs' <> ALL (
            string_to_array(COALESCE(current_setting('archon.lost_tables', true), ''), ','))
        THEN 'on' ELSE 'off' END, true);
+-- The run config an item carries: a fresh start on it that names no config runs on this one.
 CREATE TABLE IF NOT EXISTS remote_agent_item_run_configs (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
   run_config JSONB NOT NULL,
@@ -1907,6 +1919,7 @@ CREATE INDEX IF NOT EXISTS idx_workflow_node_sessions_workflow
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_id
   ON remote_agent_messages(conversation_id, created_at ASC);
 
+-- Browsers that asked for a push alert when a run needs a decision.
 CREATE TABLE IF NOT EXISTS remote_agent_web_push_subscriptions (
   id UUID PRIMARY KEY,
   user_id UUID NOT NULL REFERENCES remote_agent_users(id) ON DELETE CASCADE,

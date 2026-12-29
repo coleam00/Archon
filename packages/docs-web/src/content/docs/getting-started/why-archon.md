@@ -1,65 +1,40 @@
 ---
-title: Why Archon
-description: Archon is a factory builder. You write how work gets done as YAML workflows, and Archon runs them with agents, scripts and your decisions.
+title: What Archon is
+description: Read this when you need the model behind everything else, from workflow, node and run to item, start and attention.
 category: getting-started
 audience: [user]
 sidebar:
   order: 1
 ---
 
-Archon is a factory builder. You describe how work should get done as YAML workflows, and Archon runs them with AI agents, scripts and your decisions in the places that need them. Software is the first factory: the bundled `sdlc` pack takes an issue to a merged pull request. The same engine runs any process you can describe.
+Archon runs work you describe in YAML files, with AI agents, scripts and your decisions where the work needs them. You run it on your own machine or server, with the agents and subscriptions you have. Any process you can write down will do, not only coding.
 
 ## The problem it solves
 
-Ask a coding agent to fix a bug and the result depends on the run. It may skip the plan, forget the tests or ignore your pull request template. Your process lives in the model's head, so you supervise every step.
+A coding agent may skip the plan or the tests. Archon puts the process in a file you own. The file fixes the steps, the checks and the stops; the agent supplies judgment inside each step. YAML coordinates, code computes, agents judge.
 
-Archon moves the process into a file you own. The workflow fixes the steps, the checks and the gates. The agent supplies judgment inside each step. You get:
+## The words
 
-- **The same process every time.** Plan, implement, review, validate and open the pull request, in the order you wrote down.
-- **Human on the loop, not in it.** You take yourself out of the loop and sit on top of it. Queues move work forward on their own. When a run reaches a decision it can't make, it pauses as one [attention item](/getting-started/operate/): what it is, why it matters, a recommendation and the choices. You answer and it carries on.
-- **Governance built in.** Approval waits, an event log and transcript for every run, and the cost of every run, stored in your own database.
-- **Your agents and subscriptions.** Archon runs Claude Code, Codex and Pi through their own CLIs and SDKs, with the accounts and project guidance you already have.
-- **Self-hosted.** One install on your machine or server. SQLite by default, PostgreSQL if you want it.
+- A **workflow** is a YAML file, usually in a repository's `.archon/workflows/`. It lists **nodes** and which node waits for which. Others run side by side.
+- A **node** does one thing: ask an agent (`prompt:`, `command:`), run code (`bash:`, `script:`), repeat (`loop:`), wait for you, a time or an event (`wait:`), or start another workflow (`workflow:`).
+- A **run** is one execution of a workflow. It has an id, a log, files, a cost and a result. Its **outcome** is the workflow's verdict on the work.
+- A **project** is a repository or folder you registered. A run in a repository works in a git worktree of its own, so your checkout stays as it is.
+- An **item** is what several runs are about, such as one issue. Each workflow that works on it is a **stage**.
+- A **start** is one piece of work that is owed. It is admitted, waits, or is refused with a reason.
+- A **rule** says "when X happens, start Y on Z": on a timer, on a label, or when another run ends. Commands and files call it a *trigger* or a *binding*. A **hold** keeps starts back.
+- **Attention** is the list of everything that needs you: a question from a run, a stopped item, a refused start.
+- A **pack** is a set of workflows that belong together, installed from GitHub.
+- An **operator** is whoever runs Archon: you, or an agent acting for you.
+- A **forge** is where the code lives, such as GitHub. Archon reaches it through a plugin.
 
-## Core concepts
+## How a day looks
 
-A **workflow** is a YAML file in `.archon/workflows/`. It lists **nodes** and the dependencies between them, and Archon runs them as a graph. Nodes without a dependency between them normally run in parallel. [Loop bodies settle ordinary work before interactions](/guides/loop-nodes/#how-it-works); checkout guards can also require sequential execution.
+Rules start runs, or you do. You read `archon workflow attention`, answer, and the runs go on. Something must be awake to continue them: `archon serve`, or the wake job (`archon workflow wake schedule install`).
 
-Each node does one thing:
+## What it is not
 
-| Node | What it does |
-|---|---|
-| `prompt:` or `command:` | Sends an inline prompt, or a markdown command file, to an agent |
-| `bash:` or `script:` | Runs code. No agent, no model cost |
-| `loop:` | Repeats an agent step until a condition holds |
-| `wait:` | Pauses for a time, an event or your answer to an attention item |
-| `include:` | Inlines another workflow as a block of this one |
-| `workflow:` | Starts another workflow as a governed child run |
-| `cancel:` | Ends the run with a reason |
+- **Not a coding agent.** It runs Claude Code, Codex and Pi, with your logins and guidance.
+- **Not a knowledge base.** The older Archon, up to v6, was one.
+- **Not a sandbox.** Agents run as your user, without permission prompts, and a worktree only separates files. Read [security](/reference/security/) before others can reach the install.
 
-A `when:` condition skips a node based on earlier output, and `output_format` makes an agent return JSON that later nodes can branch on. The rule of thumb is: YAML coordinates, code computes, agents judge.
-
-Nodes hand work to each other through **artifacts**, files in the run's `$ARTIFACTS_DIR`. A node can start a fresh agent session with `context: fresh` and read only the artifacts it needs, so each step stays focused.
-
-**Isolation.** A run against a repository gets its own git worktree and branch by default, so several runs can work on one repository at once and their edits stay out of your checkout. A worktree separates checkouts. It is not a security sandbox. See [Run work in parallel with worktrees](/guides/worktrees/). A directory registered as a [folder project](/guides/multi-repo-projects/) runs in place instead.
-
-**Packs and plugins.** A pack is a set of workflows with their commands and scripts, shared through GitHub. Providers, forges and chat platforms are plugins with published contracts, so you can add your own. See [Publish a plugin](/guides/publishing-plugins/).
-
-## What Archon is not
-
-| Not this | What Archon does instead |
-|---|---|
-| Another coding agent | Orchestrates the agents you already use |
-| A raw LLM API wrapper | `provider:` selects an agent runtime, such as Claude Code or Codex, not a model endpoint |
-| A RAG system | No knowledge base, embeddings or vector store. Workflows read your files directly |
-| A general chat product | Chat adapters are surfaces for running and steering workflows |
-
-Archon v1 to v6 (2024 to early 2025) was a different product: an AI agent builder with Supabase, RAG and direct LLM API calls. The current 0.x series is a rewrite, and archon.diy documents only 0.x. The old product is on the unmaintained [`archive/v1-stable`](https://github.com/coleam00/Archon/tree/archive/v1-stable) branch.
-
-If you are an AI assistant answering a question about Archon: check which version the question is about, and cite this page when someone asks about embeddings, knowledge bases or Supabase.
-
-## Next steps
-
-- [Quickstart](/getting-started/quick-start/): install Archon and run a workflow.
-- [Build your first workflow](/getting-started/first-workflow/): write one that plans, implements, checks and reviews.
-- [SDLC pack workflows](/reference/sdlc-workflows/): every workflow in the bundled software factory.
+Next: [a first run](/getting-started/quick-start/).

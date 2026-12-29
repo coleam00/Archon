@@ -1,0 +1,44 @@
+---
+title: Write a source plugin
+description: Read this when you want events from a system that Archon cannot read yet to start work.
+category: contributing
+area: adapters
+audience: [developer]
+status: current
+sidebar:
+  order: 4
+---
+
+A source plugin turns deliveries or polls from one system into starts. Write one only when neither a [signed webhook nor a poll script](/guides/event-sources/) will do.
+
+A source file names the plugin by the absolute path of an ES module: `"module": "/srv/archon/my-source.mjs"`. The default export is a factory:
+
+```ts
+export default function create({ sourceInstanceId, config, bindings, observingOnly }) {
+  return { receive, observe, bindings: describe(bindings) };
+}
+```
+
+The types and schemas are in [`webhook-source-plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/workflows/src/webhook-source-plugin.ts). The bundled [Standard Webhooks plugin](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/sources/standard-webhooks/source-plugin.ts) is a small example.
+
+## What you get
+
+- `config`: the `config` of the source file.
+- `bindings`: `{ binding, settings }` for each binding file. Only your plugin knows what `binding` may hold, apart from its `bindingId`.
+- `observingOnly`: true in a process that only polls. Do not require the webhook secret then.
+
+## What you return
+
+- `receive(request)` checks the signature and returns the receipt with the bindings it starts.
+- `observe(input)`, if the system can be polled, reads through the forge reader it is given.
+- `bindings` describes every binding you were given. Archon learns what a binding starts only from here:
+  - A binding you cannot run: `{ bindingId, refused: [{ path, message }] }`, where `path` names the field.
+  - Any other: `{ bindingId, event, repo?, workflow, cwd, reads, delivered, unserved?, wake? }`. `reads` lists the reads that serve it. `delivered` says whether a delivery starts it. When `reads` is empty, `unserved` says why.
+
+## Rules
+
+- Throw from the factory only when the whole source cannot run, such as a missing secret. Refuse one bad binding in `bindings`, so the others still work.
+- Name every binding in `bindings`. One you leave out is shown as not described by `archon event list`.
+- Give each delivery an id that stays the same when it is sent again. Archon uses it to start work once.
+- A plugin cannot choose the models or run config of a start.
+- Restart `archon serve` and the wake job after you change the code.

@@ -9,7 +9,7 @@ import { chatReceiptSchema, type ChatReceipt } from '@archon/plugin-manifest';
 import { readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { IMAGE_SLACK_PLUGIN, provisionImageSlack } from './image-chat-plugin';
 import { pluginCommand } from './plugin';
-import type { PluginCommandEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 
 const dockerTest = process.platform === 'win32' ? test.skip : test;
 const trackRoot = trackTempRoots();

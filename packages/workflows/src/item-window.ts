@@ -1,9 +1,9 @@
 /**
  * The read of a project's items over a window (`workflow items`, `GET /api/items/window`,
  * `items()` in `archon:script`): the items with one of their own runs started in the
- * window, each read as `readItem` reads it but for usage coverage. Paged by item id under an opaque cursor
- * that pins the window, so following it returns each remaining item once; or, with `all`,
- * every item of the window in one answer.
+ * window, each read as `readItem` reads it but for usage: a run's `spend` is its stored total.
+ * Paged by item id under an opaque cursor that pins the window, so following it returns each
+ * remaining item once; or, with `all`, every item of the window in one answer.
  */
 import { z } from 'zod';
 import {
