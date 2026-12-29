@@ -283,6 +283,11 @@ export function describeHold(hold: Hold): string {
   return `the hold on ${describeHoldScope(hold.target)}${waits} (set by ${hold.setBy} at ${hold.setAt}${reason})`;
 }
 
+/** `describeHold`, and when a condition was last read, for a reader who asks now. */
+export function describeHoldRead(hold: Hold): string {
+  return `${describeHold(hold)}${hold.until === null ? '' : `, read at ${hold.until.read.at}`}`;
+}
+
 /** Each condition with what withdraws it, for a refusal: a condition goes only by its set id. */
 export function describeConditionWithdrawals(conditions: readonly Hold[]): string {
   return conditions

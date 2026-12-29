@@ -119,12 +119,14 @@ test('a stage waits for a pull request through a close, a refused read and a reo
 
   forge({ 5: 'down' });
   await wake();
-  const listed = await ok(route.hold, ['hold', 'list']);
-  expect(listed).toContain('login refused');
-  expect(listed).toMatch(/read at \d{4}-/);
-  expect(await ok(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-    'login refused'
-  );
+  for (const read of [
+    await ok(route.hold, ['hold', 'list']),
+    await ok(route.runs, ['workflow', 'runs', '--item', 'issue-1']),
+  ]) {
+    expect(read).toContain(url(5));
+    expect(read).toContain('login refused');
+    expect(read).toMatch(/read at \d{4}-/);
+  }
   expect(runs(fixture)).toHaveLength(1);
 
   forge({ 5: 'merged' });
