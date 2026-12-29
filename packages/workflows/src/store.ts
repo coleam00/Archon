@@ -442,7 +442,7 @@ export interface IWorkflowStore
   /**
    * The steps (not `observes: true` runs) that stopped their item: a failed one until a later step
    * completes or it is abandoned, but not while a restart or resume of it waits or runs; any other
-   * while it is the last step and nothing moves the item. And every run that failed with stop reason
+   * while the item stands at it and nothing moves the item. And every run that failed with stop reason
    * `outcome_unknown`, until resumed or abandoned. `scope` keeps only those it covers, in order.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
