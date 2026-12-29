@@ -99,7 +99,7 @@ archon workflow answer --ref <ref> --text "Rotated the key"         # a message 
 
 The ref pins the answer to one pause. If the run has moved on to a different pause, the answer is refused and the refusal names the ref of what the run asks now. A second answer to the same pause is refused too, so two answerers never both win.
 
-An answer records the decision and returns; it does not continue the run in your terminal. A running continuation host (`archon serve` without `--no-wake`, or `archon workflow wake --watch`) on the same database continues it. Without one, run `archon workflow resume --run <run-id>`. A container run always needs `archon workflow resume --run <run-id>`, and the answer's output names that command.
+An answer records the decision and returns; it does not continue the run in your terminal. A running continuation host (`archon serve` without `--no-wake`, or `archon workflow wake --watch`) on the same database continues it. The answer says whether one runs: `continuation.kind` in `--json` is `scheduled` when one does, `not_scheduled` when none does and `waker_unknown` when that cannot be known ([the kinds](/reference/cli/#answering-by-ref)). Without one, run `archon workflow resume --run <run-id>`. A container run always needs `archon workflow resume --run <run-id>`, and the answer's output names that command.
 
 ## Resume, restart, cancel or abandon a run
 

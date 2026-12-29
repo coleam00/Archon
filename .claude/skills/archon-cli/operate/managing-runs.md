@@ -131,9 +131,15 @@ unclear, risky, or outside what they have told you.
 `answer --ref` **records the answer and stops**: it does not execute the run in your
 shell. The answered pause is a due continuation: a running `archon serve`, or
 `archon workflow wake [--watch]`, continues it without anyone resuming by hand. The
-result says so with `continues: true`. When no host continues it, as for a container
-run (including a container write-back), it carries `resumeCommand`: run that
-`archon workflow resume --run <run-id>` yourself.
+result's `continuation.kind` says whether one will:
+
+- `scheduled`: a waker continues the run. Do not resume it.
+- `not_scheduled`: no waker runs on this install. Run its `resumeCommand`, or start a waker
+  with a command from its `wakeWith`.
+- `waker_unknown`: it cannot be known. Read the run with `archon workflow get <run-id>`, and
+  run `resumeCommand` only if it stays paused.
+- `not_continuable`: no waker takes the run up, as for a container run (including a
+  container write-back). Run its `resumeCommand`.
 
 
 
