@@ -130,7 +130,8 @@ function forbiddenBundleInput(input: string): boolean {
     // process runs before it exits, the forge reader `workflow wake` hands a source that
     // observes waits, the forge host, through which `item order` reads the URL it is given,
     // the project forge access `doctor` reads where a project's repository is now through,
-    // and the source plugins Archon carries (`archon:github`, `archon:standard-webhooks`),
+    // the pull request reader `workflow wake` and `hold set` read an awaited pull request
+    // through, and the source plugins Archon carries (`archon:github`, `archon:standard-webhooks`),
     // which `workflow wake` loads. None of them is server or chat code.
     return (
       internal !== 'packages/adapters/src/platform-policies.ts' &&
@@ -138,6 +139,7 @@ function forbiddenBundleInput(input: string): boolean {
       internal !== 'packages/adapters/src/forge/source-forge-reader.ts' &&
       internal !== 'packages/adapters/src/forge-host.ts' &&
       internal !== 'packages/adapters/src/project-forge-access.ts' &&
+      internal !== 'packages/adapters/src/pull-request-reader.ts' &&
       !internal.startsWith('packages/adapters/src/sources/') &&
       !internal.startsWith('packages/adapters/src/item-tracker/') &&
       !internal.endsWith('/policy.ts')

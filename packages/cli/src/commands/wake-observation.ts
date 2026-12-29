@@ -121,8 +121,8 @@ export async function wakeWatcherReport(schedules: NativeScheduleOptions) {
 
 /**
  * What `workflow wake` observes: every owned source that declares `observe`, as the files
- * stand at each pass. `sources` is a `--sources` argument, which names the old file and reads
- * nothing.
+ * stand at each pass, and the pull requests held items wait for. `sources` is a `--sources`
+ * argument, which names the old file and reads nothing.
  */
 export async function wakeObservation(
   host: WorkflowHost,
@@ -136,6 +136,8 @@ export async function wakeObservation(
     { sourceBells },
     { bundledSourcePlugins },
     { hostSourceForgeReader },
+    { hostPullRequestReads },
+    { readAwaitedPullRequests },
   ] = await Promise.all([
     import('@archon/core/workflows/source-plugins'),
     import('@archon/core/workflows/event-set'),
@@ -143,6 +145,8 @@ export async function wakeObservation(
     import('@archon/core/db/source-bells'),
     import('@archon/adapters/sources/bundled'),
     import('@archon/adapters/forge/source-forge-reader'),
+    import('@archon/adapters/pull-request-reader'),
+    import('@archon/core/workflows/awaited-pull-requests'),
   ]);
   const { store } = host.deps;
   const sources = createWebhookSourceHost(
@@ -166,6 +170,7 @@ export async function wakeObservation(
   ]);
   const record = eventWatcherRecorder(kind, notices);
   const { spawnAdmitted } = await import('../utils/spawn-admitted');
+  const openReads = hostPullRequestReads(() => host.deps, forgeTrustedEnv, process.env);
   return {
     observer: createItemWaitObserver({
       sources,
@@ -177,5 +182,6 @@ export async function wakeObservation(
     notices,
     stop: () => record.stop(),
     dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+    readPullRequests: () => readAwaitedPullRequests({ store, openReads }),
   };
 }

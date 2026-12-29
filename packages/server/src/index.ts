@@ -64,6 +64,8 @@ import { sourceBells } from '@archon/core/db/source-bells';
 import { setRemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { pluginRemoteAliases } from '@archon/adapters/forge-host';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
+import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
+import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
@@ -317,6 +319,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     onTick: () => {
       resourceStarts.requestDrain();
       resourceStarts.observeWaits();
+      resourceStarts.readPullRequests();
     },
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');
@@ -581,6 +584,8 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
   observeWaits: () => void;
+  /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
+  readPullRequests: () => void;
   eventWatcher: EventWatcherRecorder;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -627,12 +632,26 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
         getLog().error({ err: error }, 'source_observe_failed');
       });
   observeWhenRung(observer, observeWaits);
+  const awaited = {
+    store: workflowHost.deps.store,
+    openReads: hostPullRequestReads(() => workflowHost.deps),
+  };
+  const readPullRequests = (): void =>
+    void readAwaitedPullRequests(awaited)
+      .then(({ merged, errors }) => {
+        for (const err of errors) getLog().error({ err }, 'awaited_pull_request_read_failed');
+        if (merged) requestDrain();
+      })
+      .catch((error: unknown) => {
+        getLog().error({ err: error }, 'awaited_pull_requests_failed');
+      });
   return {
     webhookSources,
     triggerHost,
     requestDrain,
     drain: host.drain,
     observeWaits,
+    readPullRequests,
     eventWatcher,
   };
 }

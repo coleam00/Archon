@@ -14,15 +14,10 @@ import {
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/workflows/pack-graph';
-import {
-  misnamedPackSettingsFiles,
-  misnamedPackSettingsMessage,
-  PACK_DECLARATION_PATH,
-} from '@archon/workflows/pack-settings';
+import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import { writeStdout } from '../utils/stdout';
 import {
   validateWorkflowResources,
-  validateProjectPackSettings,
   validateCommand,
   validateScript,
   discoverAvailableCommands,
@@ -55,6 +50,8 @@ import {
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
 import { packBindingResults } from './validate-pack-bindings';
+import { packSettingsIssues, runSettingsResults } from './validate-pack-settings';
+import type { ValidationInstall } from '../utils/validation-install';
 import {
   PLUGIN_MANIFEST_FILE,
   unknownManifestKeys,
@@ -124,7 +121,7 @@ export async function validateWorkflowsCommand(
   forgeTrustedEnv: NodeJS.ProcessEnv = process.env,
   pluginRoot: string = cwd,
   source?: string,
-  userAiPrefs?: ValidationConfig['userAiPrefs']
+  { userAiPrefs, projectOf }: ValidationInstall = { projectOf: async () => null }
 ): Promise<PlainExit> {
   const { results, workflowEntries } = await collectWorkflowResults(
     cwd,
@@ -148,9 +145,10 @@ export async function validateWorkflowsCommand(
       return 1;
     }
   }
-  // A pack's bindings, the manifest and the pack document are not workflows, so the name filter
-  // does not apply to them.
+  // A pack's bindings, the manifest, the pack document and the settings a run would use are not
+  // workflows, so the name filter does not apply to them.
   filteredResults.push(
+    ...(await runSettingsResults(cwd, source, projectOf, packGroups(workflowEntries))),
     ...(await packBindingResults(
       source ?? cwd,
       source === undefined ? pluginRoot : undefined,
@@ -523,20 +521,6 @@ async function manifestResults(cwd: string): Promise<WorkflowValidationResult[]>
   return issues.length > 0
     ? [makeWorkflowResult(PLUGIN_MANIFEST_FILE, issues, PLUGIN_MANIFEST_FILE)]
     : [];
-}
-
-/** Run start's checks of the pack's settings, and a warning when they sit under another key. */
-async function packSettingsIssues(
-  cwd: string,
-  workflow: WorkflowWithSource['workflow']
-): Promise<ValidationIssue[]> {
-  const issues: ValidationIssue[] = (await validateProjectPackSettings(cwd, workflow)).map(
-    message => ({ level: 'error', field: 'pack_settings', message })
-  );
-  const misnamed = workflow.pack && (await misnamedPackSettingsFiles(cwd, workflow.pack));
-  if (!workflow.pack || !misnamed) return issues;
-  const message = misnamedPackSettingsMessage(cwd, workflow.pack, misnamed);
-  return [...issues, { level: 'warning', field: 'pack_settings', message }];
 }
 
 /**

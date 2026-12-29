@@ -1049,7 +1049,10 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     expect(host?.pack?.fileSettingReads).toEqual(expected);
     // The start refuses the missing pack default only when the run would read it.
     const cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-fan-out-reads-')));
-    const start = host === undefined ? undefined : resolveRunStartInputs(cwd, host, undefined);
+    const start =
+      host === undefined
+        ? undefined
+        : resolveRunStartInputs({ root: cwd }, { root: cwd }, host, undefined);
     if (expected.length === 0) await expect(start).resolves.toBeDefined();
     else await expect(start).rejects.toBeInstanceOf(FileSettingError);
   });

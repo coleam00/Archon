@@ -13,7 +13,12 @@ import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
-import { resolveRunStartInputs, type RunStartInputs } from './pack-settings';
+import {
+  resolveRunStartInputs,
+  type PackSettingsSource,
+  type RunStartInputs,
+  type SettingFiles,
+} from './pack-settings';
 import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
 import { runWithRunRepository } from './workflow-variables';
@@ -158,6 +163,10 @@ interface DryRunOptions {
    * the source capture it froze for the invocation (#2851).
    */
   sourceRoots?: WorkflowSourceRoots;
+  /** Where the project's pack settings are read. Undefined means `cwd`. */
+  packSettings?: PackSettingsSource;
+  /** Where a `file` setting's path is looked for. Undefined means `cwd`. */
+  settingFiles?: SettingFiles;
   execCode?: boolean;
   /** Fill reached nodes without explicit stubs using schema-valid deterministic placeholders. */
   defaultStubs?: boolean;
@@ -238,7 +247,12 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
   const tempRoot = join(getArchonTempPath(), `dry-run-${randomUUID()}`);
   // The same layering a real run fixes at its start: pack defaults, then declared
   // defaults, then the project's `.archon/packs/` file, then supplied values.
-  const { inputs } = await resolveRunStartInputs(options.cwd, options.workflow, options.inputs);
+  const { inputs } = await resolveRunStartInputs(
+    options.packSettings ?? { root: options.cwd },
+    options.settingFiles ?? { root: options.cwd },
+    options.workflow,
+    options.inputs
+  );
   const unread = unsuppliedItemInputs(options.workflow, inputs);
   const ctx = createDryRunContext(options, tempRoot, {
     inputs:

@@ -24,10 +24,10 @@ import { ATTENTION_NOTIFY_PAYLOAD, WORKFLOW_EVENT_NOTIFY_CHANNEL } from './types
 /** The SQLite table and the PostgreSQL sequence that hold the value. */
 export const ATTENTION_SEQUENCE = 'remote_agent_attention_sequence';
 
-/** A counted table, and the one column whose change alone does not count, if any. */
+/** A counted table, and the columns whose change alone does not count, if any. */
 interface CountedTable {
   table: string;
-  ignores?: string;
+  ignores?: readonly string[];
 }
 
 /**
@@ -38,13 +38,16 @@ interface CountedTable {
  * {@link ATTENTION_SEQUENCE_EXCLUDED_TABLES}; the read-tables conformance test
  * (`describeSqliteAttentionReadTablesConformance`) fails on any other. The holds tables count
  * because a usage-limited start is read through the hold that covers it (`readHoldCover`), a
- * condition that can no longer be met is an item (`unmetHoldItems`), and
+ * condition that needs a person is an item (`unmetHoldItems`), judged from the awaited pull
+ * requests and the items' changes too, and
  * a run hold keeps an ended run's slots and checkout occupied (`liveAdmissionRunsSql`).
  *
- * A run's `last_activity_at` is its heartbeat (`updateWorkflowActivity`), which no item shows.
+ * A run's `last_activity_at` is its heartbeat (`updateWorkflowActivity`), which no item shows. When
+ * an awaited pull request was read, and how often it failed, changes on every read; what an item
+ * shows of it changes with its other columns (`asks_since` when the failures need a person).
  */
 export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
-  { table: 'remote_agent_workflow_runs', ignores: 'last_activity_at' },
+  { table: 'remote_agent_workflow_runs', ignores: ['last_activity_at'] },
   { table: 'remote_agent_items' },
   { table: 'remote_agent_item_links' },
   { table: 'remote_agent_item_priorities' },
@@ -63,6 +66,8 @@ export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
   { table: 'remote_agent_resource_slot_holders' },
   { table: 'remote_agent_holds' },
   { table: 'remote_agent_until_holds' },
+  { table: 'remote_agent_pull_request_reads', ignores: ['failures', 'read_at', 'next_read_at'] },
+  { table: 'remote_agent_item_changes' },
   { table: 'remote_agent_hold_allows' },
   { table: 'remote_agent_install_hold' },
   { table: 'remote_agent_run_holds' },
@@ -109,7 +114,7 @@ export const ATTENTION_SEQUENCE_ADVANCE_SQL: Record<IDatabase['dialect'], string
 
 /*
  * Every counted table has triggers on insert and delete, and one on update that fires only
- * when a column other than the ignored one changed. An update that writes what was there
+ * when a column that is not ignored changed. An update that writes what was there
  * counts for nothing: the PostgreSQL admission read locks a slot with
  * `SET resource_key = resource_key`, and counting that would have every list read wake every
  * waiter again.
@@ -134,9 +139,9 @@ BEGIN
   RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;`,
-  ...ATTENTION_SEQUENCE_TABLES.flatMap(({ table, ignores }) => {
+  ...ATTENTION_SEQUENCE_TABLES.flatMap(({ table, ignores = [] }) => {
     const row = (side: 'OLD' | 'NEW'): string =>
-      ignores === undefined ? `to_jsonb(${side})` : `(to_jsonb(${side}) - '${ignores}')`;
+      `(${[`to_jsonb(${side})`, ...ignores.map(column => `'${column}'`)].join(' - ')})`;
     return [
       ['archon_attention_sequence', 'INSERT OR DELETE', ''],
       [
@@ -159,11 +164,11 @@ $$ LANGUAGE plpgsql;`,
  * column added) are found and converged again.
  */
 function sqliteAttentionTriggers(db: Database): { name: string; sql: string }[] {
-  return ATTENTION_SEQUENCE_TABLES.flatMap(({ table, ignores }) => {
+  return ATTENTION_SEQUENCE_TABLES.flatMap(({ table, ignores = [] }) => {
     // Sorted: an upgraded table lists added columns last, a fresh one in declared order.
     const compared = prepareAll<{ name: string }>(db, `PRAGMA table_info('${table}')`)
       .map(column => column.name)
-      .filter(column => column !== ignores)
+      .filter(column => !ignores.includes(column))
       .sort();
     if (compared.length === 0) throw new Error(`Counted table ${table} has no columns`);
     const changed = compared.map(column => `OLD.${column} IS NOT NEW.${column}`).join(' OR ');

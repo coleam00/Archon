@@ -11,6 +11,7 @@ import {
   prepareWorkflowSource,
   type PreparedWorkflowSource,
 } from '@archon/workflows/run-source';
+import { baseRefName } from '@archon/workflows/workflow-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import {
@@ -21,9 +22,9 @@ import {
 import type { Codebase } from '../schemas/codebase';
 import {
   bindingDefinitionsPlan,
-  baseRefName,
   readBindingDefinitions,
   resolveDefinitionsBase,
+  withBasePackSettings,
   withLayeredDefinitions,
 } from './definition-source';
 import type { WorkflowHost } from './host-store';
@@ -90,9 +91,22 @@ async function captureSource(
     }
   };
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
-  if (plan.kind === 'directory')
-    return read({ sourceRoot: plan.root, definitions: plan.definitions });
-  // Resolved before the read: an identity the fire cannot get fails it, with no fallback.
+  const dispose = ({ source }: CapturedRead): Promise<void> =>
+    disposeWorkflowSource({ captureRoot: source.anchor.root });
+  if (plan.kind === 'directory') {
+    const options = { sourceRoot: plan.root, definitions: plan.definitions };
+    if (plan.settings === undefined) return read(options);
+    const settings = { ...plan.settings, remoteIdentity: runAsIdentity };
+    await runAsIdentity();
+    return readBindingDefinitions(
+      intent.launch,
+      () => withBasePackSettings(settings, packSettings => read({ ...options, packSettings })),
+      () => read(options),
+      dispose
+    );
+  }
+  // Resolved before the read, here and above: an identity the fire cannot get fails it, with
+  // no fallback.
   await runAsIdentity();
   const input = { ...plan.input, remoteIdentity: runAsIdentity };
   return readBindingDefinitions(
@@ -104,10 +118,11 @@ async function captureSource(
           origin: cwd,
           includeProjectConfig: true,
           definitions: composed.definitions,
+          packSettings: composed.packSettings,
         })
       ),
     () => read({ sourceRoot: cwd, definitions: { from: 'checkout', checkout: cwd } }),
-    ({ source }) => disposeWorkflowSource({ captureRoot: source.anchor.root })
+    dispose
   );
 }
 

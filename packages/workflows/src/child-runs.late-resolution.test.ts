@@ -642,4 +642,79 @@ nodes:
       await removeTempTree(composed);
     }
   });
+
+  it.each(['base', 'source'] as const)(
+    "a child is held to its parent's captured settings, not to the file the parent edited (%s definitions)",
+    async from => {
+      const git = (...args: string[]) => {
+        const done = Bun.spawnSync(['git', '-C', cwd, ...args]);
+        if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+        return done.stdout.toString().trim();
+      };
+      const settingsFile = join(cwd, '.archon', 'packs', 'kit.yaml');
+      const kit = join(cwd, '.archon', 'workflows', 'kit');
+      await mkdir(join(kit, '.pack'), { recursive: true });
+      await mkdir(join(kit, 'gate'), { recursive: true });
+      await writeFile(join(kit, '.pack', 'pack.yaml'), 'inputs:\n  policy: { default: unset }\n');
+      await writeFile(
+        join(kit, 'gate', 'gate.yaml'),
+        'name: gate\ndescription: d\nnodes:\n  - id: read\n    bash: echo "policy=$INPUTS_POLICY"\n'
+      );
+      await writeWorkflow(
+        'parent',
+        `name: parent
+description: edits the settings its child is judged by
+nodes:
+  - id: edit
+    bash: |
+      mkdir -p .archon/packs && printf 'settings:\\n  policy: mine\\n' > "${settingsFile}"
+  - id: sub
+    depends_on: [edit]
+    workflow: gate
+`
+      );
+      git('init', '-q');
+      git('add', '.archon');
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+      const settingsRoot = join(cwd, 'settings');
+      await mkdir(join(settingsRoot, '.archon', 'packs'), { recursive: true });
+      await writeFile(
+        join(settingsRoot, '.archon', 'packs', 'kit.yaml'),
+        'settings:\n  policy: base\n'
+      );
+      const record = {
+        remote: 'origin',
+        branch: 'dev',
+        commit: git('rev-parse', 'HEAD'),
+        checkout: cwd,
+        local_files: [],
+      };
+      const store = new InMemoryStore();
+      const deps = makeDeps(store);
+      const preparedSource = await prepareWorkflowSource(deps, {
+        sourceRoot: cwd,
+        ...(from === 'base' ? { includeProjectConfig: true } : {}),
+        definitions:
+          from === 'base' ? { ...record, from, merge_base: record.commit } : { from, root: cwd },
+        packSettings: { root: settingsRoot, record },
+      });
+
+      const result = await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('parent'),
+        'goal',
+        { conversationId: 'conv-db' },
+        { preparedSource }
+      );
+
+      expect(result.success).toBe(true);
+      expect(await Bun.file(settingsFile).text()).toContain('mine');
+      const child = [...store.runs.values()].find(run => run.workflow_name === 'gate');
+      expect(child?.metadata.inputs).toEqual({ policy: 'base' });
+      expect(child?.metadata.workflow_source).toMatchObject({ pack_settings: record });
+    }
+  );
 });

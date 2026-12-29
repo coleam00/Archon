@@ -150,8 +150,9 @@ survive.
 
 ### 6. Choose the pack settings
 
-A project sets the pack's settings in `.archon/packs/sdlc.yaml`, under `settings:`,
-committed so isolated runs see it:
+A project sets the pack's settings in `.archon/packs/sdlc.yaml`, under `settings:`. Runs
+read the file from the base branch, so land it there; a pull request that edits it is
+judged by the base branch's values until it merges:
 
 ```yaml
 settings:
@@ -197,9 +198,9 @@ Check: `archon validate workflows` reports a setting the pack does not declare, 
 value it does not allow, naming the file and the key. [`.pack/pack.yaml`](.pack/pack.yaml)
 lists every setting under `inputs:` with its values.
 
-A run reads the settings file from its own checkout. A run in a worktree is cut from the
-remote's default branch, so the file has to be on that branch on the remote, not only
-committed locally.
+A run in a worktree reads the settings file from the base branch on the remote, with the
+project checkout's uncommitted files on top, so a file only committed locally does not
+count. Only a run in place reads the file as its own checkout has it.
 
 ### 7. Adjust policy (optional)
 

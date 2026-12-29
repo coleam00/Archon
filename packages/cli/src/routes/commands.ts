@@ -19,7 +19,7 @@ import {
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
 import { unknownCommand } from '../dispatch-guards';
-import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
+import { readValidationInstall } from '../utils/validation-install';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import type { CliExit, CommandExit, PlainExit } from '../utils/exit-codes';
@@ -570,7 +570,7 @@ export async function runValidate({
         forgeTrustedEnv,
         cwd,
         source,
-        await readInstallUserAiPrefs()
+        await readValidationInstall()
       );
     }
 

@@ -66,6 +66,8 @@ import {
   loadTestSourceHost,
   writeEventFiles,
 } from '@archon/core/workflows/event-files.test-fixture';
+import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
+import type { PullRequestAnswer } from '@archon/workflows/pull-request-read';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -699,9 +701,9 @@ describe('server resource-start host', () => {
     if (site === null) throw new Error('Expected the project registered');
     const { key: projectKey } = projectRefForCodebase(site);
     await store.recordItemTitle({ projectKey, key: 'issue-8', title: 'Awaited' });
-    await store.setItemCondition({
+    await store.setCondition({
       target: { scope: 'item', projectKey, key: 'issue-7' },
-      awaitedKey: 'issue-8',
+      until: { kind: 'item_landed', key: 'issue-8' },
       setBy: 'stage',
       reason: null,
     });
@@ -740,6 +742,82 @@ describe('server resource-start host', () => {
       await host.requestDrain();
       expect(engine.submitted).toHaveLength(1);
       expect((await store.listHolds()).holds).toEqual([]);
+    } finally {
+      stopWorkflowContinuationScheduler();
+      timer.mockRestore();
+    }
+  });
+  test('scheduler starts a webhook delivery held until a pull request merges, once, with nobody acting', async () => {
+    const { deliver, engine, host } = await fixture(false, { kind: 'in-place' }, false);
+    const workflowHost = createSqlWorkflowHost();
+    const { store } = workflowHost.deps;
+    const { codebaseId } = await registerFolder(await realpath(join(root, 'project')));
+    const site = await workflowHost.records.codebases.getCodebase(codebaseId);
+    if (site === null) throw new Error('Expected the project registered');
+    const { key: projectKey } = projectRefForCodebase(site);
+    const pullRequest = 'https://forge.test/acme/app/pull/8';
+    await store.setCondition({
+      target: { scope: 'item', projectKey, key: 'issue-7' },
+      until: {
+        kind: 'pull_request_merged',
+        pullRequest,
+        answer: { state: 'open', url: pullRequest },
+      },
+      setBy: 'stage',
+      reason: null,
+    });
+    expect((await deliver('waits-pr', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
+    let answer: PullRequestAnswer = { state: 'open', url: pullRequest };
+    const readAs: string[] = [];
+    const reads = {
+      store,
+      openReads: () => async (_url: string, codebase: string) => {
+        readAs.push(codebase);
+        return answer;
+      },
+    };
+    let minutes = 0;
+    const read = async () => {
+      minutes += 2;
+      const at = new Date(Date.now() + minutes * 60_000);
+      if ((await readAwaitedPullRequests(reads, () => at)).merged) void host.requestDrain();
+    };
+    let tick = (): void => {
+      throw new Error('scheduler did not register its tick');
+    };
+    const nativeSetInterval = globalThis.setInterval;
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
+      tick = callback;
+      return nativeSetInterval(callback, 60_000);
+    });
+    try {
+      startWorkflowContinuationScheduler({
+        wake: { host: workflowHost },
+        onTick: () => void read(),
+      });
+      await until(() => readAs[0]);
+      await host.requestDrain();
+      expect((await bindingOf('waits-pr')).status).toBe('pending');
+      expect(readAs).toEqual([codebaseId]);
+
+      answer = {
+        state: 'merged',
+        url: pullRequest,
+        merge: {
+          change: pullRequest,
+          commit: '0'.repeat(40),
+          at: new Date().toISOString(),
+          branch: 'main',
+        },
+      };
+      tick();
+      await until(() => engine.claimed[0]);
+      tick();
+      await host.requestDrain();
+      expect(engine.submitted).toHaveLength(1);
+      expect((await store.listHolds()).holds).toEqual([]);
+      // Nothing waits for it any more, so the forge is not asked again.
+      expect(readAs).toHaveLength(2);
     } finally {
       stopWorkflowContinuationScheduler();
       timer.mockRestore();

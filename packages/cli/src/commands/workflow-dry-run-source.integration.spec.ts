@@ -129,4 +129,25 @@ describe('the definitions a dry run reads on a git checkout', () => {
 
     expect(result.trace.map(entry => entry.nodeId)).toEqual(['landed']);
   });
+
+  test('a dry run starts with the pack settings landed on the base, as the real run would', async () => {
+    const { fx, upstream } = landedFixture();
+    const pack = join(upstream, '.archon', 'workflows', 'kit');
+    write(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  token: { required: true }\n');
+    write(join(pack, 'packed', 'packed.yaml'), sample('packed').replace('sample', 'packed'));
+    git(upstream, 'add', '-A');
+    commit(upstream, 'pack');
+    git(upstream, 'push', '-q', 'origin', 'main');
+    await removeTempTree(fx.target);
+    Bun.spawnSync(['git', 'clone', '-q', join(fx.scratch, 'remote.git'), fx.target]);
+    write(join(upstream, '.archon', 'packs', 'kit.yaml'), 'settings:\n  token: landed\n');
+    git(upstream, 'add', '-A');
+    commit(upstream, 'settings');
+    git(upstream, 'push', '-q', 'origin', 'main');
+
+    // Without the landed file the required setting is unset, which refuses the dry run.
+    const result = await dryRun(fx, 'packed');
+
+    expect(result.outcome).toBe('completed');
+  });
 });

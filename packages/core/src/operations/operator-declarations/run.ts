@@ -80,7 +80,8 @@ export const runDeclarations = declareOperations({
         base: {
           kind: 'string',
           value: '<branch>',
-          description: "Cut the run's worktree from, and read its workflows on, this base branch",
+          description:
+            "Cut the run's worktree from, and read its workflows and pack settings on, this base branch",
         },
         noWorktree: {
           kind: 'boolean',
