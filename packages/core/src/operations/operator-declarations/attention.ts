@@ -1,5 +1,6 @@
 /** The `attention` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import { START_RESETS_CLONE } from './deletes';
 import { REF_SCOPE } from './scopes';
 
 export const attentionDeclarations = declareOperations({
@@ -82,8 +83,7 @@ export const attentionDeclarations = declareOperations({
     action: 'answer',
     permission: 'runStarter',
     readOnly: false,
-    deletes:
-      "When the answer is discard on a container run's write-back: every change the run made in its container.",
+    deletes: `When the answer is discard on a container run's write-back: every change the run made in its container.\n${START_RESETS_CLONE}`,
     cli: {
       takesAs: true,
       command: ['workflow', 'answer'],
@@ -123,7 +123,7 @@ export const attentionDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'runStarter',
     readOnly: false,
-    deletes: null,
+    deletes: START_RESETS_CLONE,
     cli: {
       takesAs: true,
       command: ['workflow', 'withdraw'],
