@@ -34,7 +34,7 @@
  */
 import { readdir, realpath, rm, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
 import { execFileAsync } from '@archon/git';
@@ -68,6 +68,7 @@ import {
   type WorkflowSourceRoots,
 } from './workflow-source';
 import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
+import { listTree } from './workflow-source/tree';
 import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
 import { parseYaml } from './loader';
 import { attentionLabelsSchema } from './schemas/wait-node';
@@ -184,12 +185,6 @@ function validateFixtureStubOwnership(
   return iterationStubs;
 }
 
-// Discovery walks user directories. This is a hang-guard margin for a pathological
-// tree, not a mirror of discovery's cap (MAX_DISCOVERY_DEPTH is 1, and the catalog
-// reaches one packaged-scanner level deeper): fixtures below the catalog's reach are
-// discovered here but can never match a loadable workflow.
-const MAX_WALK_DEPTH = 12;
-
 async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
@@ -204,7 +199,10 @@ interface DiscoveredFixture {
   readonly label: string;
   /** Directory segments between the scope root and `fixtures/`, e.g. `['sdlc-reference', 'land']`. */
   readonly dirs: readonly string[];
+  /** As walked below the scope root, so through any link a pack is reached by. */
   readonly path: string;
+  /** The same file with every link resolved. */
+  readonly realPath: string;
   readonly workflowNames: readonly string[];
 }
 
@@ -253,33 +251,32 @@ async function fixturesInDir(
   // fault (EACCES/EIO), not an absence. Swallowing it would let `workflow test` exit 0
   // having silently skipped a directory instead of certifying it.
   const files = await readdir(fixturesDir);
+  const realDir = await realpath(fixturesDir);
   return files
     .filter(file => file.endsWith(FIXTURE_SUFFIX))
     .map(file => ({
       label: [...dirs, FIXTURES_DIR, file].join('/'),
       dirs,
       path: join(fixturesDir, file),
+      realPath: join(realDir, file),
       workflowNames,
     }));
 }
 
-/** Depth-first walk below one scope root, in whatever order the filesystem yields. */
-async function walkForFixtures(
-  scopeRoot: string,
-  dir: string,
-  depth: number
-): Promise<DiscoveredFixture[]> {
-  if (depth > MAX_WALK_DEPTH) return [];
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+/**
+ * Every fixture below `start`, a directory in `scopeRoot`, on the walk that captures the
+ * same scopes, so a linked pack's fixtures are found where its workflows load. A folder
+ * inside a `fixtures/` directory is that fixture's data.
+ */
+async function fixturesBelow(scopeRoot: string, start: string): Promise<DiscoveredFixture[]> {
+  if (!(await exists(start))) return [];
+  const { dirs } = await listTree(start);
   const found: DiscoveredFixture[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const path = join(dir, entry.name);
-    found.push(
-      ...(entry.name === FIXTURES_DIR
-        ? await fixturesInDir(scopeRoot, dir, path)
-        : await walkForFixtures(scopeRoot, path, depth + 1))
-    );
+  for (const dir of dirs) {
+    const segments = dir.split(sep);
+    if (segments.indexOf(FIXTURES_DIR) !== segments.length - 1) continue;
+    const fixturesDir = join(start, dir);
+    found.push(...(await fixturesInDir(scopeRoot, dirname(fixturesDir), fixturesDir)));
   }
   return found;
 }
@@ -295,14 +292,14 @@ async function discoverFixtures(
   const found: DiscoveredFixture[] = [];
   for (const { root, bundled } of scopes) {
     if (!(await exists(root))) continue;
-    // Path targets compare against fixture paths by real path, so discovery reports
-    // canonical spellings and a target spelled through a symlink still matches
-    // (e.g. macOS /tmp → /private/tmp).
+    // Path targets are compared by real path, so the walk starts from the scope's own
+    // (e.g. macOS /tmp → /private/tmp). Below it a linked pack keeps the path it is
+    // walked by, which its label and scope come from.
     const scopeRoot = await realpath(root).catch(() => root);
     const starts = bundled
       ? (await readBundleIndex()).map(pack => join(scopeRoot, pack))
       : [scopeRoot];
-    const walked = await Promise.all(starts.map(dir => walkForFixtures(scopeRoot, dir, 0)));
+    const walked = await Promise.all(starts.map(dir => fixturesBelow(scopeRoot, dir)));
     // `readdir` order differs between machines, and this order reaches the report a human
     // reads. This sort alone defines it; nothing downstream reorders.
     for (const fixture of walked.flat().sort((a, b) => (a.label < b.label ? -1 : 1))) {
@@ -574,9 +571,10 @@ async function selectFixtures(
       isCallerRelativePathTarget(targetName) && (await exists(targetFromInvocation))
         ? targetFromInvocation
         : resolve(options.cwd, targetName);
-    // Discovery reports fixture paths as real paths, so canonicalize the target
-    // before the containment check; a nonexistent target can never contain a
-    // fixture, so keeping its resolved spelling there is safe.
+    // Canonicalize the target before the containment checks; a nonexistent target can
+    // never contain a fixture, so keeping its resolved spelling there is safe. A target
+    // that is a linked pack resolves to the link's destination, which holds only the real
+    // path; one above the link holds only the walked path.
     const targetReal = await realpath(targetDir).catch(() => targetDir);
     // Name matching is gated on catalog membership: a workflow file can sit on disk with
     // a `fixtures/` dir beside it and still never load. Without the gate its name would
@@ -588,7 +586,8 @@ async function selectFixtures(
       fixture =>
         (targetIsLoadedWorkflow && fixture.workflowNames.includes(targetName)) ||
         fixture.dirs.includes(targetName) ||
-        isPathInside(targetReal, fixture.path, { lexical: true })
+        isPathInside(targetReal, fixture.path, { lexical: true }) ||
+        isPathInside(targetReal, fixture.realPath, { lexical: true })
     );
     if (selected.length === 0) {
       // Suggest only workflows a discovered fixture actually targets AND that the catalog

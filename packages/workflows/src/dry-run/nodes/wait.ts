@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
 import { resolveAttentionAsk } from '../../dag/attention-ask';
+import { armTimedWait, waitResult, type TimedWaitCondition } from '../../dag/timed-wait';
 import { substituteWaitMessage } from '../../dag/references';
 import {
   type AttentionAnswer,
@@ -12,8 +14,13 @@ import {
   type WaitCondition,
   type WaitNode,
 } from '../../schemas';
-import type { AttentionOption } from '../../schemas/wait-node';
-import { hasAuthoredStub, stubFor, type DryRunContext } from '../context';
+import { workflowWaitDue } from '../../schemas/run-wait';
+import {
+  workflowWaitResultSchema,
+  type AttentionOption,
+  type WorkflowWaitResult,
+} from '../../schemas/wait-node';
+import { authoredStub, hasAuthoredStub, stubFor, type DryRunContext } from '../context';
 import { completedOutput, type DryRunStubValue } from '../stubs';
 import { nodeTypeName } from '../../node-type-name';
 
@@ -27,26 +34,25 @@ export function simulateWait(
   const attention = resolveSimulatedAttentionAsk(node, outputs, ctx);
   const resolvedText = attention?.message;
   const attentionAsk = attention?.trace;
-  // An authored stub answers an attention wait, as an answer completes it in a real
-  // run. Without one the simulation stops where the run would pause.
-  const answer =
-    condition.kind === 'attention' && hasAuthoredStub(node, ctx)
-      ? stubFor(node, ctx, iteration)
-      : undefined;
-  if (answer !== undefined) {
-    const hydrated = completedOutput(
-      node,
-      condition.kind === 'attention'
-        ? stubAnswerOutput(node, condition, answer, attention?.options)
-        : answer
-    );
+  // An authored stub completes the wait, as an answer, a signal or the clock does in a
+  // real run. Without one the simulation stops where the run would pause.
+  const completion = stubbedCompletion(
+    node,
+    condition,
+    attention?.options,
+    outputs,
+    ctx,
+    iteration
+  );
+  if (completion !== undefined) {
+    const hydrated = completedOutput(node, completion.value);
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
       nodeType: nodeTypeName(node),
       state: 'stubbed',
-      reason: 'answered by stub',
-      resolvedText,
+      reason: completion.reason,
+      ...(resolvedText !== undefined ? { resolvedText } : {}),
       output: hydrated.output,
       ...(attentionAsk !== undefined ? { attentionAsk } : {}),
       ...(iteration ? { iteration } : {}),
@@ -64,6 +70,28 @@ export function simulateWait(
     ...(iteration ? { iteration } : {}),
   });
   ctx.halted = 'paused';
+}
+
+/** What the node's authored stub completes the wait with, or undefined when it has none. */
+function stubbedCompletion(
+  node: WaitNode,
+  condition: WaitCondition,
+  options: readonly AttentionOption[] | undefined,
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  iteration: number | undefined
+): { reason: string; value: DryRunStubValue } | undefined {
+  if (condition.kind !== 'attention') {
+    const stub = authoredStub(node, ctx, iteration);
+    if (stub === undefined) return undefined;
+    return {
+      reason: 'completed by stub',
+      value: stubWaitResult(node, condition, stub, outputs, ctx),
+    };
+  }
+  const answer = hasAuthoredStub(node, ctx) ? stubFor(node, ctx, iteration) : undefined;
+  if (answer === undefined) return undefined;
+  return { reason: 'answered by stub', value: stubAnswerOutput(node, condition, answer, options) };
 }
 
 function resolveSimulatedAttentionAsk(
@@ -92,6 +120,74 @@ function resolveSimulatedAttentionAsk(
       ...(condition.other === true ? { other: true as const } : {}),
     },
   };
+}
+
+/**
+ * Hold a stubbed time or event wait to what the real wait can return: the wait is armed and
+ * settled by the functions a run uses, on a clock that reads the stub's `waited_ms`, and the
+ * stub must equal their result. This is the stub's only check, so every refusal can say what
+ * the wait returns; the node's output contract is wider and names a field no author wrote.
+ */
+function stubWaitResult(
+  node: WaitNode,
+  condition: TimedWaitCondition,
+  stub: DryRunStubValue,
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext
+): WorkflowWaitResult {
+  ctx.consumedStubs.add(node.id);
+  const armed = armTimedWait(
+    node.id,
+    condition,
+    new Date(0),
+    { nodeOutputs: outputs, loopBodyScopes: ctx.loopBodyScopes },
+    ctx.inputs
+  );
+  // An `until` wait starts at its own timestamp, so no verdict depends on today's date.
+  const waitingSince = condition.kind === 'until' ? armed.resumeAt : armed.waitingSince;
+  const authored = parsedStub(stub);
+  const parsed = workflowWaitResultSchema.safeParse(authored);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map(({ path, message }) =>
+      path.length === 0 ? message : `'${path.join('.')}': ${message}`
+    );
+    const example = waitResult(new Date(armed.resumeAt), { ...armed, waitingSince });
+    throw new Error(
+      `Stub for node '${node.id}' is not a wait's result (${problems.join('; ')}); this wait can give ${JSON.stringify(example)}`
+    );
+  }
+  const { status, waited_ms: waitedMs, payload } = parsed.data;
+  const wait = {
+    ...armed,
+    waitingSince,
+    ...(armed.kind === 'event' && status === 'satisfied'
+      ? { signaledAt: waitingSince, ...(payload !== undefined ? { payload } : {}) }
+      : {}),
+  };
+  const now = new Date(Date.parse(waitingSince) + waitedMs);
+  if (!workflowWaitDue(wait, now.getTime())) {
+    const shortest = Date.parse(wait.resumeAt) - Date.parse(waitingSince);
+    throw new Error(
+      `Stub for node '${node.id}' ends the wait before it is due: 'waited_ms' must be at least ${String(shortest)}`
+    );
+  }
+  const result = waitResult(now, wait);
+  if (!isDeepStrictEqual(authored, result)) {
+    throw new Error(
+      `Stub for node '${node.id}' is not a result this wait can give; it would give ${JSON.stringify(result)}`
+    );
+  }
+  return result;
+}
+
+/** A string stub stands for a JSON document; text that is not one is judged as it is. */
+function parsedStub(stub: DryRunStubValue): unknown {
+  if (typeof stub !== 'string') return stub;
+  try {
+    return JSON.parse(stub);
+  } catch {
+    return stub;
+  }
 }
 
 /**

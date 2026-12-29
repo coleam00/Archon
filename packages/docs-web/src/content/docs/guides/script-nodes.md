@@ -116,7 +116,7 @@ Every Bun script, inline or named, can import `archon:script`. There is nothing 
 | `runResult(id)` | Read the result of another run of this project |
 | `linkItem`, `recordChange`, `recordMerge`, `recordLanding`, `recordTitle` | Record facts on this run's own item |
 | `trigger.fire(binding, inputs, options)` | Start work through a rule's file |
-| `notice(text, labels)` | Tell whoever watches attention what the run did. One line of at most 300 characters, 50 per run |
+| `notice(text, labels)` | Tell whoever watches attention what the run did. One line of at most 300 characters, 50 per run. A dry run lists it instead |
 
 `archon script types --out archon-script.d.ts` writes every export with its types, and the request and result of each forge operation. Put the file in the `tsconfig.json` that covers your scripts. Write it again after you update Archon; `--check` tells you when it is stale.
 

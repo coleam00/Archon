@@ -100,6 +100,8 @@ export interface DryRunContext
   artifactsDir: string;
   stateDir: string;
   logDir: string;
+  /** Where executed code's notices go instead of the store, beside those directories. */
+  noticesFile: string;
   execCode: boolean;
   defaultStubs: boolean;
   trace: DryRunTraceEntry[];
@@ -338,8 +340,28 @@ export function firstOperationalFailure(
 export const TOLERATED_STUB_REASON =
   'Missing stub tolerated by trigger_rule: all_done — using a generated placeholder';
 
+/** The path a real run records for a node: its enclosing loop groups, then its id. */
+export function simulatedNodePath(nodeId: string, ctx: DryRunContext): string {
+  return [...ctx.loopGroupPath.map(frame => frame.groupId), nodeId].join('.');
+}
+
 export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
   return Object.hasOwn(ctx.stubs, node.id) || Object.hasOwn(ctx.iterationStubs, node.id);
+}
+
+/**
+ * The stub written for this node and iteration, neither checked nor counted as used. Only a
+ * caller with its own complete check reads it here; every other one goes through `stubFor`.
+ */
+export function authoredStub(
+  node: DagNode,
+  ctx: DryRunContext,
+  iteration = 1
+): DryRunStubValue | undefined {
+  if (!Object.hasOwn(ctx.iterationStubs, node.id))
+    return Object.hasOwn(ctx.stubs, node.id) ? ctx.stubs[node.id] : undefined;
+  const sequence = ctx.iterationStubs[node.id];
+  return sequence[Math.min(iteration - 1, sequence.length - 1)];
 }
 
 export function stubFor(
@@ -348,12 +370,7 @@ export function stubFor(
   iteration = 1
 ): DryRunStubValue | undefined {
   if (hasAuthoredStub(node, ctx)) {
-    const sequence = Object.hasOwn(ctx.iterationStubs, node.id)
-      ? ctx.iterationStubs[node.id]
-      : undefined;
-    const authored = sequence
-      ? sequence[Math.min(iteration - 1, sequence.length - 1)]
-      : ctx.stubs[node.id];
+    const authored = authoredStub(node, ctx, iteration);
     if (authored !== undefined) assertAuthoredStubSatisfiesSchema(node, authored);
     if (authored !== undefined) ctx.consumedStubs.add(node.id);
     return authored;
