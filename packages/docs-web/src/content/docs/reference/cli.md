@@ -9,7 +9,7 @@ sidebar:
   order: 3
 ---
 
-`archon --help` lists every command and flag, and `archon <command> --help` shows one command's slice, with the exit codes it uses above 0 and 1 and what each means. This page covers what the help text cannot: behavior, output shapes and the rules that decide where a command runs.
+`archon --help` lists every command and flag, and `archon <command> --help` shows one command's slice, with the exit codes it uses above 0 and 1 and what each means. For a command that runs an [operator operation](/reference/security/#who-can-use-each-operator-operation), it also shows who may use it, what it deletes, every refusal code with its meaning, and the fields of its result; where a command has several modes, each section names its mode. This page covers what the help text cannot: behavior, output shapes and the rules that decide where a command runs.
 
 ## Before you start
 

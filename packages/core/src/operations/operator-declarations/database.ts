@@ -7,6 +7,7 @@ export const databaseDeclarations = declareOperations({
     action: 'recreateTables',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: { command: ['home', 'recreate-tables'], input: {} },
     http: {
       method: 'post',

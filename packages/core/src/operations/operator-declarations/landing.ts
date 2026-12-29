@@ -9,6 +9,7 @@ export const landingDeclarations = declareOperations({
     // A landing has no starter: it reaches every later run on the item.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         ...ITEM_TARGET,
