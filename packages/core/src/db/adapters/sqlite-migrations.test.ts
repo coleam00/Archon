@@ -369,6 +369,9 @@ describe('ended-run list indexes', () => {
     await new SqliteAdapter(path).close();
     const older = new Database(path);
     try {
+      // An older database has no attention triggers, and the update trigger names every column.
+      for (const event of ['insert', 'delete', 'update'])
+        older.run(`DROP TRIGGER archon_attention_remote_agent_workflow_runs_${event}`);
       for (const index of ['failed', 'named'])
         older.run(`DROP INDEX idx_workflow_runs_ended_${index}`);
       older.run('ALTER TABLE remote_agent_workflow_runs DROP COLUMN completed_outcome');
