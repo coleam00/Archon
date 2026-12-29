@@ -9,7 +9,7 @@ sidebar:
   order: 24
 ---
 
-A pack is published from your own public GitHub repository. There is no registry, account or review. Others install it with `archon plugin add owner/repo`. [Workflow packs](/guides/workflow-packs/) covers what goes in one.
+A pack is published from your own GitHub repository. There is no registry, account or review. Others install it with `archon plugin add owner/repo`. [Workflow packs](/guides/workflow-packs/) covers what goes in one.
 
 ## Publish a first pack
 

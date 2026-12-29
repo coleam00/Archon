@@ -146,7 +146,7 @@ async function lsRemote(
     ) {
       // `list --updates` prints the first line alone, so it holds both the fact and the fix.
       throw new Error(
-        `${ref.owner}/${ref.repo} is missing or private, and git has no sign-in here that can read it. Sign in as the user Archon runs as: gh auth login, then gh auth setup-git (in the Docker image, set GH_TOKEN). To check: git ls-remote ${remote} HEAD\n${message}`,
+        `${ref.owner}/${ref.repo} is missing or private, and git has no sign-in here that can read it. Sign in as the user Archon runs as: gh auth login, then gh auth setup-git (in Docker, run both inside the container, or set GH_TOKEN when no GitHub App is configured). To check: git ls-remote ${remote} HEAD\n${message}`,
         { cause: error }
       );
     }
