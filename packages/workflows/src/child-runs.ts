@@ -46,8 +46,11 @@ import {
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
+  preparedPackSettings,
   preparedSourceConfigRoot,
+  recordedPackSettings,
   runProjectConfigRoot,
+  type FrozenPackSettings,
   type InstalledPacksRoot,
 } from './workflow-source';
 import { withChildDefinitions } from './workflow-source/child-definitions';
@@ -225,6 +228,8 @@ interface ParentSource {
   readonly installedFrom: InstalledPacksRoot | undefined;
   /** Set when the parent's definitions came from the base branch: `root` is its capture. */
   readonly base: { definitions: BaseRunDefinitions; commandFolder: string | undefined } | undefined;
+  /** The settings the parent's capture holds, which its child is judged by too. */
+  readonly packSettings: FrozenPackSettings | undefined;
 }
 
 // A `workflow:` child freezes its own source AT ITS OWN START, from the parent's
@@ -237,20 +242,25 @@ interface ParentSource {
 // A parent whose definitions came from the base branch has no single authoring directory:
 // its child starts from the parent's captured definitions with the parent's execution
 // checkout changes laid on top, so a child written or fixed there is still the one run.
+// Pack settings are not laid that way: a run that edits its project's settings file must not
+// change the rules its child runs under, so the child freezes the parent's captured ones.
 async function readParentSource({ args }: ChildLaunch): Promise<ParentSource> {
   try {
     const installedFrom = await resolveChildInstalledPacks(args.parentRun.metadata);
     const base = await resolveChildBaseDefinitions(args.parentRun.metadata);
+    const packSettings = recordedPackSettings(args.parentRun.metadata);
     if (base)
       return {
         root: base.projectRoot,
         installedFrom,
         base: { definitions: base.definitions, commandFolder: base.commandFolder },
+        packSettings,
       };
     return {
       root: await resolveChildDiscoveryRoot(args.parentRun.metadata),
       installedFrom,
       base: undefined,
+      packSettings,
     };
   } catch (err) {
     throw parentSourceUnreadable(args.cwd, err);
@@ -273,13 +283,16 @@ async function captureChildSource(
   owner: CapturedSourceOwner
 ): Promise<ChildPhase<PreparedWorkflowSource>> {
   const sourceRoot = parentSource.root ?? args.cwd;
-  const installed =
-    parentSource.installedFrom !== undefined ? { installedFrom: parentSource.installedFrom } : {};
+  const { installedFrom, packSettings } = parentSource;
+  const inherited = {
+    ...(installedFrom !== undefined ? { installedFrom } : {}),
+    ...(packSettings !== undefined ? { packSettings } : {}),
+  };
   try {
     const { base } = parentSource;
     const childSource =
       base === undefined || parentSource.root === undefined
-        ? await prepareWorkflowSource(deps, { sourceRoot, ...installed })
+        ? await prepareWorkflowSource(deps, { sourceRoot, ...inherited })
         : await withChildDefinitions(
             {
               parentProject: parentSource.root,
@@ -295,7 +308,7 @@ async function captureChildSource(
                 origin: args.cwd,
                 includeProjectConfig: true,
                 definitions: composed.definitions,
-                ...installed,
+                ...inherited,
               })
           );
     owner.hold(childSource);
@@ -439,7 +452,7 @@ async function prepareChildAiConfiguration(
     // A child run executes on the host; it does not inherit a parent's container.
     const checkedInputs = await assertRunForgeAccess(deps, childWorkflow, childPrepared, {
       cwd: configCwd,
-      settingsCwd: configCwd,
+      settings: preparedPackSettings(childSource, configCwd),
       codebaseId: args.codebaseId,
       supplied: inputs,
     });

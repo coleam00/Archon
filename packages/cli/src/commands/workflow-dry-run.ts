@@ -23,7 +23,12 @@ import {
   WorkflowInputContractError,
 } from '@archon/workflows/workflow-inputs';
 import { resolveTopLevelInputs } from '@archon/workflows/utils/workflow-requirements';
-import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import {
+  frozenPackSettingsSource,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+} from '@archon/workflows/workflow-source';
+import { committedFile, type ComposedDefinitions } from '@archon/core/workflows/definition-source';
 import {
   dryRunWorkflow,
   formatDryRunTrace,
@@ -116,8 +121,9 @@ export async function runDryRun(
   userMessage: string,
   options: WorkflowRunOptions,
   /** The composed base-plus-local definitions a real run would capture, when there are any. */
-  definitionsRoot?: string
+  composed?: ComposedDefinitions
 ): Promise<PlainExit> {
+  const definitionsRoot = composed?.root;
   assertDryRunFlags(options);
   const modelOverrides = options.modelAssignments
     ? parseRunModelAssignments(options.modelAssignments)
@@ -182,6 +188,12 @@ export async function runDryRun(
     userMessage,
     cwd,
     sourceRoots,
+    ...(composed
+      ? {
+          packSettings: frozenPackSettingsSource(composed.packSettings),
+          settingFiles: { root: cwd, alsoHas: committedFile(cwd, composed.definitions.commit) },
+        }
+      : {}),
     stubs,
     ...(dryRunInputs ? { inputs: dryRunInputs } : {}),
     execCode: options.execCode,

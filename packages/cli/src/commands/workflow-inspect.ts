@@ -59,6 +59,7 @@ import {
   unqueuedStartName,
 } from './queued-start-text';
 import { capacityWaitLines, type CapacityWait } from './capacity-wait-text';
+import { baseRefName } from '@archon/workflows/workflow-source';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
@@ -77,17 +78,26 @@ import {
 /**
  * Where a run's definitions came from, when it read them from the base branch: the commit,
  * the commit its code started at when that differs (a continued or reused checkout), and
- * every file taken from a checkout, so a forgotten local edit shows.
+ * every file taken from a checkout, so a forgotten local edit shows. A run from an explicit
+ * source prints the same for its pack settings, which are the project's.
  */
 function printDefinitions(run: Pick<WorkflowRun, 'metadata' | 'checkout_baseline'>): void {
   const state = readWorkflowSourceState(run.metadata);
-  const definitions = state.kind === 'recorded' ? state.record.definitions : undefined;
-  if (definitions?.from !== 'base') return;
+  if (state.kind !== 'recorded') return;
+  const { definitions, pack_settings: settings } = state.record;
+  if (definitions?.from !== 'base') {
+    // The definitions block below covers the settings of a base run.
+    if (settings) {
+      console.log(`  Pack settings: ${baseRefName(settings)} at ${settings.commit.slice(0, 12)}`);
+      printFiles(`Local settings files from ${settings.checkout}`, settings.local_files);
+    }
+    return;
+  }
   const code = run.checkout_baseline?.kind === 'git' ? run.checkout_baseline.commit : null;
   const differs =
     code && code !== definitions.commit ? `; code starts at ${code.slice(0, 12)}` : '';
   console.log(
-    `  Definitions: ${definitions.remote === undefined ? '' : `${definitions.remote}/`}${definitions.branch} at ${definitions.commit.slice(0, 12)}${differs}`
+    `  Definitions: ${baseRefName(definitions)} at ${definitions.commit.slice(0, 12)}${differs}`
   );
   printFiles(`Local files from ${definitions.checkout}`, definitions.local_files);
   if (definitions.run_files)

@@ -1,5 +1,4 @@
 /** What a run records and tells the user as it starts, once its paths and source are ready. */
-import { relative } from 'path';
 import * as archonPaths from '@archon/paths';
 import { captureWorkflowInvoked, createLogger } from '@archon/paths';
 import { formatDeprecationNotice } from './deprecation';
@@ -7,7 +6,6 @@ import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { getWorkflowEventEmitter } from './event-emitter';
 import type { ExecuteWorkflowOptions } from './executor';
 import { logNotice, logWorkflowResume, logWorkflowStart } from './logger';
-import { misnamedPackSettingsMessage } from './pack-settings';
 import { sendCriticalMessage, type SendMessageContext } from './platform-messages';
 import type { RunDispatch } from './run-dispatch';
 import {
@@ -78,7 +76,7 @@ export async function announceRunStart(
   captureRunTelemetry(deps, platform, workflow, workflowRun, opts, dispatch);
   recordStartEvents(deps, platform, workflow, workflowRun, opts, dispatch, transcriptPath);
   const notices = [
-    packSettingsNotice(cwd, workflow, dispatch),
+    packSettingsNotice(workflow, dispatch),
     packDeprecationNotice(workflow, workflowRun, dispatch),
     // Last, so `workflow status`, which shows a run's latest notice, shows one of these.
     ...(opts.creationWarnings ?? []).map(creationWarningNotice),
@@ -245,16 +243,14 @@ interface StartNotice {
  * the project's values, and the operator must learn which file it did not read.
  */
 function packSettingsNotice(
-  cwd: string,
   workflow: ResolvedWorkflow,
   dispatch: RunDispatch
 ): StartNotice | undefined {
   const mismatch = dispatch.packSettingsMismatch;
   if (mismatch === undefined || workflow.pack === undefined) return undefined;
-  const read = relative(cwd, mismatch.read);
-  const found = mismatch.found.map(path => relative(cwd, path));
+  const { read, found, message } = mismatch;
   return {
-    text: misnamedPackSettingsMessage(cwd, workflow.pack, mismatch),
+    text: message,
     labels: { kind: 'pack_settings_misnamed', read, found: found[0] ?? '' },
     log: { event: 'pack_settings_file_misnamed', fields: { read, found } },
   };

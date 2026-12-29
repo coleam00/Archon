@@ -45,7 +45,11 @@ import {
   resolveContinuationWorkflow,
   withCapturedSource,
 } from '@archon/workflows/run-source';
-import { preparedSourceConfigRoot, runProjectConfigRoot } from '@archon/workflows/workflow-source';
+import {
+  preparedPackSettings,
+  preparedSourceConfigRoot,
+  runProjectConfigRoot,
+} from '@archon/workflows/workflow-source';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   readWorkflowRunConfigMetadata,
@@ -115,6 +119,7 @@ import {
   resolveBindingInputs,
   selectStartedWorkflow,
 } from './binding-workflow';
+import { committedFile } from './definition-source';
 import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
@@ -233,10 +238,15 @@ async function prepareBinding(
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
-    if (itemKey === undefined) await assertItemNotNeeded(cwd, workflow, bindingInputs);
+    const staged = preparedPackSettings(source, cwd);
+    if (itemKey === undefined) await assertItemNotNeeded(staged, workflow, bindingInputs);
     // Before it takes a slot, so the refusal lands on the item's stop. A start on another
     // run's checkout opens its files there, not here, so its run's own start checks them.
-    if (!intent.checkoutFrom) await assertReadFileSettings(cwd, workflow, bindingInputs);
+    // The run's worktree is cut from the base, so a file only the base holds counts too.
+    if (!intent.checkoutFrom) {
+      const alsoHas = source.packSettings && committedFile(cwd, source.packSettings.commit);
+      await assertReadFileSettings(staged, { root: cwd, alsoHas }, workflow, bindingInputs);
+    }
 
     // A pull request's head is read below, once the run's forge credential is known; its
     // lane is refused here, before the read, when it would have no worktree to cut.
@@ -273,7 +283,8 @@ async function prepareBinding(
         : { modelOverrideLayer: { kind: 'raw' as const, overrides: models } }),
     });
     // Before admission, so a binding its forge cannot serve never takes a slot.
-    const site = { cwd, settingsCwd: cwd, codebaseId: codebase.id, supplied: bindingInputs };
+    const settings = preparedPackSettings(source, cwd);
+    const site = { cwd, settings, codebaseId: codebase.id, supplied: bindingInputs };
     const inputs = await assertRunForgeAccess(host.deps, workflow, preparedAi, site);
     const chosen =
       'prHeadOf' in lane ? await prHeadLane(host, preparedAi, site, lane.prHeadOf) : lane;

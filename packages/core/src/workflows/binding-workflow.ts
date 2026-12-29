@@ -5,7 +5,7 @@
  */
 import { basename, dirname, join, resolve } from 'node:path';
 import type { JsonValue } from '@archon/workflows/output-ref';
-import { resolveRunStartValues } from '@archon/workflows/pack-settings';
+import { resolveRunStartValues, type PackSettingsSource } from '@archon/workflows/pack-settings';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { unsuppliedItemInputs } from '@archon/workflows/run-result';
 import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
@@ -112,14 +112,14 @@ export class BindingNeedsItemError extends Error {
  * still unsupplied, so a missing `required` setting keeps failing where the run starts.
  */
 export async function assertItemNotNeeded(
-  cwd: string,
+  settings: PackSettingsSource,
   workflow: ResolvedWorkflow,
   supplied: Record<string, JsonValue> | undefined
 ): Promise<void> {
   const startInputs =
     unsuppliedItemInputs(workflow, supplied).size === 0
       ? supplied
-      : (await resolveRunStartValues(cwd, workflow, supplied)).inputs;
+      : (await resolveRunStartValues(settings, workflow, supplied)).inputs;
   const refused = itemlessStartRefusal(workflow, { child: false, hasItem: false }, startInputs);
   if (refused) throw new BindingNeedsItemError(refused.text);
 }

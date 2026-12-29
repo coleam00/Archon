@@ -762,6 +762,23 @@ export const runDefinitionsSchema = z.discriminatedUnion('from', [
   z.object({ from: z.literal('source'), root: absolutePathSchema }),
 ]);
 
+/**
+ * Where a run's pack settings (`.archon/packs`) came from: the project's base branch commit,
+ * with the settings files uncommitted in `checkout` laid on top (`local_files`). Its presence
+ * says the capture holds the run's settings, under `project/.archon/packs`, also when the
+ * project has no settings file.
+ */
+export const runPackSettingsSchema = z.object({
+  /** Absent when the repository has no remote: the base is then a local branch. */
+  remote: z.string().min(1).optional(),
+  branch: z.string().min(1),
+  commit: z.string().min(1),
+  checkout: absolutePathSchema,
+  local_files: definitionFilesSchema,
+});
+
+export type RunPackSettings = z.infer<typeof runPackSettingsSchema>;
+
 export type RunDefinitions = z.infer<typeof runDefinitionsSchema>;
 export type BaseRunDefinitions = Extract<RunDefinitions, { from: 'base' }>;
 
@@ -808,6 +825,11 @@ export const workflowSourceMetadataSchema = z.object({
    * adopted lanes, and on children of a parent without base-branch definitions.
    */
   definitions: runDefinitionsSchema.optional(),
+  /**
+   * Absent on a run that reads its settings from its working directory: an in-place run, a
+   * chat or web run, and one prepared before settings were captured.
+   */
+  pack_settings: runPackSettingsSchema.optional(),
 });
 
 export type WorkflowSourceMetadata = z.infer<typeof workflowSourceMetadataSchema>;

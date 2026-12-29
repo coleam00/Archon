@@ -13,6 +13,7 @@ import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './co
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
 import { unknownCommand } from '../dispatch-guards';
+import { installProjectOf } from '../utils/install-project';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
@@ -578,7 +579,8 @@ export async function runValidate({
         forgeTrustedEnv,
         cwd,
         source,
-        await readInstallUserAiPrefs()
+        await readInstallUserAiPrefs(),
+        installProjectOf
       );
     }
 

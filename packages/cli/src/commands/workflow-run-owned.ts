@@ -29,6 +29,7 @@ import { dryRunDefinitions, pinnedInPlace } from './workflow-run-definitions';
 import {
   DefinitionSourceError,
   withLayeredDefinitions,
+  type ComposedDefinitions,
 } from '@archon/core/workflows/definition-source';
 import type { PlainExit } from '../utils/exit-codes';
 
@@ -55,7 +56,7 @@ export async function workflowDryRunCommand(
 }
 
 /**
- * A dry run reads the definitions a worktree run of the checkout would: the base branch with
+ * A dry run reads the definitions, pack settings included, a worktree run of the checkout would: the base branch with
  * the checkout's uncommitted changes on top, composed for the length of the dry run, unless
  * the checkout is a folder project or in no repository, or its workflow pins itself in place.
  */
@@ -65,16 +66,18 @@ async function previewRun(request: OwnedRunRequest): Promise<PlainExit> {
     const { workflow } = await selectRunWorkflow({ ...request, previewRoot: undefined });
     return await runDryRun(host, workflow, cwd, userMessage, options);
   };
-  const previewComposed = async (root: string): Promise<PlainExit | 'in-place'> => {
-    const { workflow } = await selectRunWorkflow({ ...request, previewRoot: root });
+  const previewComposed = async (
+    composed: ComposedDefinitions
+  ): Promise<PlainExit | 'in-place'> => {
+    const { workflow } = await selectRunWorkflow({ ...request, previewRoot: composed.root });
     if (workflow.worktree?.enabled === false) return 'in-place';
-    return await runDryRun(host, workflow, cwd, userMessage, options, root);
+    return await runDryRun(host, workflow, cwd, userMessage, options, composed);
   };
   const layered = await dryRunDefinitions(host, cwd);
   if (layered === undefined) return await previewInPlace();
   let outcome: PlainExit | 'in-place';
   try {
-    outcome = await withLayeredDefinitions(layered, composed => previewComposed(composed.root));
+    outcome = await withLayeredDefinitions(layered, previewComposed);
   } catch (error) {
     if (
       !(error instanceof DefinitionSourceError) ||
