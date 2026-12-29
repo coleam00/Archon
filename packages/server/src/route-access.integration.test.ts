@@ -88,6 +88,7 @@ beforeAll(async () => {
       webAdapter,
       drainQueuedStarts,
       triggerHostId: 'test-host',
+      drainedHostIds: ['test-host'],
       wakes: false,
       appVersion: 'test',
     }),

@@ -226,6 +226,13 @@ describe('trigger durable execution', () => {
       const workflowsDir = join(projectRoot, '.archon', 'workflows');
       mkdirSync(workflowsDir, { recursive: true });
       expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
+      // Pack settings are read from the base branch, which exists once something is committed.
+      const commit = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit'];
+      expect(
+        await Bun.spawn(['git', ...commit, '-q', '--allow-empty', '-m', 'init'], {
+          cwd: projectRoot,
+        }).exited
+      ).toBe(0);
       const packagesRoot = resolve(import.meta.dir, '../../..');
       const guide = readFileSync(
         join(packagesRoot, 'docs-web/src/content/docs/guides/workflow-triggers.md'),

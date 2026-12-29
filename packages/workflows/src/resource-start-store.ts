@@ -561,6 +561,17 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
+/** A start that waits after a fault stopped its last preparation. */
+export interface StartNotPrepared {
+  receiptId: string;
+  bindingId: string;
+  hostId: string;
+  /** Null when the stored intent does not read. */
+  workflow: string | null;
+  reason: string;
+  receivedAt: string;
+}
+
 export interface IResourceStartStore
   extends IHandOffStore,
     IHoldStore,
@@ -648,6 +659,12 @@ export interface IResourceStartStore
     limit?: number;
     receiptIds?: readonly string[];
   }): Promise<PendingStartBindingInspection[]>;
+  /**
+   * The starts on any host that wait after a fault stopped their last preparation, oldest first,
+   * each with the reason its put-back stored (`resetStartBindingPreparation`). One a hold keeps
+   * now is left out: the hold is then why it waits.
+   */
+  listStartsNotPrepared(): Promise<StartNotPrepared[]>;
   getResourceStartRequest(id: string): Promise<ResourceStartRequestInspection | null>;
   /**
    * The start requests on item `itemId` that were refused (`skipped`), oldest first. A
@@ -733,10 +750,17 @@ export interface IResourceStartStore
     /** The required inputs an `inputs_missing` refusal had no value for. */
     inputs?: string[];
   }): Promise<boolean>;
+  /**
+   * Put a binding this owner is preparing back to pending. `problem` is why, when a fault stopped
+   * the try: it is stored as the binding's `error` until a later try gets past it. Without it the
+   * binding holds none. False when the owner no longer prepares it.
+   */
   resetStartBindingPreparation(input: {
     receiptId: string;
     bindingId: string;
     ownerId: string;
+    /** Shown to operators as it is: written through `storedProblem`. */
+    problem?: string;
   }): Promise<boolean>;
   /**
    * Replace the intent of a binding this owner is preparing, with the fields stored beside

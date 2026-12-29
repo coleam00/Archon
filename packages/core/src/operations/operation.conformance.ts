@@ -371,6 +371,7 @@ export function runOperatorConformance(
           return { ok: true };
         },
         hostWaking,
+        drainsHost: hostId => hostId === CONFORMANCE_HOST_ID,
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({

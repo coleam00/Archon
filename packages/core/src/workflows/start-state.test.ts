@@ -58,9 +58,18 @@ const WAITS = { status: 'pending', receiptId: 'receipt-1', bindingId: 'asked' } 
 const blocker = { kind: 'run', id: 'holder' } as const;
 
 test.each<[string, Partial<StartBindingInspection>, StartState]>([
-  ['pending', { status: 'pending' }, { ...WAITS, preparing: false }],
-  ['an old failed one', { status: 'failed' }, { ...WAITS, preparing: false }],
-  ['preparing', { status: 'preparing' }, { ...WAITS, preparing: true }],
+  ['pending', { status: 'pending' }, { ...WAITS, preparing: false, problem: null }],
+  [
+    'put back with why',
+    { status: 'pending', error: 'EBUSY' },
+    { ...WAITS, preparing: false, problem: 'EBUSY' },
+  ],
+  [
+    'an old failed one',
+    { status: 'failed', error: 'old' },
+    { ...WAITS, preparing: false, problem: 'old' },
+  ],
+  ['preparing', { status: 'preparing' }, { ...WAITS, preparing: true, problem: null }],
   ['withdrawn', { withdrawn: true }, { status: 'withdrawn' }],
   [
     'queued',
@@ -247,7 +256,7 @@ describe('the start a request id names', () => {
     await sendBack(first);
     expect(await read(first)).toEqual({
       ...origin,
-      start: { status: 'pending', ...origin, preparing: false },
+      start: { status: 'pending', ...origin, preparing: false, problem: null },
       sentBack: true,
     });
     const second = await prepare();

@@ -15,7 +15,7 @@ import {
   type Delivered,
 } from '@archon/core/workflows/run-settled-delivery';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
-import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
+import { storedFault } from '@archon/core/workflows/host-drain-record';
 import { startOfRequest } from '@archon/core/workflows/start-state';
 import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
@@ -280,7 +280,7 @@ async function triggerDrain(
     process.stderr.write(`Draining host ${options.host}: ${lines.join('\n  ')}\n`);
   // One host fails at most once. Worded as the cause the drain records for attention.
   const [failure] = failures;
-  const error = failure && hostDrainCause(failure.error);
+  const error = failure && storedFault(failure.error);
   if (error !== undefined)
     process.stderr.write(`The drain of host ${options.host} failed: ${error}\n`);
   await writeJsonLine({

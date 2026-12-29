@@ -160,6 +160,15 @@ test('a followed start sent back from the queue is followed to its run, and its 
     // Until the follower has seen it wait again.
     while (errors.mock.calls.length === 0) await Bun.sleep(20);
 
+    // A fault stops its preparation: the follow says why once and goes on.
+    const owner = { receiptId: s.receiptId, bindingId: 'operator-start', ownerId: 'faulted' };
+    await s.store.claimStartBindingPreparation(owner);
+    await s.store.resetStartBindingPreparation({ ...owner, problem: 'EBUSY' });
+    const said = () => errors.mock.calls.filter(([line]) => String(line).includes('EBUSY'));
+    while (said().length === 0) await Bun.sleep(20);
+    expect(said()).toEqual([[expect.stringContaining('did not begin; still following it')]]);
+    expect((await s.get(s.first)).document).toMatchObject({ ...pending, problem: 'EBUSY' });
+
     // Sent back once more: the first id still finds it.
     await s.drain();
     await s.sendBack(await s.requestOf(s.receiptId));
