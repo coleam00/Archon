@@ -4,7 +4,6 @@ import { execFileAsync, GitFailure } from '@archon/git';
 import type { PackSettingsSource, SettingFiles } from '@archon/workflows/pack-settings';
 import type { RunPackSettings } from '@archon/workflows/schemas/run-definitions';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import {
   frozenPackSettingsSource,
   type FrozenPackSettings,
@@ -61,6 +60,8 @@ export async function withRunPackSettings<T>(
   deps: Pick<BindingDefinitionsDeps, 'loadConfig' | 'projectOf'>,
   use: (view: RunPackSettingsView) => Promise<T>
 ): Promise<{ value: T } | { refused: string }> {
+  // Loaded here: commands that read no definition reach this module through a start's checks.
+  const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
   const discover = (root: string): Promise<WorkflowLoadResult> =>
     discoverWorkflowsWithConfig(root, deps.loadConfig);
   const project = await deps.projectOf(cwd);
