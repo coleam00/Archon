@@ -18,7 +18,6 @@ const raw: components['schemas']['Codebase'] = {
   default_branch: null,
   kind: 'repo',
   ai_assistant_type: 'claude',
-  commands: {},
   created_at: '2026-10-04T00:00:00Z',
   updated_at: '2026-10-04T00:00:00Z',
 };

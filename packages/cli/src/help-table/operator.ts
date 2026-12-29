@@ -182,7 +182,12 @@ export const operatorHelp: HelpGroup = {
         },
       ],
     },
-    { command: 'chat', spec: 'chat <message>', description: 'Send a message to the orchestrator' },
+    {
+      command: 'chat',
+      spec: 'chat [--project <id|name|key>] <message>',
+      description:
+        "Send a message to the orchestrator. It acts on the current folder's registered project,\nunless --project names one",
+    },
     {
       command: 'setup',
       spec: 'setup [--scope <home|project>]',

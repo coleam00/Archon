@@ -14,6 +14,7 @@ import {
   restartFrom,
   RESTART_BINDING_ID,
   RESTART_SOURCE_ACTOR,
+  type PreparedWorkflowLaunch,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
@@ -23,6 +24,7 @@ import {
   readWorkflowSourceState,
   type RunDefinitions,
 } from '@archon/workflows/schemas/run-metadata';
+import { refusedForBaseChange } from '@archon/workflows/schemas/run-terminal-reason';
 import {
   isContainerRun,
   TERMINAL_WORKFLOW_STATUSES,
@@ -158,9 +160,9 @@ export async function restartStart(
       'no_start_user',
       `Run ${run.id} records no user to start it again as. Set ARCHON_USER_ID to the user it runs as.`
     );
-  const launch = await restartLaunch(deps, restart);
-  if (!launch.ok) return launch;
   const request = await deps.store.getResourceStartRequest(run.id);
+  const launch = await restartLaunch(deps, restart, request?.launch);
+  if (!launch.ok) return launch;
   const binding: ResourceStartBindingIntent = {
     bindingId: RESTART_BINDING_ID,
     bindingRevision: null,
@@ -202,11 +204,13 @@ export async function restartStart(
  * Where a restart starts and what it runs: the record's workflow and inputs, in the run's
  * project. A run whose definitions came from a directory starts there again (a source root it
  * discovers in, or the checkout it read in place), and one whose definitions came from a base
- * branch is cut from that branch again. Refused when the project or that directory is gone.
+ * branch is cut from a base again (`restartBase`). `started` is the launch the run's own start
+ * request holds. Refused when the project or that directory is gone.
  */
 async function restartLaunch(
   deps: RestartStartDeps,
-  { run, inputs, definitions }: RunRestart
+  { run, inputs, definitions }: RunRestart,
+  started: PreparedWorkflowLaunch | undefined
 ): Promise<{ ok: true; launch: ResourceStartBindingIntent['launch'] } | Refused> {
   const project =
     run.codebase_id === null ? null : await deps.codebases.getCodebase(run.codebase_id);
@@ -232,10 +236,30 @@ async function restartLaunch(
       ...(definitions?.from === 'source' ? { discoveryCwd: definitions.root } : {}),
       isolation:
         definitions?.from === 'base'
-          ? { kind: 'worktree', baseOverride: definitions.branch }
+          ? { kind: 'worktree', ...restartBase(run, definitions.branch, started) }
           : { kind: 'default' },
     },
   };
+}
+
+/**
+ * The base a restart asks for: the branch the run read its definitions from (`read`), so the new
+ * run stays on it. A run refused because its base was no longer that branch asks instead for the
+ * base its own start asked for, or none, so the base is resolved again. The item's landing branch
+ * outranks either (`landingLane`).
+ */
+function restartBase(
+  run: WorkflowRun,
+  read: string,
+  started: PreparedWorkflowLaunch | undefined
+): { baseOverride?: string } {
+  if (!refusedForBaseChange(run.metadata)) return { baseOverride: read };
+  if (started === undefined)
+    throw new Error(
+      `Run ${run.id} was refused because its base changed, but its start request is missing, so the base it asked for is not known.`
+    );
+  const { baseOverride } = started.execution.isolation;
+  return baseOverride === undefined ? {} : { baseOverride };
 }
 
 /** The receipt of a restart of `run`, on its item `itemKey`, as `startCause` reads it back. */

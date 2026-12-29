@@ -223,6 +223,31 @@ test('a landing branch the remote does not have refuses the start before a workt
   expect(readFileSync(out, 'utf8')).toBe('untouched');
 }, 30_000);
 
+test("a start whose item's inherited landing branch ended while it waited is refused, and the restart it names runs on the base the item now takes", async () => {
+  const { link } = succeeded(await partOf('moved', 'WO-1')) as { link: { id: string } };
+  writeFileSync(out, 'untouched');
+  const recorded = await recordStart(['--item', 'moved']);
+  expect(recorded.exitCode, recorded.stderr).toBe(0);
+  const operator = (operation: 'linkWithdraw' | 'runRestart', input: Record<string, string>) =>
+    invoke(host => operatorOperationCommand(host, operation, input, true, callerEnv));
+  succeeded(await operator('linkWithdraw', { link: link.id }));
+  await settle(startEnv(), projectRoot);
+  expect(readFileSync(out, 'utf8')).toBe('untouched');
+  const [refused] = rows<{ id: string; status: string; metadata: string }>(
+    `SELECT r.id, r.status, r.metadata FROM remote_agent_workflow_runs r JOIN remote_agent_items i
+       ON i.id = r.item_id WHERE i.key = 'moved'`
+  );
+  if (refused?.status !== 'failed') throw new Error('Expected the start to be refused');
+  expect(JSON.parse(refused.metadata).error).toEndWith(
+    `archon workflow restart --run ${refused.id}`
+  );
+
+  succeeded(await operator('runRestart', { run: refused.id }));
+  for (const step of await settle(startEnv(), projectRoot))
+    expect(step.exitCode, step.stderr).toBe(0);
+  expect(readFileSync(out, 'utf8').trim()).toBe('main from-base');
+}, 30_000);
+
 test('landing record --from pushes nothing when it cannot record the landing', async () => {
   // The file store cannot record a landing.
   const { item } = succeeded(await record({ item: 'on-database', branch: 'main' })) as {

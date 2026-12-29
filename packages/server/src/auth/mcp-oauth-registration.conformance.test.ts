@@ -5,11 +5,15 @@
  * address, and how DCR clients are removed: when unused for the idle period, and the oldest
  * never-used ones above the cap. Served by a real Better Auth instance with buildAuth's own
  * options and a memory adapter in place of PostgreSQL, as in
- * mcp-oauth-tokens.conformance.test.ts. The CIMD transport is replaced by a fixture map, so no
+ * mcp-oauth-tokens.conformance.test.ts. Also what the server log says when a client is refused
+ * (./mcp-oauth-refusals), and the issuer a sign-in that resumes a client's authorization names,
+ * whatever address the proxy forwarded. The CIMD transport is replaced by a fixture map, so no
  * request leaves the process; mcp-oauth-cimd-transport.test.ts covers the real transport.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
+import { captureOutput } from '@archon/paths/test-utils';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { createPrivateKeyJwtAuth } from '@modelcontextprotocol/client';
 import type { AuthInstance } from './instance';
 
 // Taken before the mocks below replace the modules.
@@ -34,7 +38,12 @@ const tables: Record<string, Record<string, unknown>[]> = {
 mock.module('better-auth', () => ({
   ...realModule,
   betterAuth: (options: Parameters<typeof realBetterAuth>[0]) =>
-    realBetterAuth({ ...options, database: memoryAdapter(tables) }),
+    realBetterAuth({
+      ...options,
+      database: memoryAdapter(tables),
+      // Better Auth skips its origin check under the test runner unless this is set.
+      advanced: { ...options.advanced, disableOriginCheck: false },
+    }),
 }));
 
 /** What the fixture transport answers per URL, and every URL it was asked for. */
@@ -63,6 +72,10 @@ const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
 let app: OpenAPIHono;
 let adapter: Awaited<AuthInstance['$context']>['adapter'];
 let expiry: typeof import('./mcp-oauth-client-expiry');
+/** The signed-in half of a hosted client's flow, for the client `HOSTED`. */
+let flow: ReturnType<typeof import('../test-support/mcp-oauth-flow').mcpOAuthFlow>;
+const HOSTED = 'hosted-client';
+const HOSTED_CALLBACK = 'https://client.example/callback';
 
 beforeAll(async () => {
   process.env.DATABASE_URL = 'postgresql://nobody@127.0.0.1:9/never';
@@ -80,6 +93,9 @@ beforeAll(async () => {
   adapter = (await auth.$context).adapter;
   // The provider seeds the resource row on first use; a client's resource link needs it.
   await fetch_(`${PUBLIC}/.well-known/oauth-protected-resource/mcp`);
+  const { mcpOAuthFlow } = await import('../test-support/mcp-oauth-flow');
+  flow = mcpOAuthFlow(app, { clientId: HOSTED });
+  await flow.registerClient(auth, 'Hosted Client');
 });
 
 afterAll(() => {
@@ -124,6 +140,21 @@ async function register(
     },
     peer
   );
+}
+
+/** A `private_key_jwt` client's key: the private JWK it signs with and the JWKS it registers. */
+async function signingKey() {
+  const { privateKey } = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const privateJwk = await crypto.subtle.exportKey('jwk', privateKey);
+  const { kty, crv, x, y } = privateJwk;
+  return {
+    privateJwk,
+    jwks: { keys: [{ kty, crv, x, y, kid: 'key-1', alg: 'ES256', use: 'sig' }] },
+  };
 }
 
 /** A valid MCP 2026-07-28 metadata document for `clientId`, served as JSON. */
@@ -198,6 +229,60 @@ function expectRefused({ error }: { error: string | null }): void {
 
 function clientRow(clientId: string): Record<string, unknown> | undefined {
   return tables.remote_agent_auth_oauth_client.find(row => row.clientId === clientId);
+}
+
+const SCOPE = 'operator:read offline_access';
+const PASSWORD = 'long-enough-password';
+
+/** The signed query an authorization of `HOSTED` hands to the page `path`. */
+async function signedQuery(
+  path: '/login' | '/oauth/consent',
+  cookie?: string,
+  state = 'state-1'
+): Promise<string> {
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: HOSTED,
+    redirect_uri: HOSTED_CALLBACK,
+    scope: SCOPE,
+    state,
+    code_challenge: (await pkce()).challenge,
+    code_challenge_method: 'S256',
+    resource: RESOURCE,
+    ...(cookie ? { prompt: 'consent' } : {}),
+  });
+  const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`, {
+    headers: cookie ? { Cookie: cookie } : {},
+  });
+  const page = new URL(res.headers.get('location') ?? '', PUBLIC);
+  expect(page.pathname).toBe(path);
+  return page.search.slice(1);
+}
+
+/** POST `body` as the web page at `Origin` does, to the auth routes at `base`. */
+function postJson(
+  path: string,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = {},
+  base = ISSUER
+): Promise<Response> {
+  return fetch_(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: PUBLIC, ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Runs `act` while the provider holds `HOSTED` as disabled. */
+async function whileDisabled<T>(act: () => Promise<T>): Promise<T> {
+  const row = clientRow(HOSTED);
+  if (!row) throw new Error('the hosted client is not registered');
+  row.disabled = true;
+  try {
+    return await act();
+  } finally {
+    row.disabled = false;
+  }
 }
 
 describe('a client id that is an https URL is resolved by its metadata document', () => {
@@ -295,7 +380,7 @@ describe('dynamic client registration', () => {
       if (consent?.pathname !== '/oauth/consent') throw new Error('not sent to consent');
       const accepted = await fetch_(`${ISSUER}/oauth2/consent`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        headers: { 'Content-Type': 'application/json', Origin: PUBLIC, Cookie: cookie },
         body: JSON.stringify({ accept: true, oauth_query: consent.search.slice(1) }),
       });
       const code = new URL(((await accepted.json()) as { url: string }).url).searchParams.get(
@@ -393,16 +478,11 @@ describe('dynamic client registration', () => {
   });
 
   test('a private_key_jwt client registers with its public key and gets no secret', async () => {
-    const { publicKey } = await crypto.subtle.generateKey(
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      true,
-      ['sign', 'verify']
-    );
-    const { kty, crv, x, y } = await crypto.subtle.exportKey('jwk', publicKey);
+    const { jwks } = await signingKey();
     const res = await register({
       ...DCR_BODY,
       token_endpoint_auth_method: 'private_key_jwt',
-      jwks: { keys: [{ kty, crv, x, y, kid: 'key-1', alg: 'ES256', use: 'sig' }] },
+      jwks,
     });
     expect(res.status).toBe(201);
     const client = (await res.json()) as Record<string, unknown>;
@@ -444,6 +524,572 @@ describe('registration is limited per client address', () => {
     }
     await expectLimited(await register(DCR_BODY, proxy, from('198.51.100.209')));
     expect((await register(DCR_BODY, proxy, from('198.51.100.210'))).status).toBe(201);
+  });
+});
+
+describe('a refused client leaves one log line', () => {
+  /** Runs `act` and returns what it logged: the raw text, and the entries of the two events. */
+  async function logged(act: () => Promise<unknown>) {
+    const captured = captureOutput();
+    try {
+      await act();
+    } finally {
+      captured.restore();
+    }
+    const entries = captured
+      .text(['log'])
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as Record<string, unknown>);
+    const named = (msg: string) => entries.filter(entry => entry.msg === msg);
+    return {
+      text: captured.text(),
+      refused: named('mcp_oauth.client_refused'),
+      fetchFailed: named('mcp_oauth.client_metadata_fetch_failed'),
+    };
+  }
+
+  const CALLBACK = 'https://client.example/callback';
+
+  test('a refused metadata document: the client id, the OAuth error and its description', async () => {
+    const clientId = 'https://client.example/logged-mismatch.json';
+    serveDocument(clientId, { client_id: 'https://client.example/other.json' });
+    const { refused, fetchFailed } = await logged(() => authorize(clientId, CALLBACK));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      level: 40,
+      endpoint: 'authorize',
+      clientId,
+      status: 400,
+      error: 'invalid_client',
+      description: expect.stringContaining('client_id'),
+    });
+    expect(fetchFailed).toEqual([]);
+  });
+
+  test('a failed document fetch also logs the cause, which the client is not told', async () => {
+    const clientId = 'https://private.example/c.json';
+    const cause = 'metadata hostname must resolve only to public-routable addresses';
+    documents.set(clientId, () => {
+      throw new TypeError(cause);
+    });
+    const { refused, fetchFailed } = await logged(async () =>
+      expectRefused(await authorize(clientId, CALLBACK))
+    );
+    expect(fetchFailed).toHaveLength(1);
+    expect(fetchFailed[0]).toMatchObject({ url: clientId, reason: cause });
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      clientId,
+      error: 'invalid_client',
+      description: 'Failed to fetch metadata document (network error or redirect blocked)',
+    });
+  });
+
+  test.each([
+    [
+      'Archon',
+      { token_endpoint_auth_method: 'client_secret_jwt' },
+      'invalid_client_metadata',
+      'token_endpoint_auth_method must be one of',
+    ],
+    [
+      'the provider',
+      { redirect_uris: ['http://dcr.example/callback'] },
+      'invalid_redirect_uri',
+      'redirect',
+    ],
+  ])('a registration %s refuses: the name and address', async (_, fields, error, description) => {
+    const clientAddress = freshPeer();
+    const { refused } = await logged(() => register({ ...DCR_BODY, ...fields }, clientAddress));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      endpoint: 'register',
+      clientName: DCR_BODY.client_name,
+      clientAddress,
+      status: 400,
+      error,
+      description: expect.stringContaining(description),
+    });
+  });
+
+  test('a rate-limited registration is logged as the client is answered, without its body', async () => {
+    const clientAddress = freshPeer();
+    for (let i = 0; i < 5; i++) await register(DCR_BODY, clientAddress);
+    const { refused } = await logged(() => register(DCR_BODY, clientAddress));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      clientAddress,
+      status: 429,
+      error: 'temporarily_unavailable',
+      description: expect.stringContaining('Try again in'),
+    });
+    expect(refused[0]).not.toHaveProperty('clientName');
+  });
+
+  const REQUEST = { response_type: 'code', client_id: 'gone', redirect_uri: CALLBACK };
+  test.each<[string, string, RequestInit, number]>([
+    ['a redirect', `?${new URLSearchParams(REQUEST)}`, {}, 302],
+    [
+      'a JSON redirect',
+      `?${new URLSearchParams(REQUEST)}`,
+      { headers: { Accept: 'application/json' } },
+      200,
+    ],
+    ['a redirect of a form POST', '', { method: 'POST', body: new URLSearchParams(REQUEST) }, 302],
+  ])('an unknown client refused with %s', async (_, query, init, status) => {
+    const { refused } = await logged(() => fetch_(`${ISSUER}/oauth2/authorize${query}`, init));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({
+      endpoint: 'authorize',
+      clientId: 'gone',
+      status,
+      error: 'invalid_client',
+      description: 'client not found',
+    });
+  });
+
+  test('a refusal sent to the client in the URL fragment', async () => {
+    const { client_id } = (await (await register()).json()) as { client_id: string };
+    const query = new URLSearchParams({
+      response_type: 'code',
+      response_mode: 'fragment',
+      client_id,
+      redirect_uri: 'https://dcr.example/callback',
+      prompt: 'no-such-prompt',
+    });
+    const { refused } = await logged(async () => {
+      const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`);
+      expect(res.headers.get('location')).toStartWith('https://dcr.example/callback#');
+    });
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ clientId: client_id, error: 'invalid_request' });
+  });
+
+  test('a caller cannot forge one by adding an error to a request that is let through', async () => {
+    const clientId = 'https://client.example/forged.json';
+    serveDocument(clientId);
+    const query = new URLSearchParams({
+      ...REQUEST,
+      client_id: clientId,
+      scope: 'operator:read',
+      code_challenge: (await pkce()).challenge,
+      code_challenge_method: 'S256',
+      error: 'fake',
+      error_description: 'x',
+    });
+    const { refused } = await logged(async () => {
+      const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`);
+      expect(res.headers.get('location')).toMatch(/^\/login\?.*error=fake/);
+    });
+    expect(refused).toEqual([]);
+  });
+
+  test('an ordinary failed sign-in logs neither event', async () => {
+    const { refused, fetchFailed } = await logged(async () => {
+      const res = await fetch_(`${ISSUER}/sign-in/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'nobody@example.test', password: 'long-enough-password' }),
+      });
+      expect(res.status).toBe(401);
+    });
+    expect([...refused, ...fetchFailed]).toEqual([]);
+  });
+
+  test('no secret, state, challenge or credential header is logged', async () => {
+    let issued = '';
+    let registered = '';
+    const accepted = await logged(async () => {
+      const res = await register({ ...DCR_BODY, token_endpoint_auth_method: 'client_secret_post' });
+      const client = (await res.json()) as { client_id: string; client_secret: string };
+      issued = client.client_secret;
+      registered = client.client_id;
+    });
+    expect(issued.length).toBeGreaterThan(8);
+    expect(accepted.text).not.toContain(issued);
+    expect(accepted.refused).toEqual([]);
+
+    const sent = 'distinctive-credential';
+    const headers = { Authorization: `Bearer ${sent}-header`, Cookie: `session=${sent}-cookie` };
+    const query = new URLSearchParams({
+      ...REQUEST,
+      state: `${sent}-state`,
+      code_challenge: `${sent}-challenge`,
+      code_challenge_method: 'S256',
+      client_secret: `${sent}-secret`,
+    });
+    const mismatched = 'https://client.example/secret-mismatch.json';
+    serveDocument(mismatched, { client_id: 'https://client.example/other.json' });
+    const { text, refused } = await logged(async () => {
+      await register(
+        { ...DCR_BODY, client_secret: `${sent}-secret`, redirect_uris: ['http://dcr.example/cb'] },
+        freshPeer(),
+        headers
+      );
+      await fetch_(`${ISSUER}/oauth2/authorize?${query}`, { headers });
+      query.set('client_id', mismatched);
+      await fetch_(`${ISSUER}/oauth2/authorize?${query}`, { headers });
+      // This refusal's redirect repeats `state` in its fragment, which the logger does not mask.
+      query.set('client_id', registered);
+      query.set('redirect_uri', 'https://dcr.example/callback');
+      query.set('response_mode', 'fragment');
+      query.set('prompt', 'no-such-prompt');
+      const res = await fetch_(`${ISSUER}/oauth2/authorize?${query}`, { headers });
+      expect(res.headers.get('location')).toContain(`${sent}-state`);
+    });
+    expect(refused).toHaveLength(4);
+    expect(text).not.toContain(sent);
+  });
+
+  /** The one refusal `act` logged. */
+  async function onlyRefusal(act: () => Promise<unknown>): Promise<Record<string, unknown>> {
+    const { refused } = await logged(act);
+    expect(refused).toHaveLength(1);
+    return refused[0] ?? {};
+  }
+
+  function altered(signed: string): string {
+    const query = new URLSearchParams(signed);
+    query.set('scope', 'operator:write');
+    return query.toString();
+  }
+
+  function postToken(
+    form: Record<string, string>,
+    headers: Record<string, string> = {}
+  ): Promise<Response> {
+    return fetch_(`${ISSUER}/oauth2/token`, {
+      method: 'POST',
+      headers,
+      body: new URLSearchParams(form),
+    });
+  }
+
+  test('a code exchange with the wrong verifier', async () => {
+    const { code } = await flow.authorize(await flow.signIn('verifier@example.test'), {
+      scope: SCOPE,
+    });
+    const { verifier } = await pkce();
+    expect(await onlyRefusal(() => flow.exchange(code, verifier))).toMatchObject({
+      level: 40,
+      endpoint: 'token',
+      clientId: HOSTED,
+      status: 400,
+      error: 'invalid_grant',
+      description: 'code verification failed',
+    });
+  });
+
+  test('a rotated refresh token used again, but not the exchange and refresh before it', async () => {
+    const cookie = await flow.signIn('rotated@example.test');
+    let refresh = '';
+    const again = () => flow.token({ grant_type: 'refresh_token', refresh_token: refresh });
+    const accepted = await logged(async () => {
+      const { code, verifier } = await flow.authorize(cookie, { scope: SCOPE });
+      refresh = String((await flow.exchange(code, verifier)).body.refresh_token);
+      expect((await again()).status).toBe(200);
+    });
+    expect(accepted.refused).toEqual([]);
+    expect(await onlyRefusal(again)).toMatchObject({
+      endpoint: 'token',
+      clientId: HOSTED,
+      status: 400,
+      error: 'invalid_grant',
+      description: 'invalid refresh token',
+    });
+  });
+
+  test('a token request names its client in a Basic header, unless that is malformed', async () => {
+    const form = { grant_type: 'authorization_code', code: 'unknown' };
+    const basic = (credentials: string) => ({ Authorization: `Basic ${btoa(credentials)}` });
+    const entry = await onlyRefusal(() => postToken(form, basic('basic-client:basic-secret')));
+    expect(entry).toMatchObject({ endpoint: 'token', clientId: 'basic-client' });
+    expect(JSON.stringify(entry)).not.toContain('basic-secret');
+
+    const malformed = await onlyRefusal(() => postToken(form, basic('no-separator')));
+    expect(malformed).toMatchObject({ endpoint: 'token', error: 'invalid_client' });
+    expect(malformed).not.toHaveProperty('clientId');
+  });
+
+  test('a token request names its client only in a signed assertion, as the MCP SDK sends it', async () => {
+    const { mcpOAuthFlow } = await import('../test-support/mcp-oauth-flow');
+    const { privateJwk, jwks } = await signingKey();
+    const registered = await register({
+      ...DCR_BODY,
+      redirect_uris: [HOSTED_CALLBACK],
+      token_endpoint_auth_method: 'private_key_jwt',
+      jwks,
+    });
+    const { client_id: clientId } = (await registered.json()) as { client_id: string };
+    const { code } = await mcpOAuthFlow(app, { clientId }).authorize(
+      await flow.signIn('assertion@example.test'),
+      { scope: SCOPE }
+    );
+    const form = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: (await pkce()).verifier,
+      redirect_uri: HOSTED_CALLBACK,
+      resource: RESOURCE,
+    });
+    const sign = createPrivateKeyJwtAuth({
+      issuer: clientId,
+      subject: clientId,
+      privateKey: { ...privateJwk },
+      alg: 'ES256',
+      audience: ISSUER,
+    });
+    await sign(new Headers(), form, `${ISSUER}/oauth2/token`);
+    expect(form.has('client_id')).toBe(false);
+
+    const { text, refused } = await logged(() => postToken(Object.fromEntries(form)));
+    expect(refused).toHaveLength(1);
+    // The provider verified the assertion before it refused the verifier.
+    expect(refused[0]).toMatchObject({
+      endpoint: 'token',
+      clientId,
+      status: 400,
+      error: 'invalid_grant',
+      description: 'code verification failed',
+    });
+    const parts = form.get('client_assertion')?.split('.') ?? [];
+    expect(parts).toHaveLength(3);
+    expect(parts.filter(part => text.includes(part))).toEqual([]);
+
+    form.set('client_assertion', 'not-a-jwt');
+    const malformed = await onlyRefusal(() => postToken(Object.fromEntries(form)));
+    expect(malformed).toMatchObject({ endpoint: 'token', error: 'invalid_client' });
+    expect(malformed).not.toHaveProperty('clientId');
+  });
+
+  test('a token request refused for its media type is answered before its body arrives', async () => {
+    const entry = await onlyRefusal(async () => {
+      // A body that never ends: reading it to log the refusal would hold the answer back.
+      const body = new ReadableStream({ start: c => c.enqueue(new TextEncoder().encode('{')) });
+      const res = await fetch_(`${ISSUER}/oauth2/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body,
+      });
+      expect(res.status).toBe(415);
+    });
+    expect(entry).toMatchObject({ endpoint: 'token', status: 415 });
+  });
+
+  test('a consent with an altered query, and one without a session', async () => {
+    const cookie = await flow.signIn('altered@example.test');
+    const oauth_query = await signedQuery('/oauth/consent', cookie);
+    const consent = (query: string, headers: Record<string, string>) => () =>
+      postJson('/oauth2/consent', { accept: true, oauth_query: query }, headers);
+    expect(await onlyRefusal(consent(altered(oauth_query), { Cookie: cookie }))).toMatchObject({
+      endpoint: 'consent',
+      clientId: HOSTED,
+      status: 400,
+      error: 'invalid_signature',
+    });
+    expect(await onlyRefusal(consent(oauth_query, {}))).toMatchObject({
+      endpoint: 'consent',
+      status: 401,
+      error: 'UNAUTHORIZED',
+    });
+  });
+
+  test('a pressed Deny is not a refusal; accepting for a disabled client is', async () => {
+    const cookie = await flow.signIn('deny@example.test');
+    const oauth_query = await signedQuery('/oauth/consent', cookie);
+    const answer = async (accept: boolean): Promise<URL> => {
+      const res = await postJson('/oauth2/consent', { accept, oauth_query }, { Cookie: cookie });
+      expect(res.status).toBe(200);
+      return new URL(((await res.json()) as { url: string }).url);
+    };
+    const denied = await logged(async () => {
+      expect((await answer(false)).searchParams.get('error')).toBe('access_denied');
+    });
+    expect(denied.refused).toEqual([]);
+    expect(await onlyRefusal(() => whileDisabled(() => answer(true)))).toMatchObject({
+      endpoint: 'consent',
+      clientId: HOSTED,
+      status: 200,
+      error: 'client_disabled',
+    });
+  });
+
+  test('a client refused when a sign-in or sign-up resumes its authorization', async () => {
+    const email = 'resumed@example.test';
+    await flow.signIn(email);
+    const oauth_query = await signedQuery('/login');
+    const login = { email, password: PASSWORD, oauth_query };
+    const signUp = { ...login, email: 'resumed-new@example.test', name: 'New' };
+    for (const act of [
+      () => postJson('/sign-in/email', login),
+      () => postJson('/sign-up/email', signUp),
+    ]) {
+      expect(await onlyRefusal(() => whileDisabled(act))).toMatchObject({
+        endpoint: 'login',
+        clientId: HOSTED,
+        error: 'client_disabled',
+      });
+    }
+    expect(
+      await onlyRefusal(() =>
+        postJson('/sign-in/email', { ...login, oauth_query: altered(oauth_query) })
+      )
+    ).toMatchObject({ endpoint: 'login', status: 400, error: 'invalid_signature' });
+  });
+
+  test('a sign-in that refuses no client logs none, whatever its callbackURL says', async () => {
+    const email = 'callback@example.test';
+    await flow.signIn(email);
+    const oauth_query = await signedQuery('/login');
+    const callbackURL = `${PUBLIC}/?error=forged`;
+    const login = { email, password: PASSWORD };
+    const { refused } = await logged(async () => {
+      for (const [body, status] of [
+        [{ ...login, password: 'the-wrong-password', oauth_query }, 401],
+        [{ ...login, oauth_query }, 200],
+        [{ ...login, callbackURL }, 200],
+        [{ ...login, callbackURL, oauth_query }, 200],
+      ] as const) {
+        expect((await postJson('/sign-in/email', body)).status).toBe(status);
+      }
+    });
+    expect(refused).toEqual([]);
+  });
+
+  test('no code, verifier, token, secret, password, cookie or signed query is logged', async () => {
+    const sent = 'distinctive-credential';
+    const email = 'credentials@example.test';
+    const secrets = [sent];
+    const { text, refused } = await logged(async () => {
+      const cookie = await flow.signIn(email);
+      const { code, verifier } = await flow.authorize(cookie, { scope: SCOPE });
+      const issued = (await flow.exchange(code, verifier)).body;
+      const refresh = String(issued.refresh_token);
+      const rotate = () => flow.token({ grant_type: 'refresh_token', refresh_token: refresh });
+      const rotated = (await rotate()).body;
+      const signed = await signedQuery('/oauth/consent', cookie, `${sent}-state`);
+      const sig = new URLSearchParams(signed).get('sig') ?? '';
+      secrets.push(cookie.slice(cookie.indexOf('=') + 1), code, verifier, sig);
+      for (const { access_token, refresh_token } of [issued, rotated]) {
+        secrets.push(String(access_token), String(refresh_token));
+      }
+
+      // Each of these is refused.
+      await flow.exchange(code, verifier);
+      await rotate();
+      const exchange = {
+        grant_type: 'authorization_code',
+        client_id: HOSTED,
+        code: `${sent}-code`,
+        code_verifier: `${sent}-verifier`,
+        redirect_uri: HOSTED_CALLBACK,
+      };
+      const headers = { Cookie: `session=${sent}-cookie` };
+      await postToken({ ...exchange, client_secret: `${sent}-secret` }, headers);
+      await postToken(exchange, { Authorization: `Basic ${btoa(`${HOSTED}:${sent}-basic`)}` });
+      await postToken({
+        ...exchange,
+        client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+        client_assertion: `${sent}-assertion`,
+      });
+      await postToken({
+        grant_type: 'refresh_token',
+        client_id: HOSTED,
+        refresh_token: `archon_rt_${sent}`,
+      });
+      await postJson(
+        '/oauth2/consent',
+        { accept: true, oauth_query: altered(signed) },
+        { Cookie: cookie }
+      );
+      await postJson('/sign-in/email', {
+        email,
+        password: `${sent}-password`,
+        oauth_query: altered(signed),
+      });
+    });
+    expect(refused).toHaveLength(8);
+    expect(secrets.filter(secret => secret.length < 16)).toEqual([]);
+    expect(secrets.filter(secret => text.includes(secret))).toEqual([]);
+  });
+});
+
+describe('a sign-in that resumes a client authorization names the published issuer', () => {
+  const email = 'returning@example.test';
+  const login = { email, password: PASSWORD };
+  let cookie: string;
+  let issuer: string;
+
+  beforeAll(async () => {
+    cookie = await flow.signIn(email);
+    await flow.authorize(cookie, { scope: SCOPE });
+    const served = await fetch_(`${PUBLIC}/.well-known/oauth-authorization-server/api/auth`);
+    issuer = ((await served.json()) as { issuer: string }).issuer;
+  });
+
+  /** The answer signed the person in and sends the browser back to the client. */
+  async function expectResumed(res: Response): Promise<void> {
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain('session_token=');
+    const redirect = new URL(((await res.json()) as { url: string }).url);
+    expect(redirect.origin + redirect.pathname).toBe(HOSTED_CALLBACK);
+    expect(redirect.searchParams.get('code')).toBeTruthy();
+    expect(redirect.searchParams.get('iss')).toBe(issuer);
+  }
+
+  test.each<[string, Record<string, string>]>([
+    [PUBLIC, {}],
+    ['http://archon.example.com', {}],
+    [
+      'http://archon.example.com',
+      { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'archon.example.com' },
+    ],
+    ['http://app:3000', {}],
+  ])('when it reaches Archon as %s with headers %o', async (origin, headers) => {
+    const oauth_query = await signedQuery('/login');
+    await expectResumed(
+      await postJson('/sign-in/email', { ...login, oauth_query }, headers, `${origin}/api/auth`)
+    );
+  });
+
+  test('a sign-up for a disabled client is sent to the error page under the issuer', async () => {
+    const oauth_query = await signedQuery('/login');
+    const signUp = { ...login, email: 'issuer-new@example.test', name: 'New', oauth_query };
+    const res = await whileDisabled(() =>
+      postJson('/sign-up/email', signUp, {}, 'http://app:3000/api/auth')
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { url: string }).url).toStartWith(
+      `${issuer}/error?error=client_disabled`
+    );
+  });
+
+  const LOCAL = 'http://localhost:3090';
+  test.each([
+    { session: false, resumes: false },
+    { session: false, resumes: true },
+    { session: true, resumes: false },
+    { session: true, resumes: true },
+  ])('a browser on localhost still signs in: %o', async ({ session, resumes }) => {
+    const res = await postJson(
+      '/sign-in/email',
+      { ...login, ...(resumes ? { oauth_query: await signedQuery('/login') } : {}) },
+      { Origin: LOCAL, ...(session ? { Cookie: cookie } : {}) },
+      `${LOCAL}/api/auth`
+    );
+    if (resumes) return expectResumed(res);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain('session_token=');
+  });
+
+  // Shows the origin check is on in this file, so the localhost cases above prove something.
+  test('a sign-in from a foreign origin is refused', async () => {
+    const res = await postJson('/sign-in/email', login, {
+      Origin: 'https://evil.example',
+      Cookie: cookie,
+    });
+    expect(res.status).toBe(403);
   });
 });
 

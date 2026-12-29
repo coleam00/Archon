@@ -18,6 +18,7 @@ import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../dag-resume-sna
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
 import { isOutcomeUnknownRun } from '../unknown-outcome';
+import { readContinuationRetryAt } from '../schemas/continuation-retry';
 import { readContinuationGiveUp } from '../schemas/continuation-give-up';
 
 type TransactionReads = Pick<
@@ -72,11 +73,11 @@ export const isConversationResetTarget = (run: WorkflowRun, conversationId: stri
 
 // An answered attention wait has no time of its own; it sorts after every timed continuation.
 function continuationTime(run: WorkflowRun): number {
-  const retry = run.metadata.continuation_retry_at;
+  const retry = readContinuationRetryAt(run.metadata);
   const wait = pendingWorkflowWaitDeadline(run);
   const schedule = run.metadata.scheduled_resume;
   const at =
-    typeof retry === 'string'
+    retry !== undefined
       ? retry
       : wait
         ? wait.resumeAt
@@ -117,8 +118,8 @@ export function createTransactionReads(
       structuredClone(
         [...runs.values()]
           .filter(run => {
-            const retry = run.metadata.continuation_retry_at;
-            if (typeof retry === 'string' && Date.parse(retry) > now.getTime()) return false;
+            const retry = readContinuationRetryAt(run.metadata);
+            if (retry !== undefined && Date.parse(retry) > now.getTime()) return false;
             if (readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone') return false;
             const wait = pendingWorkflowWaitDeadline(run);
             if (wait) return workflowWaitDue(wait, now.getTime());

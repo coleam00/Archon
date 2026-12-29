@@ -31,6 +31,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
 import { workflowGetCommand, workflowRunsCommand } from './workflow';
+import { workflowAttentionCommand } from './workflow-attention';
 
 registerTriggerScratch();
 
@@ -372,6 +373,16 @@ describe('trigger durable execution', () => {
     if (!inPlace) throw new Error('Expected the in-place member run to be refused');
     expect(JSON.parse(inPlace.metadata).error).toContain('would work in place');
     expect(readFileSync(out, 'utf8')).toBe('untouched');
+
+    // Attention says each refusal, the repair it names included.
+    const attention = await inProcess(fixture.archonHome, host =>
+      workflowAttentionCommand(host, fixture.projectRoot, undefined, { labels: [] })
+    );
+    for (const run of [failed, inPlace]) {
+      const { error, stop_reason } = JSON.parse(run.metadata);
+      expect(stop_reason).toEqual({ reason: 'launch_failed', preflight_refusal: true });
+      expect(attention.stdout).toContain(error);
+    }
   }, 60_000);
 
   test('a queued stage runs at its captured commit after the remote loses its landing branch, and is refused once its item lands elsewhere, read as its run-as user', async () => {
@@ -460,7 +471,7 @@ describe('trigger durable execution', () => {
           githubLogin: 'run-as',
           accessToken: 'run-as-token',
         });
-        await expect(drain(host, fixture.hostId)).rejects.toThrow();
+        expect(await drain(host, fixture.hostId)).toEqual([last.id]);
       } finally {
         for (const [key, value] of saved) {
           if (value === undefined) Reflect.deleteProperty(process.env, key);
@@ -471,8 +482,16 @@ describe('trigger durable execution', () => {
     expect(readFileSync(tokens, 'utf8').trim().split('\n')).toEqual(['run-as-token']);
     // The branch was readable, so what refuses the start is that its definitions came from
     // the old one.
-    expect(fixture.runs().find(run => run.id === last.id)?.status).toBe('failed');
+    const refused = fixture.runs().find(run => run.id === last.id);
+    if (refused?.status !== 'failed') throw new Error('Expected the last start to be refused');
     expect(readFileSync(out, 'utf8')).toBe('untouched');
+    const { error, stop_reason } = JSON.parse(refused.metadata);
+    expect(error).toContain("its base is now 'feat/other'");
+    expect(stop_reason).toEqual({ reason: 'launch_failed', preflight_refusal: true });
+    const attention = await inProcess(fixture.archonHome, host =>
+      workflowAttentionCommand(host, fixture.projectRoot, undefined, { labels: [] })
+    );
+    expect(attention.stdout).toContain(error);
   }, 60_000);
 
   // Which item wins is decided in-process (trigger.test.ts); these fires prove a mapped key

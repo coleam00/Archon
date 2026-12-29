@@ -49,12 +49,8 @@ import {
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-import {
-  readStartBack,
-  type RefusedStart,
-  startStandingOf,
-  startUnreadableRefusalSchema,
-} from './start-read-back';
+import { answerStart, startStandingOf, startUnreadableRefusalSchema } from './start-read-back';
+import type { RefusedStart } from '../workflows/start-state';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
   resolveRunContinuation,
@@ -75,6 +71,7 @@ export interface RunStartDeps extends RunTargetDeps {
       IWorkflowStore,
       | 'acceptStartReceipt'
       | 'getStartReceipt'
+      | 'recordAnswerOwed'
       | 'getWorkflowRun'
       | 'findWorkflowRunsByIdPrefix'
       | 'getItem'
@@ -571,7 +568,7 @@ const runStart = operation(operatorDeclarations.runStart, {
     const receiptId = acceptance.receipt.id;
     await deps.runStart.store.acceptStartReceipt(acceptance);
     await deps.runStart.started([acceptance]);
-    const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
+    const read = await answerStart(deps.runStart.store, receiptId, acceptance);
     if ('unreadable' in read) return refuse(read.unreadable);
     if (read.refused !== undefined)
       return refuse(

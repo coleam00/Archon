@@ -22,11 +22,14 @@ import { readItemRuns } from '@archon/workflows/item-read';
 import type { ProjectRef } from '@archon/workflows/project-ref';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
+import { readStartById } from '../workflows/start-state';
 import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
 import { projectRefOf, type RegisteredProjectRef } from './attention-queue';
 import type { RefusalKind } from './operation';
+import { operatorDeclarations } from './operator-declarations';
 
 /** A run named by its exact id. */
 export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
@@ -134,7 +137,7 @@ export function projectAmbiguousRefusal(
 }
 
 export const runTargetRefusalSchemas = [
-  /** No run has this id. */
+  /** No run has this id; it may name a start that still waits, which the message says. */
   z.object({ code: z.literal('unknown_run'), message: z.string() }),
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
@@ -167,7 +170,10 @@ export const runTargetRefusalKinds = {
 
 export interface RunTargetDeps {
   runTargets: {
-    store: Pick<IWorkflowStore, 'getWorkflowRun' | 'getItemRuns'>;
+    store: Pick<
+      IWorkflowStore,
+      'getWorkflowRun' | 'getItemRuns' | 'getResourceStartRequest' | 'getStartReceipt'
+    >;
     codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
 }
@@ -305,29 +311,50 @@ async function selectTargetRuns(
 }
 
 /**
- * The runs a target names. By id, the run whatever its state: the operation decides what its
- * state allows. By item, the item's runs `applies` accepts, chosen as {@link selectTargetRuns}
- * chooses.
+ * The run `id` names. A start that still waits has an id and no run, so it is refused with what
+ * withdraws it. That refusal comes before any permission check, so it says only where the start
+ * of the caller's own id stands: no workflow, project, item or resource, and no newer request id
+ * (`triggerWithdraw` finds a start sent back to preparation from its old one).
+ */
+async function resolveRunById(
+  store: RunTargetDeps['runTargets']['store'],
+  id: string
+): Promise<{ ok: true; runs: WorkflowRun[] } | Refused<'unknown_run'>> {
+  const unknown = (message: string): Refused<'unknown_run'> => ({
+    ok: false,
+    refusal: { code: 'unknown_run', message },
+  });
+  const run = await store.getWorkflowRun(id);
+  if (run) return { ok: true, runs: [run] };
+  const start = (await readStartById(store, id))?.start;
+  if (start?.status === 'queued' || start?.status === 'pending')
+    return unknown(
+      `Start '${id}' ${start.status === 'queued' ? 'is queued' : 'waits to be prepared again'} ` +
+        'and has no run yet, so there is no run to act on. To keep it from running, withdraw it ' +
+        `with ${operatorDeclarations.triggerWithdraw.name} (on the CLI: \`${withdrawCommand(id)}\`).`
+    );
+  if (start?.status === 'admitted') {
+    // Admitted since the first read, or under another id after it was sent back.
+    const admitted = await store.getWorkflowRun(start.runId);
+    if (admitted) return { ok: true, runs: [admitted] };
+  }
+  return unknown(
+    `No run has id '${id}'. Give the run's full id, not a prefix ` +
+      '(on the CLI: `archon workflow runs --json` lists each run with its full id).'
+  );
+}
+
+/**
+ * The runs a target names. By id, the run whatever its state ({@link resolveRunById}): the
+ * operation decides what its state allows. By item, the item's runs `applies` accepts, chosen as
+ * {@link selectTargetRuns} chooses.
  */
 export async function resolveRunTarget(
   { runTargets }: RunTargetDeps,
   target: RunTarget,
   verb: TargetVerb
 ): Promise<{ ok: true; runs: WorkflowRun[] } | { ok: false; refusal: RunTargetRefusal }> {
-  if ('run' in target) {
-    const run = await runTargets.store.getWorkflowRun(target.run);
-    return run === null
-      ? {
-          ok: false,
-          refusal: {
-            code: 'unknown_run',
-            message:
-              `No run has id '${target.run}'. Give the run's full id, not a prefix ` +
-              '(on the CLI: `archon workflow runs --json` lists each run with its full id).',
-          },
-        }
-      : { ok: true, runs: [run] };
-  }
+  if ('run' in target) return resolveRunById(runTargets.store, target.run);
   const project = await resolveTargetProject(runTargets.codebases, target.project);
   if (!project.ok) return project;
   const item = await readTargetItem(runTargets.store, project.project, target.item);

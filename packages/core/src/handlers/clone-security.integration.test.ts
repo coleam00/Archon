@@ -31,7 +31,6 @@ mock.module('@archon/paths', () => ({
   ...realPaths,
   createLogger: mock(() => mockLogger),
   expandTilde: (path: string) => path,
-  getCommandFolderSearchPaths: () => [],
   getProjectSourcePath: (owner: string, repo: string) => join(workspaceRoot, owner, repo, 'source'),
   ensureProjectStructure: async (owner: string, repo: string) => {
     const projectRoot = join(workspaceRoot, owner, repo);
@@ -71,16 +70,10 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(async (input, 
 mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
   withRegistrationLock: async (work: (registered: readonly []) => Promise<unknown>) => work([]),
-  getCodebaseCommands: mock(async () => ({})),
-  updateCodebaseCommands: mock(async () => undefined),
   findCodebaseByRepoUrl: mock(async () => null),
   findCodebaseByDefaultCwd: mock(async () => null),
   listCodebaseClaims: mock(async () => []),
   updateCodebase: mock(async () => undefined),
-}));
-
-mock.module('../utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
 }));
 
 const { cloneRepository } = await import('./sql-registration');

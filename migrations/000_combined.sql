@@ -1063,6 +1063,10 @@ ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS retries_receipt
 -- refusal of the receipt's binding names that file whichever process drains it. Written once
 -- with the receipt, so a replayed delivery keeps its first file. NULL for every other receipt.
 ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS fired_source TEXT;
+-- TRUE when the start's caller was answered before it settled (it waits, or it did not read)
+-- and has not been shown a refusal since, so attention lists a later refusal of a hand
+-- start that names no item. NULL for every other receipt, and for those an older binary wrote.
+ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS answer_owed BOOLEAN;
 ALTER TABLE remote_agent_resource_start_requests
   ADD COLUMN IF NOT EXISTS item_id UUID REFERENCES remote_agent_items(id);
 ALTER TABLE remote_agent_workflow_runs

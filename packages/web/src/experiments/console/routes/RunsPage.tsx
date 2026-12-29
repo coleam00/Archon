@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { ClosedCardResults } from '../components/ClosedCardResults';
 import { EmptyState } from '../components/EmptyState';
 import { ReadFailure } from '../components/ReadFailure';
 import { FilterChips, FILTER_ORDER, type Filter } from '../components/FilterChips';
-import { RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
+import { isActive, RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
 import { RunsViewControls } from '../components/RunsViewControls';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
+import { useKeptResults } from '../lib/action-results';
 import { useBrowserPreference } from '../lib/browser-preference';
 import { waitingCount } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
@@ -18,6 +20,8 @@ import type { RunCounts } from '../skills/runs';
 import type { Project } from '../primitives/project';
 
 interface FeedData {
+  /** When the read was sent, on the clock of `performance.now()`. */
+  askedAt: number;
   runs: Run[];
   counts: RunCounts;
   total: number;
@@ -148,7 +152,10 @@ export function RunsPage(): ReactElement {
             setFilter('all');
           }}
         />
+        {/* Keyed: a result belongs to the feed it was made in, not to the next project's. */}
         <RunsFeedBody
+          key={scope}
+          feed={data}
           feedError={error}
           retryFeed={refetch}
           loading={loading}
@@ -415,7 +422,10 @@ function WaitingLink(): ReactElement {
   );
 }
 
-interface RunsFeedBodyProps extends Omit<RunsFeedProps, 'showProject' | 'recentLabel' | 'notice'> {
+interface RunsFeedBodyProps
+  extends Omit<RunsFeedProps, 'showProject' | 'recentLabel' | 'notice' | 'keep'> {
+  /** The feed as last read, before the tab and the search narrow it to `runs`. */
+  feed: FeedData | undefined;
   /** The feed's load error, if it failed. */
   feedError: Error | undefined;
   /** Reads the feed again after a failure. */
@@ -425,7 +435,26 @@ interface RunsFeedBodyProps extends Omit<RunsFeedProps, 'showProject' | 'recentL
   scope: Scope;
 }
 
-function RunsFeedBody({
+/** The feed, under what was done on the active runs that have since ended. */
+function RunsFeedBody({ feed, ...body }: RunsFeedBodyProps): ReactElement {
+  // Every tab's, so a run the tab or the search hides does not read as ended.
+  const active = new Set(feed?.runs.filter(isActive).map(run => run.id));
+  const { closed, keep, dismiss } = useKeptResults(active, feed?.askedAt);
+  return (
+    <>
+      {/* `-top-5.5` takes up the scroll area's `pt-5.5`, where cards would show above it. */}
+      <ClosedCardResults
+        results={closed}
+        showProject={body.scope === 'all'}
+        onDismiss={dismiss}
+        className="sticky -top-5.5 mb-4"
+      />
+      <RunsFeedContent {...body} keep={keep} />
+    </>
+  );
+}
+
+function RunsFeedContent({
   feedError,
   retryFeed,
   loading,
@@ -436,7 +465,8 @@ function RunsFeedBody({
   selectedRunId,
   view,
   expanded,
-}: RunsFeedBodyProps): ReactElement {
+  keep,
+}: Omit<RunsFeedBodyProps, 'feed'> & Pick<RunsFeedProps, 'keep'>): ReactElement {
   const notice =
     feedError !== undefined ? (
       <ReadFailure retry={retryFeed}>Could not load runs. {feedError.message}</ReadFailure>
@@ -464,6 +494,7 @@ function RunsFeedBody({
       view={view}
       expanded={expanded}
       notice={notice}
+      keep={keep}
     />
   );
 }

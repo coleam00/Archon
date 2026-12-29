@@ -175,7 +175,7 @@ export type PrReviewsObservation = z.infer<typeof prReviewsSchema>;
 export type WorkItemList = z.infer<typeof workItemListSchema>;
 export type WorkItemLabelAdded = z.infer<typeof workItemLabelAddedSchema>;
 export type WorkItemOpened = z.infer<typeof workItemOpenedSchema>;
-/** The `forge check` refusals a plugin can state its own remedy for. */
+/** The refusals a plugin can state its own remedy for. */
 const pluginRemedyKinds = ['unsupported_op', 'no_credential'] as const;
 type PluginRemedyKind = (typeof pluginRemedyKinds)[number];
 /**
@@ -226,8 +226,8 @@ export const pluginMetadataSchema = pluginIdentitySchema.extend({
   remoteAliases: z.record(remoteAliasKeySchema, z.string().min(1)).optional(),
   capabilities: z.array(z.string().min(1)),
   token_env: z.array(z.string().min(1)).default([]),
-  // The operator's next step when `forge check` refuses for this plugin; forge supplies
-  // generic text for a plugin that states none.
+  // The operator's next step when `forge check` refuses for this plugin, or an operation is
+  // refused as `no_credential`; forge supplies generic text for a plugin that states none.
   remedies: z
     .object({
       unsupported_op: z.string().min(1),

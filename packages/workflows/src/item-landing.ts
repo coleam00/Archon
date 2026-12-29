@@ -3,13 +3,14 @@
  * nearest item it is `part_of`, so a work order's members land where the work order lands.
  * Every reader (a start, the item read) resolves through here, so they cannot disagree.
  */
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import type { ResolvedItemLanding } from './schemas/item-landing';
 import { projectSelector } from './schemas/registered-project';
 import type { WorkflowItem } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
 /** The landing branch cannot be told: a row on the way does not read, or two parents disagree. */
-export class ItemLandingUnresolvedError extends Error {
+export class ItemLandingUnresolvedError extends RunPreflightRefusedError {
   constructor(message: string) {
     super(message);
     this.name = 'ItemLandingUnresolvedError';

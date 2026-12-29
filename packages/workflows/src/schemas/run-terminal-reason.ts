@@ -87,7 +87,7 @@ export const runStopReasonSchema = z.object({
   reason: runExitReasonSchema,
   signal: runStopSignalSchema.optional(),
   /**
-   * Set when run start refused the run in preflight (`isRunPreflightRefusal`). Absent on every
+   * Set when run start refused the run in preflight (`RunPreflightRefusedError`). Absent on every
    * other failure, and on a refusal recorded before this field existed.
    */
   preflight_refusal: z.literal(true).optional(),
@@ -96,7 +96,7 @@ export type RunStopReason = z.infer<typeof runStopReasonSchema>;
 
 /**
  * A preflight refusal's own message, from the run's recorded stop reason and error; undefined
- * for any other failure. It can quote a provider's error, with credential values redacted.
+ * for any other failure. It can quote a provider's or git's error, with credential values redacted.
  */
 export function preflightRefusalText(
   stop: RunStopReason | undefined,
@@ -116,6 +116,18 @@ export function launchFailureReason(
 ): string | undefined {
   if (stop?.reason !== 'launch_failed') return undefined;
   return preflightRefusalText(stop, error) ?? LAUNCH_FAILED_REASON;
+}
+
+/**
+ * Metadata key for a start refused because its base became another branch than its definitions
+ * were read from (core's `BaseChangedRefusedError`). The store writes it in the update that
+ * fails the run. A restart reads it: the branch the run read is then not the base to keep.
+ */
+export const BASE_CHANGED_METADATA_KEY = 'base_changed';
+
+/** Whether the run was refused because its base changed while its start waited. */
+export function refusedForBaseChange(metadata: Record<string, unknown>): boolean {
+  return metadata[BASE_CHANGED_METADATA_KEY] === true;
 }
 
 /**

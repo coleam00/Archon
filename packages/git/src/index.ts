@@ -1,4 +1,4 @@
-export { GitFailure } from './errors';
+export { GitFailure, RemoteUnreadableError } from './errors';
 export type { GitFailureKind } from './errors';
 // Types
 export type {

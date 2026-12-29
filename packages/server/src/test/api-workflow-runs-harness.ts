@@ -299,6 +299,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
@@ -466,8 +467,12 @@ export const mockListQueuedItemStarts = mock<
 export const mockListSkippedItemStarts = mock<
   typeof import('@archon/core/db/resource-starts')['listSkippedItemStarts']
 >(async () => []);
+export const mockOpenRestarts = mock<
+  typeof import('@archon/core/db/resource-starts')['openRestarts']
+>(async () => new Map());
 mock.module('@archon/core/db/resource-starts', () => ({
   ...realResourceStarts,
+  openRestarts: mockOpenRestarts,
   listQueuedItemStarts: mockListQueuedItemStarts,
   listSkippedItemStarts: mockListSkippedItemStarts,
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
@@ -544,10 +549,6 @@ mock.module('@archon/core/db/messages', () => ({
   listMessages: mock(async () => []),
 }));
 
-mock.module('@archon/core/utils/commands', () => ({
-  findCommandFiles: mock(async () => []),
-}));
-
 export const mockResolveRunWorkflow = mock<typeof resolveRunWorkflow>(async () => ({
   ok: true,
   workflow: makeTestResolvedWorkflow({ name: 'deploy' }),
@@ -560,6 +561,7 @@ export const mockReclaimContainerEnv = mock(async () => {});
 mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
   isOwnedWorktreeReleased: async () => false,
+  readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

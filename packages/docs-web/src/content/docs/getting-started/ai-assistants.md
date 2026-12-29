@@ -84,7 +84,9 @@ Claude Code authenticates from its environment, or from its own login when the e
 
 - **Subscription login.** Run `claude /login` once. This is the default for a solo install.
 - **OAuth token.** Run `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...` in `~/.archon/.env`.
-- **API key.** Create a key at [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) and set `CLAUDE_API_KEY=sk-ant-...`. Archon hands it to Claude Code as `ANTHROPIC_API_KEY` only when neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is set, so an OAuth token wins over `CLAUDE_API_KEY`. `archon setup` saves the key you enter as `CLAUDE_API_KEY`, and warns when a different `ANTHROPIC_API_KEY` in your shell or in either Archon env file overrides it.
+- **API key.** Create a key at [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) and set `CLAUDE_API_KEY=sk-ant-...`. Archon hands it to Claude Code as `ANTHROPIC_API_KEY` only when neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is set, so an OAuth token wins over `CLAUDE_API_KEY`. `archon setup` saves the key you enter as `CLAUDE_API_KEY`.
+
+When both `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are set, Claude Code uses `ANTHROPIC_API_KEY`. `archon setup` warns when one of these three keys, set in your shell or in either Archon env file, overrides the login, token or key you chose, and lists every place to remove it from.
 
 With `store: database`, a credential stored in Archon and chosen for a project or the install takes precedence over these settings for its runs; these settings apply only while nothing is stored for the vendor (see [Named credentials](#named-credentials-and-ai-settings)).
 

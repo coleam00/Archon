@@ -36,7 +36,7 @@ Commands use this structure:
 
 ```markdown
 ---
-description: One-line description shown in /commands list
+description: One-line note on what the command does
 argument-hint: <expected-input-format>
 ---
 
@@ -49,11 +49,13 @@ argument-hint: <expected-input-format>
 [Instructions for the AI agent...]
 ```
 
+The chat command `/commands` reads the project's command folders and `~/.archon/commands/` each time it is asked, and lists each file's name and path.
+
 ### Frontmatter Fields
 
 | Field | Required | Purpose |
 |-------|----------|---------|
-| `description` | Recommended | Shown in `/commands` list and workflow routing |
+| `description` | Recommended | Tells people reading the file what the command does |
 | `argument-hint` | Optional | Tells users what input to provide |
 
 ---

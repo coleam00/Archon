@@ -6,7 +6,7 @@
  * run that left the asks.
  *
  * Which hosts a process serves is the caller's to say (the CLI drains the hosts its
- * install's trigger files name): another machine's queue is that machine's to drain.
+ * install covers, `installHosts`): another machine's queue is that machine's to drain.
  * Nothing here is needed for correctness: the starts are durable, and a crash before this
  * leaves them for their host's next drain.
  */

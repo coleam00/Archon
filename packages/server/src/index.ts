@@ -120,6 +120,7 @@ import { appVersion } from './app-version';
 import { serverForgeOptions } from './services/forge-options';
 import { serverOperatorDeps } from './services/operator-deps';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import { onStopSignal } from './stop-signals';
 import { registerServerRoutes } from './server-routes';
 import { startGitCredentialSource } from '@archon/core/github-auth/git-credential-source';
 import { getLog } from './server-log';
@@ -317,9 +318,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
   const { eventWatcher } = resourceStarts;
-  const shutdown = createShutdown({ web, dashboard, chat, tracker, eventWatcher });
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
+  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher }));
   // Published only once shutdown is wired, so a clean stop always removes it.
   recordListeningServer({ port: server.port, host: bind.hostname, storeId });
   chat.host.start();

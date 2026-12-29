@@ -14,7 +14,6 @@ import {
   isGeneratedTaskBranch,
   readWorktreeBranchCreated,
   readWorktreeCreationId,
-  WorktreeLeftoverError,
   type IIsolationStore,
 } from '@archon/isolation';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
@@ -314,6 +313,20 @@ export async function isOwnedWorktreeReleased(
 }
 
 /**
+ * The branch `isolationComplete` finds the worktree this run created by, or undefined when no
+ * active isolation record matches its creation proof. A failed read throws.
+ */
+export async function readOwnedWorktreeBranch(
+  run: WorkflowRun,
+  store: IIsolationStore
+): Promise<string | undefined> {
+  const proof = readOwnedWorktree(run.metadata);
+  if (!proof) return undefined;
+  const env = await store.getById(proof.envId);
+  return proofMatches(env, run, proof) && env.status === 'active' ? env.branch_name : undefined;
+}
+
+/**
  * The checkout is already gone from disk: record that, unless Git still tracks it.
  * isOwnedWorktreeReleased reads the state this leaves.
  */
@@ -346,13 +359,8 @@ export async function reclaimRunWorktree(
     return await reclaimOwnedWorktree(run, store, readers);
   } catch (err) {
     const proof = readOwnedWorktree(run.metadata);
-    // A leftover Git no longer tracks cannot be finished by a retry; its message says so.
-    const next =
-      err instanceof WorktreeLeftoverError
-        ? ''
-        : `. Fix the cause and retry ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`;
     throw new Error(
-      `Could not release worktree for run ${run.id}, environment ${proof?.envId ?? '(unaccounted)'}, checkout ${run.working_path ?? '(missing)'}: ${(err as Error).message}${next}`,
+      `Could not release worktree for run ${run.id}, environment ${proof?.envId ?? '(unaccounted)'}, checkout ${run.working_path ?? '(missing)'}: ${(err as Error).message}. Fix the cause and retry ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`,
       { cause: err }
     );
   }

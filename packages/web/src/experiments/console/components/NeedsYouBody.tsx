@@ -6,20 +6,18 @@
  *
  * It also holds the results of the cards' run actions (`useRunActions`). When an action with a
  * result to show closes its card, the result is shown above the list, until it is dismissed or
- * the page is left. A successful abandon has none.
+ * the page is left. An abandon has one only when it left something behind.
  */
 import type { ReactElement } from 'react';
-import { Link } from 'react-router';
-import { useKeptResults, type KeptResult } from '../lib/action-results';
-import { shortRunId } from '../lib/format';
-import { displayItemKey, inItemFilter } from '../lib/item-key';
+import { useKeptResults } from '../lib/action-results';
+import { inItemFilter } from '../lib/item-key';
 import { waitingCount } from '../lib/pending-input';
-import { runDetailPath, type RunsAttention } from '../primitives/run';
+import type { RunsAttention } from '../primitives/run';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { ClosedCardResults } from './ClosedCardResults';
 import { EmptyState } from './EmptyState';
 import { listedCardKeys, PendingInputList, type PendingInputListProps } from './PendingInputList';
-import { ActionFeedback } from './RunActionButtons';
 
 /** The page's status: the read's error, else that it is being read, else how many wait. */
 export function waitingStatus(
@@ -75,68 +73,18 @@ export function NeedsYouBody({
   const results = closed.filter(({ card }) => inItemFilter(card, itemFilter));
   return (
     <>
-      <ClosedCardResults results={results} showProject={list.showProject} onDismiss={dismiss} />
+      {/* `-top-4` takes up the scroll area's `pt-4`, where cards would show above it. */}
+      <ClosedCardResults
+        results={results}
+        showProject={list.showProject}
+        onDismiss={dismiss}
+        className="sticky -top-4"
+      />
       {/* An empty list is the answer only when everything was read. */}
       {empty && !incomplete ? <EmptyState title={emptyTitle} /> : null}
       {incomplete ? <IncompleteRead error={error} unread={attention?.degraded ?? []} /> : null}
       {empty ? null : <PendingInputList waiting={attention} keep={keep} {...list} />}
     </>
-  );
-}
-
-/**
- * What was done on cards that have since closed. It sticks to the top of the page's scroll area,
- * because the card may have been far down the list; `-top-4` takes up that area's `pt-4`, where
- * cards would show above it.
- */
-function ClosedCardResults({
-  results,
-  showProject,
-  onDismiss,
-}: {
-  results: readonly KeptResult[];
-  showProject: boolean;
-  onDismiss: (cardKey: string) => void;
-}): ReactElement | null {
-  if (results.length === 0) return null;
-  return (
-    <ul className="sticky -top-4 z-10 flex max-h-[40%] shrink-0 flex-col gap-2 overflow-y-auto rounded border border-border-bright bg-surface-elevated px-4 py-3">
-      {results.map(({ card, run, result }) => (
-        <li
-          key={card.key}
-          data-action-result={card.key}
-          className="flex flex-wrap items-center gap-x-3 gap-y-1"
-        >
-          <span className="text-sm font-medium text-text-primary">{run.workflow}</span>
-          <Link
-            className="font-mono text-console-11 text-text-tertiary underline"
-            to={runDetailPath({ id: run.id, projectId: null })}
-          >
-            {shortRunId(run.id)}
-          </Link>
-          {card.item === undefined ? null : (
-            <span className="font-mono text-sm text-text-primary">
-              {displayItemKey(card.item.key)}
-            </span>
-          )}
-          {showProject && card.projectName !== null ? (
-            <span className="truncate text-console-11 text-text-secondary">
-              · {card.projectName}
-            </span>
-          ) : null}
-          <ActionFeedback {...result} />
-          <button
-            type="button"
-            onClick={() => {
-              onDismiss(card.key);
-            }}
-            className="ml-auto rounded border border-border px-2 py-0.5 text-console-11 text-text-tertiary hover:border-border-bright hover:bg-surface-hover hover:text-text-primary"
-          >
-            Dismiss
-          </button>
-        </li>
-      ))}
-    </ul>
   );
 }
 

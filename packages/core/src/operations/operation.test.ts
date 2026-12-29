@@ -11,6 +11,7 @@ import {
   inputInvalidRefusalSchema,
   invokeOperation,
   operationOver,
+  parseOperationInput,
   refusalSet,
   roleAdmits,
   surfaceUnsupportedRefusalSchema,
@@ -319,6 +320,54 @@ test('a refusal for missing input names each missing field once, and keeps every
   expect(refusalFor({ project: 1, change: 'c', yes: true }).message).toBe(
     'missing required input: item; project: Invalid input: expected string, received number'
   );
+});
+
+test('a refused input says which keys were left out, one list per way to complete it', () => {
+  const flat = z.strictObject({
+    project: z.string(),
+    limit: z.number().min(1),
+    yes: z.literal(true),
+    note: z.string().optional(),
+  });
+  const choice = z.union([
+    z.strictObject({ run: z.string().min(1) }),
+    z.strictObject({
+      project: z.string().min(1),
+      item: z.string().min(1),
+      all: z.literal(true).optional(),
+    }),
+  ]);
+  const missing = (input: z.ZodType, raw: unknown) => {
+    const parsed = parseOperationInput({ input }, raw);
+    if (parsed.ok) throw new Error('the input parsed');
+    return parsed.missing;
+  };
+
+  expect(missing(flat, { project: 'p', yes: true })).toEqual([['limit']]);
+  // A literal left out is a key left out, and a malformed value beside one does not hide it.
+  expect(missing(flat, { project: 'p', limit: 0 })).toEqual([['yes']]);
+  expect(missing(flat, { project: 'p', limit: 0, yes: true })).toEqual([]);
+
+  expect(missing(choice, {})).toEqual([['run'], ['project', 'item']]);
+  expect(missing(choice, { item: 'x' })).toEqual([['project']]);
+  expect(missing(choice, { all: true })).toEqual([['project', 'item']]);
+  // Every key of a variant is there with a wrong value, or two variants are mixed: no key to add.
+  expect(missing(choice, { run: '' })).toEqual([]);
+  expect(missing(choice, { project: '', item: '' })).toEqual([]);
+  expect(missing(choice, { run: 'r', item: 'x' })).toEqual([]);
+});
+
+test('the missing keys stay with the parse: a surface gets only the refusal', async () => {
+  const echo = operation(declaration('echo'), {
+    input,
+    result: z.object({ value: z.string() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async (_deps, { value }) => ({ ok: true, result: { value } }),
+  });
+  expect(await invokeOperation(echo, {}, {}, { kind: 'operator' }, 'http')).toEqual({
+    ok: false,
+    refusal: { code: 'input_invalid', message: 'missing required input: value' },
+  });
 });
 
 test('the role alone refuses only an admin entry to a caller who may not admin', () => {

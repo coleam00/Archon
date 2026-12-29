@@ -1,6 +1,7 @@
 import { BUNDLED_IS_BINARY, getPluginsPath, shutdownTelemetry } from '@archon/paths';
 import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { exitWithDrain } from '../utils/exit-with-drain';
+import { recordLoadedPlugins } from '../utils/loaded-plugins';
 import { getLog } from './context';
 
 let providersRegistered = false;
@@ -47,6 +48,8 @@ export async function registerProviders(): Promise<void> {
     );
     installProviderProcessErrorHandlers(claimPiExtensionProcessError);
   }
+  // Before the read, so a plugin installed while it runs counts as a change since.
+  recordLoadedPlugins();
   await registerHostProviders();
   providersRegistered = true;
 }

@@ -64,6 +64,7 @@ function inspectionOf(
       error: null,
       forgeRefusal: null,
       intent,
+      requestId: null,
       requestStatus: null,
       disposition,
       withdrawn: false,
@@ -106,6 +107,7 @@ export function startOperatorDeps(
               const accepted = written.find(start => start.receipt.id === id);
               return accepted === undefined ? null : inspectionOf(accepted, answer, ids);
             },
+            recordAnswerOwed: async () => undefined,
           },
           'start store method'
         ),

@@ -20,7 +20,13 @@ const {
 function render(runs: Run[], expanded = false): string {
   return renderToStaticMarkup(
     <MemoryRouter>
-      <ActiveRunRows runs={runs} showProject={false} selectedRunId={null} expanded={expanded} />
+      <ActiveRunRows
+        runs={runs}
+        showProject={false}
+        selectedRunId={null}
+        expanded={expanded}
+        keep={() => undefined}
+      />
     </MemoryRouter>
   );
 }

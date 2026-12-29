@@ -18,6 +18,7 @@ import {
   type RunFactKey,
 } from './RunPieces';
 import { RunStepList, RunStepStrip } from './RunStepStrip';
+import { CardResults, runCard, type KeepResult } from '../lib/action-results';
 import { runDetailPath, type Run } from '../primitives/run';
 import { runActivity } from '../lib/run-view';
 import { isRunLive, isStalled, runStatusLabel, runTone, statusTextClass } from '../lib/run-status';
@@ -258,11 +259,13 @@ export function ActiveRunRows({
   showProject,
   selectedRunId,
   expanded,
+  keep,
 }: {
   runs: readonly Run[];
   showProject: boolean;
   selectedRunId: string | null;
   expanded: boolean;
+  keep: KeepResult;
 }): ReactElement | null {
   if (runs.length === 0) return null;
   return (
@@ -272,13 +275,14 @@ export function ActiveRunRows({
     >
       <HeaderRow />
       {runs.map(run => (
-        <ActiveRunRow
-          key={run.id}
-          run={run}
-          showProject={showProject}
-          selected={run.id === selectedRunId}
-          expanded={expanded}
-        />
+        <CardResults key={run.id} card={runCard(run)} keep={keep}>
+          <ActiveRunRow
+            run={run}
+            showProject={showProject}
+            selected={run.id === selectedRunId}
+            expanded={expanded}
+          />
+        </CardResults>
       ))}
     </div>
   );

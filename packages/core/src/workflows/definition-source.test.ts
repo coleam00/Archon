@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
-import { definitionsStartCommit } from './binding-definitions';
+import { BaseChangedRefusedError, definitionsStartCommit } from './binding-definitions';
 import {
   DefinitionSourceError,
   discoverBindingWorkflows,
@@ -826,20 +826,38 @@ describe("a queued start's worktree base", () => {
     );
     const run = {
       id: 'run-1',
+      parent_run_id: null,
       metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 
-    const env = async () => process.env;
-    await expect(definitionsStartCommit(run, codebase, undefined, env)).rejects.toThrow(
-      "from origin/release, but now starts on base 'dev'"
+    const host = async () => ({ env: process.env, user: 'none' as const });
+    const refusal = async (refused: Parameters<typeof definitionsStartCommit>[0]) =>
+      definitionsStartCommit(refused, codebase, { remoteIdentity: host }).catch(
+        (error: unknown) => error
+      );
+    const refused = await refusal(run);
+    expect(refused).toBeInstanceOf(BaseChangedRefusedError);
+    expect(String(refused)).toContain("from origin/release, but its base is now 'dev'");
+    expect(String(refused)).toEndWith('archon workflow restart --run run-1');
+    // A restart refuses a run on a pull request's head, so the refusal does not name one.
+    const onHead = String(
+      await refusal({ ...run, metadata: { ...run.metadata, pr_head: { pr: { number: 7 } } } })
     );
+    expect(onHead).toContain("its base is now 'dev'");
+    expect(onHead).toContain('Start it again from its binding');
+    expect(onHead).not.toContain('workflow restart');
     // A named base reads no remote, so an identity that cannot be resolved does not stop it.
-    const unresolvable = async (): Promise<NodeJS.ProcessEnv> => {
+    const unresolvable = async (): Promise<never> => {
       throw new Error('the App is not installed');
     };
-    expect((await definitionsStartCommit(run, codebase, 'release', unresolvable))?.commit).toBe(
-      'c'.repeat(40)
-    );
+    expect(
+      (
+        await definitionsStartCommit(run, codebase, {
+          baseOverride: 'release',
+          remoteIdentity: unresolvable,
+        })
+      )?.commit
+    ).toBe('c'.repeat(40));
   }, 30_000);
 });

@@ -40,7 +40,7 @@ import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
 import { cliWriters } from '../utils/cli-writers';
 import { getArchonConfigPath } from '@archon/paths';
-import { anthropicApiKeySource } from '@archon/providers/claude/credential-env';
+import { claudeEnvCredential } from '@archon/providers/claude/credential-env';
 import { archonEnvFiles, repoScopeRefusal } from '@archon/paths/env-loader';
 import { parse as parseDotenv } from 'dotenv';
 import { copyArchonSkill } from './skill';
@@ -57,6 +57,9 @@ import { reconcilePiCredential } from './setup-pi-credential';
 import { settleSavedAnswers } from './setup-saved-answers';
 import {
   checkExistingConfig,
+  claudeCredentialAnswer,
+  claudeCredentialsInTheWay,
+  conflictingAnswers,
   effectiveEnv,
   envLayers,
   type ExistingConfig,
@@ -201,8 +204,8 @@ async function runSetup(options: SetupOptions): Promise<void> {
     await collectPlatformCredentials(config, platforms, target);
   }
   const writeResult = await writeConfiguration(config, target, agreedKeys, s);
-  // Before the later steps, which can still end setup with the key already saved.
-  warnOverriddenClaudeKey(config.ai, target);
+  // Before the later steps, which can still end setup with the credential already saved.
+  warnOverriddenClaudeCredential(config.ai, target);
 
   await writeInstallDefaults(config.ai);
   await writePiModelPreference(config.ai);
@@ -428,33 +431,46 @@ function reportEnvWrite(writeResult: ReturnType<typeof writeScopedEnv>): void {
 }
 
 /**
- * Say so when the Claude API key just saved is not the one Claude will use, because
- * `ANTHROPIC_API_KEY` outranks it. It only reports: Pi reads that key too, so removing it is
- * the operator's call. Reads the written file, which holds what every earlier question settled.
+ * Say so when the Claude credential the operator just gave is not the one Claude will use, and
+ * where the others are set. It only reports: the shell, the other scope's file and a key Pi also
+ * reads are the operator's to change. Names and places only, never values.
  */
-function warnOverriddenClaudeKey(ai: SetupConfig['ai'], target: SetupTarget): void {
-  const typedKey = ai.claudeAuthType === 'apiKey' ? ai.claudeApiKey?.trim() : undefined;
-  if (!typedKey) return;
+function warnOverriddenClaudeCredential(ai: SetupConfig['ai'], target: SetupTarget): void {
+  const answer = claudeCredentialAnswer(ai);
+  if (!answer) return;
+  // The written file holds what every earlier question settled. It still contradicts the answer
+  // only when the operator chose to keep the saved credential.
   const written = readEnvFile(target.targetEnvPath);
-  // The operator chose to keep the saved Claude credential instead.
-  if (written.CLAUDE_API_KEY?.trim() !== typedKey) return;
+  if (conflictingAnswers([answer], written).length > 0) return;
 
   const layers = envLayers(target, written);
-  const env = effectiveEnv(layers);
-  // Archon passes both on, and which of the two Claude Code uses is not established here.
-  if (env.CLAUDE_CODE_OAUTH_TOKEN) return;
-  if (anthropicApiKeySource(env) !== 'ANTHROPIC_API_KEY') return;
-  if (env.ANTHROPIC_API_KEY?.trim() === typedKey) return;
+  const inTheWay = claudeCredentialsInTheWay(layers, target.targetEnvPath, answer);
+  if (inTheWay.length === 0) return;
 
-  // Every place, not only the winning one: removing that one exposes the next.
-  const places = layers.filter(layer => layer.env.ANTHROPIC_API_KEY).map(({ place }) => place);
-  log.warning(
-    'Claude will use ANTHROPIC_API_KEY, not the Claude API key you entered. Your key is saved as ' +
-      'CLAUDE_API_KEY, which Archon passes to Claude only when ANTHROPIC_API_KEY is not set.\n' +
-      `ANTHROPIC_API_KEY is set in:\n${places.map(place => `  - ${place}`).join('\n')}\n` +
-      'To use the key you entered, remove ANTHROPIC_API_KEY from every place listed, or set it to ' +
-      'the same key. Pi also reads ANTHROPIC_API_KEY for its Anthropic models.'
+  const ownKey = answer.entries[0]?.[0];
+  const given = ownKey ? `the ${answer.label} you entered` : 'your `claude /login` session';
+  const inUse = claudeEnvCredential(effectiveEnv(layers));
+  const headline = inUse
+    ? `Claude will use ${inUse === ownKey ? 'a different ' : ''}${inUse}, not ${given}.`
+    : `Claude will not use ${given}.`;
+  const saved = ownKey ? ` It is saved as ${ownKey} in ${target.targetEnvPath}.` : '';
+  const blocks = inTheWay.map(
+    ({ key, places }) =>
+      `${key} ${key === ownKey ? 'has another value, or a blank one,' : 'is set'} in:\n` +
+      places.map(place => `  - ${place}`).join('\n')
   );
+  const advice = [`To use ${given}, remove each key above from every place listed for it.`];
+  if (inTheWay.some(({ key }) => key === 'ANTHROPIC_API_KEY')) {
+    if (ownKey === 'CLAUDE_API_KEY') {
+      advice.push('Or set ANTHROPIC_API_KEY to the key you entered in every place that sets it.');
+    }
+    advice.push('Pi also reads ANTHROPIC_API_KEY for its Anthropic models.');
+  }
+  const projectFile = target.scope === 'home' ? archonEnvFiles(target.repoPath).repo : undefined;
+  if (projectFile && inTheWay.some(({ places }) => places.includes(projectFile))) {
+    advice.push(`${projectFile} applies only in that project.`);
+  }
+  log.warning([`${headline}${saved}`, ...blocks, ...advice].join('\n'));
 }
 
 function configuredProviderNames(ai: SetupConfig['ai']): string[] {

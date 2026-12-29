@@ -42,8 +42,6 @@ import {
   createCodebase,
   withRegistrationLock,
   getCodebase,
-  updateCodebaseCommands,
-  getCodebaseCommands,
   findCodebaseByRepoUrl,
   findCodebaseByDefaultCwd,
   findCodebaseByPathPrefix,
@@ -332,88 +330,6 @@ describe('codebases', () => {
       );
       const result = await findCodebaseByPathPrefix(P('platform', 'svc', 'deep'));
       expect(result?.id).toBe('svc');
-    });
-  });
-
-  describe('updateCodebaseCommands', () => {
-    test('serializes commands to JSON', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      const commands = {
-        plan: { path: '.claude/commands/plan.md', description: 'Plan feature' },
-        execute: { path: '.claude/commands/execute.md', description: 'Execute plan' },
-      };
-
-      await updateCodebaseCommands('codebase-123', commands);
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_codebases SET commands = $1, updated_at = NOW() WHERE id = $2',
-        [JSON.stringify(commands), 'codebase-123']
-      );
-    });
-  });
-
-  describe('getCodebaseCommands', () => {
-    test('deserializes commands from JSON', async () => {
-      const commands = {
-        plan: { path: '.claude/commands/plan.md', description: 'Plan feature' },
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands }]));
-
-      const result = await getCodebaseCommands('codebase-123');
-
-      expect(result).toEqual(commands);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT commands FROM remote_agent_codebases WHERE id = $1',
-        ['codebase-123']
-      );
-    });
-
-    test('returns empty object for non-existent codebase', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await getCodebaseCommands('non-existent');
-
-      expect(result).toEqual({});
-    });
-
-    test('returns empty object when commands is null', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: null }]));
-
-      const result = await getCodebaseCommands('codebase-123');
-
-      expect(result).toEqual({});
-    });
-
-    test('returns mutable object even when source is frozen (SQLite behavior)', async () => {
-      const frozenCommands = Object.freeze({
-        plan: { path: '.archon/commands/plan.md', description: 'Plan feature' },
-      });
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: frozenCommands }]));
-
-      const commands = await getCodebaseCommands('codebase-123');
-
-      // Must not throw - result should be a mutable copy
-      commands['new-command'] = { path: 'test.md', description: 'Test' };
-      expect(commands['new-command']).toEqual({ path: 'test.md', description: 'Test' });
-      // Original frozen object should be unchanged
-      expect(frozenCommands).not.toHaveProperty('new-command');
-    });
-
-    test('throws on corrupt JSON string (SQLite TEXT column)', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: '{not valid json' }]));
-
-      await expect(getCodebaseCommands('codebase-123')).rejects.toThrow(
-        /Corrupt commands JSON for codebase codebase-123/
-      );
-    });
-
-    test('parses valid JSON string from SQLite TEXT column', async () => {
-      const commands = { plan: { path: 'plan.md', description: 'Plan' } };
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ commands: JSON.stringify(commands) }]));
-
-      const result = await getCodebaseCommands('codebase-123');
-      expect(result).toEqual(commands);
     });
   });
 

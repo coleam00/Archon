@@ -108,6 +108,24 @@ describe('handleMessage — /setproject dispatch', () => {
     expect(mockSelectConversationProject).toHaveBeenCalledWith('db-conv-1', `id-${name}`, 'clear');
   });
 
+  test('where no choice lasts, says how to choose the project and writes nothing', async () => {
+    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
+    mockGetActiveSession.mockResolvedValue(makeSession({ id: 'session-1' }));
+    const platform = { ...makePlatform(), projectChoice: 'Use --project.' };
+
+    await handleMessage(platform, 'conv-1', '/setproject my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
+    expect(mockDeactivateSession).not.toHaveBeenCalled();
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'conv-1',
+      '`/setproject` cannot choose a project here, and nothing was changed. Use --project.'
+    );
+  });
+
   test('writes to the DB conversation id, not the platform conversation id', async () => {
     // Regression: on Telegram/GitHub the platform conversation id (chat id,
     // owner/repo#n) differs from the conversations-table primary key. /setproject

@@ -4,6 +4,8 @@
  */
 import { toBranchName, type BranchName } from '@archon/git';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { RunPreflightRefusedError } from '@archon/workflows/run-preflight-refusal';
 import {
   disposeWorkflowSource,
   prepareWorkflowSource,
@@ -26,8 +28,10 @@ import {
 } from './definition-source';
 import type { WorkflowHost } from './host-store';
 import { LandingBranchRefusedError } from './item-landing';
-import { prepareLaunchBase, remoteReadEnv } from './launch-base';
+import { prepareLaunchBase } from './launch-base';
+import { type RemoteReadIdentity, remoteReadIdentity } from './remote-read';
 import { operatorBase } from './resource-start-landing';
+import { restartRefusalOf } from './run-restart';
 import type { StartItemPlace } from './start-configuration';
 
 /**
@@ -46,13 +50,14 @@ export async function captureBindingDefinitions(
   // node whose own run is scrubbed can start work for a connected user, and an unconnected
   // run-as user gets the scrub, so nothing reaches the host login. Resolved only when a
   // remote is read: a checkout read as it is needs no credential.
-  let remoteEnv: Promise<NodeJS.ProcessEnv> | undefined;
-  const runAsEnv = () => (remoteEnv ??= remoteReadEnv(host.deps, codebase, intent.runAsUserId));
+  let runAs: Promise<RemoteReadIdentity> | undefined;
+  const runAsIdentity = () =>
+    (runAs ??= remoteReadIdentity(host.deps, codebase, intent.runAsUserId));
   const landing =
     item && !operatorBase(intent.bindingId, intent.launch.isolation)
-      ? await preparedLanding(host, codebase, item, runAsEnv)
+      ? await preparedLanding(host, codebase, item, runAsIdentity)
       : undefined;
-  return { ...(await captureSource(host, intent, cwd, codebase, landing, runAsEnv)), landing };
+  return { ...(await captureSource(host, intent, cwd, codebase, landing, runAsIdentity)), landing };
 }
 
 /** A capture, with the workflows discovered in it. */
@@ -67,7 +72,7 @@ async function captureSource(
   cwd: string,
   codebase: Codebase,
   landing: string | undefined,
-  runAsEnv: () => Promise<NodeJS.ProcessEnv>
+  runAsIdentity: () => Promise<RemoteReadIdentity>
 ): Promise<CapturedRead> {
   const read = async (
     options: Parameters<typeof prepareWorkflowSource>[1]
@@ -88,8 +93,8 @@ async function captureSource(
   if (plan.kind === 'directory')
     return read({ sourceRoot: plan.root, definitions: plan.definitions });
   // Resolved before the read: an identity the fire cannot get fails it, with no fallback.
-  await runAsEnv();
-  const input = { ...plan.input, remoteEnv: runAsEnv };
+  await runAsIdentity();
+  const input = { ...plan.input, remoteIdentity: runAsIdentity };
   return readBindingDefinitions(
     intent.launch,
     () =>
@@ -116,10 +121,10 @@ async function preparedLanding(
   host: WorkflowHost,
   codebase: Codebase,
   item: WorkflowItem,
-  remoteEnv: () => Promise<NodeJS.ProcessEnv>
+  remoteIdentity: () => Promise<RemoteReadIdentity>
 ): Promise<string | undefined> {
   try {
-    const launch = { item, inPlace: false, remoteEnv };
+    const launch = { item, inPlace: false, remoteIdentity };
     return (await prepareLaunchBase(host.deps.store, codebase, launch))?.branch;
   } catch (error) {
     if (error instanceof LandingBranchRefusedError) return undefined;
@@ -156,21 +161,33 @@ export async function bindingItem(
   return { projectKey, key: itemKey, item: found?.item ?? null };
 }
 
+/** The base a start would run on is another branch than its definitions were read from. */
+export class BaseChangedRefusedError extends RunPreflightRefusedError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BaseChangedRefusedError';
+  }
+}
+
 /**
  * The commit a run's worktree is cut from when its definitions came from the base branch:
  * the one they were captured at, so code and definitions are one commit. A start that
  * waited in the queue runs on a base as old as its wait. Refused when the base the run
  * now takes is another branch than its definitions came from, since the run would then
- * propose against one branch with the definitions of another. That base is resolved as
- * worktree creation resolves it, so an item that lost its landing branch while it waited
- * (an inherited `part_of` link ended) is compared with the project default, not waved on.
- * With no base named, that reads the remote's default branch, as the run's user (`remoteEnv`).
+ * propose against one branch with the definitions of another. The refusal names the restart,
+ * which reads the definitions again from the base the start takes then (`restartBase`).
+ * The base compared is resolved as worktree creation resolves it, so an item that lost its landing
+ * branch while it waited (an inherited `part_of` link ended) is compared with the project
+ * default, not waved on. With no base named, that reads the remote's default branch, as the
+ * run's user (`remoteIdentity`).
  */
 export async function definitionsStartCommit(
-  run: Pick<WorkflowRun, 'id' | 'metadata'>,
+  run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>,
   codebase: Pick<Codebase, 'default_cwd' | 'default_branch'>,
-  baseOverride: string | undefined,
-  remoteEnv: () => Promise<NodeJS.ProcessEnv>
+  {
+    baseOverride,
+    remoteIdentity,
+  }: { baseOverride?: string; remoteIdentity: () => Promise<RemoteReadIdentity> }
 ): Promise<{ commit: string; branch: BranchName } | undefined> {
   const state = readWorkflowSourceState(run.metadata);
   const definitions = state.kind === 'recorded' ? state.record.definitions : undefined;
@@ -179,12 +196,14 @@ export async function definitionsStartCommit(
     checkout: codebase.default_cwd,
     baseOverride,
     defaultBranch: codebase.default_branch?.trim() || undefined,
-    remoteEnv,
+    remoteIdentity,
   });
   if (branch !== definitions.branch)
-    throw new Error(
+    throw new BaseChangedRefusedError(
       `Run '${run.id}' read its definitions from ${baseRefName(definitions)}, ` +
-        `but now starts on base '${branch}'. Start it again so both come from one branch.`
+        `but its base is now '${branch}', so it was not started. ` +
+        (restartRefusalOf(run)?.message ??
+          `Start it again on its current base: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}`)
     );
   return { commit: definitions.commit, branch: toBranchName(definitions.branch) };
 }

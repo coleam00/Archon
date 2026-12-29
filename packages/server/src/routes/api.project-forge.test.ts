@@ -14,7 +14,7 @@ import type {
   PluginMetadata,
   RepoOverview,
 } from '@archon/forge/operations';
-import { dispatchForge } from '@archon/forge/dispatch';
+import { dispatchForge, type ForgeDispatchResult } from '@archon/forge/dispatch';
 import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import { projectCredentialEnv, type ProjectCodebase } from '@archon/adapters/project-forge-access';
 import { createProjectForgeReader, type ProjectForgeDeps } from '../services/project-forge';
@@ -32,7 +32,7 @@ const github = {
   capabilities: ['resolve', 'repo.overview'],
   token_env: ['GH_TOKEN'],
   display: { name: 'GitHub', icon: 'PHN2Zy8+' },
-  remedies: { unsupported_op: 'Update the plugin.', no_credential: 'Set GH_TOKEN.' },
+  remedies: { unsupported_op: 'Update the plugin.' },
 } satisfies PluginMetadata;
 const gitlab = {
   ...github,
@@ -112,8 +112,6 @@ interface Faults {
 function forgeWorld(
   overview: (request: ForgeRequest) => RepoOverview | ForgeError,
   faults: Faults = {},
-  /** Each plugin's `token_env` from Archon's config, which replaces the plugin's own. */
-  pluginTokenEnv: ReadonlyMap<string, string> = new Map(),
   installed: PluginMetadata[] = [github, gitlab]
 ) {
   const plugins = installed.map(metadata => ({
@@ -129,7 +127,7 @@ function forgeWorld(
     byHost: new Map(plugins.flatMap(plugin => plugin.metadata.hosts.map(host => [host, plugin]))),
     remoteAliases: new Map(),
     hostConfig: new Map(),
-    pluginTokenEnv,
+    pluginTokenEnv: new Map(),
   };
   const calls: { op: string; user: string | undefined }[] = [];
   let now = NOW;
@@ -143,8 +141,12 @@ function forgeWorld(
     },
     dispatch: async (request, options) => {
       calls.push({ op: request.op, user: options.credentialEnv?.FORGE_USER });
-      const answer = (response: object): { response: ForgeResponse } => ({
+      const answer = (
+        response: object,
+        remedy?: string
+      ): Pick<ForgeDispatchResult, 'response' | 'remedy'> => ({
         response: { operationId: request.operationId, ...response } as ForgeResponse,
+        remedy,
       });
       if (request.op === 'resolve') {
         if (faults.resolve) return answer({ ok: false, error: faults.resolve });
@@ -163,7 +165,10 @@ function forgeWorld(
       await held;
       const result = overview(request);
       return 'kind' in result
-        ? answer({ ok: false, error: result })
+        ? answer(
+            { ok: false, error: result },
+            result.kind === 'no_credential' ? 'Connect your login.' : undefined
+          )
         : answer({ ok: true, result: { op: 'repo.overview', value: result } });
     },
     credentialEnv: async (_codebase, userId) => {
@@ -277,7 +282,6 @@ describe('GET /api/codebases/{id}/forge', () => {
     const world = forgeWorld(
       () => ({ kind: 'invalid_request', message: 'unexpected operation' }),
       {},
-      new Map(),
       [{ ...github, capabilities: ['resolve'] }, gitlab]
     );
     expect(await world.get('archon')).toEqual({ status: 200, body: { kind: 'none' } });
@@ -316,19 +320,8 @@ describe('GET /api/codebases/{id}/forge', () => {
       expect(JSON.stringify(body)).not.toContain('"count"');
     }
     const { body } = await failing({ kind: 'no_credential', message: 'no token' }).get('archon');
-    expect(body).toMatchObject({ overview: { status: 'failed', remedy: 'Set GH_TOKEN.' } });
-  });
-
-  test('a missing credential names the token_env Archon is configured with, not the plugin default', async () => {
-    const configured = forgeWorld(
-      () => ({ kind: 'no_credential', message: 'credential environment ACME_TOKEN is not set' }),
-      {},
-      new Map([['github', 'ACME_TOKEN']])
-    );
-    const { body } = await configured.get('archon');
-    if (body.kind !== 'forge' || body.overview.status !== 'failed') throw new Error('no failure');
-    expect(body.overview.remedy).toContain('ACME_TOKEN');
-    expect(body.overview.remedy).not.toContain('GH_TOKEN');
+    // The next step is dispatch's own.
+    expect(body).toMatchObject({ overview: { status: 'failed', remedy: 'Connect your login.' } });
   });
 
   test('a plugin process failure never returns what the process printed', async () => {

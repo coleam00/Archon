@@ -33,7 +33,7 @@ export interface CliWorkflowExecution {
 /**
  * `executorHost` is set only in a `trigger execute --host <hostId>` process: a drain of
  * that host handed it its run, so its run end drains that host too, beside the hosts the
- * install's trigger files name. No other process has a host of its own here.
+ * install covers (`installHosts`). No other process has a host of its own here.
  */
 export async function createCliWorkflowHost(
   execution?: CliWorkflowExecution,

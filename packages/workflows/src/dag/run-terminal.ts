@@ -390,13 +390,9 @@ async function failOnNodeOutcome(
   const failMsg = noneCompleted
     ? noSuccessfulNodesMessage(workflow.name, nodeOutputs, nodeCounts.skipped)
     : partialFailureMessage(workflow.name, nodeOutputs);
-  await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch(
-    (logErr: Error) => {
-      getLog().error(
-        { err: logErr, workflowRunId: workflowRun.id },
-        'dag.workflow_error_log_write_failed'
-      );
-    }
+  getLog().error({ workflowRunId: workflowRun.id, failMsg }, 'dag.node_outcome_failed');
+  await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch((err: Error) =>
+    getLog().error({ err, workflowRunId: workflowRun.id }, 'dag.workflow_error_log_write_failed')
   );
   const msg = formatFailureMessage(
     platform,

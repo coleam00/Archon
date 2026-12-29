@@ -138,7 +138,7 @@ describe("Archon's own git in a process hosting the credential source", () => {
   test("git that carries a run's GitHub identity keeps it; the engine's App helper never replaces it", async () => {
     const { env } = host();
     const repo = checkout(env, true);
-    // A run-as user's scrub or connected helper, read as the run (`remoteReadEnv`) or in a
+    // A run-as user's scrub or connected helper, read as the run (`remoteReadIdentity`) or in a
     // `trigger execute` child the identity was handed to.
     for (const marker of [{ [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }, { WORKFLOW_ID: 'run-1' }]) {
       const identity = {

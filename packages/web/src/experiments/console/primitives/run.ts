@@ -144,6 +144,12 @@ export interface Run {
   adoptedBy?: DetailRun['adopted_by'];
   /** The item's live asks and waits; undefined only on an older detail response. */
   currentItem?: DetailRun['current_item'];
+  /**
+   * The run's restart that waits or runs now, which an abandon leaves alone, as of this read of
+   * the run detail: on a list row its absence says nothing. While a failed run has one, the
+   * console offers and sends no resume of that run (`restartReplacing`).
+   */
+  openRestart?: DetailRun['open_restart'];
   /** The run this one continues or supersedes; null for a run that began fresh. */
   adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
@@ -232,6 +238,7 @@ type RawWorkflowRun = Pick<
       | 'continued_from_run_id'
       | 'adopted_by'
       | 'current_item'
+      | 'open_restart'
     >
   >;
 
@@ -342,6 +349,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     currentItem: raw.current_item,
+    openRestart: raw.open_restart,
     startedAt: raw.started_at,
     lastActivityAt: raw.last_activity_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,

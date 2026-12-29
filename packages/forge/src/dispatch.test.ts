@@ -440,3 +440,77 @@ test.skipIf(process.platform === 'win32').each([
     expect(check.remedy).not.toContain('sentinel-secret');
   }
 );
+
+describe('an operation refused as no_credential gives the remedy of the check', () => {
+  const repo = { host: 'forge.example', path: 'a/b' };
+  const ownText = 'Connect your fixture login.';
+
+  async function discoverToken(tokenEnv?: string) {
+    const discovery = await discoverPlugins({ config: config('token'), env: {} });
+    const [plugin] = discovery.plugins;
+    if (!plugin) throw new Error('Expected the fixture plugin');
+    const stated = {
+      ...plugin,
+      metadata: { ...plugin.metadata, remedies: { no_credential: ownText } },
+    };
+    return {
+      ...discovery,
+      plugins: [stated],
+      byHost: new Map([['forge.example', stated]]),
+      pluginTokenEnv: new Map(tokenEnv ? [['test', tokenEnv]] : []),
+    };
+  }
+
+  test.each([
+    ["the plugin's own variables", undefined, [ownText], []],
+    ['another token_env', 'OTHER_TOKEN', ['Set OTHER_TOKEN'], [ownText, 'TEST_FORGE_TOKEN']],
+    // The plugin's text may warn against setting its own variable, so it is kept.
+    [
+      'a token_env the plugin declares',
+      'TEST_FORGE_TOKEN',
+      ['TEST_FORGE_TOKEN', ownText],
+      ['Set '],
+    ],
+  ])('with %s', async (_, tokenEnv, says, omits) => {
+    const discovery = await discoverToken(tokenEnv);
+    const refused = await dispatchForge(
+      { operationId: 'refused', op: 'checks.state', ref: { repo, number: 1 } },
+      { discovery, env: {} }
+    );
+    expect(refused.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+    for (const text of says) expect(refused.remedy).toContain(text);
+    for (const text of omits) expect(refused.remedy).not.toContain(text);
+    expect(
+      await checkForgeAccess({ repo, operations: ['checks.state'] }, { discovery, env: {} })
+    ).toMatchObject({ ok: false, remedy: refused.remedy });
+    expect(JSON.stringify(refused.audit)).not.toContain(ownText);
+  });
+
+  test('when the plugin itself finds no login', async () => {
+    const options = { config: config('no-login'), env: {} };
+    const refused = await dispatchForge(
+      {
+        operationId: 'no-login',
+        op: 'pr.view',
+        selector: { kind: 'number', ref: { repo, number: 1 } },
+      },
+      options
+    );
+    expect(refused.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+    expect(refused.remedy).toContain('Supply the credential plugin test reads');
+    expect(await checkForgeAccess({ repo, operations: ['pr.view'] }, options)).toMatchObject({
+      ok: false,
+      error: { kind: 'no_credential' },
+      remedy: refused.remedy,
+    });
+  });
+
+  test('and a failure of any other kind gives none', async () => {
+    const failed = await dispatchForge(
+      { operationId: 'other', op: 'checks.state', ref: { repo, number: 1 } },
+      { discovery: await discoverToken(), env: { TEST_FORGE_TOKEN: 'secret' } }
+    );
+    expect(failed.response).toMatchObject({ ok: false, error: { kind: 'invalid_response' } });
+    expect(failed.remedy).toBeUndefined();
+  });
+});

@@ -4,6 +4,7 @@ import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '@archon/paths/shell-word';
 import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { OPERATOR_START_BINDING_ID } from './resource-start';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import {
   stoppedLimitSchema,
@@ -220,6 +221,22 @@ export function refusalStartsAgainText(
     case 'unkept':
       return `binding ${start.bindingId} fires again and starts it`;
   }
+}
+
+/**
+ * What takes a refused start on no item off the list (`listStoredRefusedStarts`): a hand start
+ * stands by itself, any other start for its binding.
+ */
+export function itemlessRefusalClearsText({
+  bindingId,
+  retryable,
+}: {
+  bindingId: string;
+  retryable: boolean;
+}): string {
+  if (bindingId === OPERATOR_START_BINDING_ID)
+    return 'this clears when it is retried; a retry refused at once says so in its own answer';
+  return `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from any event or tick${retryable ? ', a retry included' : ''}, and a refusal of that start takes its place`;
 }
 
 /**

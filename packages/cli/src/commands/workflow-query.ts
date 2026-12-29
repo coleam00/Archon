@@ -14,6 +14,7 @@ import { readItem, readItemOfRun } from '@archon/workflows/item-read';
 import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
+import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
@@ -39,7 +40,7 @@ import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import { getLog, resolveRunTranscriptPath } from './workflow-shared';
-import { queuedStartLines, readQueuedStart } from './queued-start-text';
+import { describeWaitingStart } from './queued-start-text';
 import { awaitAdmission, missingRunLines, readRunTarget } from './run-target';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
@@ -52,7 +53,7 @@ import {
 } from './workflow-transcript';
 import {
   announceWaitAttached,
-  announceWaitQueued,
+  announceWaitStart,
   type WaitOutcome,
   writeWaitOutcome,
 } from './workflow-inspect';
@@ -134,8 +135,8 @@ export async function workflowStatusCommand(
  * stdout; mapping run state onto the process exit code would make a legitimately
  * cancelled run look like a broken command.
  *
- * A start still queued is waited for too: first until a drain admits it, then on its run, the
- * two under one deadline.
+ * A start that is queued, or was sent back to be prepared again, is waited for too: first until a
+ * drain admits it, then on its run, the two under one deadline.
  *
  * `runId` may be the short id printed by `workflow runs` (see readRunTarget).
  */
@@ -170,7 +171,7 @@ export async function workflowWaitCommand(
   return result.kind === 'deadline' ? WAIT_DEADLINE_EXIT : 0;
 }
 
-/** Wait through the queue when `runId` names a queued start, then on the run. */
+/** Wait until the start is admitted when `runId` names one that waits, then on the run. */
 async function waitForTarget(
   host: CliReaders,
   runId: string,
@@ -182,17 +183,17 @@ async function waitForTarget(
   // question only the run can answer.
   let deadlineMs = timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000;
   let target = await readRunTarget(host, runId, cwd);
-  if (target.kind === 'queued') {
+  if (target.kind === 'queued' || target.kind === 'pending') {
     const deadlineAt = deadlineMs === undefined ? undefined : Date.now() + deadlineMs;
-    await announceWaitQueued(await readQueuedStart(host.deps.store, target.request), json);
-    target = await awaitAdmission(host, target.request, deadlineAt);
+    await announceWaitStart(host.deps.store, target, json);
+    target = await awaitAdmission(host, target, deadlineAt);
     if (deadlineAt !== undefined) deadlineMs = Math.max(0, deadlineAt - Date.now());
   }
   if (target.kind === 'missing')
     return { resolvedId: runId, result: { kind: 'not_found', runId, start: target.start } };
-  if (target.kind === 'queued') {
+  if (target.kind !== 'run') {
     const { id } = target.request;
-    return { resolvedId: id, result: { kind: 'deadline', runId: id, observedStatus: 'queued' } };
+    return { resolvedId: id, result: { kind: 'deadline', runId: id, observedStatus: target.kind } };
   }
   const { id } = target.run;
   const result = await waitForRunAttention(host.deps.store, id, {
@@ -237,7 +238,7 @@ export async function followRunTranscript(
 }
 
 /**
- * The run whose transcript `workflow logs` prints. A queued start has none yet: a follower
+ * The run whose transcript `workflow logs` prints. A start that waits has none yet: a follower
  * waits until it is admitted, any other reader is told so. Undefined, with the reason on
  * stderr, when there is no run to read.
  */
@@ -248,16 +249,15 @@ async function readTranscriptRun(
   cwd: string | undefined
 ): Promise<WorkflowRun | undefined> {
   let target = await readRunTarget(host, runId, cwd);
-  if (target.kind === 'queued') {
-    const { request } = target;
-    const lines = queuedStartLines(await readQueuedStart(host.deps.store, request));
+  if (target.kind === 'queued' || target.kind === 'pending') {
+    const { lines } = await describeWaitingStart(host.deps.store, target);
     if (!follow)
       lines.push(
-        `It has no transcript until it starts. Wait for it with: archon workflow logs ${request.id} --follow`
+        `It has no transcript until it starts. Wait for it with: archon workflow logs ${target.request.id} --follow`
       );
     await writeStderr(`${lines.join('\n')}\n`);
     if (!follow) return undefined;
-    target = await awaitAdmission(host, request);
+    target = await awaitAdmission(host, target);
   }
   if (target.kind === 'run') return target.run;
   await writeStderr(`${missingRunLines(runId, target).join('\n')}\n`);
@@ -301,9 +301,17 @@ export async function workflowLogsCommand(
     }
 
     await writeStderr(`Following transcript: ${transcriptPath}\n`);
-    run = await followRunTranscript(host, resolvedId, transcriptPath, state, ended =>
-      TERMINAL_WORKFLOW_STATUSES.includes(ended.status)
-    );
+    const lostOwner = followOwner(host);
+    // It stays attached, as across a pause: the run may be resumed, or abandoned.
+    let saidLost = false;
+    run = await followRunTranscript(host, resolvedId, transcriptPath, state, async read => {
+      if (TERMINAL_WORKFLOW_STATUSES.includes(read.status)) return true;
+      const lost = await lostOwner(read);
+      if (lost !== undefined && !saidLost)
+        await writeStderr(`${ownerLostText(read, lost)}\nStill following.\n`);
+      saidLost = lost !== undefined;
+      return false;
+    });
     if (state.offset === 0) {
       await writeStderr(`${transcriptUnavailableMessage(run, transcriptPath, true)}\n`);
       return 1;

@@ -132,9 +132,24 @@ function connectedGithubEnv(env: NodeJS.ProcessEnv, userToken: string): Record<s
 }
 
 /**
- * Resolve the GitHub token overrides to apply on top of process.env for a run.
+ * Which GitHub identity a user's work runs with, and the env that applies it. `kind` is the
+ * decision; read it rather than inferring it from the env's keys.
  *
- * Conventions:
+ *   - `none`: no per-user identity applies (per-user GitHub off, no user, or the opted-in
+ *     org fallback); the env is empty.
+ *   - `connected`: the user's own token.
+ *   - `scrubbed`: the user has no usable token, whether they never connected or it expired
+ *     or could not be read.
+ */
+export interface UserGithubIdentity {
+  kind: 'none' | 'connected' | 'scrubbed';
+  env: Record<string, string>;
+}
+
+/**
+ * Resolve the GitHub identity to apply on top of process.env for a run.
+ *
+ * Conventions for its env:
  *   - non-empty value → set this env var
  *   - empty string '' → scrub: `gh`/`git` treat an empty value the same as unset
  *   - key absent      → no opinion; inherit from process.env as-is
@@ -148,15 +163,15 @@ export function resolveGithubTokenOverrides(
   userId: string | null | undefined,
   userToken: string | null | undefined,
   env: NodeJS.ProcessEnv = process.env
-): Record<string, string> {
-  if (!perUserEnabled) return {};
-  if (!userId) return {}; // server-initiated trusted run
+): UserGithubIdentity {
+  if (!perUserEnabled) return { kind: 'none', env: {} };
+  if (!userId) return { kind: 'none', env: {} }; // server-initiated trusted run
 
-  if (userToken) return connectedGithubEnv(env, userToken);
+  if (userToken) return { kind: 'connected', env: connectedGithubEnv(env, userToken) };
 
-  if (isOrgTokenFallbackAllowed(env)) return {};
+  if (isOrgTokenFallbackAllowed(env)) return { kind: 'none', env: {} };
 
-  return scrubbedGithubEnv(env);
+  return { kind: 'scrubbed', env: scrubbedGithubEnv(env) };
 }
 
 /** Exported for tests + audit logging — never inject these as user data. */

@@ -45,7 +45,6 @@ import { allocateProjectName, type NewProject } from '../services/project-regist
 import { installRemoteAliases } from '../services/remote-aliases';
 import {
   expandTilde,
-  getCommandFolderSearchPaths,
   ensureProjectStorage,
   ensureProjectStructure,
   getProjectSourcePath,
@@ -58,7 +57,6 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import { shellWord } from '@archon/paths/shell-word';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { parseGitRemote } from '@archon/paths/git-remote';
-import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
 import {
   clonePrivately,
@@ -89,7 +87,6 @@ export interface RegisterResult {
   repositoryUrl: string | null;
   defaultCwd: string;
   defaultBranch: string | null;
-  commandCount: number;
   alreadyExisted: boolean;
 }
 
@@ -203,52 +200,6 @@ export async function inspectProjectBaseBranch(
   };
 }
 
-async function loadRepositoryCommands(
-  codebases: IWorkflowHostStore['codebases'],
-  codebase: Codebase,
-  targetPath: string,
-  repositoryUrl: string | null,
-  alreadyExisted: boolean
-): Promise<RegisterResult> {
-  // Auto-load commands if found
-  let commandsLoaded = 0;
-  for (const folder of getCommandFolderSearchPaths()) {
-    const commandPath = join(targetPath, folder);
-    try {
-      await access(commandPath);
-    } catch (error) {
-      // The project is already registered; an unreadable command folder only skips its commands.
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-        getLog().warn({ err: error, path: commandPath }, 'registration.command_folder_unavailable');
-      }
-      continue;
-    }
-    const markdownFiles = await findCommandFiles(commandPath);
-    if (markdownFiles.length > 0) {
-      const commands = { ...(await codebases.getCodebaseCommands(codebase.id)) };
-      markdownFiles.forEach(({ commandName, relativePath }) => {
-        commands[commandName] = {
-          path: join(folder, relativePath),
-          description: `From ${folder}`,
-        };
-      });
-      await codebases.updateCodebaseCommands(codebase.id, commands);
-      commandsLoaded = markdownFiles.length;
-      break;
-    }
-  }
-
-  return {
-    codebaseId: codebase.id,
-    name: codebase.name,
-    repositoryUrl,
-    defaultCwd: targetPath,
-    defaultBranch: codebase.default_branch ?? null,
-    commandCount: commandsLoaded,
-    alreadyExisted,
-  };
-}
-
 function deriveRepoCloneTarget(validatedUrl: string): {
   workingUrl: string;
   ownerName: string;
@@ -346,7 +297,7 @@ async function reuseRegisteredCheckout(
   if (checkoutPath !== project.default_cwd) {
     await codebases.updateCodebase(project, { default_cwd: checkoutPath });
   }
-  return loadRepositoryCommands(codebases, project, checkoutPath, project.repository_url, true);
+  return registrationResult({ ...project, default_cwd: checkoutPath }, true);
 }
 
 async function validateBaseBranchSyntax(baseBranch: string | undefined): Promise<void> {
@@ -398,15 +349,8 @@ export async function cloneRepository(
   }));
   if (!created) return reuseRegisteredCheckout(codebases, codebase, workingUrl, options, appSource);
 
-  const result = await loadRepositoryCommands(
-    codebases,
-    codebase,
-    codebase.default_cwd,
-    workingUrl,
-    false
-  );
   getLog().info({ name: codebase.name, targetPath: codebase.default_cwd }, 'clone_completed');
-  return result;
+  return registrationResult(codebase, false);
 }
 
 /**
@@ -501,13 +445,7 @@ export async function registerRepository(
     created: false,
   }));
   if (!created) return existingRepository(codebase, options);
-  return loadRepositoryCommands(
-    codebases,
-    codebase,
-    codebase.default_cwd,
-    codebase.repository_url,
-    false
-  );
+  return registrationResult(codebase, false);
 }
 
 /**
@@ -600,18 +538,17 @@ export async function existingRepository(
       existing.repository_url,
       await installRemoteAliases(existing.repository_url)
     );
-  return existingRegistration(existing);
+  return registrationResult(existing, true);
 }
 
-export function existingRegistration(existing: Codebase): RegisterResult {
+export function registrationResult(codebase: Codebase, alreadyExisted: boolean): RegisterResult {
   return {
-    codebaseId: existing.id,
-    name: existing.name,
-    repositoryUrl: existing.repository_url,
-    defaultCwd: existing.default_cwd,
-    defaultBranch: existing.default_branch ?? null,
-    commandCount: 0,
-    alreadyExisted: true,
+    codebaseId: codebase.id,
+    name: codebase.name,
+    repositoryUrl: codebase.repository_url,
+    defaultCwd: codebase.default_cwd,
+    defaultBranch: codebase.default_branch ?? null,
+    alreadyExisted,
   };
 }
 
@@ -747,15 +684,7 @@ export async function registerFolder(
     'project.register_folder_completed'
   );
 
-  return {
-    codebaseId: codebase.id,
-    name: codebase.name,
-    repositoryUrl: null,
-    defaultCwd: resolvedPath,
-    defaultBranch: null,
-    commandCount: 0,
-    alreadyExisted: false,
-  };
+  return registrationResult(codebase, false);
 }
 
 /** Claim a name, create storage and insert the row, unless the folder got registered. */
@@ -794,5 +723,5 @@ function existingFolder(
     );
   }
   rejectExistingChoice(existing, options);
-  return existingRegistration(existing);
+  return registrationResult(existing, true);
 }

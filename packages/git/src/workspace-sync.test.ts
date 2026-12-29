@@ -293,7 +293,7 @@ describe('git utilities', () => {
         newHead: 'abc12345',
         updated: false,
       });
-      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'origin');
+      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'origin', undefined);
     });
 
     test('throws the branch and remote as data when a named branch is not on the remote', async () => {
@@ -499,13 +499,14 @@ describe('git utilities', () => {
       );
     });
 
-    test('passes custom remote to getDefaultBranch when baseBranch not provided', async () => {
+    test('passes custom remote and env to getDefaultBranch when baseBranch not provided', async () => {
       execSpy.mockResolvedValue(output());
       getDefaultBranchSpy.mockResolvedValue(branch('develop'));
 
-      await git.syncWorkspace(repo('/workspace/repo'), undefined, { remote: 'upstream' });
+      const env = { GH_TOKEN: 'user-token' };
+      await git.syncWorkspace(repo('/workspace/repo'), undefined, { remote: 'upstream', env });
 
-      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream');
+      expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream', env);
     });
 
     // Exit 1 and 128 take the same retry path; each retry waits 250 ms more.

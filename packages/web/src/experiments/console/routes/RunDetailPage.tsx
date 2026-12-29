@@ -1,3 +1,4 @@
+import { restartReplacing } from '../lib/open-restart';
 import { useStuckRun } from '../lib/use-stuck-run';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -5,8 +6,7 @@ import { useKeymap, type Binding } from '../lib/keymap';
 import { useRunDetailSelection } from '../lib/use-run-detail-selection';
 import { RunDetailHeader } from '../components/RunDetailHeader';
 import { RunStream } from '../components/RunStream';
-import { RunActionBar } from '../components/RunActionBar';
-import { StuckRunActions } from '../components/StuckRunActions';
+import { RunPageActions } from '../components/RunPageActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
 import { SubRunsBlock } from '../components/SubRunsBlock';
@@ -44,7 +44,7 @@ type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
  * answer it in place.
  *
  * Updates flow through SSE (lib/sse.ts) with a 30s safety-net refetch
- * for runs that are still running/paused.
+ * for runs that are still running/paused, and for a failed run while its restart is open.
  */
 const TOGGLE_KEYS = {
   system: 'archon.console.showSystem',
@@ -182,11 +182,17 @@ function useRunDetailData(runId: string | undefined) {
   // sleep/wake, mobile transitions) the EventSource will reconnect but we
   // may have missed terminal events in the meantime. A 30s heartbeat refetch
   // while status is non-terminal catches that without being polling proper —
-  // it stops the moment the run hits a terminal state.
+  // it stops the moment the run hits a terminal state. A failed run's page keeps it
+  // while a restart of the run is open: the restart's events do not name this run, so
+  // nothing else would bring Resume back once that restart ends or is withdrawn.
   const status = detail?.run.status;
+  const live =
+    status === 'running' ||
+    status === 'paused' ||
+    (detail !== undefined && detail !== null && restartReplacing(detail.run) !== undefined);
   useEffect(() => {
     if (runId === undefined) return;
-    if (status !== 'running' && status !== 'paused') return;
+    if (!live) return;
     const id = setInterval(() => {
       invalidate(K.run(runId));
       invalidate(K.railAttention);
@@ -198,7 +204,7 @@ function useRunDetailData(runId: string | undefined) {
     return (): void => {
       clearInterval(id);
     };
-  }, [runId, status, conversationPlatformId]);
+  }, [runId, live, conversationPlatformId]);
 
   // Surface the artifact count on the tab even when the user hasn't visited
   // the panel yet. Cheap call — the server walks one directory.
@@ -641,14 +647,7 @@ export function RunDetailPage(): ReactElement {
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
-        {stuck === undefined ? (
-          // Keyed, as below: what one run's action answered must not show on the next run opened.
-          <RunActionBar key={run.id} run={run} />
-        ) : (
-          <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
-            <StuckRunActions key={stuck.runId} stuck={stuck} />
-          </div>
-        )}
+        <RunPageActions key={run.id} run={run} stuck={stuck} />
       </section>
     </StreamContextProvider>
   );

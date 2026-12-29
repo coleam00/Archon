@@ -314,6 +314,21 @@ describe('discoverAllWorkflows — remote sync', () => {
     }
   );
 
+  test("tells the prompt how the platform's user chooses the project", async () => {
+    await handleMessage({ ...makePlatform(), projectChoice: 'Use --project.' }, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+    expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.any(Array),
+      expect.any(Array),
+      expect.any(String),
+      expect.objectContaining({ projectChoice: 'Use --project.' })
+    );
+  });
+
   test('selects CLI guidance without native tools for a scoped non-native-tool provider', async () => {
     const providers = await import('@archon/providers');
     const capsMock = providers.getProviderCapabilities as ReturnType<typeof mock>;

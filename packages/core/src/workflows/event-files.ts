@@ -260,6 +260,28 @@ export async function readEventFiles(directory = getEventsPath()): Promise<Event
   return { directory, sources, bindings, unlisted };
 }
 
+const boundHostSchema = z.string().trim().min(1);
+
+/**
+ * The hosts the bindings of observing sources name in `binding.hostId`: wake observation records
+ * starts on them, so this install drains them (`installHosts`). A source without `observe` only
+ * takes deliveries, and on a shared database its binding may name another machine's host, which
+ * that machine drains, so it is left out. A binding with a fault still names its host, and a
+ * file that does not read names none: the observation pass and attention report both.
+ */
+export async function readObservedBindingHosts(directory = getEventsPath()): Promise<string[]> {
+  const { sources, bindings } = await readEventFiles(directory);
+  const observing = new Set(
+    sources.flatMap(({ entry }) => (entry?.observe ? [entry.sourceInstanceId] : []))
+  );
+  const hosts = bindings.flatMap(({ entry }) => {
+    if (!entry || !observing.has(entry.sourceInstanceId)) return [];
+    const host = boundHostSchema.safeParse(entry.binding.hostId);
+    return host.success ? [host.data] : [];
+  });
+  return [...new Set(hosts)];
+}
+
 /** The faults that show without loading a plugin: the files', and an unlisted directory's. */
 export function eventFileFaults({ sources, bindings, unlisted }: EventFiles): TriggerFileReport[] {
   return [

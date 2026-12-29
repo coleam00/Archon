@@ -1,7 +1,8 @@
 /**
  * What a `workflow wake --watch` started by the installed wake job knows about that job: the
  * job's definition file it follows and the record of its passes.
- * The env files a watch loaded are followed by every watch, job or not (`watchedEnv`).
+ * The env files and plugins a watch loaded are followed by every watch, job or not
+ * (`watchedInputs`).
  * The job discards the watch's output, so this record is what `wake schedule status`,
  * `trigger check` and `archon update` read. The job's definition sets its launch key in the
  * watch's environment (`SCHEDULE_KEY_ENV`), and only a watch whose key is the installed
@@ -24,12 +25,14 @@ import {
   type WakeLastPass,
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
-import { createLogger } from '@archon/paths';
+import { createLogger, getPluginsPath } from '@archon/paths';
+import { installedPluginsPath } from '@archon/plugin-manifest/store';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { archonEnvFiles } from '@archon/paths/env-loader';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
+import { installedPluginsIdentity, loadedPluginsIdentity } from '../utils/loaded-plugins';
 import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
 import { workflowWakeScheduleTarget } from './wake-schedule';
 
@@ -54,34 +57,48 @@ function fileIdentity(path: string): string | undefined {
   return found && `${String(found.ino)}:${String(found.mtimeMs)}:${String(found.ctimeMs)}`;
 }
 
-/** An env file a watch loaded, and which file it was. */
-export interface WatchedEnvFile {
+/**
+ * What a watch loaded once at boot and does not load again: an env file, or the installed
+ * plugins. `stop` is the code its change is reported with, and `identity` which one it was.
+ */
+export interface WatchedInput {
+  stop: 'env_changed' | 'plugins_changed';
   path: string;
   identity: string | undefined;
 }
 
 /**
- * The install's env files as a watch loaded them at boot. The continuations it resumes run in
- * its process on that env, so every watch takes this snapshot: the job's watch stops on a
- * change, so the job restarts it on the new env, and any other watch warns. A one-shot wake
+ * The install's env files and plugins as a watch loaded them at boot. The continuations it
+ * resumes and the starts it prepares run in its process on both, so every watch takes this
+ * snapshot: the job's watch stops on a change, so the job restarts it on the new ones, and any
+ * other watch warns. `archon update` replaces the binary before the plugins, so a watch started
+ * between the two holds providers of the old version until it restarts for them. A one-shot wake
  * ends after its pass, so it follows none.
  */
-export function watchedEnv(watch: boolean): WatchedEnvFile[] {
+export function watchedInputs(watch: boolean): WatchedInput[] {
   if (!watch) return [];
   const { user, repo } = archonEnvFiles();
   // A file absent at boot has no identity, so creating it later is a change too.
   const paths = repo === undefined ? [user] : [user, repo];
-  return paths.map(path => ({ path, identity: fileIdentity(path) }));
+  return [
+    ...paths.map(path => ({ stop: 'env_changed' as const, path, identity: fileIdentity(path) })),
+    {
+      stop: 'plugins_changed',
+      path: installedPluginsPath(getPluginsPath()),
+      identity: loadedPluginsIdentity(),
+    },
+  ];
 }
 
 /**
- * The first env file that is not the one in `env`, with its identity now. Only the file's
- * identity is read, never its contents.
+ * The first of `inputs` that is not the one loaded, with its identity now. Only file identities
+ * are read, never contents.
  */
-export function envChange(env: readonly WatchedEnvFile[]): WatchedEnvFile | undefined {
-  for (const file of env) {
-    const identity = fileIdentity(file.path);
-    if (identity !== file.identity) return { path: file.path, identity };
+export function inputChange(inputs: readonly WatchedInput[]): WatchedInput | undefined {
+  for (const input of inputs) {
+    const identity =
+      input.stop === 'plugins_changed' ? installedPluginsIdentity() : fileIdentity(input.path);
+    if (identity !== input.identity) return { ...input, identity };
   }
   return undefined;
 }
@@ -108,7 +125,7 @@ function launchKey(): string | undefined {
  * its job is removed, so the watch stops itself once that file is gone or is another file:
  * `remove` deletes it, and an `install` after a `remove` writes a new one, even before this
  * watch next looks. Any other watch has nothing to follow and never stops for this; the env
- * files are followed by every watch (`watchedEnv`).
+ * files and plugins are followed by every watch (`watchedInputs`).
  * `revision` is the engine the watch loaded; `scheduler` reaches a scheduler's files elsewhere.
  */
 export async function followedWakeJob(
@@ -138,9 +155,13 @@ export async function followedWakeJob(
 
 /**
  * Why a watch stops (a watch its job follows) or must restart (the engine changed): the codes
- * its `--json` lines carry. The hand-started watch's env warning carries `env_changed` too.
+ * its `--json` lines carry. A hand-started watch's warning carries a `WatchedInput` code too.
  */
-export type WakeWatchStop = 'job_removed' | 'job_replaced' | 'env_changed' | 'engine_changed';
+export type WakeWatchStop =
+  | 'job_removed'
+  | 'job_replaced'
+  | WatchedInput['stop']
+  | 'engine_changed';
 
 /** A watched file that changed and why. Only the file's path is reported, never its contents. */
 export interface WakeWatchChange {
@@ -148,25 +169,20 @@ export interface WakeWatchChange {
   path: string;
 }
 
-/** An env file the watch loaded changed: the one place the `env_changed` code is written. */
-export function envChanged(file: WatchedEnvFile): WakeWatchChange {
-  return { stop: 'env_changed', path: file.path };
-}
-
 /**
- * Why the watch must stop for its job: the job was removed or replaced, or an env file it
- * loaded changed (`env`, from `envChange`). The job checks come first, so a
- * removed job is reported ahead of an env change seen in the same check. The job starts a new
- * watch on its interval, which loads the files again.
+ * Why the watch must stop for its job: the job was removed or replaced, or something it
+ * loaded changed (`input`, from `inputChange`). The job checks come first, so a removed job is
+ * reported ahead of a change seen in the same check. The job starts a new watch on its interval,
+ * which loads everything again.
  */
 export function wakeJobChange(
   job: FollowedWakeJob,
-  env: WatchedEnvFile | undefined
+  input: WatchedInput | undefined
 ): WakeWatchChange | undefined {
   const now = fileIdentity(job.path);
   if (now === undefined) return { stop: 'job_removed', path: job.path };
   if (now !== job.identity) return { stop: 'job_replaced', path: job.path };
-  return env && envChanged(env);
+  return input && { stop: input.stop, path: input.path };
 }
 
 /** What a failed write of the record is logged with: its path and the filesystem's error. */

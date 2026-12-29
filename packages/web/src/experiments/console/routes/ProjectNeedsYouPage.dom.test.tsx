@@ -16,6 +16,7 @@ import type {
   RunFailedEntry,
   StoppedEntry,
 } from '../primitives/run';
+import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -418,6 +419,7 @@ test('a failed run whose restart is queued says so on a fresh page, and offers R
   // As the attention endpoint sends it, so the page reads the restart from the response alone.
   const queued = 'a restart of it is queued as queued-1: archon workflow get queued-1';
   const offered = 'to clear this, start it again from its record';
+  const withdraw = 'archon trigger withdraw --request queued-1';
   const item = (openRestart?: object) => ({
     kind: 'run_failed',
     ref: 'run-failed:run-6',
@@ -438,14 +440,24 @@ test('a failed run whose restart is queued says so on a fresh page, and offers R
     answerRefusals: {},
     lines: { [entry.ref]: [line] },
   });
-  let response = listed(
-    item({ receiptId: 'receipt-1', status: 'queued', runId: 'queued-1' }),
-    queued
-  );
+  const open_restart = {
+    receiptId: 'receipt-1',
+    status: 'queued',
+    runId: 'queued-1',
+    withdrawCommand: withdraw,
+  } as const;
+  let response = listed(item(open_restart), queued);
   const originalFetch = globalThis.fetch;
+  const originalConfirm = globalThis.confirm;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) =>
-      Response.json(String(input).startsWith('/api/runs/attention') ? response : {}),
+      Response.json(
+        String(input).startsWith('/api/runs/attention')
+          ? response
+          : String(input) === '/api/workflows/runs/run-6'
+            ? { ...detailFixture, run: { ...detailFixture.run, open_restart } }
+            : {}
+      ),
     { preconnect: originalFetch.preconnect }
   );
   try {
@@ -462,11 +474,26 @@ test('a failed run whose restart is queued says so on a fresh page, and offers R
     await reread();
     expect(entryLines(root, 'run-failed:run-6')).toEqual([queued]);
     expect(buttons()).toEqual(['Abandon']);
+    const questions: (string | undefined)[] = [];
+    globalThis.confirm = question => {
+      questions.push(question);
+      return false;
+    };
+    await act(async () =>
+      root
+        .querySelector<HTMLButtonElement>('[data-attention-entry="run-failed:run-6"] button')
+        ?.click()
+    );
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(questions).toEqual([
+      `Abandon the inspect run? It is cancelled and cannot be resumed. Its restart (queued-1) still waits to start and will run. To drop it: ${withdraw}`,
+    ]);
     response = listed(item(), offered);
     await reread();
     expect(entryLines(root, 'run-failed:run-6')).toEqual([offered]);
     expect(buttons()).toEqual(['Resume', 'Restart', 'Abandon']);
   } finally {
+    globalThis.confirm = originalConfirm;
     globalThis.fetch = originalFetch;
   }
 });
@@ -978,6 +1005,7 @@ test('a stopped card with resumeAfterFix offers Resume before Restart, and Resum
   const resumed: unknown[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/workflows/runs/run-9') return Response.json(detailFixture);
       if (String(input) !== '/api/run/resume') return new Promise<Response>(() => {});
       resumed.push(JSON.parse(String(init?.body)));
       return Response.json({ runs: [{ runId: 'run-9', workflowName: 'stage-build' }] });
@@ -1093,4 +1121,58 @@ test("a refused restart's card offers that restart again, shows its refusal, and
   } finally {
     server.restore();
   }
+});
+
+/**
+ * Abandons the only card, confirmed, against a server that answers with `left` and then lists
+ * nothing; returns the page once that list is read.
+ */
+async function abandonOnlyCard(left: Parameters<typeof abandonAnswer>[0]): Promise<HTMLElement> {
+  const originalFetch = globalThis.fetch;
+  const originalConfirm = globalThis.confirm;
+  const posted: unknown[] = [];
+  globalThis.confirm = () => true;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === '/api/run/abandon') {
+        posted.push(JSON.parse(String(init?.body)));
+        return Response.json(abandonAnswer(left));
+      }
+      if (path === '/api/workflows/runs/run-1') return Response.json(detailFixture);
+      return Response.json(path.startsWith('/api/runs/attention') ? nothingListed : {});
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Abandon');
+    await listRead();
+    expect(posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector('[data-attention-entry]')).toBeNull();
+    return root;
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.confirm = originalConfirm;
+  }
+}
+
+test('what an abandon left behind stays on the page after its card closes, until dismissed', async () => {
+  const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
+  const root = await abandonOnlyCard({ cascadeFailures: 2, cleanupWarnings: [warning] });
+  const shown = root.querySelector('[data-action-result]');
+  expect(shown?.textContent).toContain('2 sub-run(s) could not be stopped');
+  expect(shown?.textContent).toContain(warning);
+  await pressIn(shown ?? undefined, 'Dismiss');
+  expect(root.querySelector('[data-action-result]')).toBeNull();
+});
+
+test('an abandon that left a parent paused names it after its card closes', async () => {
+  const root = await abandonOnlyCard({ blockedParentRunId: 'parent-99' });
+  expect(root.querySelector('[data-action-result]')?.textContent).toContain('Parent run parent-99');
+});
+
+test('an abandon that left nothing behind closes its card without a result', async () => {
+  const root = await abandonOnlyCard({});
+  expect(root.querySelector('[data-action-result]')).toBeNull();
 });

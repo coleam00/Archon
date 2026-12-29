@@ -19,6 +19,7 @@
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
+import { readOpenRestarts } from './schemas/start-acceptance';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import {
@@ -469,7 +470,7 @@ export async function runFailedItems(
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(ids, ['workflow_failed']);
-  const restarts = await store.openRestarts(ids);
+  const restarts = await readOpenRestarts(store, ids);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];
   for (const run of runs) {
@@ -636,9 +637,9 @@ export async function usageLimitedStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that still stop it, or per
- * binding when they name no item, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
- * that holds on the item included; nothing here changes them.
+ * The refused starts the store lists (`listRefusedStarts`), on an item or none, as queue items,
+ * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end that
+ * holds on the item included; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore

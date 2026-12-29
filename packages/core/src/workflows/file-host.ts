@@ -207,11 +207,6 @@ export async function createFileWorkflowHost(
             if (value !== undefined) Object.assign(row, { [field]: value });
           }
         }),
-      getCodebaseCommands: async id => (await records.codebases.getCodebase(id))?.commands ?? {},
-      updateCodebaseCommands: (id, commands) =>
-        updateCodebase(id, row => {
-          row.commands = commands;
-        }),
     },
     users: {
       getUserById: async id => {

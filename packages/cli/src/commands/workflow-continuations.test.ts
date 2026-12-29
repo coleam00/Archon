@@ -162,12 +162,14 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
 }
 import type { EventSetSnapshot } from '@archon/core/workflows/event-set';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
-import { workflowContinuationCommand } from './workflow-continuations';
+import { workflowContinuationCommand as continuationCommand } from './workflow-continuations';
+import { recordLoadedPlugins } from '../utils/loaded-plugins';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
 import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import { refusedStartFields } from '@archon/workflows/refused-start';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { captureCommand } from '../test-support/command';
-import { envChange, followedWakeJob, lastPassRecorder } from './wake-job';
+import { followedWakeJob, inputChange, lastPassRecorder } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
 import {
@@ -186,6 +188,12 @@ afterAll(() => {
   if (savedTriggerHost === undefined) delete process.env.ARCHON_TRIGGER_HOST;
   else process.env.ARCHON_TRIGGER_HOST = savedTriggerHost;
 });
+
+/** The command as a new process runs it: its plugins are recorded as it registers them. */
+const workflowContinuationCommand: typeof continuationCommand = (...args) => {
+  recordLoadedPlugins();
+  return continuationCommand(...args);
+};
 
 /** The hosts drained other than the install's own, in order. */
 const observedDrains = (): string[] =>
@@ -1387,11 +1395,72 @@ test('a host whose drain failed is drained again on the next pass, with no new o
       drain: 'build-host',
       refusedStarts: [],
       error: "host 'build-host' drain failed: database unavailable",
-      hint: 'A running watch retries it on its next pass; otherwise run archon trigger drain --host build-host.',
+      hint: 'The next wake pass on this install drains it again; archon trigger drain --host build-host does it now.',
     });
     expect(observedDrains()).toEqual(['build-host', 'build-host']);
   });
 });
+
+test.each([
+  ['a new watch', true],
+  ['a one-shot wake', undefined],
+] as const)(
+  'a host whose drain failed before the watch ended is drained by %s',
+  async (_label, watch) => {
+    const home = await mkdtemp(join(tmpdir(), 'archon-wake-owed-'));
+    const savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    try {
+      // Only the source's binding names the host: no trigger file does.
+      await writeEventFiles([
+        {
+          sourceInstanceId: 'github',
+          module: 'archon:github',
+          config: {},
+          observe: { everySeconds: 60 },
+          bindings: [{ binding: { bindingId: 'build', hostId: 'build-host' } }],
+        },
+      ]);
+      // Every drain of the host fails until this watch has stopped.
+      const observed = observation(['woken']);
+      drain.mockImplementation(async ({ hostId }) => {
+        if (hostId !== 'build-host') return;
+        process.emit('SIGTERM');
+        throw new Error('database unavailable');
+      });
+      await workflowContinuationCommand(
+        host,
+        [],
+        { json: true, watch: true },
+        async () => observed.value
+      );
+      expect(observedDrains()).toContain('build-host');
+
+      // The wait is closed, so the next process observes nothing about the start.
+      drain.mockClear();
+      drain.mockImplementation(async ({ hostId }) => {
+        if (watch && hostId === 'build-host') process.emit('SIGTERM');
+      });
+      const quiet = observation([]);
+      quiet.pass.mockImplementation(async () => []);
+      if (watch)
+        // A watch that never drains the host ends after its second pass, and fails below.
+        scan.mockResolvedValueOnce([]).mockImplementation(async () => {
+          process.emit('SIGTERM');
+          return [];
+        });
+      const code = await withoutSleeps(() =>
+        workflowContinuationCommand(host, [], { json: true, watch }, async () => quiet.value)
+      );
+      expect(code).toBe(0);
+      expect(observedDrains()).toEqual(['build-host']);
+    } finally {
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
+      await removeTempTree(home);
+    }
+  }
+);
 
 /** Drains of the observed host refuse its start on the first pass, and also fail with `fault`. */
 function refuseObservedStart(fault?: Error): void {
@@ -1833,13 +1902,53 @@ test('a repo-scope env file created after the watch started is a change', async 
   try {
     // The watch's cwd had no `.archon/.env` when it started.
     const repoEnv = join(root, '.archon', '.env');
-    const env = [{ path: repoEnv, identity: undefined }];
-    expect(envChange(env)).toBeUndefined();
+    const env = [{ stop: 'env_changed' as const, path: repoEnv, identity: undefined }];
+    expect(inputChange(env)).toBeUndefined();
     await mkdir(join(root, '.archon'));
     await writeFile(repoEnv, 'CLAUDE_CODE_OAUTH_TOKEN=x\n');
-    expect(envChange(env)).toMatchObject({ path: repoEnv });
+    expect(inputChange(env)).toMatchObject({ path: repoEnv });
   } finally {
     await removeTempTree(root);
+  }
+});
+
+test("the job's watch stops when a plugin it loaded is updated, and the next one keeps running", async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-plugins-')));
+  try {
+    const definition = join(home, 'job.xml');
+    await writeFile(definition, 'job');
+    const plugin = join(home, 'plugins', 'installed', 'acme', 'repo', 'provider-claude');
+    await mkdir(plugin, { recursive: true });
+    await writeFile(join(plugin, 'receipt.json'), '{"version":"0.20.1"}');
+    // `archon update` has replaced the binary and started this watch; its plugins step ends
+    // during the first pass.
+    let passes = 0;
+    scan.mockImplementation(async () => {
+      passes++;
+      if (passes === 1) await writeFile(join(plugin, 'receipt.json'), '{"version":"0.20.2-new"}');
+      if (passes === 3) process.emit('SIGTERM');
+      return [];
+    });
+    const watch = (): Promise<number> =>
+      withHome(home, undefined, () =>
+        withoutSleeps(async () => {
+          startedByJob(definition);
+          return workflowContinuationCommand(host, [], { json: true, watch: true });
+        })
+      );
+    expect(await watch()).toBe(0);
+    expect(passes).toBe(1);
+    expect(output.at(-1)).toEqual({
+      ok: true,
+      action: 'wake',
+      stop: 'plugins_changed',
+      path: join(home, 'plugins', 'installed'),
+    });
+    // The watch the job starts next loads the new version, so it has nothing to stop for.
+    expect(await watch()).toBe(0);
+    expect(passes).toBe(3);
+  } finally {
+    await removeTempTree(home);
   }
 });
 

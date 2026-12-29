@@ -498,7 +498,12 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         ],
       });
       const pending = await entry();
-      expect(pending.openRestart).toEqual({ receiptId, status: 'pending', runId: null });
+      expect(pending.openRestart).toEqual({
+        receiptId,
+        status: 'pending',
+        runId: null,
+        withdrawCommand: `archon trigger withdraw --request ${receiptId}`,
+      });
       expect(pending.text).toContain(`archon trigger withdraw --request ${receiptId}`);
 
       const { launch, start } = resourceStartFixtures(
@@ -511,7 +516,12 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       const prepared = launch();
       await store.completeStartBindingPreparation({ ...owner, launch: prepared });
       const queued = await entry();
-      expect(queued.openRestart).toEqual({ receiptId, status: 'queued', runId: prepared.run.id });
+      expect(queued.openRestart).toEqual({
+        receiptId,
+        status: 'queued',
+        runId: prepared.run.id,
+        withdrawCommand: `archon trigger withdraw --request ${prepared.run.id}`,
+      });
       expect(queued.text).toContain(`a restart of it is queued as ${prepared.run.id}`);
       expect(queued.text).toContain(`archon trigger withdraw --request ${prepared.run.id}`);
       expect(queued.text).toContain(`abandon --run ${failed}`);

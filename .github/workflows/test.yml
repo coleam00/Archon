@@ -836,6 +836,9 @@ jobs:
       - name: Slack upgrade on persistent volumes, offline
         run: bash scripts/test-docker-slack-upgrade.sh archon-ci:test
 
+      - name: Cancel a detached run in the container
+        run: bash scripts/test-docker-cancel.sh archon-ci:test
+
       - name: Set up QEMU for arm64 plugin verification
         uses: docker/setup-qemu-action@v3
         with:

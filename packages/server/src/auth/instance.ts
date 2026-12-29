@@ -39,6 +39,7 @@ import {
   type McpOAuthTokenAuthMethod,
 } from './mcp-oauth';
 import { mcpOAuthClientExpiry } from './mcp-oauth-client-expiry';
+import { withLoggedFetchFailure } from './mcp-oauth-refusals';
 import { CLIENT_ADDRESS_HEADER } from './client-address';
 
 const log = createLogger('web-auth');
@@ -161,14 +162,14 @@ function mcpOAuthPlugins(
   });
   const providerPlugin: BetterAuthPlugin = provider;
   const cimdPlugin: BetterAuthPlugin = cimd({
-    fetchClientMetadataResource,
+    fetchClientMetadataResource: withLoggedFetchFailure(fetchClientMetadataResource),
     metadataProfile: 'mcp-2026-07-28',
   });
   return [
     providerPlugin,
     cimdPlugin,
     mcpOAuthClientExpiry(),
-    archonMcpOAuthPlugin(provider.options),
+    archonMcpOAuthPlugin(provider.options, oauth.issuer),
   ];
 }
 
@@ -182,6 +183,12 @@ function mcpOAuthPlugins(
  *   provider's `advertisedMetadata` changes only the document: registration still defaults an
  *   omitted method to `client_secret_basic` and accepts every method the provider implements,
  *   and no option narrows either.
+ * - A before-hook on any request whose body carries the signed `oauth_query`, the provider's own
+ *   test for one that resumes a client's authorization, such as a sign-in or sign-up. The
+ *   provider takes `iss` from the base URL, which is inferred from the forwarded request, so the
+ *   hook sets it to the published issuer. `forMcpOAuth` cannot move such a request instead:
+ *   Better Auth trusts the request's own origin, so a browser on localhost would be refused. By
+ *   the time a hook runs, the trusted origins are settled.
  * - An after-hook on `/oauth2/revoke` (RFC 7009), for two gaps in the provider:
  *   - When a client revokes its refresh token, the provider revokes only that token and the
  *     access tokens issued from it, while RFC 7009 §2.1 ends the grant. The hook ends it through
@@ -194,7 +201,7 @@ function mcpOAuthPlugins(
  *     client check only for a token it could not revoke, and before it only when the request
  *     carried no token, so the hook answers 200 when a token was sent.
  */
-function archonMcpOAuthPlugin(providerOptions: ReturnType<typeof mcp>['options']) {
+function archonMcpOAuthPlugin(providerOptions: ReturnType<typeof mcp>['options'], issuer: string) {
   return {
     id: 'archon-mcp-oauth',
     endpoints: {
@@ -224,6 +231,14 @@ function archonMcpOAuthPlugin(providerOptions: ReturnType<typeof mcp>['options']
             }
             return undefined;
           }),
+        },
+        {
+          matcher: ctx => Boolean(ctx.body?.oauth_query),
+          // Better Auth merges the outer `context` into the request; the inner one is the auth
+          // context the provider reads `baseURL` from.
+          handler: createAuthMiddleware(async () => ({
+            context: { context: { baseURL: issuer } },
+          })),
         },
       ],
       after: [
@@ -291,7 +306,8 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   const secret = env.BETTER_AUTH_SECRET ?? '';
   // The public URL's origin is trusted, not made Better Auth's baseURL: a fixed baseURL
   // would refuse a browser on localhost or another origin. baseURL stays inferred from each
-  // request, as for an install without a public URL. startServer has already refused a bad
+  // request, as for an install without a public URL, except where a request resumes an MCP
+  // client's authorization (archonMcpOAuthPlugin). startServer has already refused a bad
   // ARCHON_PUBLIC_URL.
   const publicOrigin = publicUrl(env)?.origin;
   // A public https URL makes session cookies Secure, as BETTER_AUTH_URL=https did: a

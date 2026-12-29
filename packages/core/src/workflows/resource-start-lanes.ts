@@ -51,6 +51,7 @@ import {
   type RegisteredWorktree,
   type RegisteredWorktreeInput,
 } from './registered-worktree';
+import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
 import { ensureIsolationConfigured } from './worktree-setup';
 import {
   prepareRunContainer,
@@ -309,7 +310,7 @@ type StartCommit = { commit: string; branch: BranchName };
 type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead' | 'landing'>;
 
 /** Reads the remote as the run's user (`landingLane`). Required, so no lane reads as the host. */
-type RemoteEnv = () => Promise<NodeJS.ProcessEnv>;
+type RemoteIdentity = () => Promise<RemoteReadIdentity>;
 
 function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
@@ -351,25 +352,21 @@ async function worktreeLane(
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
   cut: LaneCut,
-  remoteEnv: RemoteEnv,
+  remoteIdentity: RemoteIdentity,
   configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const adopted = await adoptBranchWorktree(host, lane, codebase);
   if (adopted) return adopted;
-  const created = await createRegisteredWorktree(host.records.isolation, {
-    request: worktreeLaneRequest(
-      lane,
-      codebase,
-      identifier,
-      // Resolved here, not before: a reused checkout reads no remote, and resolving can fail.
-      { ...cut, remoteEnv: await remoteEnv() },
-      configRoot
-    ),
-    setupExecutor,
-    createdByPlatform: platformType,
-    ...(userId ? { createdByUserId: userId } : {}),
-  });
+  // Resolved here, not before: a reused checkout reads no remote, and resolving can fail.
+  const created = await readRemoteAs(await remoteIdentity(), remoteEnv =>
+    createRegisteredWorktree(host.records.isolation, {
+      request: worktreeLaneRequest(lane, codebase, identifier, { ...cut, remoteEnv }, configRoot),
+      setupExecutor,
+      createdByPlatform: platformType,
+      ...(userId ? { createdByUserId: userId } : {}),
+    })
+  );
   return createdLane(created);
 }
 
@@ -421,7 +418,7 @@ async function continueLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
-  remoteEnv: RemoteEnv,
+  remoteIdentity: RemoteIdentity,
   configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
@@ -459,22 +456,24 @@ async function continueLane(
       creationWarnings: [],
     };
   }
-  const created = await createRegisteredWorktree(host.records.isolation, {
-    request: {
-      workflowType: 'task',
-      identifier: handoff.branch,
-      taskBranch: lane.taskBranch,
-      codebaseId: codebase.id,
-      project: codebase,
-      canonicalRepoPath: toRepoPath(codebase.default_cwd),
-      configRoot,
-      remoteEnv: await remoteEnv(),
-      description: `Resource start: continue run ${handoff.runId}`,
-    },
-    setupExecutor,
-    createdByPlatform: platformType,
-    ...(userId ? { createdByUserId: userId } : {}),
-  });
+  const created = await readRemoteAs(await remoteIdentity(), remoteEnv =>
+    createRegisteredWorktree(host.records.isolation, {
+      request: {
+        workflowType: 'task',
+        identifier: handoff.branch,
+        taskBranch: lane.taskBranch,
+        codebaseId: codebase.id,
+        project: codebase,
+        canonicalRepoPath: toRepoPath(codebase.default_cwd),
+        configRoot,
+        remoteEnv,
+        description: `Resource start: continue run ${handoff.runId}`,
+      },
+      setupExecutor,
+      createdByPlatform: platformType,
+      ...(userId ? { createdByUserId: userId } : {}),
+    })
+  );
   return createdLane(created);
 }
 
@@ -585,7 +584,7 @@ export async function executionLane(
      * `lane` then names no base: a caller that left it out would cut from the default one.
      */
     landing: BranchName | undefined;
-    remoteEnv: RemoteEnv;
+    remoteIdentity: RemoteIdentity;
     codebase: Codebase;
     /** The prepared cwd, where an in-place run works. */
     cwd: string;
@@ -593,7 +592,7 @@ export async function executionLane(
     setupExecutor: WorktreeSetupExecutor;
   }
 ): Promise<ExecutionLane> {
-  const { run, lane, codebase, platformType, setupExecutor, remoteEnv } = input;
+  const { run, lane, codebase, platformType, setupExecutor, remoteIdentity } = input;
   const userId = run.user_id ?? undefined;
   const handoff = readCheckoutHandoff(run);
   if (handoff) await assertAskingWorktree(host, run);
@@ -606,7 +605,7 @@ export async function executionLane(
       platformType,
       userId,
       setupExecutor,
-      remoteEnv,
+      remoteIdentity,
       configRoot
     );
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
@@ -629,7 +628,7 @@ export async function executionLane(
     userId,
     setupExecutor,
     { ...cut, landing: input.landing },
-    remoteEnv,
+    remoteIdentity,
     configRoot
   );
 }

@@ -45,6 +45,12 @@ export interface ForgeDispatchResult {
   plugin: Pick<PluginMetadata, 'name' | 'version'> | null;
   audit: ForgeOperationAudit;
   credentialSource?: string;
+  /**
+   * The operator's next step for a `no_credential` answer, as `checkForgeAccess` gives it.
+   * It is beside the response because the host decides it: no plugin sends it and no audit
+   * stores it.
+   */
+  remedy?: string;
 }
 
 /**
@@ -184,6 +190,7 @@ interface Dispatched {
   retries?: number;
   plugin: ForgeDispatchResult['plugin'];
   credentialSource?: string;
+  remedy?: string;
 }
 
 type OperationCredential = Awaited<ReturnType<typeof selectCredential>>;
@@ -203,10 +210,12 @@ async function dispatchOnce(
   options: DispatchOptions
 ): Promise<ForgeDispatchResult> {
   const started = performance.now();
-  const { response, plugin, credentialSource, retries = 0 } = await dispatch(request, options);
+  const dispatched = await dispatch(request, options);
+  const { response, plugin, credentialSource, remedy: nextStep, retries = 0 } = dispatched;
   return {
     ...finish(request, plugin, named(request, response, retries), retries, started),
     ...(credentialSource ? { credentialSource } : {}),
+    ...(nextStep ? { remedy: nextStep } : {}),
   };
 }
 
@@ -239,7 +248,12 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
       ? { kind: 'none' }
       : await pluginCredential(plugin, discovery, hosts.selected, options);
   if (credential.kind === 'failed' || credential.kind === 'missing') {
-    return { response: errorResponse(request, credentialFailure(credential)), plugin: identity };
+    const response = errorResponse(request, credentialFailure(credential));
+    return {
+      response,
+      plugin: identity,
+      remedy: credentialRemedy(response, plugin, discovery, hosts.selected),
+    };
   }
   const selected = credential.kind === 'selected' ? credential : undefined;
   const run = (operation: ForgeRequest): Promise<ForgeResponse> =>
@@ -252,6 +266,8 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     ...outcome,
     plugin: identity,
     credentialSource: selected?.source,
+    // A plugin that reads its own login answers `no_credential` itself.
+    remedy: credentialRemedy(outcome.response, plugin, discovery, hosts.selected),
   };
 }
 
@@ -386,6 +402,18 @@ function credentialFailure(
   };
 }
 
+/** The next step for an answer of `no_credential`, for the variables this dispatch read. */
+function credentialRemedy(
+  response: ForgeResponse,
+  plugin: DiscoveredPlugin,
+  discovery: PluginDiscovery,
+  selectedHost: string
+): string | undefined {
+  if (response.ok || response.error.kind !== 'no_credential') return undefined;
+  const { override } = credentialEnvNames(plugin, discovery, selectedHost);
+  return remedy('no_credential', plugin, override);
+}
+
 /** The one discovery every dispatch and preflight path runs, so they load the same plugins. */
 function discover(options: DispatchOptions): Promise<PluginDiscovery> | PluginDiscovery {
   return (
@@ -502,11 +530,11 @@ async function readRepository(
 ): Promise<ForgeAccessCheck> {
   let repo = request.repo;
   if (repo === undefined) {
-    const { response } = await dispatch(
+    const { response, remedy: nextStep } = await dispatch(
       { operationId: crypto.randomUUID(), op: 'resolve', remote: request.remote ?? null },
       options
     );
-    if (!response.ok) return { ok: false, error: response.error };
+    if (!response.ok) return { ok: false, error: response.error, remedy: nextStep };
     if (response.result.op !== 'resolve' || response.result.value.kind !== 'resolved') {
       return refused({
         kind: 'no_plugin_for_host',
@@ -520,7 +548,7 @@ async function readRepository(
     op: 'pr.view',
     selector: { kind: 'head', repo, headRepo: repo, head: ACCESS_READ_HEAD },
   };
-  const { response, retries = 0 } = await dispatch(read, options);
+  const { response, remedy: nextStep, retries = 0 } = await dispatch(read, options);
   const answer = named(read, response, retries);
   if (answer.ok) return passed;
   const { error } = answer;
@@ -539,7 +567,7 @@ async function readRepository(
       remedy: `The credential cannot see ${repo.host}/${repo.path}, or the repository does not exist: check the repository and the credential's access to it.`,
     };
   }
-  return { ok: false, error };
+  return { ok: false, error, remedy: nextStep };
 }
 
 /** The forge's own host for a check, as `dispatch` reads it for the same remote or repository. */
@@ -587,8 +615,6 @@ export interface RepoCredentialSource {
   plugin: DiscoveredPlugin;
   /** The variables the credential is read from, in the order dispatch tries them. */
   names: readonly string[];
-  /** The `token_env` from Archon's config that replaced the plugin's own names, if any. */
-  override?: string;
 }
 
 /**
@@ -605,22 +631,12 @@ export function repoCredentialSource(
   const claim = repoClaim(repo, repository);
   const plugin = discovery.byHost.get(claim);
   if (plugin === undefined) return undefined;
-  const { names, override } = credentialEnvNames(plugin, discovery, claim);
-  return { repository, claim, plugin, names, ...(override ? { override } : {}) };
+  return { repository, claim, plugin, names: credentialEnvNames(plugin, discovery, claim).names };
 }
 
-/**
- * The operator's next step for an `unsupported_op` or `no_credential` refusal of a read of
- * `repo`: the one `checkForgeAccess` gives for the plugin and credential that read selects.
- */
-export function readRefusalRemedy(
-  kind: Extract<PreReadRefusalKind, 'unsupported_op' | 'no_credential'>,
-  repo: RepoRef,
-  discovery: PluginDiscovery
-): string | undefined {
-  const source = repoCredentialSource(repo, discovery);
-  if (source === undefined) return undefined;
-  return remedy(kind, source.plugin, kind === 'no_credential' ? source.override : undefined);
+/** The operator's next step when `plugin` lacks an operation, as `checkForgeAccess` gives it. */
+export function unsupportedOpRemedy(plugin: DiscoveredPlugin): string {
+  return remedy('unsupported_op', plugin, undefined);
 }
 
 function remedy(
@@ -632,11 +648,16 @@ function remedy(
     return "Install a forge plugin that claims this host with `archon plugin add <owner/repo[/path][@tag]>`, or map the host to an installed plugin under `forge.hosts` in Archon's config.";
   }
   const { metadata } = plugin;
+  const own = metadata.remedies?.[kind];
   // The plugin's own text names the variables it declares, which a configured token_env replaces.
   if (kind === 'no_credential' && tokenEnvOverride) {
+    // One of those variables: the plugin's text says when setting it is wrong, such as
+    // `GH_TOKEN` beside GitHub App credentials.
+    if (own && metadata.token_env.includes(tokenEnvOverride)) {
+      return `Archon's config reads the credential of plugin ${metadata.name} only from ${tokenEnvOverride}. ${own}`;
+    }
     return `Set ${tokenEnvOverride}, the token_env Archon's config names for plugin ${metadata.name}, in Archon's env file or the run's environment.`;
   }
-  const own = metadata.remedies?.[kind];
   if (own) return own;
   return kind === 'unsupported_op'
     ? replacePluginStep(plugin)

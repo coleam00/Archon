@@ -30,6 +30,7 @@ import {
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import {
+  OPERATOR_START_BINDING_ID,
   type ResourceStartBindingIntent,
   type ResourceStartIntent,
   type SourceReceiptAcceptance,
@@ -50,7 +51,7 @@ import {
 import { drainHost, triggerCommand } from './trigger';
 import { awaitOthersPreparation, drainReceipt, PREPARATION_WAIT } from './trigger-receipt';
 import { followStartedRun } from './workflow-run-follow';
-import { readStartBack } from '@archon/core/operations/start-read-back';
+import { answerStart } from '@archon/core/operations/start-read-back';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
 import { operatorOperationCommand } from './operator-operations';
 import { routeContext } from '../test-support/cli-route';
@@ -413,7 +414,10 @@ test('trigger preparation recovery requires confirmation and the recorded owner 
 
   // Without --yes nothing is reset.
   const unconfirmed = await runPrinted(host, printed.replace(' --yes', ''));
-  expect(unconfirmed.printed).toMatchObject({ ok: false, refusal: { code: 'input_invalid' } });
+  expect(unconfirmed).toMatchObject({
+    exitCode: 1,
+    printed: { ok: false, error: expect.stringContaining('Missing --yes.') },
+  });
   // A different owner than the one recorded resets nothing either.
   const stale = await runPrinted(host, printed.replace('--owner owner', '--owner someone-else'));
   expect(stale.printed).toMatchObject({ ok: false, refusal: { code: 'owner_changed' } });
@@ -1210,7 +1214,7 @@ test('a start whose only binding does not read is not reported as waiting: its r
   const { host, project, userId, stateRoot, restore } = await fireFixture(true);
   const input = acceptance(
     {
-      bindingId: 'only',
+      bindingId: OPERATOR_START_BINDING_ID,
       bindingRevision: null,
       hostId: 'host',
       runAsUserId: userId,
@@ -1230,9 +1234,9 @@ test('a start whose only binding does not read is not reported as waiting: its r
   try {
     await host.deps.store.acceptStartReceipt(input);
     await rewriteBinding(stateRoot, receiptId, { intent: '{' });
-    const why = `Unreadable start binding 'only' of receipt '${receiptId}'`;
+    const why = `Unreadable start binding '${OPERATOR_START_BINDING_ID}' of receipt '${receiptId}'`;
 
-    const read = await readStartBack(host.deps.store.getStartReceipt, receiptId, input);
+    const read = await answerStart(host.deps.store, receiptId, input);
     expect(read).toEqual({
       unreadable: { code: 'start_unreadable', receiptId, message: expect.stringContaining(why) },
     });
@@ -1296,6 +1300,10 @@ test('a queued start whose stored binding cannot leave the queue is reported and
 
 test('following a queued start names the binding that does not read, and an operator withdrawal as one', async () => {
   const { host, configPath, project, stateRoot, restore } = await fireFixture(true);
+  // The follow reads the one binding an operator's start has.
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.binding.bindingId = OPERATOR_START_BINDING_ID;
+  await writeFile(configPath, JSON.stringify(config));
   const store = host.deps.store;
   const codebase = await host.records.codebases.findCodebaseByDefaultCwd(project);
   if (!codebase) throw new Error('Expected registered project');
@@ -1336,10 +1344,10 @@ test('following a queued start names the binding that does not read, and an oper
     ).rejects.toBeInstanceOf(ResourceStartDrainError);
 
     expect(await followFailure(host, damaged, project)).toContain(
-      `The start does not read: Unreadable start binding 'fired' of receipt '${damaged.receiptId}'`
+      `The start does not read: Unreadable start binding '${OPERATOR_START_BINDING_ID}' of receipt '${damaged.receiptId}'`
     );
     expect(await followFailure(host, withdrawn, project)).toContain(
-      `The queued start ${withdrawn.runId} was withdrawn.`
+      'The start was withdrawn before it ran.'
     );
   } finally {
     restore();

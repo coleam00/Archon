@@ -3,7 +3,11 @@
 import { shellWord } from '@archon/paths/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
+import { mkdtemp, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { DuplicateScriptNameError } from '@archon/workflows/script-discovery';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { NativeTool } from '@archon/providers/types';
@@ -38,6 +42,7 @@ import {
   mockLogger,
   mockMintTurnCredential,
   mockRevokeTurnCredential,
+  mockSelectConversationProject,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateWorkflowRun,
@@ -46,6 +51,7 @@ import {
   resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
 import { startOperatorDeps } from '../test/start-operator-deps';
+import type { Codebase, IPlatformAdapter } from '../types';
 import type { RunStarted } from '../operations/run-start-operation';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
@@ -253,26 +259,10 @@ describe('provider cwd resolution', () => {
         actor: operator,
       });
 
-      // Pins WHICH refusal the user gets, which is the part still observable here.
-      //
-      // Be clear about what this does not do: it cannot catch widening this guard's
-      // condition to `conversation.cwd ?? default_cwd`. The conversation-cwd guard
-      // above returns first for every `cwd !== null` case, so a widened condition
-      // is dead code, and the mutation passes the whole suite. That is a property
-      // of the ordering, not a gap worth papering over with a weaker assertion —
-      // the note on the guard itself carries the reason to keep it narrow.
-      //
-      // What this DOES catch is the two guards' messages crossing: this guard
-      // claiming the override case and answering with project-root advice.
+      // The two refusals offer different repairs, so each must answer its own case.
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
       expect(sent).toContain('/worktrees/removed');
       expect(sent).toContain('working directory no longer exists');
-      // This guard's own message signature — nothing else emits that sentence, so
-      // it cannot false-alarm. Deliberately NOT also asserting the absence of
-      // `projectMove`: the guard above offers `/setproject` and never that, so the two strings always co-occur and it
-      // would add no detection — while breaking this test if anyone ever adds
-      // `projectMove` to that message, an edit that has nothing to do with
-      // this guard.
       expect(sent).not.toContain('project directory no longer exists');
     });
 
@@ -294,12 +284,143 @@ describe('provider cwd resolution', () => {
         actor: operator,
       });
 
-      // This is the case that makes `&& conversation.cwd === null` load-bearing
-      // rather than decorative. Drop that clause while leaving the target as
-      // `default_cwd` and this guard refuses a perfectly healthy turn, telling the
-      // user their project directory is gone and offering to repoint a directory
-      // the turn never touches. Nothing else in the suite catches that mutation.
       expect(getSendQueryCwd()).toBe('/worktrees/healthy');
+    });
+  });
+
+  // ─── chat commands in a directory that is gone (#8522) ──────────────────────
+
+  describe('chat commands when the directory is gone', () => {
+    const track = trackTempRoots();
+    const project = makeCodebaseForSync();
+    const publicThread = { messagePersistence: 'adapter', publicThreads: true } as const;
+
+    beforeEach(() => {
+      mockDiscoverWorkflowsWithConfig.mockClear();
+      mockSelectConversationProject.mockClear();
+      mockGetActiveSession.mockResolvedValue(null);
+    });
+
+    /** Send `message` in a conversation of `scoped`, with every path in `gone` missing. */
+    async function send(
+      message: string,
+      where: { cwd?: string; scoped?: Codebase | null; gone: string[] },
+      platform: IPlatformAdapter = makePlatform(),
+      deps: OperatorDeps = unusedOperatorDeps
+    ): Promise<string> {
+      const scoped = where.scoped === undefined ? project : where.scoped;
+      mockGetOrCreateConversation.mockResolvedValue(
+        makeConversation({ codebase_id: scoped?.id ?? null, cwd: where.cwd ?? null })
+      );
+      mockGetCodebase.mockResolvedValue(scoped);
+      mockExistsSync.mockImplementation((p: string) => !where.gone.includes(p));
+      await handleMessage(platform, 'conv-1', message, { operatorDeps: deps, actor: operator });
+      const calls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls;
+      return calls.map(call => call[1] as string).join('\n');
+    }
+
+    /** An empty real directory, and the path of a folder in it that does not exist. */
+    async function missingFolder(): Promise<{ parent: string; folder: string }> {
+      const parent = track(await mkdtemp(join(tmpdir(), 'archon-missing-project-')));
+      return { parent, folder: join(parent, 'alpha') };
+    }
+
+    const commands = [
+      '/workflow run hello',
+      '/workflow list',
+      '/workflow ls',
+      '/workflow reload',
+      '/commands',
+      '/init',
+    ];
+
+    test.each(commands)('%s says the project is gone and how to move it', async command => {
+      const sent = await send(command, { gone: [project.default_cwd] });
+
+      expect(sent).toContain('project directory no longer exists');
+      expect(sent).toContain(project.default_cwd);
+      expect(sent).toContain('archon project move --project codebase-1');
+      expect(mockDiscoverWorkflowsWithConfig).not.toHaveBeenCalled();
+    });
+
+    test.each(commands)('%s shows no server path on a public thread', async command => {
+      const platform = { ...makePlatform(), capabilities: publicThread };
+      const sent = await send(command, { gone: [project.default_cwd] }, platform);
+
+      expect(sent).toContain('project directory no longer exists');
+      expect(sent).toContain('archon project move --project codebase-1');
+      expect(sent).not.toContain(project.default_cwd);
+    });
+
+    test('/init creates nothing where the project was', async () => {
+      const { parent, folder } = await missingFolder();
+      const scoped = { ...project, default_cwd: folder };
+      const sent = await send('/init', { scoped, gone: [folder] });
+
+      expect(sent).toContain('project directory no longer exists');
+      expect(await readdir(parent)).toEqual([]);
+    });
+
+    test('/init creates nothing where a removed worktree was', async () => {
+      const { parent, folder } = await missingFolder();
+      const sent = await send('/init', { cwd: folder, gone: [folder] });
+
+      expect(sent).toContain('working directory no longer exists');
+      expect(await readdir(parent)).toEqual([]);
+    });
+
+    test('/init creates nothing at the stale path of a removed project', async () => {
+      const { parent, folder } = await missingFolder();
+      const sent = await send('/init', { scoped: null, cwd: folder, gone: [folder] });
+
+      expect(sent).toContain('Failed to initialize');
+      expect(await readdir(parent)).toEqual([]);
+    });
+
+    test('/setproject still switches to another project', async () => {
+      const beta = makeCodebase({ id: 'beta-id', name: 'beta', default_cwd: '/repos/beta' });
+      mockListCodebaseClaims.mockResolvedValue([project, beta]);
+      await send('/setproject beta', { gone: [project.default_cwd] });
+
+      expect(mockSelectConversationProject).toHaveBeenCalledWith('conv-1-db', 'beta-id', 'clear');
+    });
+
+    test('/workflow list still answers from a live cwd override', async () => {
+      const sent = await send('/workflow list', {
+        cwd: '/worktrees/healthy',
+        gone: [project.default_cwd],
+      });
+
+      expect(sent).not.toContain('no longer exists');
+      expect(mockDiscoverWorkflowsWithConfig).toHaveBeenCalledWith(
+        '/worktrees/healthy',
+        expect.any(Function)
+      );
+    });
+
+    test('/workflow run still starts a bundled workflow when only the cwd override is gone', async () => {
+      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+        workflows: [makeTestWorkflowWithSource({ name: 'archon-plan' }, 'bundled')],
+        errors: [],
+      });
+      const start = startOperatorDeps(project, makeConversation({ codebase_id: project.id }));
+      await send(
+        '/workflow run archon-plan',
+        { cwd: '/worktrees/removed', gone: ['/worktrees/removed'] },
+        makePlatform(),
+        start.deps
+      );
+
+      expect(start.written).toHaveLength(1);
+    });
+
+    test('/workflow run is refused when the cwd override and the project are both gone', async () => {
+      const sent = await send('/workflow run hello', {
+        cwd: '/worktrees/removed',
+        gone: ['/worktrees/removed', project.default_cwd],
+      });
+
+      expect(sent).toContain('project directory no longer exists');
     });
   });
 
@@ -1060,9 +1181,9 @@ describe("a member's turn credential", () => {
   const member = { kind: 'user', userId: 'member-1' } as const;
   const turnEnv = (): Record<string, string> | undefined =>
     (mockSendQuery.mock.calls.at(-1)?.[3] as { env?: Record<string, string> }).env;
-  const memberInstall = (role: 'admin' | 'member'): OperatorDeps =>
+  const memberInstall = (role: 'admin' | 'member', distinctUsers = true): OperatorDeps =>
     operatorDepsWith({
-      nodeSessions: installSessions(true),
+      nodeSessions: installSessions(distinctUsers),
       userOf: async () => ({ role, display_name: null, email: null }),
     });
 
@@ -1091,19 +1212,20 @@ describe("a member's turn credential", () => {
   });
 
   test("teaches the prompt the member's admin standing, from the role the table reads", async () => {
-    for (const role of ['member', 'admin'] as const) {
-      await handleMessage(makePlatform(), 'conv-1', 'add my repo', {
-        operatorDeps: memberInstall(role),
-        actor: member,
-      });
-      expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
-        { member: true, mayAdmin: role === 'admin' }
-      );
-    }
+    for (const distinctUsers of [true, false])
+      for (const role of ['member', 'admin'] as const) {
+        await handleMessage(makePlatform(), 'conv-1', 'add my repo', {
+          operatorDeps: memberInstall(role, distinctUsers),
+          actor: member,
+        });
+        expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          { member: distinctUsers, mayAdmin: role === 'admin' }
+        );
+      }
   });
 
   test('is revoked when the turn throws', async () => {
