@@ -15,6 +15,7 @@ import type {
 } from '@archon/core/services/cleanup/reports';
 import { ORPHAN_MIN_AGE_MS, type RunFilesReport } from '@archon/core/services/cleanup/run-files';
 import type { OperationText } from './operator-operations';
+import { OPERATION_EXITS } from '../utils/exit-codes';
 
 export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -202,7 +203,7 @@ function retireFilesText(report: RetentionReport): string {
 type RunCleanupEntries = typeof runCleanupOperationEntries;
 
 export const RUN_CLEANUP_OPERATION_TEXT: {
-  [Name in keyof RunCleanupEntries]: OperationText<RunCleanupEntries[Name]>;
+  [Name in keyof RunCleanupEntries]: OperationText<RunCleanupEntries[Name], Name>;
 } = {
   runDeleteOld: {
     text: async result => deleteOldText(result),
@@ -229,7 +230,8 @@ export const RUN_CLEANUP_OPERATION_TEXT: {
       ].join('\n');
     },
     // A path the scan could not check was neither listed nor removed.
-    exitCode: result => (result.scan.failed.length > 0 ? 1 : 0),
+    exitCode: result =>
+      result.scan.failed.length > 0 ? OPERATION_EXITS.runRemoveOrphanFiles.unchecked.code : 0,
   },
   runRetireFiles: {
     text: async report => retireFilesText(report),
@@ -238,6 +240,7 @@ export const RUN_CLEANUP_OPERATION_TEXT: {
         ? [...retentionLines(refusal.result), `Error: ${refusal.message}`].join('\n')
         : `Error: ${refusal.message}`,
     // A dry run that could not check a path counts nothing for it.
-    exitCode: report => (report.failed.length > 0 ? 1 : 0),
+    exitCode: report =>
+      report.failed.length > 0 ? OPERATION_EXITS.runRetireFiles.unchecked.code : 0,
   },
 };

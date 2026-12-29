@@ -44,6 +44,7 @@ import {
   type FollowedWakeJob,
 } from './wake-job';
 import { eventSetReporter, type WakeObservation } from './wake-event-set';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 function writeJsonLine(value: unknown): Promise<void> {
   return writeStdout(`${JSON.stringify(value)}\n`);
@@ -242,7 +243,7 @@ export async function cliWorkflowContinuationCommand(
   values: Values,
   forgeTrustedEnv: NodeJS.ProcessEnv,
   onFailure?: (reason: string) => void
-): Promise<number> {
+): Promise<CommandExit<'workflow wake'>> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const started: StartedRun[] = [];
   const onRunEndStarts = (runs: readonly StartedRun[]): void => void started.push(...runs);
@@ -278,7 +279,7 @@ export async function workflowContinuationCommand(
   onFailure?: (reason: string) => void,
   /** The runs started and not yet reported, which `host`'s run ends add to; each pass empties it. */
   started: StartedRun[] = []
-): Promise<number> {
+): Promise<CommandExit<'workflow wake'>> {
   const json = values.json === true;
   try {
     return await wake(host, args, values, json, started, await observation?.());
@@ -290,14 +291,6 @@ export async function workflowContinuationCommand(
     return 1;
   }
 }
-
-/**
- * `wake --watch` exits with this when the installed engine changed under it,
- * so its supervisor restarts it on current code (EX_TEMPFAIL). The installed wake
- * job starts it again on its interval after any exit; the code is nonzero for a
- * supervisor built by hand that restarts only on a failure.
- */
-export const WAKE_ENGINE_CHANGED_EXIT = 75;
 
 /**
  * A resident watcher runs every resume, and each run's terminal trigger read,
@@ -739,7 +732,7 @@ async function wake(
   json: boolean,
   started: StartedRun[],
   observation?: WakeObservation
-): Promise<number> {
+): Promise<CommandExit<'workflow wake'>> {
   if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
@@ -784,13 +777,19 @@ async function wake(
 }
 
 /**
- * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
+ * 75 (EX_TEMPFAIL) when the engine changed under the watch, so its supervisor restarts it on
+ * current code. The installed wake job starts it again on its interval after any exit; the code
+ * is nonzero for a supervisor built by hand that restarts only on a failure. A watch ends
  * only when it is told to stop (a signal, or for the installed job's watch its job removed or
  * replaced, or its env file or a plugin changed), which is not a failure: its failed passes are in its record.
  * A one-shot wake exits 1 when its pass failed.
  */
-function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {
-  if (engineMoved) return WAKE_ENGINE_CHANGED_EXIT;
+function wakeExitCode(
+  watch: boolean,
+  engineMoved: boolean,
+  passes: readonly boolean[]
+): CommandExit<'workflow wake'> {
+  if (engineMoved) return COMMAND_EXITS['workflow wake'].engineChanged.code;
   if (watch) return 0;
   return passes.every(Boolean) ? 0 : 1;
 }

@@ -12,12 +12,13 @@ import type {
 import { snapshotNote } from '@archon/core/operations/trigger-retry';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText } from './operator-operations';
+import { OPERATION_EXITS } from '../utils/exit-codes';
 
 type TriggerEntries = typeof triggerOperationEntries;
 
 /** What each trigger operation prints. */
 export const TRIGGER_OPERATION_TEXT: {
-  [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name]>;
+  [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name], Name>;
 } = {
   triggerRetry: {
     text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
@@ -28,7 +29,8 @@ export const TRIGGER_OPERATION_TEXT: {
         ? withdrawnBinding(result)
         : `Withdrew queued request ${result.requestId}; ${withdrawnSource(result)}`,
     // A source left on disk needs the operator, so the command does not read as clean.
-    exitCode: result => (result.source === 'left' ? 1 : 0),
+    exitCode: result =>
+      result.source === 'left' ? OPERATION_EXITS.triggerWithdraw.sourceLeft.code : 0,
   },
   triggerRecoverPreparation: {
     text: async result =>

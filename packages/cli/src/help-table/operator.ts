@@ -49,7 +49,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'projectRemove',
-      'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts'
+      'Remove a project and its worktrees; refused while work holds its checkouts'
     ),
     {
       command: 'trigger',

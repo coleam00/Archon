@@ -207,7 +207,7 @@ describe('serveCommand in a source checkout', () => {
         _options: Bun.SpawnOptions.OptionsObject<'inherit', 'inherit', 'inherit'>
       ) => child
     );
-    expect(await serveCommand({ port: 4321 }, spawn)).toBe(7);
+    expect<number>(await serveCommand({ port: 4321 }, spawn)).toBe(7);
     expect(spawn).toHaveBeenCalledWith(
       [
         process.execPath,

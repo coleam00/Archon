@@ -18,6 +18,7 @@ import { kebab } from '@archon/core/operations/operation-names';
 import { type CliFlag, declaredFlags, inputFlagName } from '../args';
 import { fail } from './context';
 import type { WorkflowCommandRoute } from './workflow';
+import type { CliExit } from '../utils/exit-codes';
 
 type Flags = Record<string, unknown>;
 
@@ -32,7 +33,7 @@ export type Declarations = Readonly<Record<string, OperationDeclaration>>;
  */
 export interface CliOperations<T extends Declarations = Declarations> {
   declarations: T;
-  run(route: WorkflowCommandRoute, name: keyof T & string): Promise<number>;
+  run(route: WorkflowCommandRoute, name: keyof T & string): Promise<CliExit>;
 }
 
 /** The operator operations, each run over a workflow host the operation builds. */
@@ -218,7 +219,7 @@ export async function runOperation<T extends Declarations>(
   route: WorkflowCommandRoute,
   operations: CliOperations<T>,
   name: keyof T & string
-): Promise<number> {
+): Promise<CliExit> {
   const { positionals, json } = route;
   const refusal = operationPositionalRefusal(operations.declarations[name].cli, positionals);
   if (refusal !== undefined) return await fail(json, refusal);

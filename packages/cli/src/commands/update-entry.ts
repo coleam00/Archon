@@ -15,6 +15,7 @@ import { stableExecutable } from '../utils/cli-program-arguments';
 import { writeStdout } from '../utils/stdout';
 import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } from './update';
 import { renderResult } from './update-report';
+import type { PlainExit } from '../utils/exit-codes';
 
 /** The checkout this CLI runs from: the repository root above `packages/cli`. */
 export function runningCheckout(): string {
@@ -53,7 +54,7 @@ export async function updateCommand(
   json: boolean,
   flags: UpdateFlags,
   entry: UpdateEntry
-): Promise<number> {
+): Promise<PlainExit> {
   const result = await updateInstall(flags, entry);
   await writeStdout(json ? `${JSON.stringify(result, null, 2)}\n` : `${renderResult(result)}\n`);
   return result.ok ? 0 : 1;
@@ -116,7 +117,7 @@ export async function updateFromCommandLine(
   archonHome: string,
   running: RunningArchon,
   connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
-): Promise<number> {
+): Promise<PlainExit> {
   const flags = parseUpdateFlags(values, archonHome);
   return updateCommand(values.json === true, flags, updateEntry(running, connect));
 }
