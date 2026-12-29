@@ -66,7 +66,7 @@ archon workflow status --all --lost
 
 Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
 
-If the run was in the middle of a child or a list, resume the parent. Finished items are kept, items that had not started run, and an interrupted item goes on from its first unfinished node. That node starts over, as [any interrupted node does](/guides/failure-and-resume/#what-a-resume-runs-again).
+If the run was in the middle of a child or a list, resume the parent. Completed items are kept. Failed items run again, and items that had not started start now. An interrupted item goes on from its first unfinished node. That node starts over, as [any interrupted node does](/guides/failure-and-resume/#what-a-resume-runs-again).
 
 A `workflow:` child whose process may still run, or ran on another machine, is not started a second time. The parent pauses on it and names the `resume` command for it.
 

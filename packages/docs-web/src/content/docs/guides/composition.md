@@ -135,7 +135,7 @@ nodes:
 
 Use `include` for small steps that belong to your run. An included workflow that fans out cannot hold a `wait:`, and you cannot [dry-run](/guides/testing-workflows/) the node. Use `workflow` when each item needs its own run, may pause, or needs its own worktree.
 
-On a resume, completed items are not run again, and interrupted ones are. Failed children run again only when the fan-out node itself failed. Keep the list the same between tries: make it once and do not set `always_run` on that node. After a crash, see [the process of a run is gone](/guides/stop-and-resume/#the-process-of-a-run-is-gone).
+On a resume, completed items are not run again, and interrupted ones are. Failed items run again when the fan-out node itself failed or a crash interrupted it. Keep the list the same between tries: make it once and do not set `always_run` on that node. After a crash, see [the process of a run is gone](/guides/stop-and-resume/#the-process-of-a-run-is-gone).
 
 ### One by one, until something fails
 

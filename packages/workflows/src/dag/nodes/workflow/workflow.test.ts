@@ -12,6 +12,7 @@ import {
   mockSendQueryDag,
   mockGetAgentProviderDag,
   createMockDeps,
+  createMockPlatform,
   dagOptions,
   makeWorkflowRun,
   readTranscript,
@@ -267,14 +268,18 @@ describe('executeDagWorkflow -- workflow: node', () => {
     }
   );
 
-  it.each(['running', 'paused'] as const)(
-    'waits on supported live child status %s on re-entry',
-    async status => {
+  it.each([
+    ['running', 'archon workflow resume --run live-child'],
+    ['paused', 'archon workflow attention live-child'],
+  ] as const)(
+    'waits on a %s child that may be live on re-entry, naming its command',
+    async (status, command) => {
       await writeBlock(
         'name: child-workflow\ndescription: child\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: "echo done"',
         'child-workflow'
       );
       const store = createMockStore();
+      const platform = createMockPlatform();
       store.getWorkflowRunStatus.mockImplementation(async () =>
         store.pauseWorkflowRunForWait.mock.calls.length > 0 ? 'paused' : 'running'
       );
@@ -288,6 +293,7 @@ describe('executeDagWorkflow -- workflow: node', () => {
       await executeDagWorkflow(
         dagOptions({
           deps: createMockDeps(store),
+          platform,
           cwd: testDir,
           workflowRun: makeWorkflowRun('live-child-reentry'),
           workflow: {
@@ -305,6 +311,7 @@ describe('executeDagWorkflow -- workflow: node', () => {
         kind: 'children',
         childRunIds: ['live-child'],
       });
+      expect(platform.sendMessage.mock.calls.map(([, text]) => text).join('\n')).toContain(command);
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(eventsOf(store).some(event => event.event_type === 'node_failed')).toBe(false);
