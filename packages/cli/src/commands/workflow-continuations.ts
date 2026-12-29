@@ -688,6 +688,22 @@ async function wakePass(
   }
 }
 
+/**
+ * Records the passes of a wake no job started, apart from the job's, so attention can tell one
+ * passes. A follower's own pass records nothing: it is no sign that another comes
+ * (`follow-wake.ts`).
+ */
+function handPassRecorder(
+  job: FollowedWakeJob | undefined,
+  watch: boolean
+): (ok: boolean, errors: readonly string[]) => Promise<void> {
+  if (takeFollowWake() || job !== undefined) return async () => undefined;
+  return (ok, errors) =>
+    recordWakePass(watch ? 'watch' : 'once', ok, errors).catch((error: unknown) => {
+      createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+    });
+}
+
 async function wake(
   host: WorkflowHost,
   args: string[],
@@ -699,7 +715,7 @@ async function wake(
   if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
-  const followers = takeFollowWake();
+  const recordHandPass = handPassRecorder(job, values.watch === true);
   const record = lastPassRecorder(job);
   const { control, stop } = wakeControl(loaded, job, watchedInputs(values.watch === true), json);
   process.on('SIGINT', stop);
@@ -718,14 +734,7 @@ async function wake(
       const errors: string[] = [];
       const passOk = await wakePass(host, json, started, errors);
       await record('wake', passOk, errors);
-      // A wake no job started records its passes apart, so attention can tell one passes. A
-      // follower's own pass is no sign that another comes (`follow-wake.ts`).
-      if (job === undefined && !followers)
-        await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
-          (error: unknown) => {
-            createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
-          }
-        );
+      await recordHandPass(passOk, errors);
       ok = passOk && ok;
       if (!values.watch || control.stopped()) break;
       await control.sleep(WAKE_PASS_INTERVAL_MS);

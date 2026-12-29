@@ -29,21 +29,24 @@ import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency
  * the next drain would hold as of that snapshot; an admission still in flight can make it
  * momentarily stale.
  */
-export async function getRunLimit(): Promise<RunLimitState | null> {
+async function getRunLimit(): Promise<RunLimitState | null> {
   const config = await loadAdmissionConfig();
   if (config.runLimit() === undefined) return null;
   return readAdmissionReport(readRunLimitWaiting, config);
 }
 
 /** The queued starts a provider's usage limit holds now, read as `getRunLimit` reads. */
-export async function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
+async function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
   return readAdmissionReport(readUsageLimitedStarts, await loadAdmissionConfig());
 }
 
 /** The queued starts their next drain would admit now, read as `getRunLimit` reads. */
-export async function listDrainableStarts(): Promise<string[]> {
+async function listDrainableStarts(): Promise<string[]> {
   return readAdmissionReport(readDrainableStarts, await loadAdmissionConfig());
 }
+
+/** The store's reports of what the next drain decides, each from the drain's own decision. */
+export const admissionReports = { getRunLimit, listUsageLimitedStarts, listDrainableStarts };
 
 /**
  * A report read from the admission decision in a read-only transaction: it takes no
