@@ -32,6 +32,8 @@ packages/cli/
 │   │   ├── chat.ts         # chat command implementation
 │   │   ├── validate.ts     # validate command implementation
 │   │   └── version.ts      # version command
+│   ├── utils/
+│   │   └── exit-codes.ts   # every exit code above 1 and its meaning: commands return it, --help prints it
 │   └── adapters/
 │       └── cli-adapter.ts  # IPlatformAdapter for stdout
 └── package.json            # Defines "archon" binary

@@ -94,7 +94,7 @@ export const forgeHelp: HelpGroup = {
     ),
     forgeEntry(
       'check',
-      'Check before a run spends that a plugin serves a host, supports the named\noperations and has a credential; for a remote or repo whose plugin serves\npr.view, one pr.view by head proves the forge accepts the credential, so it\nneeds pull-request read on the repository. Exits 1 with the reason'
+      'Check before a run spends that a plugin serves a host, supports the named\noperations and has a credential; for a remote or repo whose plugin serves\npr.view, one pr.view by head proves the forge accepts the credential, so it\nneeds pull-request read on the repository. Fails with the reason'
     ),
     ...Object.entries(forgeOperationDescriptions)
       .filter(([op]) => op !== 'resolve')

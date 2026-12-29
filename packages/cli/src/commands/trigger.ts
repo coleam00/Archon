@@ -66,6 +66,7 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
+import type { PlainExit } from '../utils/exit-codes';
 
 const log = createLogger('cli.trigger');
 async function loadFireConfig(path: string): Promise<TriggerConfig> {
@@ -264,7 +265,7 @@ async function triggerDrain(
   host: WorkflowHost,
   options: TriggerOptions,
   dispatch: TriggerDispatch
-): Promise<number | void> {
+): Promise<PlainExit | void> {
   if (!options.host) throw new Error('Usage: archon trigger drain --host <configured-host>');
   const { holds } = await host.deps.store.listHolds();
   // A start a hold keeps is not admitted; the drain starts the rest.
@@ -535,7 +536,7 @@ export async function cliTriggerCommand(
   args: string[],
   options: TriggerOptions,
   context: { forgeTrustedEnv: NodeJS.ProcessEnv; executorHost: string | undefined }
-): Promise<number | void> {
+): Promise<PlainExit | void> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const host = await createCliWorkflowHost(
     { forgeTrustedEnv: context.forgeTrustedEnv },
@@ -556,7 +557,7 @@ export async function triggerCommand(
   args: string[],
   options: TriggerOptions,
   dependencies: TriggerDependencies = {}
-): Promise<number | void> {
+): Promise<PlainExit | void> {
   const dispatch: TriggerDispatch =
     dependencies.dispatch ??
     (async (requestId, hostId) => {

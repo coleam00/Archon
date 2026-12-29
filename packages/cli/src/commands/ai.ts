@@ -62,6 +62,7 @@ import { USER_DEFAULT_COVERAGE } from '../help-table/install';
 import { findUserByPlatformIdentity } from '@archon/core/db/users';
 import { requireCliUserId, resolveCliUser } from '../utils/cli-user';
 import { cliWriters } from '../utils/cli-writers';
+import type { PlainExit } from '../utils/exit-codes';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -108,7 +109,7 @@ function useHint(vendor: string, name: string): string {
 export async function aiKeySetCommand(
   provider: string | undefined,
   nameArg: string | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const usage = 'archon ai key set <vendor> --name <name>';
   if (!provider) {
     console.error(`Usage: ${usage}`);
@@ -145,7 +146,7 @@ export async function aiKeySetCommand(
 export async function aiLogoutCommand(
   provider: string | undefined,
   nameArg: string | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const usage = 'archon ai logout <vendor> --name <name>';
   if (!provider) {
     console.error(`Usage: ${usage}`);
@@ -211,7 +212,7 @@ const CLI_LOGIN_OWNER = 'cli';
 export async function aiLoginCommand(
   providerArg: string | undefined,
   options: { name?: string; token?: boolean } = {}
-): Promise<number> {
+): Promise<PlainExit> {
   const usage = 'archon ai login <vendor> --name <name> [--token]';
   if (!providerArg) {
     console.error(`Usage: ${usage}`);
@@ -265,7 +266,7 @@ export async function aiLoginCommand(
  * (`claude setup-token`) as the named Anthropic credential, checked with Anthropic first.
  * The flag, not the token's text, says what the secret is.
  */
-async function importSetupToken(provider: string, name: string): Promise<number> {
+async function importSetupToken(provider: string, name: string): Promise<PlainExit> {
   if (provider !== 'anthropic') {
     console.error(
       '`--token` imports a Claude Code setup token (`claude setup-token`); only `anthropic` accepts one.'
@@ -294,7 +295,7 @@ async function pollLoginLoop(
   provider: string,
   name: string,
   code?: string
-): Promise<number> {
+): Promise<PlainExit> {
   const MAX_POLLS = 150; // ~5 min at 2s
   // The pasted code is submitted on the first poll only; later polls just check status.
   let pendingCode = code;
@@ -393,7 +394,7 @@ export async function aiTierSetCommand(
   model: string | undefined,
   effort: string | undefined,
   scope?: string
-): Promise<number> {
+): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
   if (!isTierName(tier) || !provider || !model) {
@@ -433,7 +434,7 @@ export async function aiTierSetCommand(
 export async function aiTierUnsetCommand(
   tier: string | undefined,
   scope?: string
-): Promise<number> {
+): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
   if (!isTierName(tier)) {
@@ -497,7 +498,7 @@ async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
 }
 
 /** `archon ai tier list [--json]` — show install + per-user scopes and the effective value. */
-export async function aiTierListCommand(json?: boolean): Promise<number> {
+export async function aiTierListCommand(json?: boolean): Promise<PlainExit> {
   try {
     const config = await loadConfig();
     const configured = config.tiers ?? {};
@@ -540,7 +541,7 @@ export async function aiAliasSetCommand(
   model: string | undefined,
   effort: string | undefined,
   scope?: string
-): Promise<number> {
+): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
   if (!name || !provider || !model) {
@@ -582,7 +583,7 @@ export async function aiAliasSetCommand(
 export async function aiAliasUnsetCommand(
   name: string | undefined,
   scope?: string
-): Promise<number> {
+): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
   if (!name) {
@@ -609,7 +610,7 @@ export async function aiAliasUnsetCommand(
 }
 
 /** `archon ai alias list [--json]` — install (merged repo>global) + per-user aliases. */
-export async function aiAliasListCommand(json?: boolean): Promise<number> {
+export async function aiAliasListCommand(json?: boolean): Promise<PlainExit> {
   try {
     const config = await loadConfig();
     const installAliases = config.aliases ?? {};
@@ -681,7 +682,7 @@ export async function aiDefaultCommand(
   provider: string | undefined,
   model: string | undefined,
   scope?: string
-): Promise<number> {
+): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
   if (!provider) {
@@ -724,7 +725,7 @@ export async function aiDefaultCommand(
  * List provider-attempt slot holders. A holder whose owner is on another host cannot
  * be proven dead from here, so it stays held until `archon capacity release --attempt <id>`.
  */
-export async function aiCapacityListCommand(json?: boolean): Promise<number> {
+export async function aiCapacityListCommand(json?: boolean): Promise<PlainExit> {
   const holders = await listProviderAttemptHolders();
   if (json) {
     await writeJsonLine({ holders });

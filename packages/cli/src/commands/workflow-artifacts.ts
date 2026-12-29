@@ -8,6 +8,7 @@ import { listArtifactFiles, resolveRunArtifactsDir } from './workflow-inspect';
 import { getLog } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
 import { missingRunLines, readRunTarget } from './run-target';
+import type { PlainExit } from '../utils/exit-codes';
 
 interface ArtifactsOptions {
   json?: boolean;
@@ -30,7 +31,7 @@ export async function workflowArtifactsCommand(
   host: CliReaders,
   args: string[],
   opts: ArtifactsOptions
-): Promise<number> {
+): Promise<PlainExit> {
   const [runId, path] = args;
   if (!runId || args.length > 2) {
     return fail(opts.json, 'Usage: archon workflow artifacts <run-id> [path] [--json]');
@@ -46,7 +47,7 @@ async function resolveArtifactsRun(
   host: CliReaders,
   runId: string,
   opts: ArtifactsOptions
-): Promise<{ run: WorkflowRun; artifactsDir: string } | number> {
+): Promise<{ run: WorkflowRun; artifactsDir: string } | PlainExit> {
   let run: WorkflowRun | null = null;
   let artifactsDir: string | null;
   try {
@@ -79,7 +80,7 @@ async function listArtifacts(
   run: WorkflowRun,
   artifactsDir: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const { files, omitted } = listArtifactFiles(artifactsDir, Number.POSITIVE_INFINITY);
   if (json) {
     await writeJsonLine({
@@ -109,7 +110,7 @@ async function readArtifact(
   artifactsDir: string,
   path: string,
   json: boolean | undefined
-): Promise<number> {
+): Promise<PlainExit> {
   const bytes = await readContainedFile(run, artifactsDir, path, json);
   if (typeof bytes === 'number') return bytes;
   if (!json) {
@@ -135,7 +136,7 @@ async function readContainedFile(
   artifactsDir: string,
   path: string,
   json: boolean | undefined
-): Promise<Buffer | number> {
+): Promise<Buffer | PlainExit> {
   // One realpath containment check covers `..`, absolute-looking input and
   // symlinks that point out of the run's directory.
   try {

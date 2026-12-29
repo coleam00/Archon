@@ -11,6 +11,7 @@ import { createLogger } from '@archon/paths';
 import { isPerUserGitHubEnabled, DeviceFlowError, GithubIdentityConflictError } from '@archon/core';
 import { requireCliUser } from '../utils/cli-user';
 import { cliWriters } from '../utils/cli-writers';
+import type { PlainExit } from '../utils/exit-codes';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -18,7 +19,7 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export async function authGithubCommand(): Promise<number> {
+export async function authGithubCommand(): Promise<PlainExit> {
   if (!isPerUserGitHubEnabled()) {
     console.error(
       'Per-user GitHub auth is not enabled on this install.\n' +

@@ -6,6 +6,7 @@ import {
   resolveProjectReference,
 } from '@archon/core/services/project-reference';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 const USAGE = 'Usage: archon project config <id|name> [--json]';
 
@@ -18,7 +19,10 @@ export interface ProjectCommandOptions {
  * operation. Listing, registering, renaming, changing and removing a project are, routed from
  * the table.
  */
-export async function projectCommand(args: string[], opts: ProjectCommandOptions): Promise<number> {
+export async function projectCommand(
+  args: string[],
+  opts: ProjectCommandOptions
+): Promise<PlainExit> {
   const { json } = opts;
   const [subcommand, operand] = args;
   if (subcommand !== 'config' || args.length !== 2 || !operand) return await refuse(USAGE, json);
@@ -44,7 +48,7 @@ export async function projectConfigCommand(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims' | 'getCodebase'>,
   selector: string,
   opts: { json?: boolean }
-): Promise<number> {
+): Promise<PlainExit> {
   let claims: Awaited<ReturnType<typeof codebases.listCodebaseClaims>>;
   try {
     claims = await codebases.listCodebaseClaims();

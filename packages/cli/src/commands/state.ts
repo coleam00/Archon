@@ -34,6 +34,7 @@ import {
 import { readCallingNode } from '../utils/calling-node';
 import { readStdin } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
+import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 export class StateProjectResolutionError extends Error {}
 export class StateStoreMismatchError extends Error {}
@@ -58,7 +59,7 @@ export interface StateCommandOptions {
 }
 
 // Scripts branch on these, never on message text.
-const EXIT = { usage: 1, noneClaimed: 2, conflict: 3, invalid: 4, storeMismatch: 5 } as const;
+const EXIT = COMMAND_EXITS.state;
 const commands = ['get', 'put', 'patch', 'log', 'delete', 'list', 'claim'] as const;
 /** Commands that address the scope, not one document. */
 const unnamed: readonly StateCommand[] = ['list', 'claim'];
@@ -389,20 +390,20 @@ function refuseRunOnlyFlags(
 }
 
 /** Nothing claimable is an answer, not a failure; it has its own exit code. */
-function stateResultCode(result: object): number {
-  return 'claimed' in result && result.claimed === null ? EXIT.noneClaimed : 0;
+function stateResultCode(result: object): CommandExit<'state'> {
+  return 'claimed' in result && result.claimed === null ? EXIT.noneClaimed.code : 0;
 }
 
-function stateErrorCode(error: unknown): number {
-  if (stateRefusalReason(error) !== undefined) return EXIT.conflict;
+function stateErrorCode(error: unknown): CommandExit<'state'> {
+  if (stateRefusalReason(error) !== undefined) return EXIT.conflict.code;
   if (
     error instanceof StateDocumentTooLargeError ||
     error instanceof StatePatchError ||
     error instanceof StateValueNotTextError
   )
-    return EXIT.invalid;
-  if (error instanceof StateStoreMismatchError) return EXIT.storeMismatch;
-  return EXIT.usage;
+    return EXIT.invalid.code;
+  if (error instanceof StateStoreMismatchError) return EXIT.storeMismatch.code;
+  return 1;
 }
 
 function stateErrorMessage(error: unknown): string {
@@ -423,7 +424,7 @@ export async function stateCommand(
     writeRaw?: (text: string) => Promise<void>;
     storeKind?: string;
   } = {}
-): Promise<number> {
+): Promise<CommandExit<'state'>> {
   const env = dependencies.env ?? process.env;
   const write = dependencies.write ?? writeJsonLine;
   const store = stateDocuments(host);

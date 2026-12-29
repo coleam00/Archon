@@ -60,7 +60,7 @@ export const stateHelp: HelpGroup = {
       subcommand: 'claim',
       spec: 'state claim',
       description:
-        'In a run: take the lease of the first document in [{name, ifRevision}, ...] from stdin that is still at that revision and not leased by a live run; exits 2 when none is',
+        'In a run: take the lease of the first document in [{name, ifRevision}, ...] from stdin that is still at that revision and not leased by a live run',
     },
   ],
 };

@@ -31,6 +31,7 @@ import {
 } from '../triggers/native-schedule';
 import { writeStdout } from '../utils/stdout';
 import { cliInstallDeps } from './operator-operations';
+import type { PlainExit } from '../utils/exit-codes';
 
 export const USAGE =
   'Usage: archon home backup-schedule install --to <absolute dir> --keep <n> [--interval <seconds>] [--inside-home] [--json]\n' +
@@ -131,7 +132,7 @@ async function backUpAndPrune(
  * would mean finding the installed definition, which the scheduler's environment may place
  * elsewhere. `status` compares it.
  */
-export async function runHomeBackupSchedule(values: Values): Promise<number> {
+export async function runHomeBackupSchedule(values: Values): Promise<PlainExit> {
   const settings = parseHomeBackupSettings(values);
   const target = { id: settings.scheduleId, archonHome: getArchonHome() };
   const key = process.env[SCHEDULE_KEY_ENV] || undefined;

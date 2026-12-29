@@ -21,6 +21,7 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { type EventsRead, readEvents } from '@archon/core/workflows/events-read';
 import { WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * List every trigger binding this install can start, reading only, and check that its
@@ -55,7 +56,7 @@ export async function checkTriggers(
   schedules: NativeScheduleOptions,
   /** `settleMs` is how long a running watcher gets to read a file just changed. */
   options: { requireBindings: boolean; settleMs?: number }
-): Promise<number> {
+): Promise<PlainExit> {
   const triggersPath = getTriggersPath();
   const directory = await readOnBindings(triggersPath);
   const { bindings } = directory;

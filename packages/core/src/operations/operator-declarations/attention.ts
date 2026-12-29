@@ -16,7 +16,7 @@ export const attentionDeclarations = declareOperations({
           required: true,
           value: '<ref>',
           description:
-            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused (exit 2) once it closed or moved',
+            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused once it closed or moved',
         },
       },
       selectedBy: 'ref',
@@ -38,7 +38,7 @@ export const attentionDeclarations = declareOperations({
       modeFlag: {
         flag: 'wait',
         description:
-          'Wait until the attention items differ from --after, print what changed and every\nopen ref with the next cursor, and exit; exit 3 when --timeout passes first',
+          'Wait until the attention items differ from --after, print what changed and every\nopen ref with the next cursor, and exit; --timeout bounds the wait',
       },
       // Help shows one row per flag for the whole command, so `--after`, `--project`, `--all`
       // and `--label` describe the list and `--watch` modes too.

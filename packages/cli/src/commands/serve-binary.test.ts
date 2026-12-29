@@ -66,7 +66,7 @@ describe('binary server download and launch', () => {
         _options: Bun.SpawnOptions.OptionsObject<'inherit', 'inherit', 'inherit'>
       ) => fakeChild(3)
     );
-    expect(await serveCommand({ port: 4567 }, spawn)).toBe(3);
+    expect<number>(await serveCommand({ port: 4567 }, spawn)).toBe(3);
     expect(readFileSync(serverPath)).toEqual(Buffer.from(serverBytes));
     if (process.platform !== 'win32') expect(statSync(serverPath).mode & 0o777).toBe(0o755);
     expect(readFileSync(join(binaryRoot, 'web-dist', 'dev', 'index.html'), 'utf8')).toBe(
