@@ -37,7 +37,7 @@ import { readdir, readFile, stat } from 'fs/promises';
 import type { z } from 'zod';
 import { isAbsolute, join, sep } from 'path';
 import { inputEnvKeyCollision } from './loader/workflow-fields';
-import { numberAsWritten, parseYaml } from './loader/yaml';
+import { numbersAsWritten, parseYaml } from './loader/yaml';
 import { parsePackBindings } from './pack-bindings';
 import { isValidWorkflowFolderSegment, PACK_DECLARATION_PATH } from './packaged-workflow';
 import { FIXTURES_DIR } from './fixture-layout';
@@ -125,7 +125,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * A setting's value as its text, or the reason it is not one. YAML booleans are accepted
  * for a `bool` only; any other non-string is refused rather than stringified. A number has
  * already lost what was written (`1.10` reads as 1.1): a settings file and a pack's `default:`
- * hand over its text instead (`numberAsWritten`), and any other source, such as the JSON of a
+ * hand over its text instead (`numbersAsWritten`), and any other source, such as the JSON of a
  * trigger file, has none left to read.
  */
 export function packSettingValue(
@@ -203,7 +203,12 @@ function topLevelMappings<K extends string, S extends string = never>(
 }
 
 /** One validated setting declaration; its default already checked against its type. */
-function parseSettingSpec(name: string, rawSpec: unknown, fail: Fail): PackSettingSpec {
+function parseSettingSpec(
+  name: string,
+  rawSpec: unknown,
+  asWritten: ReturnType<typeof numbersAsWritten>,
+  fail: Fail
+): PackSettingSpec {
   if (!INPUT_NAME_PATTERN.test(name)) {
     fail(
       `input '${name}' is not a valid name: start with a letter or underscore, then letters, digits, underscores or hyphens`
@@ -211,7 +216,11 @@ function parseSettingSpec(name: string, rawSpec: unknown, fail: Fail): PackSetti
   }
   // Assigning `__proto__` to a plain object sets its prototype, so the value would vanish.
   if (name === '__proto__') fail(`'__proto__' cannot be a setting name`);
-  const parsed = packSettingSpecSchema.safeParse(rawSpec ?? {});
+  const authored =
+    isPlainObject(rawSpec) && Object.hasOwn(rawSpec, 'default')
+      ? { ...rawSpec, default: asWritten(rawSpec.default, 'inputs', name, 'default') }
+      : (rawSpec ?? {});
+  const parsed = packSettingSpecSchema.safeParse(authored);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue?.path.length ? ` at '${issue.path.join('.')}'` : '';
@@ -294,15 +303,11 @@ export function parsePackDeclaration(text: string, label: string): PackDeclarati
     'deprecated',
     'groups',
   ]);
-  const written = numberAsWritten(text);
+  const asWritten = numbersAsWritten(text);
   const settings: Record<string, PackSettingSpec> = {};
   const warnings: string[] = [];
   for (const [name, rawSpec] of Object.entries(declared.inputs ?? {})) {
-    const spec =
-      isPlainObject(rawSpec) && typeof rawSpec.default === 'number'
-        ? { ...rawSpec, default: written('inputs', name, 'default') ?? rawSpec.default }
-        : rawSpec;
-    settings[name] = parseSettingSpec(name, spec, fail);
+    settings[name] = parseSettingSpec(name, rawSpec, asWritten, fail);
     for (const key of ignoredSettingKeys(rawSpec)) {
       warnings.push(`${label}: input '${name}': unknown key '${key}' is ignored`);
     }
@@ -663,7 +668,7 @@ async function readProjectValues(
   const text = await readOptionalFile(join(source.root, file), fail);
   const settings =
     text === undefined ? undefined : topLevelMappings(text, ['settings'], fail).settings;
-  const written = numberAsWritten(text ?? '');
+  const asWritten = numbersAsWritten(text ?? '');
   const known = Object.keys(declared).sort();
   const declaredList = known.length > 0 ? known.map(n => `'${n}'`).join(', ') : 'no settings';
   const values: Record<string, string> = {};
@@ -673,8 +678,7 @@ async function readProjectValues(
       report(`unknown setting '${name}'; pack '${pack.key}' declares ${declaredList}`, name);
       continue;
     }
-    const value = typeof rawValue === 'number' ? (written('settings', name) ?? rawValue) : rawValue;
-    const checked = packSettingValue(spec, value);
+    const checked = packSettingValue(spec, asWritten(rawValue, 'settings', name));
     if ('error' in checked) {
       report(`setting '${name}' ${checked.error}`, name);
       continue;

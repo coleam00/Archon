@@ -289,7 +289,7 @@ async function collectWorkflowResults(
       }
     }
 
-    for (const found of issuesByWorkflow) issues.push(...(found.get(workflow.name) ?? []));
+    issues.push(...issuesByWorkflow.flatMap(found => found.get(workflow.name) ?? []));
     results.push(makeWorkflowResult(workflow.name, issues));
   }
 
