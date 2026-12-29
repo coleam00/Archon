@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { useProxyHeader } from '../test-support/proxy-identity';
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,6 +44,8 @@ const subscription = (name: string) => ({
   keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) },
 });
 const sent = { statusCode: 201, headers: {}, body: '' };
+useProxyHeader();
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'archon-push-test-'));
   savedHome = process.env.ARCHON_HOME;

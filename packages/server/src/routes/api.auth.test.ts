@@ -11,6 +11,7 @@ import { WorkflowEventBridge } from '../adapters/web/workflow-bridge';
 import { DASHBOARD_STREAM, SSETransport } from '../adapters/web/transport';
 import { DASHBOARD_SSE_PATH } from '../../../web/src/experiments/console/lib/sse-endpoints';
 import { validationErrorHook } from './openapi-defaults';
+import { useProxyHeader } from '../test-support/proxy-identity';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
 import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workflow-mock-factories';
 
@@ -18,7 +19,7 @@ import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workf
 // Mock setup — must precede the dynamic import of ./api below.
 // Covers: GET /api/auth/status (enabled/disabled shape) and the non-enforcing
 // ?mine filter on the runs list endpoint (session-first, then the X-Archon-User
-// header, threaded into the DB query as a userId filter). Conversation scoping
+// header the proxy is configured to set, threaded into the DB query as a userId filter). Conversation scoping
 // lives in api.conversation-ownership.test.ts.
 // ---------------------------------------------------------------------------
 
@@ -304,6 +305,8 @@ describe('console dashboard SSE endpoint and disconnect lifecycle', () => {
   }
 });
 
+useProxyHeader();
+
 describe('GET /api/auth/status', () => {
   beforeEach(() => {
     authEnabled = false;
@@ -388,12 +391,24 @@ describe('server-side /api/* gate', () => {
     expect(res.status).toBe(200);
   });
 
-  test('gate on + X-Archon-User header → protected route passes', async () => {
+  test('gate on + configured proxy header → protected route passes', async () => {
     apiGateEnabled = true;
     const res = await makeApp().request('/api/conversations', {
       headers: { 'X-Archon-User': 'alice' },
     });
     expect(res.status).toBe(200);
+  });
+
+  test('gate on + X-Archon-User that nobody configured → 401 and no user is created', async () => {
+    delete process.env.ARCHON_WEB_AUTH_HEADER;
+    apiGateEnabled = true;
+    authEnabled = true;
+    authInstance = { api: { getSession: async () => null } };
+    const res = await makeApp().request('/api/conversations', {
+      headers: { 'X-Archon-User': 'nobody' },
+    });
+    expect(res.status).toBe(401);
+    expect(mockFindOrCreateUser).not.toHaveBeenCalled();
   });
 
   // Fail-closed: a session lookup that throws (e.g. DB outage) with NO trusted
@@ -431,7 +446,7 @@ describe('runs ?mine filter — non-enforcing', () => {
     expect(opts?.userId).toBeUndefined();
   });
 
-  test('runs: ?mine=true with X-Archon-User header → filters by resolved userId', async () => {
+  test('runs: ?mine=true with the configured proxy header → filters by resolved userId', async () => {
     const app = makeApp();
     const res = await app.request('/api/workflows/runs?mine=true', {
       headers: { 'X-Archon-User': 'alice' },
@@ -530,7 +545,6 @@ describe('per-request auth helpers', () => {
     if (!context) throw new Error('Request did not reach the test handler');
     return context;
   }
-  const originalHeader = process.env.ARCHON_WEB_AUTH_HEADER;
 
   beforeEach(() => {
     mockLogger.warn.mockClear();
@@ -538,13 +552,7 @@ describe('per-request auth helpers', () => {
     authEnabled = false;
     distinctUsers = false;
     authInstance = null;
-    delete process.env.ARCHON_WEB_AUTH_HEADER;
     mockFindOrCreateUser.mockClear();
-  });
-
-  afterEach(() => {
-    if (originalHeader === undefined) delete process.env.ARCHON_WEB_AUTH_HEADER;
-    else process.env.ARCHON_WEB_AUTH_HEADER = originalHeader;
   });
 
   test('run actor uses session identity before proxy identity', async () => {
@@ -613,7 +621,7 @@ describe('per-request auth helpers', () => {
     expect(await resolveAuthContext(await request({ 'X-Trusted-User': '   ' }))).toBeUndefined();
   });
 
-  test('every identity reader ignores the default header once a custom one is configured', async () => {
+  test('every identity reader ignores X-Archon-User once another header is configured', async () => {
     process.env.ARCHON_WEB_AUTH_HEADER = 'X-Trusted-User';
     distinctUsers = true;
     expect(await resolveRunActor(await request({ 'X-Trusted-User': 'proxy-user' }))).toEqual({
@@ -622,16 +630,29 @@ describe('per-request auth helpers', () => {
     });
     mockFindOrCreateUser.mockClear();
 
-    const defaultOnly = await request({ 'X-Archon-User': 'forged-user' });
-    expect(await resolveAuthContext(defaultOnly)).toBeUndefined();
+    const otherName = await request({ 'X-Archon-User': 'forged-user' });
+    expect(await resolveAuthContext(otherName)).toBeUndefined();
     // Configuring the header makes the install multi-user, so a request that does not
-    // supply it acts on no run; the default header must not count as a supplied identity.
-    expect(await resolveRunActor(defaultOnly)).toEqual({ kind: 'unidentified' });
-    const strict = await requireWebUser(defaultOnly);
+    // supply it acts on no run; another header must not count as a supplied identity.
+    expect(await resolveRunActor(otherName)).toEqual({ kind: 'unidentified' });
+    const strict = await requireWebUser(otherName);
     if (!('error' in strict)) throw new Error('Expected authentication refusal');
     expect(strict.error.status).toBe(401);
     expect(mockFindOrCreateUser).not.toHaveBeenCalled();
   });
+
+  test.each([undefined, '', '  '])(
+    'with ARCHON_WEB_AUTH_HEADER %p and no login, X-Archon-User leaves the request unattributed',
+    async configured => {
+      if (configured === undefined) delete process.env.ARCHON_WEB_AUTH_HEADER;
+      else process.env.ARCHON_WEB_AUTH_HEADER = configured;
+      const c = await request({ 'X-Archon-User': 'nobody' });
+      expect(await resolveWebUserId(c)).toBeUndefined();
+      expect(await resolveRunActor(c)).toEqual({ kind: 'operator' });
+      expect(await requireWebUser(c)).toHaveProperty('error');
+      expect(mockFindOrCreateUser).not.toHaveBeenCalled();
+    }
+  );
 
   test('missing Better Auth session falls back to the trusted proxy for all three helpers', async () => {
     authEnabled = true;

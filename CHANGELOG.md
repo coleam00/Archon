@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-29
+
+A security fix for servers with web login. Nothing else changes.
+
+### Security
+
+- A server with web login on accepted the request header `X-Archon-User` as a signed-in user, also when nobody had set up a proxy to send it. Anyone who could reach the server could use it without signing in. Archon now reads such a header only when you name it in `ARCHON_WEB_AUTH_HEADER`. If you run a server with login that others can reach, update now. If you cannot, set `ARCHON_WEB_AUTH_HEADER` to a long random name and restart. An install on your own machine without web login is not affected.
+
+### Changed
+
+- **If a proxy of yours signs people in and sends `X-Archon-User`, set `ARCHON_WEB_AUTH_HEADER=X-Archon-User` before you update,** and make the proxy remove that header from what clients send. Without the setting Archon ignores the header: with web login on, people have to sign in, and without it, everyone your proxy lets through acts as the operator, with full rights. The setting keeps the same users.
+- The README recommends keeping an install off the public internet.
+
 ## [0.21.0] - 2026-12-28
 
 A plugin marketplace, events that no longer need a restart, and an Archon that keeps working when PostgreSQL, a plugin or one project does not. Read [Upgrading to 0.21](https://archon.diy/upgrading/0-21/) first: until you run `archon event move`, no label or webhook starts work.

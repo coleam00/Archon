@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
+import { useProxyHeader } from '../test-support/proxy-identity';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { SSEStreamingApi } from 'hono/streaming';
@@ -407,6 +408,8 @@ function clearEffects(): void {
 function expectNoEffects(ingress: Ingress): void {
   for (const effect of ingress.effects()) expect(effect.mock.calls).toHaveLength(0);
 }
+
+useProxyHeader();
 
 beforeEach(() => {
   ownershipEnforced = false;
