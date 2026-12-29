@@ -43,6 +43,11 @@ export async function fail(json: boolean | undefined, message: string): Promise<
   return 1;
 }
 
+/** A command declared in `COMMAND_FLAGS` or by an operation, which no route serves: a bug here. */
+export function unservedCommand({ positionals }: Pick<CliRouteContext, 'positionals'>): never {
+  throw new Error(`No route serves 'archon ${positionals.join(' ')}'.`);
+}
+
 /** True when `path` exists and is a directory (`validate workflows --workflow-source`). */
 export async function isPathDirectory(path: string): Promise<boolean> {
   try {

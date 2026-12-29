@@ -11,6 +11,8 @@ sidebar:
 
 `archon --help` lists every command and flag, and `archon <command> --help` shows one command's slice, with the exit codes it uses above 0 and 1 and what each means. For a command that runs an [operator operation](/reference/security/#who-can-use-each-operator-operation), it also shows who may use it, what it deletes, every refusal code with its meaning, and the fields of its result; where a command has several modes, each section names its mode. This page covers what the help text cannot: behavior, output shapes and the rules that decide where a command runs.
 
+A command or subcommand Archon does not know exits 1, also with `--help`: three lines name the word, the words available there and the `--help` to read. A flag the command does not know or read, or a flag without its value, exits 1 with the error followed by that command's help. With `--json`, the refusal is one `{ "ok": false, "error" }` document and no help is printed; `forge` and `state` answer an unknown subcommand in their own documents.
+
 ## Before you start
 
 Install Archon and add a provider; see the [Quickstart](/getting-started/quick-start/). From a source checkout, run `bun run cli` in the repository, or `bun link` inside `packages/cli` to put `archon` on your PATH; see [Installation](/getting-started/installation/#from-source).

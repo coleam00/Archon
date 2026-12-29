@@ -13,6 +13,7 @@ import {
   type OperatorOperationName,
 } from '@archon/core/operations/operator-declarations';
 import { type CliFlag, GLOBAL_FLAGS } from './args';
+import { forgeSubcommands } from './help-table/forge-operations';
 import { type Declarations, operationFlags, operationOf } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
@@ -38,54 +39,52 @@ const STATE_FLAGS = [
  * The non-global flags each command mode reads, by path: the words after `archon`. An operator
  * operation's flags are its declaration's (`operationFlags`), not listed here.
  *
- * A path lists `json` when a command it serves prints JSON, with or without the flag; the guard
- * refuses `--json` everywhere else. A bare word such as `trigger` lists it when a command under
- * it does, so a missing or mistyped subcommand is still named, in JSON.
+ * A key is a path that runs something. A word that only groups others, such as `trigger`, is
+ * not one: it exists because longer paths begin with it (`declaredCommand`), and the guard
+ * refuses it bare. A path missing here is therefore refused as unknown.
+ *
+ * A path lists `json` when it prints JSON, with or without the flag; the guard refuses `--json`
+ * everywhere else.
  */
 export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
-  ai: ['json'],
-  // `ai alias` and `ai tier` are each one command in help, so the bare words list every flag
-  // their subcommands read.
-  'ai alias': ['scope', 'effort', 'json'],
   'ai alias list': ['json'],
   'ai alias set': ['scope', 'effort'],
   'ai alias unset': ['scope'],
   'ai capacity': ['json'],
+  'ai capacity list': ['json'],
   'ai default': ['scope'],
-  'ai key': ['name'],
+  'ai key set': ['name'],
   'ai login': ['name', 'token'],
   'ai logout': ['name'],
-  'ai tier': ['scope', 'effort', 'json'],
   'ai tier list': ['json'],
   'ai tier set': ['scope', 'effort'],
   'ai tier unset': ['scope'],
-  auth: [],
+  'auth github': [],
   chat: ['project'],
   continue: ['json'],
   docs: [],
   doctor: ['json'],
-  event: ['json'],
   'event add': ['source', 'label', 'labellers', 'json'],
   'event move': ['from', 'dry-run', 'json'],
   'event remove': ['source', 'json'],
   'event set': ['source', 'label', 'labellers', 'no-label', 'no-labellers', 'json'],
-  'event source': ['json'],
+  'event source add': ['json'],
+  'event source remove': ['json'],
   'event source set': ['every', 'no-observe', 'config', 'json'],
+  // One row for all its subcommands (`OWN_DOCUMENT_SUBCOMMANDS`), as `state` has.
   forge: ['data', 'data-file', 'json'],
   help: [],
-  home: ['json'],
-  // remove and status take no flag of their own; run is the installed job's own argv.
-  'home backup-schedule': ['json'],
   'home backup-schedule install': ['to', 'keep', 'interval', 'inside-home', 'json'],
+  'home backup-schedule remove': ['json'],
   'home backup-schedule run': ['to', 'keep', 'inside-home', 'schedule-id', 'json'],
-  isolation: ['json'],
+  'home backup-schedule status': ['json'],
+  'home status': ['json'],
   // Bare, it prints the usage of the two cleanups, which their mode flags select.
   'isolation cleanup': ['json'],
-  // remove and status take no flag of their own; only install reads --interval.
-  'isolation cleanup schedule': ['json'],
   'isolation cleanup schedule install': ['interval', 'json'],
+  'isolation cleanup schedule remove': ['json'],
+  'isolation cleanup schedule status': ['json'],
   metrics: ['since', 'until', 'subject', 'compare', 'by-model', 'by-dimension', 'project', 'json'],
-  pack: ['json'],
   'pack bindings': [
     'repo',
     'host',
@@ -103,7 +102,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'json',
   ],
   'pack graph': ['workflow-source', 'json'],
-  plugin: ['json'],
   'plugin add': [],
   'plugin check': ['json'],
   'plugin copy': [],
@@ -111,18 +109,20 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'plugin remove': [],
   'plugin search': ['kind', 'json'],
   'plugin update': [],
-  project: ['json'],
-  provider: [],
-  script: ['out', 'check', 'json'],
+  'project config': ['json'],
+  'provider add': [],
+  'script preload': ['out', 'check', 'json'],
+  'script types': ['out', 'check', 'json'],
   serve: ['port', 'download-only', 'no-wake'],
   setup: ['scope', 'force', 'providers', 'spawn'],
-  skill: [],
   'skill add': ['pack'],
   'skill export': ['out'],
   state: [...STATE_FLAGS, 'json'],
-  telemetry: [],
-  tracker: ['json'],
-  trigger: ['json'],
+  'telemetry no-match': [],
+  'telemetry reset': [],
+  'telemetry status': [],
+  'tracker sync': ['json'],
+  'trigger add': ['json'],
   'trigger check': ['require-bindings', 'json'],
   'trigger drain': ['host', 'json'],
   'trigger execute': ['host'],
@@ -138,9 +138,14 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'priority',
     'json',
   ],
+  'trigger inspect': ['json'],
   'trigger list': ['limit', 'json'],
+  'trigger remove': ['json'],
   // An installed timer's job still spells the binding file `--config`.
-  'trigger schedule': ['binding', 'config', 'json'],
+  'trigger schedule install': ['binding', 'config', 'json'],
+  'trigger schedule remove': ['binding', 'config', 'json'],
+  'trigger schedule status': ['binding', 'config', 'json'],
+  'trigger whoami': ['json'],
   update: [
     'dry-run',
     'ref',
@@ -150,11 +155,12 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'database-backed-up',
     'json',
   ],
-  user: ['move'],
-  validate: ['json'],
+  'user link': ['move'],
+  'user list': [],
+  'user role': [],
+  'validate commands': ['json'],
   'validate workflows': ['workflow-source', 'json'],
   version: [],
-  workflow: ['json'],
   'workflow artifacts': [CHAT, 'json'],
   'workflow dry-run': [
     'message',
@@ -182,7 +188,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'after',
     'json',
   ],
-  'workflow event': [CHAT, 'run-id', 'type', 'data'],
+  'workflow event emit': [CHAT, 'run-id', 'type', 'data'],
   'workflow get': [CHAT, 'events', 'throughput', 'json'],
   'workflow items': [CHAT, 'limit', 'since', 'until', 'after', 'json'],
   'workflow list': ['full', 'json'],
@@ -209,10 +215,22 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   // The installed wake job runs `workflow wake --watch --json`; an earlier version's adds
   // `--sources <file>`, which reads nothing.
   'workflow wake': ['watch', 'sources', 'json'],
-  // remove and status take no flag of their own; only install reads --interval.
-  'workflow wake schedule': ['json'],
   'workflow wake schedule install': ['interval', 'json'],
+  'workflow wake schedule remove': ['json'],
+  'workflow wake schedule status': ['json'],
 };
+
+/**
+ * The subcommands of the two commands whose flags are one `COMMAND_FLAGS` row. Both always
+ * answer with a JSON document of their own, so they refuse an unknown word themselves.
+ */
+export const OWN_DOCUMENT_SUBCOMMANDS = {
+  forge: forgeSubcommands,
+  state: ['get', 'put', 'patch', 'log', 'delete', 'list', 'claim'],
+} as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/** Declared paths no operator is told about: a removed command, and the installed job's argv. */
+export const UNADVERTISED_PATHS: readonly string[] = ['continue', 'home backup-schedule run'];
 
 /**
  * Command modes a flag selects within a path, each with every flag it reads, ahead of the
@@ -247,25 +265,46 @@ function commandFlags(path: string, flags: Flags): readonly string[] {
     : [...flags, ...operationFlags(operatorDeclarations[operation].cli)];
 }
 
-/** The top-level commands a CLI serving these operations declares: any other word is unknown. */
-export function commandWords(declarations: Declarations = operatorDeclarations): Set<string> {
-  return new Set([
-    ...Object.keys(COMMAND_FLAGS).map(path => path.split(' ')[0]),
-    ...Object.values(declarations).map(({ cli }) => cli.command[0]),
-  ]);
+/** Every path that runs something in a CLI serving these operations: the words after `archon`. */
+export function declaredPaths(declarations: Declarations = operatorDeclarations): string[] {
+  const own = Object.keys(COMMAND_FLAGS).flatMap(path =>
+    hasOwnDocument(path) ? OWN_DOCUMENT_SUBCOMMANDS[path].map(word => `${path} ${word}`) : [path]
+  );
+  return [...own, ...Object.values(declarations).map(({ cli }) => cli.command.join(' '))];
 }
 
-/** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */
-export function workflowSubcommands(declarations: Declarations = operatorDeclarations): string[] {
-  const paths = [
-    ...Object.keys(COMMAND_FLAGS),
-    ...Object.values(declarations).map(({ cli }) => cli.command.join(' ')),
-  ];
-  const names = paths.flatMap(path => {
-    const [command, subcommand] = path.split(' ');
-    return command === 'workflow' && subcommand !== undefined ? [subcommand] : [];
-  });
-  return [...new Set(names)].sort();
+/** Whether `command` answers an unknown word of its own, in its own JSON document. */
+export function hasOwnDocument(
+  command: string | undefined
+): command is keyof typeof OWN_DOCUMENT_SUBCOMMANDS {
+  return command !== undefined && Object.hasOwn(OWN_DOCUMENT_SUBCOMMANDS, command);
+}
+
+/** Where argv's words lead among the declared paths. */
+export interface DeclaredCommand {
+  /** The longest declared prefix of the positionals; the words after it name no command. */
+  path: string[];
+  /** Whether that prefix runs something by itself, and does not only group others. */
+  runs: boolean;
+  /** The words declared after it, sorted. */
+  next: string[];
+}
+
+/** Walks `positionals` along the declared paths: the one decision of which command words exist. */
+export function declaredCommand(
+  positionals: readonly string[],
+  declarations?: Declarations
+): DeclaredCommand {
+  let below = declaredPaths(declarations).map(path => path.split(' '));
+  const path: string[] = [];
+  for (const word of positionals) {
+    const under = below.filter(words => words[path.length] === word);
+    if (under.length === 0) break;
+    path.push(word);
+    below = under;
+  }
+  const next = new Set(below.flatMap(words => words[path.length] ?? []));
+  return { path, runs: below.some(words => words.length === path.length), next: [...next].sort() };
 }
 
 /**
@@ -286,10 +325,10 @@ function isPathDefault(cli: CliAddress): boolean {
  * invocation accepts, which the dispatch guard enforces and the help test checks help
  * against. The operation argv selects, chosen as dispatch chooses it (`operationOf`), unless
  * it is the path's default and a flag selects a command mode there (`FLAG_MODES`); else the
- * command mode of the longest declared path argv's first four positionals begin with. A path
+ * command mode of the longest declared path the positionals begin with. A path
  * lists every flag it reads (with those of the operation it calls, `COMMAND_OPERATIONS`), and
- * inherits none from a shorter path. Undefined when the command itself is undeclared: that is refused
- * as an unknown command.
+ * inherits none from a shorter path. Undefined when no path that runs something is named: the
+ * words are refused before the flags (`rejectWords`).
  */
 export function modeOf(
   positionals: readonly string[],
@@ -316,17 +355,12 @@ export function modeOf(
     const flags = new Set([...GLOBAL_FLAGS, 'json', ...operationFlags(cli)]);
     return { kind: 'operation', path: cli.command.join(' '), cli, flags };
   }
-  for (let depth = Math.min(positionals.length, 4); depth > 0; depth--) {
-    const path = positionals.slice(0, depth).join(' ');
-    const flags = Object.hasOwn(COMMAND_FLAGS, path) ? COMMAND_FLAGS[path] : undefined;
-    if (flags === undefined) continue;
-    return {
-      kind: 'command',
-      path,
-      flags: new Set([...GLOBAL_FLAGS, ...commandFlags(path, flags)]),
-    };
-  }
-  return undefined;
+  const declared = declaredCommand(positionals, declarations);
+  const [first] = declared.path;
+  const path = hasOwnDocument(first) ? first : declared.path.join(' ');
+  if (!Object.hasOwn(COMMAND_FLAGS, path)) return undefined;
+  const flags = new Set([...GLOBAL_FLAGS, ...commandFlags(path, COMMAND_FLAGS[path] ?? [])]);
+  return { kind: 'command', path, flags };
 }
 
 /**
