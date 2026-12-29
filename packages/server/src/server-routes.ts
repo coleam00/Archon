@@ -3,6 +3,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, IGitHubAppAuthProvider } from '@archon/core';
 import { getSourceWebDistDir } from '@archon/paths';
 import { parseBasePath } from './base-path';
+import { guardRequestOrigin } from './request-origin';
 import { serveWebUi } from './static-cache';
 import type { WebAdapter } from './adapters/web';
 import { type ApiRoutes, registerApiRoutes } from './routes/api';
@@ -61,6 +62,8 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
 
   app.onError(appErrorHandler);
 
+  // Before every route: a middleware does not cover a route registered ahead of it.
+  guardRequestOrigin(app);
   mountWebAuth(app);
 
   // Register Web UI API routes

@@ -33,6 +33,7 @@ Route by intent:
 | Set up Archon or change config | `setup/setup-and-config.md` |
 | Update Archon to a new release | `setup/setup-and-config.md`, "Update Archon" |
 | Author or change a workflow | `authoring/authoring-workflows.md` (then `node-reference.md` and `variables.md` in the same folder) |
+| Know something about Archon these files do not cover | `archon docs`: this version's documentation and example packs, offline |
 | Improve a node prompt or a run message | `authoring/prompting-mistakes.md` |
 
 - When the intent is clear ("build me a workflow for X", "run archon-ship on issue

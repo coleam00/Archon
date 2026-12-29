@@ -581,6 +581,7 @@ export async function createFileWorkflowStore(
     labelAttentionWait: (id, labelWrite) =>
       write([id], view => view.labelAttentionWait(id, labelWrite)),
     listAttentionQueueRows: () => query('all', view => view.listAttentionQueueRows()),
+    listEndedRuns: ended => query('all', view => view.listEndedRuns(ended)),
     listUnfinishedRuns: () => query('all', view => view.listUnfinishedRuns()),
     signalWorkflowWait: (id, wait, payload) =>
       write([id], view => view.signalWorkflowWait(id, wait, payload)),

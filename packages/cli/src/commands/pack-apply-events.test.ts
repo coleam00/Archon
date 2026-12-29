@@ -400,7 +400,7 @@ describe('the event bindings of a pack apply', () => {
       const applied = await apply();
       expect(leftOut(applied)).toHaveLength(1);
       expect(await registered()).toEqual(['opened']);
-      expect(applied.out.edited[0]?.drop).toContain('which registers it');
+      expect(applied.out.edited[0]?.drop).toContain('which can register it');
       expect((await archon(...plain, '--only', 'closed', '--force')).status).toBe(0);
       expect((await apply()).events.new).toHaveLength(1);
     });
@@ -424,6 +424,18 @@ describe('the event bindings of a pack apply', () => {
         expect(leftOut(applied)).toHaveLength(3);
         expect(await registered()).toEqual(ids.slice(0, 4));
       }
+    });
+
+    test('one added and removed by hand before the first apply stays out, and the rest are added', async () => {
+      await writePack(INTAKE, OPENED);
+      expect((await archon(...plain)).status).toBe(0);
+      await source('production');
+      await did('event', 'add', await generated('intake'));
+      await did('event', 'remove', idOf(await owned('intake')));
+      const applied = await apply();
+      expect(leftOut(applied).map(({ name }) => name)).toEqual([idOf(await generated('intake'))]);
+      expect(applied.events.new).toEqual([]);
+      expect(await registered()).toEqual(['opened']);
     });
 
     test('with only some ever written, or all written again without an apply, the rest stay out', async () => {

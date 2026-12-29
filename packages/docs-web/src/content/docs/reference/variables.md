@@ -369,14 +369,16 @@ Three value forms, resolved per binding:
 | Value | Resolves to |
 |-------|-------------|
 | A non-string literal (`true`, `42`, `[a, b]`) | The value itself, with its logical type |
-| A string that is **exactly one** whole `$node.output`, `$node.output.field`, or `$INPUTS.<name>` reference | The **logical value** — a boolean field arrives as a boolean, an object as an object (env delivery uses its canonical text: strings raw, everything else JSON) |
-| Any other string | A text template, substituted like `input:` (workflow vars and `$node.output` refs) |
+| A string that is **exactly one** whole `$node.output`, `$node.output.field`, or `$INPUTS.<name>` reference | The **logical value** — a boolean field arrives as a boolean, an object as an object (env delivery uses its canonical text: strings raw, everything else JSON). A `$node.output[.field]` reference to a node that did not run fails the node |
+| Any other string | A text template, substituted like `input:` (workflow vars and `$node.output` refs). The whole output of a skipped node is empty text here |
 
 An object value is reserved for the **binding directive** `{ from, if_skipped }`: `from` is
 one whole `$node.output[.field]` reference, and when that producer was **skipped** (a
 `when:`-false branch reached through `trigger_rule: all_done`) the binding takes `if_skipped`
-instead. A skipped producer with no `if_skipped` fails the node with the fix named — a
-binding never silently resolves to an empty string. `if_skipped` is literal data, so
+instead. A skipped producer with no `if_skipped` fails the node with the fix named, and so
+does the plain form `x: $node.output`, which has no place to declare one: a
+binding never silently resolves to an empty string. A producer that ran and printed nothing
+does give an empty string. `if_skipped` is literal data, so
 reference-looking text there is neither substituted nor validated as an output reference.
 
 ```yaml

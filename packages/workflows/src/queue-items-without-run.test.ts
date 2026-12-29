@@ -1,16 +1,13 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import {
   askQueueItem,
-  noWakerItems,
   refusedStartItems,
   runFailedItems,
   stoppedQueueItem,
   unreadableStartItems,
   unreadTriggerFilesItems,
-  WAKE_SCHEDULE_INSTALL_COMMAND,
-  wakerCommands,
 } from './queue-items-without-run';
 import { containerLeakedItems, type ContainerLeakedItemStore } from './container-leaked-item';
 import { inQuery } from './attention-query';
@@ -57,92 +54,6 @@ describe('an ask as a queue item', () => {
       ['drop', undefined],
       ['other', 'Other'],
     ]);
-  });
-});
-
-describe('due continuations no waker resumes', () => {
-  const now = new Date('2026-12-02T12:00:00.000Z');
-  const dueRun = (id: string, project: string | null): WorkflowRun => ({
-    origin: null,
-    id,
-    workflow_name: `wf-${id}`,
-    conversation_id: null,
-    parent_conversation_id: null,
-    codebase_id: null,
-    status: 'paused',
-    outcome: null,
-    completed_outcome: null,
-    user_message: '',
-    metadata: {},
-    active_phase_started_at: null,
-    started_at: now,
-    completed_at: null,
-    last_activity_at: null,
-    working_path: null,
-    user_id: null,
-    parent_run_id: null,
-    adopted_from_run_id: null,
-    output_root: project === null ? null : join(getArchonWorkspacesPath(), '_cwd', project),
-    checkout_baseline: null,
-    files_retired_at: null,
-    item_id: null,
-  });
-  const store = { getProjectIdentity: async () => null };
-  const sourceOf = (
-    runs: WorkflowRun[],
-    lastPass: string | null | undefined,
-    wakeWith: string[] = ['start a waker']
-  ) => ({
-    absence: async () => (lastPass === undefined ? undefined : { lastPass }),
-    due: mock(async (_now: Date) => runs),
-    wakeWith: async () => wakeWith,
-  });
-
-  test("are one item for the install, naming each run with its project, the last pass and the host's waker commands", async () => {
-    const source = sourceOf(
-      [dueRun('a', 'web'), dueRun('b', 'api'), dueRun('c', 'web'), dueRun('d', null)],
-      '2026-12-01T00:00:00.000Z',
-      ['start a waker', 'or this one']
-    );
-    const items = await noWakerItems(store, source, now);
-    expect(source.due).toHaveBeenCalledWith(now);
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({
-      kind: 'no_waker',
-      ref: 'no-waker',
-      project: null,
-      lastPass: '2026-12-01T00:00:00.000Z',
-      wakeWith: ['start a waker', 'or this one'],
-    });
-    expect(
-      items[0]?.continuations.map(due => [due.runId, due.workflow, due.project?.key ?? null])
-    ).toEqual([
-      ['a', 'wf-a', '_cwd/web'],
-      ['b', 'wf-b', '_cwd/api'],
-      ['c', 'wf-c', '_cwd/web'],
-      ['d', 'wf-d', null],
-    ]);
-  });
-
-  test('are none while a waker may pass, without reading what is due, or when nothing is due', async () => {
-    const passing = sourceOf([dueRun('a', 'web')], undefined);
-    expect(await noWakerItems(store, passing, now)).toEqual([]);
-    expect(passing.due).not.toHaveBeenCalled();
-    expect(await noWakerItems(store, sourceOf([], null), now)).toEqual([]);
-  });
-});
-
-describe('the commands that start a waker', () => {
-  test('are the wake job and a server on the database store, and the wake job alone on the file store, which no server serves', () => {
-    expect(wakerCommands('database')).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve']);
-    expect(wakerCommands('files')).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND]);
-  });
-
-  test('leave out the server when a `--no-wake` server asks, since it is the server that wakes none', () => {
-    expect(wakerCommands('database', { noWakeServer: true })).toEqual([
-      WAKE_SCHEDULE_INSTALL_COMMAND,
-    ]);
-    expect(wakerCommands('files', { noWakeServer: true })).toEqual([WAKE_SCHEDULE_INSTALL_COMMAND]);
   });
 });
 

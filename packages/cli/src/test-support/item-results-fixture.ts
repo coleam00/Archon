@@ -140,6 +140,10 @@ nodes:
     output_format: { type: object, properties: { read: {} }, required: [read] }
 `;
 
+export interface StartOutput extends CommandOutput {
+  executed: number;
+}
+
 export interface Fixture {
   /** The project checkout every run works in. */
   projectRoot: string;
@@ -161,10 +165,14 @@ export interface Fixture {
   /**
    * Start `args` (a `workflow run` with no `--project`) in the registered project `project`
    * from `cwd`, then run the start in this process. Returns the start's output followed by its
-   * executor's, and the executor's exit code; a refused start returns the refusal.
+   * executor's, the executor's exit code and how many runs were executed: none for a start
+   * that was queued. A refused start returns the refusal.
    */
-  attemptStart: (args: string[], project?: string, cwd?: string) => Promise<CommandOutput>;
-  /** `attemptStart` in the fixture's project; returns its stdout, and throws when it exits non-zero. */
+  attemptStart: (args: string[], project?: string, cwd?: string) => Promise<StartOutput>;
+  /**
+   * `attemptStart` in the fixture's project; returns its stdout. Throws with the start's output
+   * when it exits non-zero, or when no run started.
+   */
   start: (args: string[]) => Promise<string>;
   /** Register `path` as a project named `name`, as `archon project add` does. */
   register: (path: string, name: string) => Promise<void>;
@@ -221,7 +229,7 @@ export async function makeFixture(
     args: string[],
     project = PROJECT,
     cwd = projectRoot
-  ): Promise<CommandOutput> => {
+  ): Promise<StartOutput> => {
     // Never follow in process: nothing executes the run until `settle`.
     const started = await attempt(
       route.run,
@@ -229,18 +237,20 @@ export async function makeFixture(
       {},
       cwd
     );
-    if (started.exitCode !== 0) return started;
+    if (started.exitCode !== 0) return { ...started, executed: 0 };
     const ran = await settle(env, cwd);
     return {
       exitCode: ran.find(output => output.exitCode !== 0)?.exitCode ?? 0,
       stdout: started.stdout + ran.map(output => output.stdout).join(''),
       stderr: started.stderr + ran.map(output => output.stderr).join(''),
+      executed: ran.length,
     };
   };
   const start = async (args: string[]): Promise<string> => {
-    const { exitCode, stdout, stderr } = await attemptStart(args);
+    const { exitCode, stdout, stderr, executed } = await attemptStart(args);
     if (exitCode !== 0)
       throw new Error(`archon ${args.join(' ')} failed (${String(exitCode)}): ${stderr || stdout}`);
+    if (executed === 0) throw new Error(`archon ${args.join(' ')} started no run: ${stdout}`);
     return stdout;
   };
   const register = async (path: string, name: string): Promise<void> => {

@@ -236,11 +236,10 @@ describe('an existing checkout', () => {
     }
   );
 
-  test.each<{ error: GitError; message: string; publicMessage?: string }>([
+  test.each<{ error: GitError; message: string }>([
     {
-      error: { code: 'unknown', message: 'Fetch failed: /srv/x', publicReason: 'git timed out' },
+      error: { code: 'unknown', message: 'Fetch failed: /srv/x' },
       message: 'Failed to sync owner/repo: Fetch failed: /srv/x',
-      publicMessage: 'Failed to sync owner/repo: git timed out.',
     },
     {
       error: { code: 'branch_not_found', branch: 'main' },
@@ -250,18 +249,14 @@ describe('an existing checkout', () => {
       error: { code: 'not_a_repo', path: '/srv/x' },
       message: 'Failed to sync owner/repo: its checkout is not a Git repository.',
     },
-  ])(
-    'rejects with the private and public cause when its sync fails: $error.code',
-    async ({ error, message, publicMessage = message }) => {
-      mockSyncRepository.mockResolvedValue({ ok: false, error });
-      const codebase = project();
-      await placeCheckout(undefined, codebase);
-      await expect(ready(codebase, { shouldSync: true })).rejects.toMatchObject({
-        message,
-        publicMessage,
-      });
-    }
-  );
+  ])('rejects with the cause when its sync fails: $error.code', async ({ error, message }) => {
+    mockSyncRepository.mockResolvedValue({ ok: false, error });
+    const codebase = project();
+    await placeCheckout(undefined, codebase);
+    await expect(ready(codebase, { shouldSync: true })).rejects.toMatchObject({
+      message,
+    });
+  });
 
   test('gets the App credential helper in App mode only', async () => {
     const codebase = project();

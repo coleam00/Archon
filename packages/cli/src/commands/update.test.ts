@@ -2555,6 +2555,7 @@ describe('live runs', () => {
     setAt: '2026-12-09T10:00:00.000Z',
     reason: null,
     setId: 'set-1',
+    until: null,
   };
   const queued: HeldStart = {
     kind: 'queued',

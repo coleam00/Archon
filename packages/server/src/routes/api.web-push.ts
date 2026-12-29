@@ -9,6 +9,7 @@ import { routeWriters } from '../services/route-writers';
 import { WebPushDestination } from '../services/web-push';
 import { requireWebUser } from './api-request-auth';
 import { apiError, getLog, getValidatedBody, openApiRouteRegistrar } from './api-route-kit';
+import { whoMayUse } from './route-access';
 
 const getWebPushKeyRoute = createRoute({
   method: 'get',
@@ -25,6 +26,7 @@ const getWebPushKeyRoute = createRoute({
 const addWebPushRoute = createRoute({
   method: 'post',
   path: '/api/web-push/subscriptions',
+  ...whoMayUse('self'),
   tags: ['Alerts'],
   summary: 'Opt this browser into push',
   request: {
@@ -43,6 +45,7 @@ const addWebPushRoute = createRoute({
 const deleteWebPushRoute = createRoute({
   method: 'delete',
   path: '/api/web-push/subscriptions',
+  ...whoMayUse('self'),
   tags: ['Alerts'],
   summary: 'Opt this browser out of push',
   request: {

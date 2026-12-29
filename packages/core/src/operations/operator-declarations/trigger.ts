@@ -8,6 +8,7 @@ export const triggerDeclarations = declareOperations({
     // A refused start has no starter.
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         receipt: {
@@ -46,6 +47,7 @@ export const triggerDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     readOnly: false,
+    deletes: 'The workflow source that a queued start captured.',
     cli: {
       takesAs: true,
       input: {
@@ -76,6 +78,7 @@ export const triggerDeclarations = declareOperations({
     action: 'recoverPreparation',
     permission: 'admin',
     readOnly: false,
+    deletes: null,
     cli: {
       input: {
         receipt: {

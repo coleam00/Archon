@@ -60,6 +60,7 @@ import { registerWebhookSourceRoutes } from '../routes/webhooks';
 import { createServerResourceStartHost } from './resource-start-hosting';
 import type { RunDeliveryPlatform, RunDeliveryPlatforms } from './run-delivery';
 import type { WorkflowMessageMetadata } from '@archon/workflows/deps';
+import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { getConversationById } from '@archon/core/db/conversations';
 import {
   loadTestSourceHost,
@@ -684,6 +685,61 @@ describe('server resource-start host', () => {
       tick();
       await until(() => (engine.claimed.includes(request!.id) ? true : undefined));
       expect((await bindingOf('foreign')).disposition).toMatchObject({ status: 'admitted' });
+    } finally {
+      stopWorkflowContinuationScheduler();
+      timer.mockRestore();
+    }
+  });
+  test('scheduler starts a delivery on an item held until another landed, once, with nobody acting', async () => {
+    const { deliver, engine, host } = await fixture(false, { kind: 'in-place' }, false);
+    const workflowHost = createSqlWorkflowHost();
+    const { store } = workflowHost.deps;
+    const { codebaseId } = await registerFolder(await realpath(join(root, 'project')));
+    const site = await workflowHost.records.codebases.getCodebase(codebaseId);
+    if (site === null) throw new Error('Expected the project registered');
+    const { key: projectKey } = projectRefForCodebase(site);
+    await store.recordItemTitle({ projectKey, key: 'issue-8', title: 'Awaited' });
+    await store.setItemCondition({
+      target: { scope: 'item', projectKey, key: 'issue-7' },
+      awaitedKey: 'issue-8',
+      setBy: 'stage',
+      reason: null,
+    });
+    expect((await deliver('waits', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
+    let tick = (): void => {
+      throw new Error('scheduler did not register its tick');
+    };
+    const nativeSetInterval = globalThis.setInterval;
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
+      tick = callback;
+      return nativeSetInterval(callback, 60_000);
+    });
+    try {
+      startWorkflowContinuationScheduler({
+        wake: { host: workflowHost },
+        onTick: () => void host.requestDrain(),
+      });
+      tick();
+      await host.requestDrain();
+      expect((await bindingOf('waits')).status).toBe('pending');
+
+      const landing = {
+        projectKey,
+        key: 'issue-8',
+        change: 'https://example.com/pull/8',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      } as const;
+      await store.recordItemMerge(landing);
+      await store.recordItemMerge(landing);
+      tick();
+      await until(() => engine.claimed[0]);
+      tick();
+      await host.requestDrain();
+      expect(engine.submitted).toHaveLength(1);
+      expect((await store.listHolds()).holds).toEqual([]);
     } finally {
       stopWorkflowContinuationScheduler();
       timer.mockRestore();

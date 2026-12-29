@@ -480,6 +480,7 @@ test('a run a run hold names, or a sub-run of one, keeps its images', async () =
             setAt: new Date().toISOString(),
             reason: null,
             setId: 'hold',
+            until: null,
           },
         ],
         allows: [],

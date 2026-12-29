@@ -22,7 +22,7 @@ import {
   type DashboardWorkflowRun,
   type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
-import { describeHolds, holdScopeFlags } from '@archon/workflows/schemas/hold';
+import { describeHolds, withdrawHoldCommand } from '@archon/workflows/schemas/hold';
 import { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { heldStartLine } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
@@ -115,7 +115,7 @@ export async function workflowStatusCommand(
 
   if (holds.holds.length > 0) {
     console.log(
-      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with ${holds.holds.map(hold => `archon hold withdraw ${holdScopeFlags(hold.target)}`).join(' or ')}.`
+      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with ${holds.holds.map(withdrawHoldCommand).join(' or ')}.`
     );
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');

@@ -5,6 +5,8 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { modelCountByBackend } from '../lib/agent-status';
 import { listedModels } from '../lib/model-options';
+import { useMayAdminister } from '../lib/use-may-administer';
+import { AdminOnlyNote } from './AdminOnlyNote';
 import { SettingsSection } from './SettingsSection';
 import { AgentCredentialCard } from './AgentCredentialCard';
 
@@ -16,7 +18,7 @@ import { AgentCredentialCard } from './AgentCredentialCard';
  * credentials and defaults from GET /api/credential/list.
  *
  * Everyone sees which credential the install spends; only the operator or an admin
- * (`manage`) sees the controls to add, remove and choose one.
+ * sees the controls to add, remove and choose one (`useMayAdminister`).
  */
 export function AgentsPanel(): ReactElement {
   const { data, error } = useEntity<ProviderKeyList>(K.providerConnections, skill.listProviderKeys);
@@ -24,6 +26,7 @@ export function AgentsPanel(): ReactElement {
     K.storedCredentials,
     skill.listStoredCredentials
   );
+  const { may, note } = useMayAdminister('change stored credentials');
   // Pi's models per backend for the picker's counts: through the stored credentials the
   // install spends when Pi consumes one, else through the install's own env and login.
   // A fetch error means no counts.
@@ -65,11 +68,7 @@ export function AgentsPanel(): ReactElement {
           than guess. Set a project&apos;s default with{' '}
           <code className="font-mono">archon credential use --project</code>.
         </p>
-        {!data.manage ? (
-          <p className="font-mono text-console-11 text-text-tertiary">
-            Only the operator or an admin may change stored credentials — showing status only.
-          </p>
-        ) : null}
+        <AdminOnlyNote note={note} />
         {agents.length === 0 ? (
           <p className="text-text-tertiary">No agents registered.</p>
         ) : (
@@ -78,7 +77,7 @@ export function AgentsPanel(): ReactElement {
               key={agent.id}
               agent={agent}
               stored={stored}
-              manage={data.manage}
+              manage={may}
               piModelCounts={piModelCounts}
             />
           ))

@@ -9,7 +9,13 @@ import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/path
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
-import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
+import {
+  type CliRouteContext,
+  fail,
+  isPathDirectory,
+  printHelpFor,
+  printUsageFor,
+} from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
 import { unknownCommand } from '../dispatch-guards';
@@ -90,7 +96,7 @@ export async function runPlugin({
   const { pluginCommand } = await loadRoute(() => import('../commands/plugin'), {
     providers: false,
   });
-  const { getArchonVersion } = await loadRoute(() => import('../commands/version'), {
+  const { getArchonVersion } = await loadRoute(() => import('../utils/archon-version'), {
     providers: false,
   });
   const env = {
@@ -355,7 +361,7 @@ export async function runEvent({
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<PlainExit> {
   const { getArchonHome } = await import('@archon/paths');
   const { updateFromCommandLine } = await import('../commands/update-entry');
-  const { getArchonVersion } = await import('../commands/version');
+  const { getArchonVersion } = await import('../utils/archon-version');
   return await updateFromCommandLine(
     values,
     getArchonHome(),
@@ -384,10 +390,8 @@ export async function runVersion(): Promise<PlainExit> {
 }
 
 export async function runHelp({ positionals }: CliRouteContext): Promise<PlainExit> {
-  // Mirror `archon <command> [--subcommand] --help`: bare `archon help`
-  // is the global index; `archon help <cmd>` scopes to one command;
-  // `archon help <cmd> <subcmd>` scopes further to one subcommand.
-  await printUsageFor(positionals.slice(1));
+  // `archon help <cmd> [<subcmd>]` prints what `archon <cmd> [<subcmd>] --help` does.
+  await printHelpFor(positionals.slice(1));
   return 0;
 }
 
@@ -615,7 +619,7 @@ export async function runDoctor(ctx: CliRouteContext): Promise<CliExit> {
   const { doctorCommand } = await loadRoute(() => import('../commands/doctor'), {
     database: true,
   });
-  return await doctorCommand();
+  return await doctorCommand({ json });
 }
 
 export async function runAuth({ subcommand, json }: CliRouteContext): Promise<PlainExit> {
@@ -789,12 +793,8 @@ export async function runSkill({
 export async function runUnknownCommand({ command, json }: CliRouteContext): Promise<PlainExit> {
   // A declared command no route serves: the pre-dispatch guard refuses undeclared words.
   const problem = unknownCommand(command);
-  // Help text goes to stdout, which would corrupt the
-  // machine-readable payload under --json.
-  if (json) {
-    return await fail(true, problem);
-  }
-  console.error(problem);
-  await printUsageFor();
+  // Usage goes to stdout, where --json prints only its one document.
+  await fail(json, problem);
+  if (!json) await printUsageFor();
   return 1;
 }

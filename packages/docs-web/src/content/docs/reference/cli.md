@@ -9,7 +9,7 @@ sidebar:
   order: 3
 ---
 
-`archon --help` lists every command and flag, and `archon <command> --help` shows one command's slice, with the exit codes it uses above 0 and 1 and what each means. This page covers what the help text cannot: behavior, output shapes and the rules that decide where a command runs.
+`archon --help` lists every command and flag, and `archon <command> --help` shows one command's slice, with the exit codes it uses above 0 and 1 and what each means. For a command that runs an [operator operation](/reference/security/#who-can-use-each-operator-operation), it also shows who may use it, what it deletes, every refusal code with its meaning, and the fields of its result; where a command has several modes, each section names its mode. This page covers what the help text cannot: behavior, output shapes and the rules that decide where a command runs.
 
 ## Before you start
 
@@ -54,16 +54,21 @@ When the default assistant is a provider you selected in this run, the wizard of
 
 ### `doctor`
 
-Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability and any missing engine tables, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from the checked directory would use (a folder project with its contained repos, or a repository not registered yet), whether a registered project's repository was renamed or transferred, the target repo `.env` keys kept out of runs, the script runtimes discovered workflows need, whether each stored tier, alias and `assistants.<provider>.modelReasoningEffort` sets an effort its model offers, telemetry state, AI credentials connected in Archon, adapter token pings (Slack, best-effort), and whether `ARCHON_PUBLIC_URL` is set, valid, and answers `/mcp` with Archon's own `Bearer` challenge (see [Public URL for hosted AI clients](/deployment/public-url/)). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
+Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability and any missing engine tables, the [holds](#hold) that keep work from starting, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from the checked directory would use (a folder project with its contained repos, or a repository not registered yet), whether a registered project's repository was renamed or transferred, the target repo `.env` keys kept out of runs, the script runtimes discovered workflows need, whether each stored tier, alias and `assistants.<provider>.modelReasoningEffort` sets an effort its model offers, telemetry state, AI credentials connected in Archon, adapter token pings (Slack, best-effort), and whether `ARCHON_PUBLIC_URL` is set, valid, and answers `/mcp` with Archon's own `Bearer` challenge (see [Public URL for hosted AI clients](/deployment/public-url/)). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
 
 ```bash
 archon doctor
 archon doctor --cwd /path/to/repo
+archon doctor --json
 ```
+
+With `--json`, doctor prints one JSON document and no text: `{ ok, directory, checks }`. `ok` is false exactly when doctor exits 1, and `directory` is the directory it checked, also with `--cwd`. Each entry of `checks` has the `check` it comes from (a stable id; one check can have several entries), its `label`, `status` (`pass`, `warn`, `fail` or `skip`), and `message`, the text doctor prints without `--json`, with the repair when the check knows one. A check that throws is a `fail` entry with the label `unknown`. `--json` turns the log off, so run doctor without it when a message points to a log line.
 
 With `--cwd`, doctor runs in that directory: every check reads its project, config, workflows and `.archon/.env`, and commands the report suggests are meant to be run from there. A relative `ARCHON_HOME` is still resolved against the directory you run the command from. Startup still reads the directory you run from first: exported keys its `.env` files name are removed, with the exceptions listed under [Environment](#environment), and an `.archon/.env` in it that startup refuses stops the command. A `--cwd` that is not an existing directory is refused before any check runs.
 
 The Forge config check fails when the `forge:` block of `~/.archon/config.yaml` is not valid, with the error every use of the forge gives. The Chat config check fails when the server would refuse a [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command) entry before starting it. Both name the plugins the config runs from a command. They start no plugin and contact no forge or chat platform.
+
+The Holds check warns about each [hold](#hold) on the install or a project and each [run hold](#run-holds), with who set it, when and why, and the command that withdraws it. Holds on single items are counted in one line that names `archon hold list`. A condition that is already met keeps nothing and is left out. A hold is a deliberate act, so it does not change the exit code; the check fails only when the holds cannot be read. It withdraws nothing.
 
 The Script runtimes check warns when a discovered workflow has a `bun` or `uv` script node, including in a loop group or a composed fan-out body, and that runtime is not found on the PATH a run from the checked directory gets on this host: the project's `env:` over Archon's own environment, looked up as the run looks it up before it spawns. A run's checkout can be a worktree, so a relative PATH entry is resolved against the checked directory. It warns once per missing runtime, names how many workflows need it and how to install it, and does not change the exit code. A compiled Archon runs `bun` steps on its own Bun, so it never warns that `bun` is missing. Workflows from installed plugins count.
 
@@ -471,6 +476,19 @@ Release binaries ship without Claude, Codex and Pi and load them only from what 
 
 The default provider comes from explicit configuration (`assistant` in project config or `defaultAssistant` in global config), then `DEFAULT_AI_ASSISTANT`, then the only registered provider. With multiple providers and no configured default, a run needing one fails before creating a worktree. A workflow can select its provider explicitly.
 
+### `docs`
+
+Read the documentation of the installed version, without a network.
+
+```bash
+archon docs                          # what to read when, and the folder holding the files
+archon docs <page>                   # one page as Markdown: a slug, a link inside a page or an archon.diy URL
+archon docs <page>#<heading>         # one section of it
+archon docs examples/<pack>[/<file>] # a workflow pack this Archon carries
+```
+
+`archon docs` writes every page and example pack to `ARCHON_HOME/cache/docs/<version>-<digest>/` for an agent to open and grep, and removes the folder of any other version. When it cannot write there, it says so and pages still print. `archon plugin copy <pack>` copies an example pack into a project.
+
 ### `plugin`
 
 Add and manage plugins published on GitHub. A plugin is `owner/repo[/path]`, the directory holding its `archon-plugin.json`; a version is a tag. Forge plugins, provider plugins, chat plugins, and workflow packs install through this command.
@@ -484,6 +502,7 @@ archon plugin add owner/repo[/path]@<tag>                       # workflow pack:
 archon plugin update <id>[@<tag>]
 archon plugin remove <id>
 archon plugin copy <id>                                             # workflow pack into ./.archon/workflows/
+archon plugin copy <bundled-pack>                                   # one this Archon carries, by its name
 archon plugin list [--updates] [--json]
 archon plugin check <folder|owner/repo[/path][@<tag>]> [--json]    # for publishers: would `add` take it?
 ```
@@ -524,7 +543,7 @@ A chat plugin records its validated descriptor after an initialization-only hand
 
 A workflow pack installs complete at one commit. The command fetches the tag, or the default branch head, with `git fetch --depth 1` into a private repository, reads the plugin directory of that commit, and refuses the pack if that directory holds a symlink, a submodule, a path that escapes it or a file name containing `\` or `:`, if an entrypoint is missing, if the manifest declares a `skill` whose folder holds no `SKILL.md`, or if another installed pack has the same owner and `name`. Git's credential setup applies to the fetch, but the manifest is first read unauthenticated from `raw.githubusercontent.com`, so a private repository cannot be installed. The tree is written to `ARCHON_HOME/plugins/packs/<id>/<commit>/` and then the receipt to `ARCHON_HOME/plugins/installed/<id>/receipt.json`, so a reader sees either the previous complete install or the new one. With a readable receipt, `update` replaces the tree and prints the old and new commit; `remove` deletes the receipt and that tree. When repairing an unreadable receipt, `update` prints only the newly installed commit and cannot identify old trees at other commits. Inspect `ARCHON_HOME/plugins/packs/<id>/` and remove old trees manually only after confirming they are unused. Nothing updates in the background. A pack that ships an agent skill gets one more line naming it and the command that adds it to a project, `archon skill add --pack <id>`; installing the pack writes nothing into a project. Installed entrypoints run as `owner/plugin:entrypoint`; see [Installed workflow packs](/guides/global-workflows/#installed-workflow-packs) for the pack layout and how runs resolve them.
 
-`copy` writes the installed tree to `.archon/workflows/<name>/` at the root of the repository you run it in (or `--cwd`); in a folder project, the directory itself. It refuses when that directory exists. The copy is an ordinary project workflow pack from then on: you own and edit it, and `update` or `remove` do not touch it.
+`copy` writes the installed tree, or the bundled pack as this version ships it, to `.archon/workflows/<name>/` at the root of the repository you run it in (or `--cwd`); in a folder project, the directory itself. It refuses when that directory exists. The copy is an ordinary project workflow pack from then on: you own and edit it, and `update` or `remove` do not touch it.
 
 ### `skill add [path]`
 
@@ -1005,9 +1024,8 @@ unless `--base` or a landing branch names another. A start that creates a new br
 item with a landing branch (`--item`, `--supersedes`, or `runStart`'s `item` or `supersedes`) never reuses a
 conversation's worktree: it gets a new one cut from the landing branch. An adoption
 (`--adopt`, or `runStart`'s `adopt`) is not cut again: it keeps the surviving worktree or checks out
-the adopted run's exact branch, and proposes against the landing branch. In an
-Archon-managed clone the landing branch is only fetched; the clone's own checkout stays
-on its branch.
+the adopted run's exact branch, and proposes against the landing branch. An
+Archon-managed clone stays on its own branch.
 Existing stored branches remain explicit, including values older versions detected from a
 local checkout. See [Troubleshooting](/reference/troubleshooting/) to clear a stale choice.
 
@@ -1177,7 +1195,7 @@ Reached runtime `workflow:` sub-runs require an authored stub instead of being l
 
 For AI, bash, and script nodes, the exception to strict stub coverage is a `trigger_rule: all_done` join, which runs after its dependencies settle regardless of their result. An interaction in a loop body is an exception: a prior body failure prevents it from starting, even with `all_done` (see [loop failure behavior](/guides/loop-nodes/#how-it-works)). A reachable join gets a generated placeholder and is listed in both `missingStubs` and `toleratedMissingStubs` once the placeholder exists; invalid placeholders still fail. Without code execution, a tolerated `loop:` completes on its generated placeholder in the first iteration. With code execution, a placeholder may repeat while a probe that does not read it remains incomplete; the gap is tolerated only if the loop completes, including by `on_exhausted: complete`. Enabled probes refuse generated current or previous outputs, including verdicts delivered through included-block input bindings, and observation listings containing placeholders; supply authored stubs or execute the producer's body. A generated field cannot short-circuit an enabled probe. A failed probe or failed exhaustion remains untolerated. A generated placeholder always completes the first iteration without code execution: an `until_field` is generated as `true`, and an `until_bash` probe is assumed to pass.
 
-Add `--default-stubs` to fill omitted reachable AI, bash, and script nodes with the same schema-aware placeholders used by scaffold generation. With `--exec-code`, unstubbed bash/script nodes execute locally instead of receiving placeholders. Explicit values always take precedence. Reached child-workflow nodes still require authored stubs unless fan-out items resolve to `[]`; skipped branches need no stubs. Without `--exec-code`, a reachable `bash:` or `script:` node that arrived through `include:` needs a stub like any other: a stubbed node never runs its body, so the caller's `with:` values are never delivered to it. With `--exec-code` it can run unstubbed and reads those values as described below. Supplied stubs for unknown or unreachable nodes appear in `unusedStubs`, while generated placeholders do not. Whole-output references retain their normal lenient behavior, while invalid strict `$node.output.field` references fail the consuming node exactly as they do in a real run. See [Node Output References](/reference/variables/#node-output-references).
+Add `--default-stubs` to fill omitted reachable AI, bash, and script nodes with the same schema-aware placeholders used by scaffold generation. With `--exec-code`, unstubbed bash/script nodes execute locally instead of receiving placeholders. Explicit values always take precedence. Reached child-workflow nodes still require authored stubs unless fan-out items resolve to `[]`; skipped branches need no stubs. Without `--exec-code`, a reachable `bash:` or `script:` node that arrived through `include:` needs a stub like any other: a stubbed node never runs its body. The `with:` values it would receive, its own and the caller's, are still resolved, so one that a real run would refuse fails the stubbed node too. With `--exec-code` it can run unstubbed and reads those values as described below. Supplied stubs for unknown or unreachable nodes appear in `unusedStubs`, while generated placeholders do not. References behave as in a real run: a whole `$node.output` of a skipped node is empty text inside a prompt or other text, but as a whole `with:` value without `if_skipped` it fails the node, and an invalid strict `$node.output.field` reference fails it everywhere. See [Node Output References](/reference/variables/#node-output-references) and [Reading across a skipped branch](/reference/workflow-language/#reading-across-a-skipped-branch).
 
 A dry run refuses to start when the real run would refuse the model settings of an AI node, with the same error. Every AI node counts, also one its `when:` would skip. The run refuses a node that:
 
@@ -1263,6 +1281,8 @@ List recent runs of every execution status for the current project, resolved fro
 archon workflow runs
 archon workflow runs --json
 archon workflow runs --json --verbose  # add per-node state and attention to each run
+archon workflow runs --since 7d --failed        # what failed since then, and why
+archon workflow runs --since 7d --outcome replan # completed with that named outcome
 archon workflow runs --status failed   # filter to one status
 archon workflow runs --limit 50        # cap rows (default 20)
 archon workflow runs --throughput      # effective output tok/s by run and model
@@ -1272,6 +1292,48 @@ archon workflow runs --open            # failed, unadopted runs; ended items are
 archon workflow runs --item issue-42   # one item: its runs, links, open questions, answers and rulings
 archon workflow runs --item-of <run-id> --json  # the item a run belongs to
 ```
+
+#### Runs that ended since a time
+
+`--since <time>` lists the runs that ended at or after a time, newest end first. It takes
+`40m`, `24h`, `7d`, `2w` or an ISO date or time, as [`archon metrics`](#metrics-name) does. The window
+is about when a run ended, not when it started: a run started before the weekend can fail during
+it. A failed run that was resumed leaves the list until it ends again. Say which runs you want:
+
+- `--failed` lists the runs that failed, each with why: those whose status is `failed`, and those
+  that completed with the boolean outcome `failed`. A run that recorded no reason says so. A
+  launch failure reads as `workflow attention` says it; `workflow get <run-id>` has the full error.
+- `--outcome <name>` lists the runs that completed with an outcome their workflow names itself,
+  such as `approve` or `replan`. It never matches the boolean `succeeded` or `failed`; asked for
+  one of those names, the list says so and points to `--failed`.
+
+Archon does not guess that a named outcome is a failure, not even one called `failed`. The
+`--failed` list ends with how many runs completed with each named outcome in the same time.
+(`workflow attention --watch` also marks a named outcome spelled `failed` with `look`: that asks
+you to read the run, and says nothing about whether it failed.) A failed sub-run and its failed
+parent are both listed and both counted; the sub-run names its parent.
+
+The list covers the working directory's project, `--project <id|name|key>` or `--all`, and prints
+at most `--limit` runs (default 20, at most 500). When more match, it says how many are not shown.
+The other flags of `workflow runs`, such as `--status`, `--open` and `--item`, are refused beside
+`--since`; `--status` still reads the execution status only. `--verbose` is accepted, as on every
+command, but only raises the log level: it adds nothing to this list.
+
+`--json` prints `{ since, ending, runs, total, namedOutcomes, degraded, note? }`. `note` is there
+when `--outcome` names `succeeded` or `failed`, and says that the boolean outcome is not included. `total` counts every
+match, `namedOutcomes` holds `{ outcome, runs }` per name, and `degraded` the listed runs that
+could not be read. An entry of `runs` has the run's `id`, `workflow`, `pack`, `status`, `outcome`,
+`startedAt`, `completedAt` and `cancelledByNode`, its `project` name, its `item`
+(`{ key, title }` or null), its `parentRunId`, and with `--failed` its `reason`: lines of text,
+empty when none was recorded.
+
+This list is an operator operation: the HTTP API ([`POST /api/run/list-ended`](/reference/api/)),
+the chat agent and the MCP connector's `operate_read` reach the same `runListEnded` entry, with
+the same input, result and refusals. There, a call without `project` reads the whole install.
+Anyone may read it. It refuses `unknown_project`, `project_ambiguous` and `input_invalid`, and
+exits 2 on a refusal.
+
+#### Recent runs
 
 `--throughput` adds effective output throughput per listed run and an aggregate grouped
 by exact provider + requested model across **only the listed runs**. It prints the sample's
@@ -1998,8 +2060,9 @@ that failed with stop reason
 `stopped` item too, also as a child run or with no item; it names the nodes whose outcome is
 unknown, offers `resume` and `abandon`, and closes only when the run is resumed or abandoned.
 `no_waker` (not in `--watch`) is one item for the whole install, in every scope: the due continuations a wake
-pass would take while no waker passes, with the commands that start one; it takes no answer
-and closes once a waker passes ([kinds](/getting-started/operate/)). A waker records a pass
+pass would take while no waker passes, the event rules nothing reads and the starts nothing
+drains, with the commands that start a waker; it takes no answer
+and closes once a waker passes ([kinds, and what keeps it away](/getting-started/operate/)). A waker records a pass
 only when it settles, so while one waker is in a pass longer than the grace and a second has
 recorded and exited, `no_waker` can be listed even though the first is alive; it clears when
 that pass settles and the live waker records again.
@@ -3926,9 +3989,9 @@ When an [event source](#event) has `observe`, `wake` also observes the open item
 
 `--watch` repeats serial passes, sleeping five seconds between completed passes. Its JSON output is JSONL: one document per pass with `ok`, `action`, `accepted`, per-run `outcomes`, and `startedRuns`. Outcomes distinguish admission from settlement (`completed`, `paused`, `handed_off`, `failed`, or `cancelled_by_node` for a run ended by its own `cancel:` node, whose `cancelledByNode` is `{ nodeId, reason }`). Without `--json`, the command prints a summary and run-specific outcomes.
 
-A watch keeps running the Archon it loaded at start, so every run it resumes, including the run's hand-off at its end, would run that code until the process restarts. It therefore records the installed engine when it starts: the checkout's commit for a source install, or the executable file for a compiled binary. Before each pass it reads it again. When it differs, the watch writes `{"ok":true,"action":"wake","restart":"engine_changed","loaded":…,"current":…}` (one line without `--json`), runs no further pass, continuation or observation, and exits with status 75, so its supervisor starts it again on the updated code. So no pass starts on code older than the install. A run the watch is already executing when Archon updates finishes on the code it loaded; if its hand-off then refuses a trigger file that only the updated install understands, the run fails naming the file, and `archon workflow resume --run <run-id>` hands it off on current code. A compiled binary reached through a symlink to a versioned file, as Homebrew installs it, is read as that versioned file. `brew upgrade` removes the old version, so the watch sees the upgrade; with `HOMEBREW_NO_INSTALL_CLEANUP` set the old version stays, the watch does not see it, and you restart it after upgrading. When the engine cannot be read at start, the watch writes `{"ok":true,"action":"wake","engine":"unknown"}` and must be restarted by hand after an update. `archon serve` resumes continuations in its own process and has no such check; restart it after updating Archon, or runs it resumes keep its old code.
+A watch keeps running the Archon it loaded at start, so every run it resumes, including the run's hand-off at its end, would run that code until the process restarts. It therefore records the installed engine when it starts: the checkout's commit for a source install, or the executable file for a compiled binary. Before each pass it reads it again. When it differs, the watch writes `{"ok":true,"action":"wake","restart":"engine_changed","loaded":…,"current":…}` (one line without `--json`), runs no further pass, continuation or observation, and exits with status 75 once the runs it resumed have ended. The installed wake job then starts its watch again on the updated code. Nothing starts a watch you ran in a terminal again, so that one says so in one sentence instead: why it starts no more work, and to run `archon workflow wake --watch` again or install the job. The sentence goes to stderr, or with `--json` into the line's `message`. You need not wait for the old watch to exit before you start the new one. So no pass starts on code older than the install. A run the watch is already executing when Archon updates finishes on the code it loaded; if its hand-off then refuses a trigger file that only the updated install understands, the run fails naming the file, and `archon workflow resume --run <run-id>` hands it off on current code. A compiled binary reached through a symlink to a versioned file, as Homebrew installs it, is read as that versioned file. `brew upgrade` removes the old version, so the watch sees the upgrade; with `HOMEBREW_NO_INSTALL_CLEANUP` set the old version stays, the watch does not see it, and you restart it after upgrading. When the engine cannot be read at start, the watch writes `{"ok":true,"action":"wake","engine":"unknown"}` and must be restarted by hand after an update. `archon serve` resumes continuations in its own process and has no such check; restart it after updating Archon, or runs it resumes keep its old code.
 
-Exit status is 0 for an empty batch, a concurrent claim loser, a completed segment, a run ended by its own `cancel:` node, a legitimate pause, or a run whose resource is full, reported with the run or request that holds it. A paused run stays paused and keeps its place (`waiting_for_capacity`); a later pass continues it once capacity frees. A failed run with a scheduled quota resume stays failed and keeps no place (`resource_busy`, `refusal: "failed"`): it is retried after the 60-second deferral and admitted only after waiting runs and queued requests. A run refused because the install's [run limit](/reference/configuration/#run-limit) is full (`run_limit_full`) keeps its state, also exits 0, and is retried after the deferral. Other refusals, execution failures, and deferral failures return 1. Watch continues after failures and returns 1 on shutdown if any pass failed, or 75 when Archon was updated under it. Retryable prerequisite failures defer the exact occurrence for 60 seconds.
+Exit status is 0 for an empty batch, a concurrent claim loser, a completed segment, a run ended by its own `cancel:` node, a legitimate pause, or a run whose resource is full, reported with the run or request that holds it. A paused run stays paused and keeps its place (`waiting_for_capacity`); a later pass continues it once capacity frees. A failed run with a scheduled quota resume stays failed and keeps no place (`resource_busy`, `refusal: "failed"`): it is retried after the 60-second deferral and admitted only after waiting runs and queued requests. A run refused because the install's [run limit](/reference/configuration/#run-limit) is full (`run_limit_full`) keeps its state, also exits 0, and is retried after the deferral. Other refusals, execution failures, and deferral failures return 1. Watch continues after failures and returns 0 when it is told to stop, or 75 when Archon was updated under it. Retryable prerequisite failures defer the exact occurrence for 60 seconds.
 
 The CLI preserves the run's recorded source, inputs, configuration, user, conversation, and working path. It accepts local CLI/API conversations. Container execution, missing paths or captured source, and external platform origins are refused with the run ID and reason. Use manual `workflow resume` for a container, or the server hosting the external conversation. A run stays parked if no waker runs; age never marks it failed. [`workflow attention`](#workflow-attention) lists it as `no_waker` while no waker passes on this install.
 
@@ -4868,14 +4931,14 @@ one `--as` gives; over HTTP and MCP it is the token's name, or a signed-in user'
 says how the name was established, as the writes record it: `declared` here, `token` for an
 operator token, `null` for a user. The role is `operator` for the CLI and an operator token, a
 signed-in user's own `admin` or `member`, and `null` when the request identifies nobody; it
-decides which operations the caller may use. For a signed-in user the answer also has
-`person`, their own name and email, so whoever acts for them can say who that is; the operator
-has none. It is the operator operation `operatorWhoami`
+decides which operations the caller may use. `mayAdmin` is whether the caller may use what is
+for the operator or an admin only. For a signed-in user the answer also has `person`, their own
+name and email, so whoever acts for them can say who that is; the operator has none. It is the operator operation `operatorWhoami`
 (`GET /api/operator/whoami`, and MCP's `whoami`), and anyone may use it.
 
 ```bash
-archon operator whoami                 # by: the install operator's name, byProof: declared, role: operator
-archon operator whoami --as reviewer   # by: reviewer, byProof: declared, role: operator
+archon operator whoami                 # by: the install operator's name, byProof: declared, role: operator, mayAdmin: true
+archon operator whoami --as reviewer   # by: reviewer, byProof: declared, role: operator, mayAdmin: true
 ```
 
 ## Projects, state and integrations
@@ -5276,9 +5339,9 @@ The retry is a new receipt whose `retries` names the refused one, which keeps it
 
 `trigger withdraw --request <id> [--binding <binding-id>] [--as <name>]` withdraws a start that has not run. The id is a queued start's request, or the receipt that `workflow run` prints and `workflow status` lists for a held start. A start nobody has prepared yet, as one a hold keeps, is dropped and does not run once the hold goes. A queued one leaves its queue, so it no longer holds the starts queued behind it, and the workflow source its launch captured is removed. A refused start on no item is dropped by its receipt: it leaves `workflow attention`, nothing starts, no trigger file changes, and `trigger inspect <receipt-id>` still shows its `refusal`, with `withdrawn: true`. A retry of it is then refused as `not_refused`; start the work anew if it is wanted after all. A refused start that stops an item is not withdrawn: it is refused as `stops_item`, naming the retry and [`item end`](#item-end). `--as` says who withdraws. An unprepared or refused start records it, and `trigger inspect` shows it as the binding's `withdrawal` (`at`, `via`, `by`, `byProof`, `fromRun`); one withdrawn from its queue records nobody. `--binding` names one start of a receipt that has several to withdraw (`binding_required` lists them); `--data-file` takes `{ "request": "<id>", "binding": "<binding-id>" }`. An id that names no receipt and no request is refused as `unknown_start`, a start a process is preparing as `preparing`, and one past withdrawal, such as a refused start that was retried or that no longer stops its item, as `not_queued`, saying where it stands. For a queued start it prints whether the source was released; a request whose stored launch does not read is withdrawn all the same and reported as `unreadable_launch`, and a source it could not remove is reported as `left` with why, and the command exits 1. `trigger recover-preparation --receipt <receipt-id> --binding <binding-id> --owner <owner-id> --yes` puts a binding stuck in preparation back to pending, so its host's next drain (`trigger drain --host <host-id>`) prepares it. Run it only after confirming that the owner `trigger inspect` records has stopped: `--yes` is that confirmation, a call without it is a [usage error](#operator-operation-input), and nothing is reset unless the binding is still preparing under `--owner` (`owner_changed` otherwise). Both are operator operations, admin only: `POST /api/trigger/withdraw` and `POST /api/trigger/recover-preparation` are the same operations over HTTP, and chat offers them as tools.
 
-`trigger add <file>` places one trigger file in `ARCHON_HOME/triggers/` under its own name, replacing a file of that name, and prints `{"added": <path>}`. It copies the file under a `.tmp` name, which the engine does not read, and renames it into place, so a run that completes meanwhile never reads part of it. It refuses a name that does not end in `.json`, because the engine would never read it, and does not check the file's contents; run `trigger check` after it.
+`trigger add <file>` places one trigger file in `ARCHON_HOME/triggers/` under its own name, replacing a file of that name, and prints `{"added": <path>}`. It copies the file under a `.tmp` name, which the engine does not read, and renames it into place, so a run that completes meanwhile never reads part of it. It refuses a name that does not end in `.json`, because the engine would never read it, and does not check the file's contents; run `trigger check` after it. In a file a pack wrote it also records that you registered it, so [`pack bindings --apply`](#apply-a-packs-bindings) leaves it off if you remove it later.
 
-`trigger remove <binding-id>` turns a registered binding off: it deletes the one file in `ARCHON_HOME/triggers/` whose `binding.bindingId` is exactly `<binding-id>`, whatever the file is named, and prints `{"removed": <path>}`. `trigger check` lists each file's `bindingId`; for a file `pack bindings` wrote, it is also the file name without `.json`. The id is read from the file's JSON without checking the rest, so a file that no longer validates can still be removed, and a file beside it that cannot be opened or is not JSON names no id and does not stop the removal. It refuses, removing nothing, when no file or more than one file has that id. The removal is one delete, so a run that completes meanwhile reads the whole file or does not find it; a file listed but gone by the time a run reads it counts as never listed. It cancels nothing that was admitted: an admitted start runs as before. A pending or queued start that a run's end, a run's failure or settled asks caused, on a host this install drains, is refused on its item at the next drain that prepares it; before the delete, every host the trigger files name is added to `fileHostIds` in [`trigger-host.json`](/guides/workflow-triggers/#the-installs-trigger-host), so the removed file's host stays one this install drains ([waiting starts](/guides/workflow-triggers/#check-bindings-after-an-update)). Every other start, from `trigger fire`, a schedule, a webhook or a label, or of another host, keeps the binding its receipt recorded. To bring a pack's whole set in step after a pack update, use [`pack bindings --apply`](#pack-bindings).
+`trigger remove <binding-id>` turns a registered binding off: it deletes the one file in `ARCHON_HOME/triggers/` whose `binding.bindingId` is exactly `<binding-id>`, whatever the file is named, and prints `{"removed": <path>}`. `trigger check` lists each file's `bindingId`; for a file `pack bindings` wrote, it is also the file name without `.json`. The id is read from the file's JSON without checking the rest, so a file that no longer validates can still be removed, and a file beside it that cannot be opened or is not JSON names no id and does not stop the removal. It refuses, removing nothing, when no file or more than one file has that id. The removal is one delete, so a run that completes meanwhile reads the whole file or does not find it; a file listed but gone by the time a run reads it counts as never listed. It cancels nothing that was admitted: an admitted start runs as before. A pending or queued start that a run's end, a run's failure or settled asks caused, on a host this install drains, is refused on its item at the next drain that prepares it; before the delete, every host the trigger files name is added to `fileHostIds` in [`trigger-host.json`](/guides/workflow-triggers/#the-installs-trigger-host), so the removed file's host stays one this install drains ([waiting starts](/guides/workflow-triggers/#check-bindings-after-an-update)). Every other start, from `trigger fire`, a schedule, a webhook or a label, or of another host, keeps the binding its receipt recorded. To bring a pack's whole set in step after a pack update, use [`pack bindings --apply`](#pack-bindings), which leaves a binding you removed off.
 
 A trigger file may carry top-level keys this binary does not read, such as one a newer release writes; every reader ignores them, so a newer file never refuses runs on an older-or-equal binary. Keys inside `binding`, `schedule` and `on` are still checked strictly, because they change what a start does. `trigger check` lists each such file and its keys under `unknownKeys` (`[{ file, keys }]`, absent when there are none) and prints a warning per file on stderr, so a misspelled `schedule` or `on`, which leaves the binding without it, stays visible; the warning does not change the exit code. Binaries before the one that added `pack` refuse a file that has it, and every item run on the install with it, until they are upgraded.
 
@@ -5323,7 +5386,7 @@ A version before this one keyed the id on `ARCHON_HOME` as written, so a job it 
 On every platform the job's standard output and error are appended to `ARCHON_HOME/schedules/<label>.log`. The log is never rotated, and `remove` keeps it.
 
 - `install` is idempotent. An identical job that is loaded is left alone, and one the scheduler has not loaded is loaded. A different job under the same name, for example after `PATH` changed or an upgrade changed the rendered job, is refused with the `remove` and `install` commands to run, in that order, with the `--config` path quoted as one shell word. A macOS timer installed before the log existed is refused this way once. Under an `ARCHON_HOME` that resolves to another path to the same home, such as a symlink rather than its target, `install` names the same job but records a different `ARCHON_HOME`, so it is refused this way too, and the refusal names the `ARCHON_HOME` the job was installed with: the binding never gets a second timer. To move the job to the new path, run the `remove` and `install` commands the refusal prints, once, from that shell. Earlier releases recorded `ARCHON_HOME` as spelled, so a job one installed under a relative, trailing-slash, `//` or `..` spelling is refused this way once on the next `install`, even under the same spelling; `remove` then `install` moves it over, and a job installed with a relative `ARCHON_HOME` then opens the home it was installed from rather than one relative to its working directory. The wake and merged cleanup jobs refuse the same way.
-- `remove` unloads the job and deletes only the files `install` wrote. It succeeds for a job the scheduler has not loaded, and prints `{"bindingId", "schedule": "remove", "removed"}`, where `removed` is false when no job was installed.
+- `remove` unloads the job and deletes only the files `install` wrote. In a timer file a pack wrote it also records that you turned the timer off, so [`pack bindings --apply`](#apply-a-packs-bindings) leaves it off. It succeeds for a job the scheduler has not loaded, and prints `{"bindingId", "schedule": "remove", "removed"}`, where `removed` is false when no job was installed.
 - `status` prints `{"bindingId", "schedule": "status", "installed": false}`, or for an installed job `"installed": true` with `path` (the plist, the `.timer` unit or the task XML), `registered` (the scheduler has the job loaded), `log`, `lastRunAt` (the log's last write time, or null before the job has written to it), `intervalSeconds` (the interval the job's definition file holds, or null when the file is not one Archon wrote), `executable` (the executable the job runs, or null when its recorded command cannot be read) and `executableMissing` (true when that executable no longer exists, so the scheduler cannot start the job). A run the scheduler cannot start for any other reason writes nothing to the log either, so `lastRunAt` does not move. Read that failure from the scheduler's own record: `launchctl print gui/$(id -u)/<label>` on macOS, `systemctl --user status <label>.service` on Linux, and on Windows the task's history in Task Scheduler, which shows that `conhost.exe` started but not whether `archon` did.
 
 `remove` and `status` need no `schedule` in the file, so a timer installed before the file lost it can still be managed.
@@ -5407,7 +5470,7 @@ archon event move [--from <file>] [--dry-run]
 
 `event list` shows the sources, then each project's bindings: the workflow each starts, on which event and repository, which labels a read starts it on and who may add each, whether a watcher reads it or a signed delivery starts it, when it was last read and last failed, what you set, and why one does not load. It also lists the fire-only bindings in `ARCHON_HOME/triggers/` with the `trigger fire` command that starts each, and the watchers that run. The labels are as the binding runs, with the pack's part and your settings together; a label binding that no read serves, such as one for a removed label, shows its reason instead. A binding whose plugin does not say what it is shows as `not described`. One that does not load names the running watchers that still run an earlier version, if any. Nothing says which project such bindings serve, so `--project` lists them too, under their own heading. `GET /api/event/list` and chat's `eventList` tool return the same list; no surface but the CLI changes a source or binding, because a source names a module that Archon runs.
 
-`event add` registers a binding file, such as one [`pack bindings`](#pack-bindings) wrote. It goes to the source `--source` names, or else the one the file names, the one that already has the binding, the one with the same pack's other bindings for the repository, or the only source. `--source github` adds the default GitHub source when the install has no source of that name. For a pack's bindings, [`pack bindings --apply`](#pack-bindings) does this for every binding it registers. A binding already registered takes the new `binding` and `pack` and keeps its settings. `event add` refuses while the install still names an old sources file that has not been moved, since that file may hold the same binding: run `archon event move` first. `event set` changes the settings alone: `--label` replaces the label the binding starts on, and `--labellers` limits who starts it by adding the label. `--no-label` and `--no-labellers` drop them.
+`event add` registers a binding file, such as one [`pack bindings`](#pack-bindings) wrote, and records that in a pack's file, as [`trigger add`](#trigger) does. It goes to the source `--source` names, or else the one the file names, the one that already has the binding, the one with the same pack's other bindings for the repository, or the only source. `--source github` adds the default GitHub source when the install has no source of that name. For a pack's bindings, [`pack bindings --apply`](#pack-bindings) does this for every binding it registers. A binding already registered takes the new `binding` and `pack` and keeps its settings. `event add` refuses while the install still names an old sources file that has not been moved, since that file may hold the same binding: run `archon event move` first. `event set` changes the settings alone: `--label` replaces the label the binding starts on, and `--labellers` limits who starts it by adding the label. `--no-label` and `--no-labellers` drop them.
 
 `event source set --every` sets how often the source is polled, at least 15 seconds, and `--config` replaces the plugin's own config from a JSON file. `event source remove` refuses while a binding still names the source.
 
@@ -5417,7 +5480,7 @@ Every edit is checked with the source's plugin first; a refused one names the fi
 
 ### `hold`
 
-Hold new work on the install, one project or one item, let a project or item through a broader hold, and withdraw either. A hold is a row in the install's database, so every process that uses that database sees it, and it stays set through restarts until someone withdraws it. Nothing withdraws it on a timer.
+Hold new work on the install, one project or one item, let a project or item through a broader hold, and withdraw either. A hold is a row in the install's database, so every process that uses that database sees it, and it stays set through restarts. Nothing withdraws it on a timer.
 
 ```bash
 archon hold set --install                         # no new run starts on the install
@@ -5439,13 +5502,13 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--run <run-id>` | `withdraw` only: the [run hold](#run-holds) on an ended run, by its full id |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
-| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
+| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, untilItem?, reason? }` as JSON (`{ project?, item?, install?, run?, setId? }` for `withdraw`), from a file or stdin |
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, refusedStarts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, setByOther, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `refusedStarts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (more than one of `--project`, `--install` and `--run`, an `--item` with `--install` or `--run`, an item key over 200 characters, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. A call that names no scope, or an `--item` without its `--project`, is a [usage error](#operator-operation-input) instead, exit 1. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold or allow of its own, or with `--set-id`, its hold is not that set), and `input_invalid` (more than one of `--project`, `--install` and `--run`, an `--item` with `--install` or `--run`, an item key over 200 characters, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. A call that names no scope, or an `--item` without its `--project`, is a [usage error](#operator-operation-input) instead, exit 1. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
 
-Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey, project }`, `{ scope: "item", item, project }` or `{ scope: "run", runId }`, where `project` is the registered project the key belongs to now, as `{ id, name }`, or null when none has it. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
+Each hold is `{ id, target, setBy, setAt, reason, setId, until }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey, project }`, `{ scope: "item", item, project }` or `{ scope: "run", runId }`, where `project` is the registered project the key belongs to now, as `{ id, name }`, or null when none has it. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
 
 #### Run holds
 
@@ -5462,9 +5525,9 @@ and cannot confirm what it left. A process that leaves the group and also closes
 output is not seen. A run whose trees are confirmed gone gets no hold.
 
 On Windows a process a node left behind cannot be stopped once the node's own process has
-exited, so the run is held while the process table still shows one, or when a stop failed or
-the table cannot be read. A process whose own parent exited before the node ended is not
-seen there. A detached run on Windows is not held for what its nodes left: it runs in a Job
+exited. The executor waits up to five seconds for it to leave the process table, and holds the
+run when the table still shows one or cannot be read. A process whose own parent exited before
+the node ended is not seen there. A detached run on Windows is not held for what its nodes left: it runs in a Job
 Object that ends those processes when the run's process exits.
 
 A held run keeps the resource slots it was admitted to and its checkout occupied, in the
@@ -5483,7 +5546,7 @@ the start that waited for the slot or checkout starts. A run hold takes no `hold
 `hold allow`. An Archon version older than run holds does not read them: its admission can
 free the held run's slots, though not its checkout.
 
-**Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until both are withdrawn or excepted.
+**Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until neither does.
 
 **Allows.** `hold allow --project <p>` or `--project <p> --item <k>` excepts that scope from every broader hold that keeps it now: each allow is `{ target, setBy, setAt, reason, excepts }`, one per hold it excepts. It ends with the hold it excepts: withdrawing that hold removes it, and a hold set later, the install hold set again included, covers the scope again. An allow is refused (`not_held`) when no broader hold keeps the scope, and `--project` is required, since nothing is broader than the install. A scope is held or allowed, not both: `allow` on a held scope is refused (`held`), and `set` on an allowed scope is refused (`allowed`); withdraw it first.
 
@@ -5585,7 +5648,7 @@ Every file the command writes, of every kind, records where it came from under a
 
 #### Apply a pack's bindings
 
-`--apply` registers the pack's set for `--repo` and unregisters what the pack dropped, so a pack update needs one command and no file is edited by hand. Run it once for each repository:
+`--apply` registers the pack's set for `--repo`, except what you turned off, and unregisters what the pack dropped, so a pack update needs one command and no file is edited by hand. Run it once for each repository:
 
 ```bash
 archon pack bindings <pack> --repo <host>/<owner>/<name> [...] --apply [--source <id>] [--schedule] [--dry-run]
@@ -5593,7 +5656,7 @@ archon pack bindings <pack> --repo <host>/<owner>/<name> [...] --apply [--source
 
 It compares `--out` with every file the pack produces, `ARCHON_HOME/triggers/` with its run-ended, asks-settled and fire-only files, and `ARCHON_HOME/events/bindings/` with its event bindings. A file belongs to this apply only when its `pack` names the same pack key and repository; its name never decides it. A pack that now declares no bindings applies as an empty set, which retires all of them; without `--apply` such a pack is refused. For each folder it prints one line per change and a count, with `(out)` marking `--out` and `(events)` the event bindings, which are named by binding id. In `--out` it writes only the files it adds, replaces, takes over or rewrites, each renamed into place so a timer's tick reads the old file or the whole new one; an unchanged file is left as it is:
 
-- **add**: no file has that name yet.
+- **add**: no file has that name yet, and you did not turn the binding off.
 - **replace**: this pack's file for the repository holds something else, and nobody edited it. One that differs only in `pack.version` is left alone and counted as unchanged.
 - **keep**: this pack's file for the repository that someone edited, where the pack now writes something else or dropped the binding. The apply leaves it as it is, also with `--force`, applies everything else, and prints the file with how to keep the edit (do nothing) and the command that drops it.
 - **remove**: this pack's file for the repository that the pack no longer produces, such as a dropped binding or outcome, of any kind in `--out`.
@@ -5604,13 +5667,25 @@ A file is edited when what the pack generated in it no longer matches its `diges
 
 A file without `pack` is written by hand and is never removed. One where the pack writes, in any of the folders, refuses the apply unless `--force` is given, except one whose content equals the pack's (**rewrite** above). A refusal of one that differs names the fields. A file of another pack or repository there always refuses it. A refusal names each file, lists the rewrites it holds back, and writes nothing. Files are added and replaced through [`trigger add`](#trigger)'s rename, then removed, so a run that ends during the apply may see an old file beside a new one but never neither; removing a file cancels no start it already made. `--only` is refused with `--apply`, because the bindings it leaves out would read as dropped. A project whose bindings you keep unregistered simply gets no apply, since an apply covers one repository.
 
+Which of the pack's bindings run is your choice, whatever starts them:
+
+- **One you turned off stays off**, also with `--schedule`, and when the pack changes it or renames or adds an outcome of it. The output lists it as **left out**, with the command that brings back that one after the apply. Later applies then keep it up to date.
+
+  | Binding | Turn it off | Bring it back |
+  | --- | --- | --- |
+  | run-ended, asks-settled, fire-only | `archon trigger remove <binding-id>` | `archon trigger add <file>` |
+  | timer | `archon trigger schedule remove --config <file>` | `archon trigger schedule install --config <file>` |
+  | event | `archon event remove <binding-id>` | `archon event add <file>`, with the labellers the line shows |
+
+- **One this version of the pack gained is added**, and its line says `(new in the pack)`. A timer is only listed, until you schedule it.
+
+The record is the binding's own file in `--out`. An apply marks each trigger and event binding it offers there. Your own commands mark the file you give them: `trigger add` and `event add` when they register it, and `trigger schedule remove`. So give them the file in `--out`, not a copy, and leave those files there: a binding whose file you delete reads as new. The first apply registers one you never registered, except an event binding when you registered others by hand (see below). An apply with another `--out` has no record of what you turned off. If you edited an event binding's file before the first apply, that binding stays out and its command registers your version. A timer job removed with the scheduler's own tools is not recorded.
+
+Release 0.21 marked only event bindings, and only in an apply; older ones marked none. When an apply marked an event binding's file, the first apply after them leaves out each run-ended or asks-settled binding whose file is in `--out` and which is not registered. Otherwise one you removed before that apply is added once more, as is a fire-only binding, and a timer you unscheduled is listed as new: turn off again what you do not want.
+
 Event bindings are matched by binding id, and registered as [`event add`](#event) registers them:
 
-- **Which ones run is your choice.** The first apply on an install that has none of the pack's event bindings registers all of them. After that an apply keeps to those you have:
-  - One you removed with `event remove`, or never registered, stays out. The output lists it as **left out**, with the `event add` command that registers it after the apply, with the labellers it shows. Later applies then keep it up to date.
-  - One this version of the pack gained is registered, and its line says `(new in the pack)`.
-
-  The apply tells the two apart by the binding's own file in `--out`, which each apply marks, so leave those files there: a binding whose file you delete reads as new, and so does one whose file you wrote without `--apply` before any apply wrote it. If you edited that file, the binding stays out and its command registers your version. When no apply has marked any file yet, such as on an install that added its bindings by hand, nothing says what the pack had before, so an install that runs some of the bindings keeps those and gets no others.
+- **On an install no apply has recorded an event binding on**, such as one that added its bindings by hand, nothing says what the pack had before. One that has none of the pack's event bindings gets all of them. One that runs some keeps those and gets no others.
 - **Settings stay.** The label, the labellers and the source's interval are yours: set them once with `event set` and `event source set`, and every apply keeps them.
 - **The source.** A binding the install has stays with its source. A new one goes to the source `--source` names, or else the one that has the pack's other bindings for the repository, or the only source that can take it. When the install has none and a binding is added, the apply adds one: `github`, the bundled `archon:github` plugin polled every 60 seconds, without a webhook. One source serves every repository. When several sources could take the binding, or one runs a plugin named by path, which may already read the repository, the apply refuses, lists them and asks for `--source`. An existing source is never changed.
 - **Never twice.** A binding id that two sources have refuses the apply, with the command that removes each. So does an old sources file the install still names and has not moved, since it may hold the same bindings: run [`event move`](#event) first.
@@ -5623,11 +5698,11 @@ The apply then brings the installed timers in step, by the same rule:
 
 - **unschedule**: an installed timer whose file is this pack's for the repository, wherever that file is and whatever it is named, but whose binding, by the binding id in its `pack`, is no longer one of the pack's timer bindings: the binding was dropped, renamed or turned fire-only. A dropped timer whose file you edited keeps its job with its file. Installed timers are found as [`trigger check`](#trigger) finds them, from the scheduler's job definitions, and removed by the job they list. The job is removed before its file, and removing it cancels no start it already made. A timer whose file has no `pack`, or another pack's or repository's, is never unscheduled.
 - **reschedule**: an installed timer of one of the pack's timer bindings whose job definition records another interval than the binding declares, or than its file when you edited it, or that fires another file than the binding's own in `--out`; its job is replaced by one firing the binding's own file. When the replacement fails at any step after the old job starts being removed, the old job's files are put back, unloaded, and the apply stops: running it again finds the job and replaces it. The interval is read from the scheduler's definition, so a file another command rewrote, such as `pack bindings --force`, is still caught. A timer whose file changed otherwise keeps its schedule, because its job reads the file at each tick. A job that differs only in `PATH`, `ARCHON_HOME`'s spelling or the executable is left for you to reinstall, as `trigger schedule install` says.
-- **schedule**: a timer binding no installed job fires. With `--schedule` the apply installs it as `trigger schedule install` does; without it the line prints that command instead.
+- **schedule**: a timer binding no installed job fires and you did not turn off. With `--schedule` the apply installs it as `trigger schedule install` does; without it the line prints that command instead.
 
 Every timer the apply would install, rescheduled or new under `--schedule`, is first checked as its install checks it: its run-as user is one this install knows, and this host's scheduler can express it, such as an interval in whole minutes for Task Scheduler. A refusal names it before anything is written, so a working timer is never removed for a replacement that would fail. A dry run opens no user store, so it leaves the run-as user unchecked and says so, in the plan and as `runAsUser` in `unchecked`.
 
-`--dry-run` prints the whole plan, schedules included, and writes, installs and removes nothing; it needs `--run-as`, because choosing your user can create it, and opens no database. So it skips the run-ended and asks-settled checks against the install's projects, which the apply runs before it writes anything, and says so in the plan and as `runChecks` in `unchecked`. A file-store install (`store: files`) refuses run-ended and asks-settled bindings, and a dry run refuses them with the apply's message: that decision reads only `config.yaml`. It is refused without `--apply`, and so are `--schedule` and `--source`. With `--json`, the output adds `applied`: `{ dryRun, directory, added, replaced, takenOver, rewritten, removed, unchanged }`, each a list of file names in the triggers directory, and `edited: [{ name, file, dropped, keep, drop }]`, the files it kept. `out` and `events` hold the same lists, each with its `directory`; those of `events` name binding ids, and it adds `sources: [{ id, file, created, everySeconds }]`, `new` (those of `added` the pack gained), `left` and `open` (new label bindings no labellers limit). `left` has two kinds of entry: `{ name, file, register }` is a binding left out, with the command that registers it once the apply has run, and for a label binding `labellers`, who alone may start it then, or null for anyone; `{ name, file, remove }` is one the pack dropped that was written by hand and stays registered. Beside them are `timers: { unscheduled, rescheduled, scheduled, notScheduled }` (config paths) and `unchecked`, the checks the plan left out (`runAsUser`, `runChecks`), empty for an apply; under `--dry-run`, `written` is empty, and it never lists a file the apply kept. An apply covers one `--out`: applying the same pack and repository to a second `--out` unschedules the timers of the first.
+`--dry-run` prints the whole plan, schedules included, and writes, installs and removes nothing; it needs `--run-as`, because choosing your user can create it, and opens no database. So it skips the run-ended and asks-settled checks against the install's projects, which the apply runs before it writes anything, and says so in the plan and as `runChecks` in `unchecked`. A file-store install (`store: files`) refuses run-ended and asks-settled bindings, and a dry run refuses them with the apply's message: that decision reads only `config.yaml`. It is refused without `--apply`, and so are `--schedule` and `--source`. With `--json`, the output adds `applied`: `{ dryRun, directory, added, replaced, takenOver, rewritten, removed, unchanged }`, each a list of file names in the triggers directory, `edited: [{ name, file, dropped, keep, drop }]`, the files it kept, `new`, those of `added` the pack gained, and `left: [{ name, file, register }]`, the bindings left out, each with the command that brings it back once the apply has run. `out` and `events` hold the same lists, each with its `directory`, but `out` has no `new` or `left`. Those of `events` name binding ids, and it adds `sources: [{ id, file, created, everySeconds }]` and `open` (new label bindings no labellers limit). An entry of its `left` for a label binding has `labellers`, who alone may start it then, or null for anyone; and one `{ name, file, remove }` is a binding the pack dropped that was written by hand and stays registered. Beside them are `timers: { unscheduled, rescheduled, scheduled, notScheduled, left }` (config paths, and `left` as above) and `unchecked`, the checks the plan left out (`runAsUser`, `runChecks`), empty for an apply; under `--dry-run`, `written` is empty, and it never lists a file the apply kept. An apply covers one `--out`: applying the same pack and repository to a second `--out` unschedules the timers of the first.
 
 An event file the pack wrote before event files carried `pack` holds the plugin binding alone. When that binding equals the one the pack writes at its path, the apply rewrites it (see **rewrite** above). When it differs, the apply refuses and names the differing fields, such as `resource` or `launch.inputs.stage`, so you can tell a hand edit from drift: bring them back to the pack's values, or pass `--force` to replace the file. Trigger files written before `pack` existed have none and count as hand-written: `--apply --force` takes them over. An old file of a binding the pack dropped is not recognised; delete it by hand, with `trigger remove <binding-id>` in the triggers directory.
 
@@ -5705,9 +5780,11 @@ stderr. `--json` and `workflow logs` print no logs at all, except the `env.cwd_k
 as the server does when started directly.
 
 Every log line is masked before it is written: a GitHub token Archon minted or selected (an App
-installation token, a per-user token, the token a forge operation uses) and the value of every
-environment key of the Archon process named like a secret (ending in `TOKEN`, `KEY`, `SECRET` or
-`PASSWORD`, and `DATABASE_URL`) show as `[REDACTED]`. Values shorter than 8 characters are not
+installation token, a per-user token, the token a forge operation uses), a
+[stored AI credential](/reference/security/#secrets-handling) Archon has read, and the value of every
+environment key of the Archon process named like a secret (ending in `TOKEN`, `KEY`, `SECRET`,
+`PASSWORD` or `CREDENTIAL`, and `DATABASE_URL`, `AWS_BEARER_TOKEN_BEDROCK` and
+`ANTHROPIC_CUSTOM_HEADERS`, with each header's value) show as `[REDACTED]`. Values shorter than 8 characters are not
 masked this way, and neither are workflow inputs (`INPUTS_*`), which
 [are not for secrets](/reference/workflow-language/#running-a-workflow-that-declares-inputs). The
 credentials in a URL are masked as in operator-facing text: `https://token@host/path` shows

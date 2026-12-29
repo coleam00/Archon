@@ -26,7 +26,7 @@ the `type` field:
 
 > **Loop iteration lifecycle events are NOT in the JSONL file.** `loop_iteration_started` / `loop_iteration_completed` are run events, not transcript rows: read them with `archon workflow get <run-id> --verbose --events --json` or in the Web UI. Per-iteration rows that DO reach the JSONL are keyed `<node-id>-iteration-<n>`: a loop's `node_complete` row, its `watchdog_reset` rows, and the `exec_output` row for each `until_bash` probe.
 
-Find the run ID from `archon workflow runs --status failed` (or `archon workflow runs` for the most recent run of any status; `workflow status` only shows active runs). Then:
+Find the run ID, and why it failed, with `archon workflow runs --since 7d --failed` (or `archon workflow runs` for the most recent run of any status; `workflow status` only shows active runs). Then:
 
 ```bash
 # Last assistant message (what the AI said before failure)
@@ -153,13 +153,13 @@ Skips carry a **reason** in the persisted `node_skipped` event (`archon workflow
 
 ### Node FAILED with an `OutputRefError`-style message about `$node.output.field`
 
-Not a skip. Strict field access failed loudly: the field isn't in the producer's `output_format` schema (typo), the schemaless producer's output isn't JSON / lacks the key, or the producer never ran. Fix the reference, add the field to the schema, or guard with `when:`/`trigger_rule`. (Only whole-text `$node.output` degrades silently to `''`.)
+Not a skip. Strict field access failed loudly: the field isn't in the producer's `output_format` schema (typo), the schemaless producer's output isn't JSON / lacks the key, or the producer never ran. Fix the reference, add the field to the schema, or guard with `when:`/`trigger_rule`. (Only whole-text `$node.output` inside other text degrades silently to `''`; as a whole `with:` value it fails the node when the producer was skipped, unless `{from, if_skipped}` supplies a value.)
 
 ### Node output is empty / a declared-optional field resolves to empty string
 
 Common causes:
 
-1. Upstream node was **skipped**: whole-text `$node.output` is `''` for skipped producers.
+1. Upstream node was **skipped**: whole-text `$node.output` in a prompt, body or mixed text is `''` for skipped producers.
 2. The field is declared in the producer's `output_format` but was absent/null in the actual output (declared-optional → `''` by design).
 3. Bash/script node printed to stderr, not stdout. Only stdout is captured.
 4. The run started before Archon refused references to a node that is not upstream. There, a node missing from `depends_on` still reads as `''`. In a new run it is a load error that names the dependency to add.
@@ -189,8 +189,8 @@ archon workflow get <run-id> --verbose --events --json | jq '.events[]'
 # Recent runs for this project, all statuses ("did the review pass?")
 archon workflow runs --json | jq '.runs[]'
 
-# Recent runs of any status (find a failed run's ID)
-archon workflow runs --status failed --limit 10
+# What failed since a time, and why (find a failed run's ID)
+archon workflow runs --since 24h --failed
 
 # Active runs for this project (running or paused only; finished runs never appear here)
 archon workflow status --json | jq '.runs[]'
