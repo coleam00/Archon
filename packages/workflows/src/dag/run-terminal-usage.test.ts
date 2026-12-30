@@ -1733,6 +1733,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     store: MockWorkflowStore,
     options: {
       asks?: boolean;
+      names?: string[];
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
       nodes?: DagNode[];
@@ -1747,7 +1748,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
           name: 'leaves-asks',
           nodes: options.nodes ?? [resultNode],
           returns: 'decide',
-          ...(options.asks === false ? {} : { result: { asks: 'asks' } }),
+          ...(options.asks === false ? {} : { result: { asks: 'asks', names: options.names } }),
         },
         workflowRun: options.workflowRun ?? makeWorkflowRun('asks-run'),
       })
@@ -1867,7 +1868,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     await runVerdict(refused);
     const sent = (mockSendQueryDag.mock.calls[0]?.[3] as { outputFormat?: { schema: unknown } })
       ?.outputFormat?.schema as { properties: Record<string, unknown> };
-    expect(sent.properties.asks).toEqual(itemAsksJsonSchema(options));
+    expect(sent.properties.asks).toEqual(itemAsksJsonSchema({ options }));
     expect(step(refused, 'node_failed')).toBeDefined();
     expect(step(refused, 'node_completed')).toBeUndefined();
     expect(prompts()).not.toContain('decide');
@@ -1890,6 +1891,17 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     const empty = createMockStore();
     await run(empty);
     expect(empty.completeWorkflowRun.mock.calls[0]?.[3]).toEqual({ asks: [] });
+  });
+
+  it('fails naming the name when two asks the run leaves carry it, and opens neither', async () => {
+    const named = { ...anAsk, name: 'route' };
+    mockStructuredResult({ summary: 'done', asks: [named, named] });
+    const store = createMockStore();
+    await run(store, { names: ['route', 'scope'] });
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
+      "returns.asks 'asks' on node 'decide': [1].name 'route' is already the name of another ask"
+    );
   });
 
   it('completes with the waits the run leaves, and fails naming the field when two name one event', async () => {

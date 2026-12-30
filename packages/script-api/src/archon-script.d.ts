@@ -3189,6 +3189,7 @@ declare module 'archon:script' {
         readonly occurrence: string;
       };
       readonly message: string;
+      readonly name?: string;
       readonly form: 'message' | 'approval' | 'select' | 'multi_select';
       readonly options: ReadonlyArray<{
         readonly id: string;
@@ -4145,6 +4146,7 @@ declare module 'archon:script' {
       readonly via: string | null;
       readonly ref: string;
       readonly question: string;
+      readonly name?: string;
       readonly answer: {
         readonly decisions: ReadonlyArray<string>;
         readonly text: string;
@@ -4856,6 +4858,7 @@ declare module 'archon:script' {
           readonly occurrence: string;
         };
         readonly message: string;
+        readonly name?: string;
         readonly form: 'message' | 'approval' | 'select' | 'multi_select';
         readonly options: ReadonlyArray<{
           readonly id: string;
@@ -5812,6 +5815,7 @@ declare module 'archon:script' {
         readonly via: string | null;
         readonly ref: string;
         readonly question: string;
+        readonly name?: string;
         readonly answer: {
           readonly decisions: ReadonlyArray<string>;
           readonly text: string;
