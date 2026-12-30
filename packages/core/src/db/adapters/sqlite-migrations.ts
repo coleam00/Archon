@@ -233,6 +233,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_owner_seen_at_column_failed',
+    apply: addOwnerSeenAtColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_install_hold_reason_column_failed',
     apply: addInstallHoldReasonColumn,
   },
@@ -836,6 +842,13 @@ function addCompletedOutcomeColumn(db: Database): void {
 function addFilesRetiredAtColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('files_retired_at')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN files_retired_at TEXT');
+  }
+}
+
+// When the process executing a run was last there; see migrations/000_combined.sql.
+function addOwnerSeenAtColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_workflow_runs').has('owner_seen_at')) {
+    db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN owner_seen_at TEXT');
   }
 }
 

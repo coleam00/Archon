@@ -107,7 +107,11 @@ export type OperationFlags = Record<string, unknown>;
 /** What an operation's text reads beside its result: the store, to name a project and say how to act next. */
 export type OperationTextStore = Pick<
   IWorkflowStore,
-  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey' | QueuedStartRead
+  | 'getWorkflowRun'
+  | 'findChildRuns'
+  | 'listQueuedStartsOffHosts'
+  | 'getProjectByKey'
+  | QueuedStartRead
 >;
 
 /**

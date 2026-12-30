@@ -12196,6 +12196,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       codebase_name: string | null;
       item_key: string | null;
       item_title: string | null;
@@ -12684,6 +12686,7 @@ export interface components {
       | components['schemas']['AttentionQueueStalledItem']
       | components['schemas']['AttentionQueueUnreadableItem']
       | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueOwnerElsewhereItem']
       | components['schemas']['AttentionQueueStoppingItem']
       | components['schemas']['AttentionQueueOverdueWaitItem']
       | components['schemas']['AttentionQueueStoppedItem']
@@ -12972,7 +12975,7 @@ export interface components {
         | 'continuation_given_up';
       detail: string;
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. */
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`. */
     AttentionQueueOwnerLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13025,6 +13028,57 @@ export interface components {
         at: string;
         by: string | null;
       };
+    };
+    /** @description A sub-run still recorded as running that a paused parent waits for, whose process ran on another host and has not been seen for a while. This machine cannot check that process, so it may still run. On that host, resume the sub-run (`runResume`): it is refused there while the process lives. Only when that host is gone for good, abandon the sub-run (`runAbandon`) and then resume the parent. It closes by itself when the process is seen again or the sub-run ends. */
+    AttentionQueueOwnerElsewhereItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'owner_elsewhere';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      owner: {
+        host: string;
+        pid: number;
+      };
+      /** Format: date-time */
+      lastSeenAt: string;
+      /** Format: date-time */
+      lastActivityAt: string | null;
     };
     /** @description A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
     AttentionQueueStoppingItem: {
@@ -14051,6 +14105,7 @@ export interface components {
             | components['schemas']['AttentionQueueStalledItem']
             | components['schemas']['AttentionQueueUnreadableItem']
             | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueOwnerElsewhereItem']
             | components['schemas']['AttentionQueueStoppingItem']
             | components['schemas']['AttentionQueueOverdueWaitItem']
             | components['schemas']['AttentionQueueStoppedItem']
@@ -19176,6 +19231,7 @@ export interface components {
               | 'stalled'
               | 'unreadable'
               | 'owner_lost'
+              | 'owner_elsewhere'
               | 'stopping'
               | 'overdue_wait'
               | 'stopped'
@@ -25123,6 +25179,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       codebase_name: string | null;
       item_key: string | null;
       item_title: string | null;
@@ -25285,6 +25343,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       attention: components['schemas']['RunAttention'] | (never | null);
       /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
@@ -26253,6 +26313,8 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
+      /** Format: date-time */
+      owner_seen_at?: string | null;
       /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;

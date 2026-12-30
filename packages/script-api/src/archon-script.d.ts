@@ -3402,6 +3402,46 @@ declare module 'archon:script' {
         readonly by: string | null;
       };
     } | {
+      readonly kind: 'owner_elsewhere';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly run: {
+        readonly id: string;
+        readonly workflow: string;
+        readonly parentRunId: string;
+        readonly fanOut: {
+          readonly parentRunId: string;
+          readonly nodeId: string;
+          readonly index: number;
+        } | null;
+        readonly context: {
+          readonly artifactsDir: string | null;
+          readonly transcript: string | null;
+          readonly workingPath: string | null;
+          readonly branch: string | null;
+        };
+      };
+      readonly owner: {
+        readonly host: string;
+        readonly pid: number;
+      };
+      readonly lastSeenAt: string;
+      readonly lastActivityAt: string | null;
+    } | {
       readonly kind: 'stopping';
       readonly ref: string;
       readonly project: {
@@ -5156,6 +5196,46 @@ declare module 'archon:script' {
           readonly at: string;
           readonly by: string | null;
         };
+      } | {
+        readonly kind: 'owner_elsewhere';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly run: {
+          readonly id: string;
+          readonly workflow: string;
+          readonly parentRunId: string;
+          readonly fanOut: {
+            readonly parentRunId: string;
+            readonly nodeId: string;
+            readonly index: number;
+          } | null;
+          readonly context: {
+            readonly artifactsDir: string | null;
+            readonly transcript: string | null;
+            readonly workingPath: string | null;
+            readonly branch: string | null;
+          };
+        };
+        readonly owner: {
+          readonly host: string;
+          readonly pid: number;
+        };
+        readonly lastSeenAt: string;
+        readonly lastActivityAt: string | null;
       } | {
         readonly kind: 'stopping';
         readonly ref: string;

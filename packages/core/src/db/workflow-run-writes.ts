@@ -310,6 +310,14 @@ export async function updateWorkflowActivity(id: string): Promise<void> {
   );
 }
 
+/** Record that the process executing the run is there now (`IWorkflowStore.recordOwnerSeen`). */
+export async function recordOwnerSeen(id: string): Promise<void> {
+  await pool.query(
+    `UPDATE remote_agent_workflow_runs SET owner_seen_at = ${getDialect().now()} WHERE id = $1`,
+    [id]
+  );
+}
+
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
 /**

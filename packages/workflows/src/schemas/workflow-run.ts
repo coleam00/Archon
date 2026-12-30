@@ -153,6 +153,12 @@ export const workflowRunSchema = z.object({
    * set cannot be resumed or adopted: `runFilesRetiredMessage` says why.
    */
   files_retired_at: z.date().nullable(),
+  /**
+   * When the process executing this run was last there (`beginRunExecution`). It is only shown
+   * (`ownerElsewhere`): nothing ends a run or starts one a second time because of it. Null or
+   * absent when no build that writes it has executed the run.
+   */
+  owner_seen_at: z.date().nullish(),
 });
 
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;

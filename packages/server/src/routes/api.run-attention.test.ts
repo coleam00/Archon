@@ -196,6 +196,48 @@ describe('the attention queue over HTTP', () => {
     }
   });
 
+  test('a quiet sub-run on another host is served with the text that says what to do', async () => {
+    const parent: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-parent',
+      status: 'paused',
+      metadata: {
+        wait: {
+          kind: 'children',
+          owner: 'node',
+          nodeId: 'parts',
+          pauseId: 'c1',
+          waitingSince: '2026-10-14T00:00:00.000Z',
+          childRunIds: ['run-child'],
+        },
+      },
+    };
+    const child: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-child',
+      parent_run_id: parent.id,
+      started_at: new Date('2026-10-14T00:00:00.000Z'),
+      last_activity_at: new Date('2026-10-14T00:00:00.000Z'),
+      metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+    };
+    mockGetWorkflowRun.mockImplementation(async id => (id === parent.id ? parent : null));
+    const unfinished = spyOn(unfinishedRuns, 'listUnfinishedRuns').mockResolvedValue([child]);
+    try {
+      const body = runsNeedingAttentionResponseSchema.parse(
+        await (await makeApp().app.request('/api/runs/attention')).json()
+      );
+      expect(body.items).toMatchObject([
+        { kind: 'owner_elsewhere', run: { id: 'run-child', parentRunId: 'run-parent' } },
+      ]);
+      expect(body.lines['run-child']?.join('\n')).toContain(
+        'on other-host: archon workflow resume --run run-child'
+      );
+    } finally {
+      unfinished.mockRestore();
+      mockGetWorkflowRun.mockImplementation(async () => null);
+    }
+  });
+
   test('lists typed items with the console rows, filtered by label, and counts by label', async () => {
     mockListAttentionQueueRows.mockImplementation(async () => [
       makeDashboardWorkflowRun(other),

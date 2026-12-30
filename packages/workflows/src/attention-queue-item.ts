@@ -257,7 +257,25 @@ const ownerLostItemSchema = z
   .meta({
     id: 'AttentionQueueOwnerLostItem',
     description:
-      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is.',
+      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
+  });
+
+const ownerElsewhereItemSchema = z
+  .object({
+    kind: z.literal('owner_elsewhere'),
+    ...itemBase,
+    /** The sub-run; `parentRunId` is the paused run that waits for it. */
+    run: z.object({ ...heldRunFields, parentRunId: z.string() }),
+    /** The process that executed the sub-run, on a host this one cannot check. */
+    owner: z.object({ host: z.string(), pid: z.number().int().positive() }),
+    /** When that process was last seen: its own record, or what stands in for it (`ownerElsewhere`). */
+    lastSeenAt: z.string().datetime(),
+    lastActivityAt: z.string().datetime().nullable(),
+  })
+  .meta({
+    id: 'AttentionQueueOwnerElsewhereItem',
+    description:
+      'A sub-run still recorded as running that a paused parent waits for, whose process ran on another host and has not been seen for a while. This machine cannot check that process, so it may still run. On that host, resume the sub-run (`runResume`): it is refused there while the process lives. Only when that host is gone for good, abandon the sub-run (`runAbandon`) and then resume the parent. It closes by itself when the process is seen again or the sub-run ends.',
   });
 
 const stoppingItemSchema = z
@@ -736,6 +754,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   stalledItemSchema,
   unreadableItemSchema,
   ownerLostItemSchema,
+  ownerElsewhereItemSchema,
   stoppingItemSchema,
   overdueWaitItemSchema,
   stoppedItemSchema,
@@ -768,6 +787,7 @@ export const attentionQueueItemVariants = {
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,
   owner_lost: ownerLostItemSchema,
+  owner_elsewhere: ownerElsewhereItemSchema,
   stopping: stoppingItemSchema,
   overdue_wait: overdueWaitItemSchema,
   stopped: stoppedItemSchema,

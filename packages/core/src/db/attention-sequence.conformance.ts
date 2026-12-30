@@ -145,6 +145,8 @@ export function describeSqlAttentionSequenceConformance(makeHarness: () => Promi
       expect(await advanced()).toBe(true);
       await store.updateWorkflowActivity(run.id);
       expect(await advanced()).toBe(false);
+      await store.recordOwnerSeen(run.id);
+      expect(await advanced()).toBe(false);
 
       await db.query('UPDATE remote_agent_codebases SET name = name WHERE id = $1', [
         CONFORMANCE_CODEBASE_ID,

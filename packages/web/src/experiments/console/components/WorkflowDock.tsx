@@ -5,6 +5,7 @@ import { K } from '../store/keys';
 import * as skill from '../skills';
 import { runDetailPath, type Run } from '../primitives/run';
 import type { RunCounts } from '../skills/runs';
+import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
 import { statusDotClass, runStatusLabel, runTone } from '../lib/run-status';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
@@ -40,7 +41,10 @@ export function WorkflowDock({ projectId }: WorkflowDockProps): ReactElement | n
     skill.listRuns({ codebaseId: projectId })
   );
 
-  const active = (data?.runs ?? []).filter(r => r.status === 'running' || r.status === 'paused');
+  const withQuiet = useWithQuietElsewhere();
+  const active = (data?.runs ?? [])
+    .filter(r => r.status === 'running' || r.status === 'paused')
+    .map(withQuiet);
   if (active.length === 0) return null;
 
   const single = active.length === 1;

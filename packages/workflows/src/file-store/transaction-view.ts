@@ -334,6 +334,7 @@ export function createTransactionView(
       output_root: null,
       checkout_baseline: null,
       files_retired_at: null,
+      owner_seen_at: null,
       parent_run_id: input.parent_run_id ?? null,
       adopted_from_run_id: input.adopted_from_run_id ?? null,
       item_id: null,
@@ -446,6 +447,10 @@ export function createTransactionView(
     updateWorkflowActivity: async (id): ReturnType<IWorkflowStore['updateWorkflowActivity']> => {
       const run = runs.get(id);
       if (run) run.last_activity_at = new Date();
+    },
+    recordOwnerSeen: async (id): ReturnType<IWorkflowStore['recordOwnerSeen']> => {
+      const run = runs.get(id);
+      if (run) run.owner_seen_at = new Date();
     },
     recordWorkflowRunCheckoutBaseline: async (
       id,

@@ -199,6 +199,37 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
   ]);
 });
 
+test('a sub-run on another machine is an entry with its text and run, and offers no resume', async () => {
+  const items: components['schemas']['RunsNeedingAttentionResponse']['items'] = [
+    {
+      kind: 'owner_elsewhere',
+      ref: 'child-1',
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      run: {
+        id: 'child-1',
+        workflow: 'item',
+        parentRunId: 'parent-1',
+        fanOut: null,
+        context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+      },
+      owner: { host: 'other-host', pid: 7 },
+      lastSeenAt: '2026-12-30T10:00:00.000Z',
+      lastActivityAt: null,
+    },
+  ];
+  const lines = ['its process ran on other-host'];
+  respond({ runs: [], items, answerRefusals: {}, lines: { 'child-1': lines } });
+  const { stuck, entries } = await listRunsNeedingAttention();
+  expect(stuck).toEqual([]);
+  expect(entries).toMatchObject([
+    { kind: 'owner_elsewhere', lines, run: { id: 'child-1', workflow: 'item' } },
+  ]);
+});
+
 describe('an entry no run holds that is not an ask', () => {
   const stopped: Extract<
     components['schemas']['RunsNeedingAttentionResponse']['items'][number],
